@@ -1,0 +1,12 @@
+{
+    "display_name": "HW Engine — Право Владыки",
+    "loading_order": 50,
+    "requires": [],
+    "optional": [],
+    "js": "index.js",
+    "css": "style.css",
+    "author": "порт сценария с dream.hiwaifu",
+    "version": "2.3.0",
+    "generate_interceptor": "hwEngineInterceptor",
+    "auto_update": false
+}
