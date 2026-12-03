@@ -867,8 +867,7 @@ function queueImg(job) {
 async function sdGenerate(prompt, size, extraNeg) {
     const clean = String(prompt).replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1400);
     const m = /^(\d{2,4})\s*[xх×*]\s*(\d{2,4})$/i.exec(String(size || '').trim());
-    const neg = [extraNeg, cfg().imgNeg].map(v => String(v || '').trim()).filter(Boolean).join(', ').replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
-    const args = (m ? ` width=${m[1]} height=${m[2]}` : '') + (neg ? ` negative="${neg}"` : '');
+    const args = m ? ` width=${m[1]} height=${m[2]}` : '';
     const r = await C().executeSlashCommandsWithOptions(`/imagine quiet=true${args} ${clean}`);
     const url = String(r?.pipe || '').trim();
     if (!url) throw new Error('генератор не вернул картинку — проверьте расширение Image Generation (источник, модель, ключ)');
