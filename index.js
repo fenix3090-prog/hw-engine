@@ -67,17 +67,25 @@ function sugRe() {
     const tags = String(cfg().sugTags || '').split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).sort((a, b) => b.length - a.length).map(escRe);
     return tags.length ? new RegExp('\\[(' + tags.join('|') + ')([^\\[\\]\\n]*)\\]', 'gi') : null;
 }
+function clampSentences(text, maxSent = 4, maxChars = 420) {
+    const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    const parts = clean.match(/[^.!?…]+[.!?…]+(?:\s+|$)|[^.!?…]+$/g) || [clean];
+    let out = parts.slice(0, maxSent).join('').trim();
+    if (out.length > maxChars) out = out.slice(0, maxChars).replace(/\s+\S*$/, '').trimEnd() + '…';
+    else if (parts.length > maxSent && !out.endsWith('…')) out += '…';
+    return out;
+}
 function splitSugBody(body) {
     const raw = String(body ?? '');
     const sep = raw.indexOf('||');
     if (sep >= 0) {
-        const s = raw.slice(0, sep).trim();
-        const f = raw.slice(sep + 2).trim();
-        return { short: s || f.slice(0, 36), full: f || s };
+        const s = raw.slice(0, sep).replace(/^[:\s]+/, '').trim();
+        const f = raw.slice(sep + 2).replace(/^[:\s]+/, '').trim();
+        return { short: clampSentences(s || f, 5, 480), full: f || s };
     }
     const clean = raw.replace(/^[:\s]+/, '').trim();
-    const short = clean.length > 40 ? ': ' + clean.slice(0, 36).trimEnd() + '…' : (clean ? ': ' + clean : '');
-    return { short, full: clean ? ': ' + clean : '' };
+    return { short: clampSentences(clean, 4, 380), full: clean };
 }
 function rich(text, key) {
     let n = 0;
@@ -86,10 +94,10 @@ function rich(text, key) {
     if (re) h = h.replace(re, (_m, tag, body) => {
         const k = `${key}|${n++}`;
         const { short, full } = splitSugBody(body);
-        const sShow = short.startsWith(':') ? short : (short ? ': ' + short : '');
-        const fShow = full.startsWith(':') ? full : (full ? ': ' + full : '');
-        return `<span class='hw-sug${openSugs.has(k) ? ' hw-open' : ''}' data-sug='${esc(k)}' data-full='${esc(`${tag}${fShow}`)}'>`
-            + `<b class='hw-sug-t'>${tag}</b><span class='hw-sug-s'>${esc(sShow)}</span><span class='hw-sug-f'>${esc(fShow)}</span></span>`;
+        const sTxt = short ? `: ${short}` : '';
+        const hasMore = full && full !== short;
+        return `<span class='hw-sug' data-sug='${esc(k)}' data-short='${esc(`${tag}${sTxt}`)}' data-full='${esc(full || short)}' data-more='${hasMore ? '1' : ''}'>`
+            + `<b class='hw-sug-t'>${tag}</b>${esc(sTxt)}</span>`;
     });
     return h;
 }
@@ -105,7 +113,9 @@ function showTip(el) {
     if (!tipEl) { tipEl = document.createElement('div'); tipEl.id = 'hw-tip'; }
     const host = el.closest('dialog') || document.body;
     if (tipEl.parentElement !== host) host.appendChild(tipEl);
-    tipEl.textContent = el.dataset.full || el.textContent;
+    const shortTxt = el.dataset.short || el.textContent;
+    const hasMore = el.dataset.more === '1';
+    tipEl.innerHTML = esc(shortTxt) + (hasMore ? `<div class='hw-tip-hint'>Клик — открыть полную версию</div>` : '');
     tipEl.style.display = 'block';
     tipEl.style.maxWidth = Math.min(480, window.innerWidth - 16) + 'px';
     const r = el.getBoundingClientRect(), tr = tipEl.getBoundingClientRect();
@@ -114,16 +124,29 @@ function showTip(el) {
     tipEl.style.left = clamp(r.left, 8, Math.max(8, window.innerWidth - tr.width - 8)) + 'px';
     tipEl.style.top = y + 'px';
 }
+function openSugModal(sg) {
+    hideTip();
+    const title = sg.dataset.short || sg.querySelector('.hw-sug-t, .custom-hw-sug-t')?.textContent || 'Подробности';
+    const full = sg.dataset.full || title;
+    const bodyHtml = esc(full).replace(/\n/g, '<br>');
+    C().callGenericPopup(
+        `<div class='hw-aside'><h3>${esc(title)}</h3><p style='line-height:1.55;white-space:pre-wrap'>${bodyHtml}</p></div>`,
+        C().POPUP_TYPE.TEXT,
+        '',
+        { wide: true, allowVerticalScrolling: true, okButton: 'Закрыть' }
+    );
+}
 function bindLook() {
     document.addEventListener('mouseover', (ev) => {
         const sg = ev.target?.closest?.('.hw-sug, .custom-hw-sug'), s = cfg();
-        if (sg && s.sugHover && s.sugFold && !sg.classList.contains('hw-open') && sg.scrollWidth > sg.clientWidth + 1) showTip(sg); else hideTip();
+        if (sg && s.sugHover) showTip(sg); else hideTip();
     });
     document.addEventListener('click', (ev) => {
         const sg = ev.target?.closest?.('.hw-sug, .custom-hw-sug');
         if (!sg || sg.closest('#hw-left, #hw-right')) return;
-        sg.classList.toggle('hw-open');
-        hideTip();
+        ev.preventDefault();
+        ev.stopPropagation();
+        openSugModal(sg);
     });
     document.addEventListener('scroll', hideTip, true);
 }
@@ -632,7 +655,7 @@ function buildUpdatePrompt(st, userText, narr, isImport) {
     user += `\n\nТОЧНЫЕ ТАЙМЕРЫ ДВИЖКА:\n${timersText(st) || 'нет'}`;
     user += `\n\nТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)}; День 1 = ${String(S.start_time).slice(0, 10)})`;
     user += `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если персонажи остались в том же помещении/месте, повторяй это название в "loc" дословно, не перефразируя)`;
-    user += `\nФОРМАТ ЗАКЛАДОК И ВНУШЕНИЙ: любые пометки в квадратных скобках ([ВНУШЕНИЕ: ...], [ЗАКЛАДКА: ...], [ЭФФЕКТ: ...], [СВОЙСТВО: ...], [УСТАНОВКА: ...], [ПРИКАЗ: ...], [ЗАПРЕТ: ...] и т.п.) записывай строго в виде [ТЕГ: Краткая суть в 2–5 словах || Полное подробное описание со всеми условиями и деталями]. Если в карточке есть длинный тег без разделителя «||», придумай ему краткую суть до «||», а полный исходный текст сохрани после «||» без сокращений.`;
+    user += `\nФОРМАТ ЗАКЛАДОК И ВНУШЕНИЙ: любые пометки в квадратных скобках ([ВНУШЕНИЕ: ...], [ЗАКЛАДКА: ...], [ЭФФЕКТ: ...], [СВОЙСТВО: ...], [УСТАНОВКА: ...], [ПРИКАЗ: ...], [ЗАПРЕТ: ...] и т.п.) записывай строго в виде [ТЕГ: Понятная сокращённая версия в 3–5 предложениях (объясняющая, что именно делает эта установка/закладка и каков её эффект) || Полный исходный текст со всеми стадиями, условиями, триггерами и деталями без единого сокращения]. Если в карточке есть длинный тег без разделителя «||», напиши для него понятную сокращённую версию в 3–5 предложениях до «||», а весь исходный текст полностью перенеси после «||».`;
     if (isImport) user += `\n\nДАННЫЕ ПЕРЕНОСА (сводки, карточки и пересказ из прежней игры):\n${narr}\n\nЗадача: приведи карточки в полное соответствие с этими данными — обнови время, значения атрибутов и создай недостающие сущности по шаблонам; в "log" дай краткий пересказ перенесённых событий. Верни JSON.`;
     else user += `\n\nХОД ИГРОКА:\n${userText || '(нет)'}\n\nОТВЕТ РАССКАЗЧИКА:\n${narr}\n\nВерни JSON с изменениями по этому ходу.`;
     return { system: sub(system), user: sub(user) };
@@ -1378,9 +1401,10 @@ function decorateMsgSugs(mesEl, mesId) {
         const k = `m${mesId}|${i}`;
         const head = `${t.who} · ${t.tag}`;
         const sTxt = t.short ? `: ${t.short}` : '';
-        const fTxt = t.full ? `: ${t.full}` : sTxt;
-        return `<span class='hw-sug${openSugs.has(k) ? ' hw-open' : ''}' data-sug='${esc(k)}' data-full='${esc(`${head}${fTxt}`)}'>`
-            + `<b class='hw-sug-t'>${esc(head)}</b><span class='hw-sug-s'>${esc(sTxt)}</span><span class='hw-sug-f'>${esc(fTxt)}</span></span>`;
+        const fTxt = t.full || t.short || '';
+        const hasMore = fTxt && fTxt !== t.short;
+        return `<span class='hw-sug' data-sug='${esc(k)}' data-short='${esc(`${head}${sTxt}`)}' data-full='${esc(fTxt)}' data-more='${hasMore ? '1' : ''}'>`
+            + `<b class='hw-sug-t'>${esc(head)}</b>${esc(sTxt)}</span>`;
     }).join('');
 }
 function decorateScenes() {
@@ -1914,8 +1938,7 @@ function onClick(ev) {
         case 'more': {
             const k = `${entName}|${t.closest('[data-attr]')?.dataset.attr}`, sg = ev.target.closest('.hw-sug');
             if (sg) {
-                if (sg.classList.toggle('hw-open')) { openSugs.add(sg.dataset.sug); t.classList.add('full'); openAttrs.add(k); } else openSugs.delete(sg.dataset.sug);
-                hideTip();
+                openSugModal(sg);
             } else if (t.classList.toggle('full')) openAttrs.add(k); else openAttrs.delete(k);
             break;
         }

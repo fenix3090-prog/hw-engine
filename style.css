@@ -259,3 +259,51 @@ body.hw-on #chat { overflow-anchor: none; }
 .hw-scene-pic { padding: 6px; }
 body.hw-on #chat .mes_text .hw-scene-pic img { margin: 0; border-radius: 8px; }
 .hw-status.active { color: var(--hw-gold); font-weight: 600; }
+/* Реплики и аватарка героя от ИИ — с правой стороны */
+body.hw-on .custom-hw-say.hw-say-hero {
+    grid-template-columns: minmax(0, 1fr) 46px;
+    width: fit-content;
+    max-width: 84%;
+    margin: .25em 0 .25em auto;
+}
+body.hw-on .custom-hw-say.hw-say-hero .custom-hw-ava {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+}
+body.hw-on .custom-hw-say.hw-say-hero .custom-hw-name {
+    grid-column: 1;
+    text-align: right;
+}
+body.hw-on .custom-hw-say.hw-say-hero .custom-hw-bubble {
+    grid-column: 1;
+    background: rgba(84, 62, 34, .42);
+    border-color: rgba(230, 185, 92, .32);
+}
+
+/* Прячем букву под загруженной аватаркой без мерцания */
+body.hw-on .custom-hw-ava:has(img) { font-size: 0; }
+
+/* Сокращённый вид закладок по умолчанию, полный — при раскрытии */
+.hw-sug-f { display: none; }
+.hw-sug.hw-open .hw-sug-s, body.hw-sug-flat .hw-sug .hw-sug-s { display: none; }
+.hw-sug.hw-open .hw-sug-f, body.hw-sug-flat .hw-sug .hw-sug-f { display: inline; }
+
+/* Плашки применённых и обновлённых закладок/внушений в чате */
+.hw-msg-sugs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--hw-line);
+    font-family: var(--mainFontFamily, sans-serif);
+    font-size: 13px;
+}
+#hw-tip { max-height: 45vh; overflow: hidden; }
+.hw-tip-hint {
+    margin-top: 5px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, .12);
+    font-size: 11px;
+    color: var(--hw-dim);
+}
