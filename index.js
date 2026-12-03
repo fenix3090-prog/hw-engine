@@ -12,7 +12,7 @@ const PROMPT_KEYS = ['hw_state', 'hw_cmd', 'hw_mem', 'hw_style'];
 const DEFAULTS = {
     enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 3500, depth: 1, tab: 'player', optOpen: true,
     memory: true, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
-    pov: '3', tense: 'auto', len: 'm', style: '',
+    pov: '3', heroAct: 'free', tense: 'auto', len: 'm', style: '',
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
@@ -558,15 +558,21 @@ function chronicleText(st, cut) {
 }
 function povText() {
     const s = cfg();
+    const actMode = String(s.heroAct || 'free');
     const pov = {
         '3': 'Лицо: третье. Героя игрока называй по имени ({{user}}) и «он».',
-        '1': 'Лицо: первое, от имени героя игрока: {{user}} — это «я» («я вхожу», «мне видно», «меня касаются»). Показывай мир через то, что «я» вижу, слышу и ощущаю. Решения, слова и мысли «я» не выдумывай — только то, что заявил игрок. Остальных персонажей описывай в третьем лице.',
+        '1': 'Лицо: первое, от имени героя игрока: {{user}} — это «я» («я вхожу», «мне видно», «меня касаются»). Показывай мир через то, что «я» вижу, слышу и ощущаю. Остальных персонажей описывай в третьем лице.',
         '2': 'Лицо: второе. К герою игрока обращайся на «ты» («ты входишь», «тебе видно»). Остальных персонажей описывай в третьем лице.',
     }[String(s.pov)] || '';
+    const heroAct = {
+        strict: 'Отыгрыш героя: не выдумывай слова, мысли и решения за {{user}} — описывай только то, что прямо заявил игрок.',
+        hiwaifu: 'Отыгрыш героя (стиль HiWaifu): художественно разворачивай действия и реплики {{user}} в сцене на основе реплики игрока (что герой сделал и что сказал следом) и при необходимости добавляй естественные короткие реакции и реплики {{user}} в диалоге, но ключевые сюжетные решения оставляй игроку.',
+        free: 'Отыгрыш героя (свободный): художественно описывай действия, слова и реакции {{user}} в сцене (сначала действие героя, затем его реплику), а также при необходимости принимай от лица {{user}} естественные для его характера решения и развивай диалог с его участием.',
+    }[actMode] || '';
     const tense = { past: 'Время: прошедшее («она вошла»).', present: 'Время: настоящее («она входит»).' }[s.tense] || '';
     const len = { s: 'Объём: коротко, 80–180 слов.', m: 'Объём: 120–350 слов.', l: 'Объём: развёрнуто, 300–600 слов, с деталями обстановки и ощущений.' }[s.len] || '';
     const man = String(s.style || '').trim();
-    const parts = [pov, tense, len, man ? 'Манера рассказчика: ' + man : ''].filter(Boolean);
+    const parts = [pov, heroAct, tense, len, man ? 'Манера рассказчика: ' + man : ''].filter(Boolean);
     return parts.length ? sub('[СТИЛЬ ПОВЕСТВОВАНИЯ — соблюдай в этом ответе:\n' + parts.map(x => '• ' + x).join('\n') + ']') : '';
 }
 function userCommand(list) {
@@ -1770,6 +1776,7 @@ function registerCommands() {
 
 // ---------- события ----------
 function onCharMessage(id, type) {
+    generating = false;
     if (!isActive()) { refreshSoon(); return; }
     if (type === 'first_message') syncFirstMessage().catch(() => {});
     const chat = C().chat || [];
@@ -1822,7 +1829,7 @@ function onClick(ev) {
 }
 const BINDS = [
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
-    ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
+    ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
@@ -1848,12 +1855,18 @@ function buildDom() {
         + `<div id='hw-tg-left' class='hw-tg' title='Игрок (HUD)'><i class='fa-solid fa-user'></i></div><div id='hw-tg-right' class='hw-tg' title='Карточки: Игрок / Мир'><i class='fa-solid fa-book-atlas'></i></div>`);
     $('#form_sheld').prepend(`<div id='hw-options'></div>`);
     $('#extensions_settings2').append(`
-<div class='inline-drawer' id='hw_settings'>
-  <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine — Право Владыки</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
-  <div class='inline-drawer-content'>
+    <div class='inline-drawer' id='hw_settings'>
+    <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine — Право Владыки</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+    <div class='inline-drawer-content'>
     <label class='checkbox_label'><input type='checkbox' id='hw_enabled'> Включить движок</label>
     <label for='hw_force'>В текущем чате</label>
     <select id='hw_force' class='text_pole'><option value='auto'>авто (по карточке персонажа)</option><option value='on'>всегда включён</option><option value='off'>выключен</option></select>
+	<label for='hw_heroact'>Отыгрыш героя рассказчиком</label>
+    <select id='hw_heroact' class='text_pole'>
+     <option value='free'>свободный (описывает действия, реплики и может решать за героя)</option>
+     <option value='hiwaifu'>как в HiWaifu (оформляет действия и реплики героя, без ключевых решений)</option>
+     <option value='strict'>строго по игроку (не говорить и не решать за героя)</option>
+    </select>
     <h4>Модели</h4>
     <label for='hw_profile'>Профиль для технических задач (учёт карточек, хроника, сводки, запросы для картинок)</label>
     <select id='hw_profile' class='text_pole'></select>
@@ -2020,7 +2033,11 @@ function bindEvents() {
     on('MESSAGE_UPDATED', refreshSoon);
     on('MORE_MESSAGES_LOADED', refreshSoon);
     on('CONNECTION_PROFILE_LOADED', refreshSoon);
-    on('GENERATION_STARTED', () => { generating = true; refreshAll(); });
+    on('GENERATION_STARTED', (type, _opts, dryRun) => {
+        if (dryRun || type === 'quiet') return;
+        generating = true;
+        refreshAll();
+    });
     on('GENERATION_ENDED', () => { generating = false; refreshSoon(); });
     on('GENERATION_STOPPED', () => { generating = false; refreshSoon(); });
 }
