@@ -2205,6 +2205,26 @@ jQuery(async () => {
         bindEvents();
         syncSettingsUi();
         refreshAll();
+		if (!window._hwFetchPatched) {
+            window._hwFetchPatched = true;
+            const origFetch = window.fetch.bind(window);
+            window.fetch = async (input, init) => {
+                try {
+                    const url = typeof input === 'string' ? input : (input?.url || '');
+                    if (url.includes('/api/backends/chat-completions/generate') && typeof init?.body === 'string') {
+                        const data = JSON.parse(init.body);
+                        if (/kimi-k3\.1/i.test(String(data?.model || ''))) {
+                            const eff = String(data.reasoning_effort || '').toLowerCase();
+                            if (eff && eff !== 'auto' && !['low', 'high', 'max'].includes(eff)) {
+                                data.reasoning_effort = 'low';
+                                init = { ...init, body: JSON.stringify(data) };
+                            }
+                        }
+                    }
+                } catch (e) { /* noop */ }
+                return origFetch(input, init);
+            };
+}
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
         console.log('[HW] HW Engine готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
