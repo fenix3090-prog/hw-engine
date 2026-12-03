@@ -1195,8 +1195,6 @@ async function placeImage(auto, force) {
     if (auto && c.chatMetadata.hw_bg_loc === key) return;
     const hit = findCachedBg(c.chatMetadata.hw_bgs, loc);
     if (!force && s.bgCache && hit) { await use(hit.url, hit.key); return; }
-    const cached = c.chatMetadata.hw_bgs?.[key];
-    if (!force && s.bgCache && cached) { await use(cached); return; }
     try {
         const card = st.ents.find(e => e.g === 'Локации' && (key.includes(e.n.toLowerCase()) || e.n.toLowerCase().includes(key))) || st.ents.find(e => e.g === 'Локации' && key.includes(stem(e.n)));
         const idx = lastNarrIdx();
@@ -1459,6 +1457,19 @@ function decorateBubbles() {
                 img.src = safeUrl(u);
                 av.appendChild(img);
             }
+        });
+        document.querySelectorAll('#chat .custom-hw-sug:not([data-hw])').forEach(el => {
+            el.setAttribute('data-hw', '1');
+            const tagEl = el.querySelector('.custom-hw-sug-t');
+            const tag = (tagEl?.textContent || '').trim();
+            const rawBody = tagEl ? el.textContent.slice(tagEl.textContent.length) : el.textContent;
+            const { short, full } = splitSugBody(rawBody);
+            const sTxt = short ? `: ${short}` : '';
+            const hasMore = full && full !== short;
+            el.dataset.short = `${tag}${sTxt}`;
+            el.dataset.full = full || short;
+            el.dataset.more = hasMore ? '1' : '';
+            if (tagEl) el.innerHTML = `${tagEl.outerHTML}${esc(sTxt)}`;
         });
         decorateScenes();
     } finally {
@@ -2205,26 +2216,40 @@ jQuery(async () => {
         bindEvents();
         syncSettingsUi();
         refreshAll();
-		if (!window._hwFetchPatched) {
+        if (!window._hwFetchPatched) {
             window._hwFetchPatched = true;
             const origFetch = window.fetch.bind(window);
             window.fetch = async (input, init) => {
                 try {
+                    const isReq = typeof Request !== 'undefined' && input instanceof Request;
                     const url = typeof input === 'string' ? input : (input?.url || '');
-                    if (url.includes('/api/backends/chat-completions/generate') && typeof init?.body === 'string') {
-                        const data = JSON.parse(init.body);
-                        if (/kimi-k3\.1/i.test(String(data?.model || ''))) {
-                            const eff = String(data.reasoning_effort || '').toLowerCase();
-                            if (eff && eff !== 'auto' && !['low', 'high', 'max'].includes(eff)) {
-                                data.reasoning_effort = 'low';
-                                init = { ...init, body: JSON.stringify(data) };
+                    if (url.includes('/api/backends/chat-completions/generate')) {
+                        const rawBody = typeof init?.body === 'string' ? init.body : (isReq ? await input.clone().text() : '');
+                        if (rawBody) {
+                            const data = JSON.parse(rawBody);
+                            if (/kimi-k3\.1/i.test(String(data?.model || ''))) {
+                                let changed = false;
+                                const ok = ['low', 'high', 'max'];
+                                if (data.reasoning_effort && !ok.includes(String(data.reasoning_effort).toLowerCase())) {
+                                    data.reasoning_effort = 'low';
+                                    changed = true;
+                                }
+                                if (data.reasoning && typeof data.reasoning === 'object' && data.reasoning.effort && !ok.includes(String(data.reasoning.effort).toLowerCase())) {
+                                    data.reasoning.effort = 'low';
+                                    changed = true;
+                                }
+                                if (changed) {
+                                    const body = JSON.stringify(data);
+                                    if (isReq) input = new Request(input, { body });
+                                    else init = { ...init, body };
+                                }
                             }
                         }
                     }
                 } catch (e) { /* noop */ }
                 return origFetch(input, init);
             };
-}
+        }
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
         console.log('[HW] HW Engine готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
