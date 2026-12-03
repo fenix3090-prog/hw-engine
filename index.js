@@ -1132,8 +1132,8 @@ function renderLeft(st) {
     const p = st.ents.find(e => e.p) || st.ents[0];
     const ctl = `<span class='hw-hud-ctl'><span class='hw-grip' title='Потяните, чтобы переместить. Двойной клик — вернуть на место'><i class='fa-solid fa-grip'></i></span>`
         + `<button data-act='hud-min' title='${s.hudMin ? 'Развернуть' : 'Свернуть'}'><i class='fa-solid fa-chevron-${s.hudMin ? 'down' : 'up'}'></i></button></span>`;
-    const busy = updating ? 'обновляю карточки…' : (imgBusy > 0 ? 'рисую картинку…' : '');
-    const status = `<div class='hw-status'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}` : esc(lastError)}</div>`;
+    const busy = generating ? 'рассказчик пишет…' : (updating ? 'обновляю карточки…' : (imgBusy > 0 ? 'рисую картинку…' : ''));
+    const status = `<div class='hw-status${busy ? ' active' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}` : esc(lastError)}</div>`;
     const time = `<div class='hw-time'><i class='fa-regular fa-clock'></i> <b>${clock(st.time)}</b> ${esc(humanDate(st.time))} · День ${dayNo(st.time)}</div>`;
     if (s.hudMin) return `<div class='hw-card hw-hud hw-mini'>${avatar(p, 'hw-av')}<div class='hw-hud-body'><div class='hw-hud-name'>${esc(p.n)}</div>${time}</div>${ctl}</div>${status}`;
     const rows = attrList(p).filter(a => a.meta.hud).map(a => `<div class='hw-row' title='${esc(sub(a.name + ': ' + a.value))}'><span class='hw-k'>${esc(hudKey(a.name))}</span><span class='hw-v'>${esc(sub(a.value))}</span></div>`).join('');
@@ -1249,7 +1249,7 @@ function parseOptions() {
 function renderOptions() {
     const el = document.getElementById('hw-options');
     if (!el) return;
-    const opts = isActive() ? parseOptions() : [];
+    const opts = (isActive() && !generating) ? parseOptions() : [];
     if (!opts.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
     const s = cfg();
     el.style.display = 'block';
@@ -2020,7 +2020,7 @@ function bindEvents() {
     on('MESSAGE_UPDATED', refreshSoon);
     on('MORE_MESSAGES_LOADED', refreshSoon);
     on('CONNECTION_PROFILE_LOADED', refreshSoon);
-    on('GENERATION_STARTED', () => { generating = true; const el = document.getElementById('hw-options'); if (el) el.style.display = 'none'; });
+    on('GENERATION_STARTED', () => { generating = true; refreshAll(); });
     on('GENERATION_ENDED', () => { generating = false; refreshSoon(); });
     on('GENERATION_STOPPED', () => { generating = false; refreshSoon(); });
 }

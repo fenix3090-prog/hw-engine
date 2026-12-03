@@ -258,3 +258,4 @@ body.hw-on #chat { overflow-anchor: none; }
 .hw-scene-btns button:hover { color: var(--hw-gold); border-color: var(--hw-gold); }
 .hw-scene-pic { padding: 6px; }
 body.hw-on #chat .mes_text .hw-scene-pic img { margin: 0; border-radius: 8px; }
+.hw-status.active { color: var(--hw-gold); font-weight: 600; }
