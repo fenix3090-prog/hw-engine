@@ -2218,6 +2218,17 @@ jQuery(async () => {
         refreshAll();
         if (!window._hwFetchPatched) {
             window._hwFetchPatched = true;
+            const fixKimiBody = (raw) => {
+                if (typeof raw !== 'string') return null;
+                const data = JSON.parse(raw);
+                if (!/kimi-k3\.1/i.test(String(data?.model || ''))) return null;
+                const ok = ['low', 'high', 'max'];
+                if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) data.reasoning_effort = 'low';
+                if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
+                    data.reasoning.effort = 'low';
+                }
+                return JSON.stringify(data);
+            };
             const origFetch = window.fetch.bind(window);
             window.fetch = async (input, init) => {
                 try {
@@ -2225,30 +2236,25 @@ jQuery(async () => {
                     const url = typeof input === 'string' ? input : (input?.url || '');
                     if (url.includes('/api/backends/chat-completions/generate')) {
                         const rawBody = typeof init?.body === 'string' ? init.body : (isReq ? await input.clone().text() : '');
-                        if (rawBody) {
-                            const data = JSON.parse(rawBody);
-                            if (/kimi-k3\.1/i.test(String(data?.model || ''))) {
-                                let changed = false;
-                                const ok = ['low', 'high', 'max'];
-                                if (data.reasoning_effort && !ok.includes(String(data.reasoning_effort).toLowerCase())) {
-                                    data.reasoning_effort = 'low';
-                                    changed = true;
-                                }
-                                if (data.reasoning && typeof data.reasoning === 'object' && data.reasoning.effort && !ok.includes(String(data.reasoning.effort).toLowerCase())) {
-                                    data.reasoning.effort = 'low';
-                                    changed = true;
-                                }
-                                if (changed) {
-                                    const body = JSON.stringify(data);
-                                    if (isReq) input = new Request(input, { body });
-                                    else init = { ...init, body };
-                                }
-                            }
+                        const fixed = fixKimiBody(rawBody);
+                        if (fixed) {
+                            if (isReq) input = new Request(input, { body: fixed });
+                            else init = { ...init, body: fixed };
                         }
                     }
                 } catch (e) { /* noop */ }
                 return origFetch(input, init);
             };
+            if (window.jQuery?.ajaxPrefilter) {
+                window.jQuery.ajaxPrefilter((options) => {
+                    try {
+                        if (String(options?.url || '').includes('/api/backends/chat-completions/generate')) {
+                            const fixed = fixKimiBody(options.data);
+                            if (fixed) options.data = fixed;
+                        }
+                    } catch (e) { /* noop */ }
+                });
+            }
         }
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
         console.log('[HW] HW Engine готов:', S.title);
