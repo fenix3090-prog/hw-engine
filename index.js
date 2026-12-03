@@ -3,16 +3,28 @@
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
 if (!globalThis._hwFetchPatched) {
     globalThis._hwFetchPatched = true;
-    const fixKimiBody = (raw) => {
-        if (typeof raw !== 'string' || !raw.includes('kimi-k3.1')) return null;
+    const fixApiBody = (raw) => {
+        if (typeof raw !== 'string') return null;
+        const hasKimi = raw.includes('kimi-k3.1');
+        const hasNoSchemaModel = raw.includes('deepseek-v4.1-flash-1017-abliterated');
+        if (!hasKimi && !hasNoSchemaModel) return null;
         const data = JSON.parse(raw);
-        const ok = ['low', 'high', 'max'];
-        if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) data.reasoning_effort = 'low';
-        if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
-            data.reasoning.effort = 'low';
+        let changed = false;
+        if (hasKimi) {
+            const ok = ['low', 'high', 'max'];
+            if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) { data.reasoning_effort = 'low'; changed = true; }
+            if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
+                data.reasoning.effort = 'low';
+                changed = true;
+            }
         }
-        console.log('[HW] Исправлен reasoning_effort для Kimi ->', data.reasoning_effort);
-        return JSON.stringify(data);
+        if (hasNoSchemaModel && (data.response_format || data.json_schema)) {
+            delete data.response_format;
+            delete data.json_schema;
+            changed = true;
+            console.log('[HW] Убран response_format/json_schema для DeepSeek Flash');
+        }
+        return changed ? JSON.stringify(data) : null;
     };
     const origFetch = globalThis.fetch.bind(globalThis);
     globalThis.fetch = async (input, init) => {
@@ -21,7 +33,7 @@ if (!globalThis._hwFetchPatched) {
             const url = typeof input === 'string' ? input : (input?.url || '');
             if (url.includes('/api/backends/chat-completions/generate')) {
                 const rawBody = typeof init?.body === 'string' ? init.body : (isReq ? await input.clone().text() : '');
-                const fixed = fixKimiBody(rawBody);
+                const fixed = fixApiBody(rawBody);
                 if (fixed) {
                     if (isReq) input = new Request(input, { body: fixed });
                     else init = { ...init, body: fixed };
@@ -30,6 +42,16 @@ if (!globalThis._hwFetchPatched) {
         } catch (e) { /* noop */ }
         return origFetch(input, init);
     };
+    if (globalThis.jQuery?.ajaxPrefilter) {
+        globalThis.jQuery.ajaxPrefilter((options) => {
+            try {
+                if (String(options?.url || '').includes('/api/backends/chat-completions/generate')) {
+                    const fixed = fixApiBody(options.data);
+                    if (fixed) options.data = fixed;
+                }
+            } catch (e) { /* noop */ }
+        });
+    }
 }
 const EXT = 'hw-engine';
 const MOODS = ['tense', 'action', 'sad', 'mystery', 'romantic', 'joyful', 'calm', 'horror'];
