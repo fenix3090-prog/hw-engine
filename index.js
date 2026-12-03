@@ -2221,7 +2221,7 @@ jQuery(async () => {
             const fixKimiBody = (raw) => {
                 if (typeof raw !== 'string') return null;
                 const data = JSON.parse(raw);
-                if (!/kimi-k3\.1/i.test(String(data?.model || ''))) return null;
+                if (!/kimi-k3\.1/i.test(String(data?.nanogpt_model || data?.model || ''))) return null;
                 const ok = ['low', 'high', 'max'];
                 if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) data.reasoning_effort = 'low';
                 if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
