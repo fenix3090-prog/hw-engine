@@ -2158,6 +2158,9 @@ function bindEvents() {
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
             if (!isActive() || !Array.isArray(data?.chat)) return;
+            if (/kimi-k3\.1/i.test(String(data?.model || '')) && data?.reasoning?.effort && !['low', 'high', 'max'].includes(data.reasoning.effort)) {
+                data.reasoning.effort = 'low';
+            }
             const r = nameRules();
             if (!r.length) return;
             for (const m of data.chat) {
