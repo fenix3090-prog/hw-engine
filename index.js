@@ -1980,7 +1980,7 @@ function buildDom() {
     left.addEventListener('change', (ev) => { if (ev.target.matches(`select[data-chg='profile']`) && ev.target.value) switchProfile(ev.target.value); });
     $('#hw-tg-left').on('click', () => { openL = !openL; openR = false; applyLayout(); });
     $('#hw-tg-right').on('click', () => { if (narrow()) { openR = !openR; openL = false; } else { s.rightMin = false; saveCfg(); } applyLayout(); });
-    window.addEventListener('resize', applyLayout);BINDS
+    window.addEventListener('resize', applyLayout);
     const chatEl = document.getElementById('chat');
     if (chatEl) {
         let t = null;
