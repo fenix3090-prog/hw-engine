@@ -15,7 +15,7 @@ const DEFAULTS = {
     pov: '3', tense: 'auto', len: 'm', style: '',
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
-    autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false,
+    autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
     hudPos: null, hudMin: false, rightMin: false,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: 'ВНУШЕНИЕ, ЗАКЛАДКА, ВРЕМЕННО, ЭФФЕКТ, СВОЙСТВО, БИО-СВОЙСТВО, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ', scn: null, names: {}, nameExtra: '',
@@ -864,13 +864,65 @@ function queueImg(job) {
     imgChain = imgChain.then(job).catch(e => { console.error('[HW] картинка', e); toast('error', 'Картинка не получена: ' + (e?.message || e)); }).finally(() => { imgBusy--; refreshSoon(); });
     return imgChain;
 }
+async function uploadImgB64(b64) {
+    const c = C();
+    const fmt = b64.startsWith('/9j/') ? 'jpeg' : (b64.startsWith('UklGR') ? 'webp' : 'png');
+    const headers = typeof c.getRequestHeaders === 'function' ? c.getRequestHeaders() : { 'Content-Type': 'application/json' };
+    try {
+        const up = await fetch('/api/images/upload', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ image: b64, format: fmt, ch_name: 'hw-engine' }),
+        });
+        if (up.ok) {
+            const d = await up.json();
+            if (d?.path) return d.path;
+        }
+    } catch (e) { console.warn('[HW] upload fallback', e); }
+    return `data:image/${fmt};base64,${b64}`;
+}
+
 async function sdGenerate(prompt, size, extraNeg) {
-    const clean = String(prompt).replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1400);
+    const s = cfg();
+    const clean = String(prompt).replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 950);
     const m = /^(\d{2,4})\s*[xх×*]\s*(\d{2,4})$/i.exec(String(size || '').trim());
+    const neg = [extraNeg, s.imgNeg].map(v => String(v || '').trim()).filter(Boolean).join(', ')
+        .replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
+
+    // Прямой запрос в NanoGPT: передаёт showExplicitContent: true, повторяет без negative_prompt и показывает реальную ошибку
+    const key = String(s.nanoKey || '').trim();
+    if (key) {
+        const model = String(s.nanoModel || 'chroma').trim();
+        const reqSize = m ? `${m[1]}x${m[2]}` : '1024x1024';
+        const post = (body) => fetch('https://nano-gpt.com/api/v1/images/generations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}`, 'x-api-key': key },
+            body: JSON.stringify(body),
+        });
+        const base = { model, prompt: clean, size: reqSize, response_format: 'b64_json', showExplicitContent: true };
+        let res;
+        try {
+            res = await post(neg ? { ...base, negative_prompt: neg } : base);
+            if (!res.ok && neg && (res.status === 400 || res.status === 422)) {
+                res = await post(base);
+            }
+        } catch (e) {
+            throw new Error('браузер заблокировал прямой запрос (CORS) или нет сети — очистите «Прямой ключ NanoGPT» для работы через Image Generation');
+        }
+        const raw = await res.text();
+        if (!res.ok) throw new Error(`NanoGPT ${res.status}: ${raw.slice(0, 220)}`);
+        const data = JSON.parse(raw);
+        const item = data?.data?.[0];
+        if (item?.b64_json) return await uploadImgB64(item.b64_json);
+        if (item?.url) return item.url;
+        throw new Error('NanoGPT не вернул картинку: ' + raw.slice(0, 180));
+    }
+
+    // Обычный режим через встроенный Image Generation (без аргумента negative=, который валит NanoGPT)
     const args = m ? ` width=${m[1]} height=${m[2]}` : '';
     const r = await C().executeSlashCommandsWithOptions(`/imagine quiet=true${args} ${clean}`);
     const url = String(r?.pipe || '').trim();
-    if (!url) throw new Error('генератор не вернул картинку — проверьте расширение Image Generation (источник, модель, ключ)');
+    if (!url) throw new Error('генератор не вернул картинку — проверьте расширение Image Generation (модель, размер 1024x1024, пустые поля промптов)');
     return url;
 }
 async function buildImgPrompt(kind, src, fallback) {
@@ -1662,7 +1714,7 @@ const BINDS = [
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
-    ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
+    ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
 ];
 function fillProfiles() {
@@ -1732,6 +1784,7 @@ function buildDom() {
     <textarea id='hw_imgwish' class='text_pole' rows='3' placeholder='например: всегда показывай персонажей в полный рост; эльфийкам рисуй длинные уши; одежду бери строго из карточки'></textarea>
     <label for='hw_imgneg'>Ограничения — чего на картинках быть не должно (negative prompt, лучше по-английски)</label>
     <textarea id='hw_imgneg' class='text_pole' rows='2' placeholder='text, watermark, extra fingers, blurry, modern clothes'></textarea>
+	<div class='flex-container'><div class='flex1'><label for='hw_nanokey'>Прямой ключ NanoGPT (обход блюра и ошибок 500)</label><input type='password' id='hw_nanokey' class='text_pole' placeholder='пусто = через Image Generation'></div><div class='flex1'><label for='hw_nanomodel'>Модель NanoGPT (для прямого режима)</label><input id='hw_nanomodel' class='text_pole' placeholder='chroma или wai-illustrious-sdxl'></div></div>
     <div class='flex-container'><div class='flex1'><label for='hw_sizep'>Размер портрета</label><input id='hw_sizep' class='text_pole' placeholder='пусто = как в Image Generation'></div><div class='flex1'><label for='hw_sizes'>Размер сцены</label><input id='hw_sizes' class='text_pole' placeholder='например 1344x768'></div><div class='flex1'><label for='hw_sizeb'>Размер фона</label><input id='hw_sizeb' class='text_pole' placeholder='пусто = как в Image Generation'></div></div>
     <label for='hw_dim'>Затемнение фона</label><input type='range' id='hw_dim' min='0' max='0.9' step='0.05'>
     <h4>Оформление текста</h4>
