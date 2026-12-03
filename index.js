@@ -1,4 +1,4 @@
-// HW Engine 2.3 — движок карточек, времени, памяти, команд и вариантов в стиле dream.hiwaifu для SillyTavern.
+// HW Engine 2.4 — движок карточек, времени, памяти, команд и вариантов в стиле dream.hiwaifu для SillyTavern.
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
 const EXT = 'hw-engine';
@@ -14,7 +14,7 @@ const DEFAULTS = {
     memory: true, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
     pov: '3', tense: 'auto', len: 'm', style: '',
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
-    sceneToChat: true, sceneAsBg: true, autoBg: false, bgDim: 0.55,
+    autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false,
     recall: true, recallMax: 1800,
     hudPos: null, hudMin: false, rightMin: false,
@@ -24,6 +24,7 @@ const IMG_SYS = {
     portrait: 'You convert a character sheet from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — species, apparent age (every character is an adult), build, hair, eyes, face, expression, the clothing listed in the sheet, a simple background. Framing: bust portrait, looking at the viewer. No names, no story, no explanations, no quotes.',
     thing: 'You convert a card of an object, creature or place from a fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 60 words: comma-separated visual descriptors only — what it is, materials, colours, size, surroundings, light. No names, no story, no explanations, no quotes.',
     creature: 'You convert a card of a creature from a fantasy RPG (a tamed beast, a monster, a golem or an animated object) into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — what kind of creature it is, what it is made of, size, body, colours, distinctive features, pose, a simple background. Framing: full body. No names, no story, no explanations, no quotes.',
+    place: 'You convert the description of a place from a fantasy RPG into a prompt for an image generator. The picture is a background and must show the place completely empty. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — what kind of place it is (interior or exterior), architecture, materials, furniture and objects, time of day, light, weather, atmosphere. Never mention people, characters, creatures, figures, silhouettes or body parts, even if the source text describes them. No names, no story, no explanations, no quotes.',
     scene: 'You convert a scene from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 90 words: comma-separated visual descriptors only — the place, time of day and light, who is visible (species, apparent age — every character is an adult, hair, build, clothing), their poses and what they are doing at this very moment, mood. No names, no dialogue, no explanations, no quotes.',
 };
 const SUM_SYS = 'Ты — архивариус текстовой RPG для взрослых. Сжимай записи хроники без потери важных фактов: кто что сделал, о чём договорились, что изменилось навсегда (тела, отношения, внушения, вещи, долги, обещания, тайны), кто где оказался. Пиши по-русски, сухо, по именам, без оценок и цензуры, одним абзацем до 160 слов. Выведи только текст сводки.';
@@ -67,6 +68,7 @@ function applyLook() {
     document.documentElement.style.setProperty('--hw-thought', ok(s.colThought, DEFAULTS.colThought));
     document.documentElement.style.setProperty('--hw-sug', ok(s.colSug, DEFAULTS.colSug));
     document.body.classList.toggle('hw-sug-flat', !s.sugFold);
+    document.body.classList.toggle('hw-em-thought', !!s.thoughtEm);
 }
 function hideTip() { if (tipEl) tipEl.style.display = 'none'; }
 function showTip(el) {
@@ -803,7 +805,7 @@ async function doUpdate(idx) {
     await c.saveChat();
     const s = cfg();
     for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
-    if (s.autoBg && info.locChanged) queueImg(() => sceneImage(true));
+    if (s.autoBg) autoPlaceBg(st.loc);
 }
 function queueUpdate(job) {
     const run = async () => {
@@ -862,10 +864,10 @@ function queueImg(job) {
     imgChain = imgChain.then(job).catch(e => { console.error('[HW] картинка', e); toast('error', 'Картинка не получена: ' + (e?.message || e)); }).finally(() => { imgBusy--; refreshSoon(); });
     return imgChain;
 }
-async function sdGenerate(prompt, size) {
+async function sdGenerate(prompt, size, extraNeg) {
     const clean = String(prompt).replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1400);
     const m = /^(\d{2,4})\s*[xх×*]\s*(\d{2,4})$/i.exec(String(size || '').trim());
-    const neg = String(cfg().imgNeg || '').replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
+    const neg = [extraNeg, cfg().imgNeg].map(v => String(v || '').trim()).filter(Boolean).join(', ').replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 600);
     const args = (m ? ` width=${m[1]} height=${m[2]}` : '') + (neg ? ` negative="${neg}"` : '');
     const r = await C().executeSlashCommandsWithOptions(`/imagine quiet=true${args} ${clean}`);
     const url = String(r?.pipe || '').trim();
@@ -875,7 +877,8 @@ async function sdGenerate(prompt, size) {
 async function buildImgPrompt(kind, src, fallback) {
     const s = cfg();
     const one = (v) => String(v || '').replace(/\s+/g, ' ').trim();
-    const wish = one(s.imgWish), neg = one(s.imgNeg);
+    const isPlace = kind === 'place';
+    const wish = isPlace ? '' : one(s.imgWish), neg = one(s.imgNeg);
     let body = '';
     if (s.imgLLM) {
         let sys = IMG_SYS[kind] || IMG_SYS.thing;
@@ -885,8 +888,8 @@ async function buildImgPrompt(kind, src, fallback) {
         catch (e) { console.warn('[HW] запрос для картинки не составлен моделью', e); }
     }
     if (!body) body = sub(fallback).replace(/\s+/g, ' ').slice(0, 700);
-    const extra = kind === 'scene' ? s.imgScene : (kind === 'portrait' ? s.imgPortrait : '');
-    return [one(s.imgStyle), body, one(extra)].filter(Boolean).join(', ');
+    const extra = kind === 'scene' ? s.imgScene : (kind === 'portrait' ? s.imgPortrait : (isPlace ? s.imgBg : ''));
+    return [one(s.imgStyle), isPlace ? PLACE_POS : '', body, one(extra)].filter(Boolean).join(', ');
 }
 const lookSource = (e) => `${e.n}\n` + LOOK_ATTRS.filter(k => e.a[k]).map(k => `${k}: ${e.a[k]}`).join('\n');
 async function setImg(name, url) {
@@ -936,11 +939,11 @@ function applyBg() {
     el.style.backgroundImage = `linear-gradient(rgba(12,10,9,${d}),rgba(12,10,9,${d})),url("${safeUrl(url)}")`;
     el.style.display = 'block';
 }
-async function sceneImage(auto) {
+async function sceneImage() {
     const c = C(), chatId = c.getCurrentChatId(), s = cfg();
     const st = findState().state;
     const idx = lastNarrIdx();
-    if (idx < 0) { if (!auto) toast('info', 'Нет ответа рассказчика, по которому можно нарисовать сцену'); return; }
+    if (idx < 0) { toast('info', 'Нет ответа рассказчика, по которому можно нарисовать сцену'); return; }
     const msg = c.chat[idx];
     const text = recentText(3);
     const p = st.ents.find(e => e.p) || st.ents[0];
@@ -948,16 +951,63 @@ async function sceneImage(auto) {
         .map(e => `— ${e.n}: ${e.a['Внешность и параметры'] || ''} Одежда: ${e.a['Экипировка'] || ''} Сейчас: ${e.a['Состояние и место'] || ''}`).join('\n');
     const src = `МЕСТО И ВРЕМЯ: ${st.loc || ''}; ${humanDate(st.time)}, ${clock(st.time)}. ${p.a['Состояние и место'] || ''}\n\nКТО В СЦЕНЕ:\n${who}\n\nТЕКСТ СЦЕНЫ:\n${stripNarr(msg.mes).slice(-2500)}`;
     let prompt = await buildImgPrompt('scene', src, `${st.loc}. ${stripNarr(msg.mes).slice(0, 500)}`);
-    if (!auto && s.imgAsk) {
+    if (s.imgAsk) {
         const v = await ask('Запрос для картинки сцены. Можно отредактировать перед генерацией:', prompt, 6);
         if (!v || !String(v).trim()) return;
         prompt = String(v);
     }
     const url = await sdGenerate(prompt, s.imgSizeS);
     if (C().getCurrentChatId() !== chatId) return;
-    if (s.sceneAsBg) { c.chatMetadata.hw_bg = url; await c.saveMetadata(); applyBg(); }
-    if (!auto && s.sceneToChat && C().chat[idx] === msg) await attachImage(idx, url);
-    if (!auto && !s.sceneAsBg && !s.sceneToChat) c.callGenericPopup(`<img src='${esc(safeUrl(url))}' style='max-width:100%'>`, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, okButton: 'Закрыть' });
+    // 2.4: сцена с персонажами — только по запросу игрока и только в ленту чата; фоном она не ставится
+    if (C().chat[idx] === msg) await attachImage(idx, url);
+    else c.callGenericPopup(`<img src='${esc(safeUrl(url))}' style='max-width:100%'>`, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, okButton: 'Закрыть' });
+}
+// ---------- фон чата: только место, без персонажей ----------
+const PLACE_POS = 'scenery, empty location, no humans, nobody';
+const PLACE_NEG = 'people, person, human, character, man, woman, girl, boy, child, figure, silhouette, face, portrait, crowd, animal, 1girl, 1boy';
+const bgKey = (loc) => String(loc || '').trim().toLowerCase();
+const bgFailed = new Set();
+function autoPlaceBg(loc) {
+    const key = bgKey(loc);
+    if (!key || C().chatMetadata?.hw_bg_loc === key || bgFailed.has(key)) return;
+    queueImg(() => placeImage(true, false));
+}
+async function placeImage(auto, force) {
+    const c = C(), chatId = c.getCurrentChatId(), s = cfg();
+    const st = findState().state;
+    const loc = String(st.loc || '').trim(), key = bgKey(loc);
+    if (!key) { if (!auto) toast('info', 'Место ещё не определено — сделайте хотя бы один ход'); return; }
+    const use = async (url) => {
+        const md = C().chatMetadata;
+        md.hw_bgs = md.hw_bgs || {};
+        delete md.hw_bgs[key];
+        md.hw_bgs[key] = url;
+        const keys = Object.keys(md.hw_bgs);
+        for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete md.hw_bgs[k];
+        if (bgKey(findState().state.loc) === key) { md.hw_bg = url; md.hw_bg_loc = key; }
+        await C().saveMetadata();
+        applyBg();
+    };
+    if (auto && c.chatMetadata.hw_bg_loc === key) return;
+    const cached = c.chatMetadata.hw_bgs?.[key];
+    if (!force && s.bgCache && cached) { await use(cached); return; }
+    try {
+        const card = st.ents.find(e => e.g === 'Локации' && (key.includes(e.n.toLowerCase()) || e.n.toLowerCase().includes(key))) || st.ents.find(e => e.g === 'Локации' && key.includes(stem(e.n)));
+        const idx = lastNarrIdx();
+        const text = idx >= 0 ? stripNarr(c.chat[idx].mes).slice(-1800) : '';
+        const src = `МЕСТО: ${loc}\nДАТА И ВРЕМЯ: ${humanDate(st.time)}, ${clock(st.time)}` + (card ? `\n\nКАРТОЧКА МЕСТА:\n${lookSource(card)}` : '')
+            + (text ? `\n\nОТРЫВОК ИСТОРИИ (возьми из него только обстановку, предметы, свет и погоду; людей и существ не описывай):\n${text}` : '');
+        let prompt = await buildImgPrompt('place', src, `${loc}. ${card ? lookSource(card) : ''}`);
+        if (!auto && s.imgAsk) {
+            const v = await ask('Запрос для фона (место без персонажей). Можно отредактировать перед генерацией:', prompt, 6);
+            if (!v || !String(v).trim()) return;
+            prompt = String(v);
+        }
+        const url = await sdGenerate(prompt, s.imgSizeB, PLACE_NEG);
+        if (C().getCurrentChatId() !== chatId) return;
+        bgFailed.delete(key);
+        await use(url);
+    } catch (e) { if (auto) bgFailed.add(key); throw e; }
 }
 function portraitsForAll() {
     const st = findState().state;
@@ -1004,7 +1054,8 @@ function renderLeft(st) {
         + (present.length ? `<div class='hw-chip'><span>ПЕРСОНАЖИ</span> ${present.join(', ')}</div>` : '')
         + `<div class='hw-tools'>`
         + `<button data-act='update' title='Пересчитать карточки по последнему ходу'><i class='fa-solid fa-rotate'></i></button>`
-        + `<button data-act='scene' title='Нарисовать текущую сцену'><i class='fa-solid fa-image'></i></button>`
+        + `<button data-act='scene' title='Нарисовать текущую сцену с персонажами (картинка в ленту чата)'><i class='fa-solid fa-image'></i></button>`
+        + `<button data-act='bg' title='Нарисовать фон чата: текущее место без персонажей'><i class='fa-solid fa-mountain-sun'></i></button>`
         + `<button data-act='memory' title='Хроника — долгая память игры'><i class='fa-solid fa-book-open'></i></button>`
         + `<button data-act='music' title='Музыка по настроению сцены' class='${s.music ? 'on' : ''}'><i class='fa-solid fa-music'></i></button>`
         + `<button data-act='help' title='Команды игры'><i class='fa-solid fa-terminal'></i></button>`
@@ -1076,8 +1127,19 @@ function renderOptions() {
     el.innerHTML = `<div class='hw-opt-head'><span>ВАРИАНТЫ</span><button data-act='opt-toggle'>${s.optOpen ? `<i class='fa-solid fa-chevron-down'></i> Скрыть` : `<i class='fa-solid fa-chevron-up'></i> Показать`}</button></div>`
         + (s.optOpen ? `<div class='hw-opt-list'>${opts.map((o, i) => `<button class='hw-opt' data-act='opt' data-i='${i}' title='Клик — отправить, Shift+клик — вставить в поле ввода'><b>${i + 1}</b> ${esc(sub(o))}</button>`).join('')}</div>` : '');
 }
+// 2.4: мысль, записанная как «*текст*» (курсив внутри кавычек), — тоже голубая; остальные варианты красит style.css
+const Q_EDGE = /^[\s«»"“”„'.,!?…—–-]*$/;
+function markThoughts() {
+    document.querySelectorAll('#chat .mes_text q:not(.hw-thought)').forEach(q => {
+        if (q.children.length !== 1 || !/^(EM|I)$/.test(q.firstElementChild.tagName)) return;
+        let rest = '';
+        q.childNodes.forEach(n => { if (n.nodeType === 3) rest += n.textContent; });
+        if (Q_EDGE.test(rest)) q.classList.add('hw-thought');
+    });
+}
 function decorateBubbles() {
     if (!isActive()) return;
+    markThoughts();
     const st = findState().state;
     document.querySelectorAll('#chat .custom-hw-say:not([data-hw])').forEach(el => {
         el.setAttribute('data-hw', '1');
@@ -1531,9 +1593,12 @@ function registerCommands() {
         });
     }
     const taken = new Set(S.slash_commands.map(x => x.name.toLowerCase()));
-    const scene = async () => { if (guard()) await queueImg(() => sceneImage(false)); return ''; };
+    const scene = async () => { if (guard()) await queueImg(() => sceneImage()); return ''; };
+    const bgNow = async () => { if (guard()) await queueImg(() => placeImage(false, true)); return ''; };
     add('hw-scene', 'HW Engine: нарисовать текущую сцену', scene);
-    if (!taken.has('фото')) add('фото', 'Нарисовать текущую сцену (картинка в ленту и/или фоном)', scene);
+    if (!taken.has('фото')) add('фото', 'Нарисовать текущую сцену с персонажами (картинка в ленту под текстом хода)', scene);
+    add('hw-bg', 'HW Engine: нарисовать фон — текущее место без персонажей', bgNow);
+    if (!taken.has('фон')) add('фон', 'Нарисовать заново фон чата: текущее место без персонажей', bgNow);
     if (!taken.has('хроника')) add('хроника', 'Показать хронику — долгую память игры', async () => { if (guard()) memoryDialog(); return ''; });
     add('hw-portraits', 'HW Engine: нарисовать портреты всем персонажам без сгенерированной картинки', async () => { if (guard()) portraitsForAll(); return ''; });
     add('hw-update', 'HW Engine: пересчитать карточки по последнему ходу', async () => { await updateLast(); return ''; });
@@ -1579,7 +1644,8 @@ function onClick(ev) {
         case 'new': newEntity(); break;
         case 'time': editTime(); break;
         case 'update': updateLast(); break;
-        case 'scene': queueImg(() => sceneImage(false)); break;
+        case 'scene': queueImg(() => sceneImage()); break;
+        case 'bg': queueImg(() => placeImage(false, true)); break;
         case 'memory': memoryDialog(); break;
         case 'settings': openSettings(); break;
         case 'help': helpDialog(); break;
@@ -1596,7 +1662,7 @@ const BINDS = [
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'],
-    ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_scenebg', 'sceneAsBg', 'b'], ['#hw_scenechat', 'sceneToChat', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
+    ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
 ];
@@ -1650,25 +1716,28 @@ function buildDom() {
     <h4>Картинки</h4>
     <label class='checkbox_label'><input type='checkbox' id='hw_autoportrait'> Рисовать портрет нового персонажа, питомца или творения, когда появляется его карточка (он же — аватар в пузырях реплик)</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_autothing'> Рисовать картинку и для новых карточек предметов и локаций</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_autobg'> Рисовать фон сцены при каждой смене места (тратит генерации)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_scenebg'> Картинку сцены ставить фоном чата</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_scenechat'> Картинку сцены вставлять в ленту под текстом хода</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_autobg'> Автоматически рисовать фон чата при смене места: только само место, без персонажей (тратит генерации)</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_bgcache'> Запоминать фоны мест: при возвращении в уже нарисованное место брать готовую картинку, а не рисовать новую</label>
+    <small>Картинка сцены с персонажами рисуется только по вашей команде (кнопка с картинкой на HUD или /фото) и вставляется в ленту под текстом хода. Фон вручную: кнопка с горами на HUD или /фон.</small>
     <label class='checkbox_label'><input type='checkbox' id='hw_imgllm'> Запрос для картинки составляет техническая модель (по-английски)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_imgask'> Показывать запрос перед генерацией сцены, чтобы его можно было поправить</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_imgask'> Показывать запрос перед генерацией по вашей команде (сцена, фон), чтобы его можно было поправить</label>
     <label for='hw_imgstyle'>Стиль и жанр — теги в начало КАЖДОГО запроса (лучше по-английски)</label>
     <textarea id='hw_imgstyle' class='text_pole' rows='2' placeholder='anime style illustration, dark fantasy, painterly, soft cinematic lighting'></textarea>
     <label for='hw_imgportrait'>Добавка к портретам персонажей — теги в конец запроса</label>
     <textarea id='hw_imgportrait' class='text_pole' rows='2' placeholder='bust portrait, detailed face, medieval village background'></textarea>
     <label for='hw_imgscene'>Добавка к картинкам сцен — теги в конец запроса</label>
     <textarea id='hw_imgscene' class='text_pole' rows='2' placeholder='wide shot, atmospheric, detailed background'></textarea>
+    <label for='hw_imgbg'>Добавка к фонам мест — теги в конец запроса (людей с фона движок убирает сам; поле «Пожелания» к фонам не применяется)</label>
+    <textarea id='hw_imgbg' class='text_pole' rows='2' placeholder='wide shot, detailed environment, atmospheric'></textarea>
     <label for='hw_imgwish'>Пожелания — инструкция модели, которая составляет запрос (можно по-русски)</label>
     <textarea id='hw_imgwish' class='text_pole' rows='3' placeholder='например: всегда показывай персонажей в полный рост; эльфийкам рисуй длинные уши; одежду бери строго из карточки'></textarea>
     <label for='hw_imgneg'>Ограничения — чего на картинках быть не должно (negative prompt, лучше по-английски)</label>
     <textarea id='hw_imgneg' class='text_pole' rows='2' placeholder='text, watermark, extra fingers, blurry, modern clothes'></textarea>
-    <div class='flex-container'><div class='flex1'><label for='hw_sizep'>Размер портрета</label><input id='hw_sizep' class='text_pole' placeholder='пусто = как в Image Generation'></div><div class='flex1'><label for='hw_sizes'>Размер сцены</label><input id='hw_sizes' class='text_pole' placeholder='например 1344x768'></div></div>
-    <label for='hw_dim'>Затемнение фона сцены</label><input type='range' id='hw_dim' min='0' max='0.9' step='0.05'>
+    <div class='flex-container'><div class='flex1'><label for='hw_sizep'>Размер портрета</label><input id='hw_sizep' class='text_pole' placeholder='пусто = как в Image Generation'></div><div class='flex1'><label for='hw_sizes'>Размер сцены</label><input id='hw_sizes' class='text_pole' placeholder='например 1344x768'></div><div class='flex1'><label for='hw_sizeb'>Размер фона</label><input id='hw_sizeb' class='text_pole' placeholder='пусто = как в Image Generation'></div></div>
+    <label for='hw_dim'>Затемнение фона</label><input type='range' id='hw_dim' min='0' max='0.9' step='0.05'>
     <h4>Оформление текста</h4>
     <div class='flex-container'><div class='flex1'><label for='hw_colth'>Цвет мыслей персонажей</label><input type='color' id='hw_colth'></div><div class='flex1'><label for='hw_colsug'>Цвет внушений и закладок</label><input type='color' id='hw_colsug'></div></div>
+    <label class='checkbox_label'><input type='checkbox' id='hw_emth'> Красить как мысли весь курсив в ленте, а не только курсив с кавычками</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_sugfold'> Показывать внушения свёрнутыми: тег и начало текста; клик разворачивает и сворачивает</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_sughover'> При наведении на свёрнутое внушение показывать его целиком во всплывающей подсказке</label>
     <label for='hw_sugtags'>Теги, которые считаются внушениями на панелях карточек (через запятую). Для ленты чата такой же список стоит в скрипте Regex «HW · внушения и закладки»</label>
@@ -1687,7 +1756,7 @@ function buildDom() {
     <small>Шаблоны, по которым создаются карточки новых персонажей, предметов, локаций и существ, и стартовые карточки новой игры. Правки шаблонов действуют сразу, стартовых карточек — с нового чата.</small>
     <div class='flex-container'><div class='menu_button' id='hw_btn_editor'>Шаблоны и стартовые карточки</div><div class='menu_button' id='hw_btn_scnjson'>Сценарий (JSON)</div><div class='menu_button' id='hw_btn_scnreset'>Вернуть исходные</div></div>
     <h4>Сервис</h4>
-    <div class='flex-container'><div class='menu_button' id='hw_btn_memory'>Хроника</div><div class='menu_button' id='hw_btn_portraits'>Портреты всем</div><div class='menu_button' id='hw_btn_bg'>Убрать фон сцены</div><div class='menu_button' id='hw_btn_hud'>Вернуть HUD на место</div><div class='menu_button' id='hw_btn_json'>Состояние (JSON)</div><div class='menu_button' id='hw_btn_import'>Умный импорт</div><div class='menu_button' id='hw_btn_help'>Команды</div></div>
+    <div class='flex-container'><div class='menu_button' id='hw_btn_memory'>Хроника</div><div class='menu_button' id='hw_btn_portraits'>Портреты всем</div><div class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</div><div class='menu_button' id='hw_btn_bg'>Убрать фон</div><div class='menu_button' id='hw_btn_hud'>Вернуть HUD на место</div><div class='menu_button' id='hw_btn_json'>Состояние (JSON)</div><div class='menu_button' id='hw_btn_import'>Умный импорт</div><div class='menu_button' id='hw_btn_help'>Команды</div></div>
   </div>
 </div>`);
     const s = cfg();
@@ -1701,7 +1770,7 @@ function buildDom() {
             saveCfg();
             if (key === 'volume') audio.volume = clamp(v, 0, 1);
             else if (key === 'bgDim') applyBg();
-            else if (key === 'colThought' || key === 'colSug' || key === 'sugFold') applyLook();
+            else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm') applyLook();
             else if (key === 'nameExtra') namesChanged();
             else if (kind !== 's' || key === 'profileId' || key === 'sugTags') refreshSoon();
         });
@@ -1715,7 +1784,8 @@ function buildDom() {
     });
     $('#hw_btn_memory').on('click', memoryDialog);
     $('#hw_btn_portraits').on('click', portraitsForAll);
-    $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; await c.saveMetadata(); applyBg(); });
+    $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await c.saveMetadata(); applyBg(); });
+    $('#hw_btn_bgnew').on('click', () => { if (isActive()) queueImg(() => placeImage(false, true)); });
     $('#hw_btn_hud').on('click', () => { s.hudPos = null; s.hudMin = false; s.rightMin = false; saveCfg(); refreshAll(); });
     $('#hw_btn_import').on('click', importDialog);
     $('#hw_btn_json').on('click', stateJson);

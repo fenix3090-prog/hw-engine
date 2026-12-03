@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "порт сценария с dream.hiwaifu",
-    "version": "2.3.0",
+    "version": "2.4.0",
     "generate_interceptor": "hwEngineInterceptor",
     "auto_update": false
 }

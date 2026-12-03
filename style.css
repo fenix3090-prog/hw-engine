@@ -11,7 +11,9 @@ body.hw-on #chat .mes_text em { color: #cfc6b4; }
 body.hw-on #chat .mes_text q { color: var(--hw-gold); }
 body.hw-on .custom-hw-say { display: grid; grid-template-columns: 46px minmax(0, 1fr); column-gap: 10px; row-gap: 4px; margin: .15em 0; }
 body.hw-on .custom-hw-ava { grid-row: 1 / span 2; position: relative; overflow: hidden; width: 44px; height: 44px; border-radius: 50%; background: #6a4a7c; display: flex; align-items: center; justify-content: center; font: 700 18px/1 var(--mainFontFamily, sans-serif); color: #fff; text-transform: uppercase; }
-body.hw-on .custom-hw-ava img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+/* 2.3.1: портрет в кружке защищён от чужих стилей для картинок в сообщениях (отступы, сдвиги, рамки) */
+body.hw-on .custom-hw-ava { padding: 0 !important; box-sizing: border-box !important; }
+body.hw-on #chat .mes .custom-hw-ava img, body.hw-on .custom-hw-ava img { position: absolute !important; top: 0 !important; left: 0 !important; right: auto !important; bottom: auto !important; width: 100% !important; height: 100% !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; transform: none !important; translate: none !important; float: none !important; display: block !important; vertical-align: top !important; object-fit: cover !important; object-position: var(--hw-ava-pos, center 15%) !important; }
 body.hw-on .custom-hw-name { grid-column: 2; align-self: end; font: 600 .68em/1.2 var(--mainFontFamily, sans-serif); color: var(--hw-dim); }
 body.hw-on .custom-hw-bubble { grid-column: 2; background: rgba(36, 34, 35, .94); border: 1px solid var(--hw-line); border-radius: 14px; padding: .65em 1em; color: var(--hw-gold); }
 body.hw-on .custom-hw-bubble q { color: inherit; }
@@ -48,7 +50,7 @@ body.hw-on #hw-right { right: 10px; bottom: 10px; background: var(--hw-panel); b
 .hw-tools button:hover, .hw-tools button.on { color: var(--hw-gold); border-color: var(--hw-gold); }
 .hw-status { margin-top: 6px; font-size: 11.5px; color: var(--hw-dim); min-height: 14px; }
 .hw-av { position: relative; flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; overflow: hidden; background: #6a4a7c; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-weight: 700; font-size: 16px; }
-.hw-av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#hw-left .hw-av img, #hw-right .hw-av img, .hw-av img { position: absolute !important; top: 0 !important; left: 0 !important; right: auto !important; bottom: auto !important; width: 100% !important; height: 100% !important; min-width: 0 !important; min-height: 0 !important; max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important; border: 0 !important; border-radius: 0 !important; box-shadow: none !important; transform: none !important; translate: none !important; float: none !important; display: block !important; vertical-align: top !important; object-fit: cover !important; object-position: var(--hw-ava-pos, center 15%) !important; }
 .hw-av-lg { width: 52px; height: 52px; border: 2px solid #9be37a; }
 .hw-tabs { display: flex; gap: 4px; background: rgba(255, 255, 255, .06); border-radius: 12px; padding: 4px; margin-bottom: 10px; flex: 0 0 auto; }
 .hw-tabs button { flex: 1; border: 0; border-radius: 9px; padding: 7px 0; font-weight: 700; font-size: 13px; background: transparent; color: var(--hw-dim); cursor: pointer; }
@@ -182,3 +184,9 @@ body.hw-on.hw-rmin #hw-tg-right { display: flex; }
 .hw-nm-row > span { flex: 0 0 40%; font-size: 13px; }
 .hw-nm-row > i { opacity: .5; }
 .hw-nm-row > input { flex: 1 1 auto; margin: 0; }
+
+/* ---- 2.4: мысли — любой курсив с кавычками, даже если regex-скрипт карточки не сработал ---- */
+body.hw-on #chat .mes_text em q, body.hw-on #chat .mes_text q.hw-thought, body.hw-on #chat .mes_text q.hw-thought em { color: var(--hw-thought); font-style: italic; }
+body.hw-on #chat .mes_text em:has(> q) { color: var(--hw-thought); }
+body.hw-on.hw-em-thought #chat .mes_text em { color: var(--hw-thought); }
+body.hw-on #chat .mes_text .custom-hw-sug em, body.hw-on #chat .mes_text .custom-hw-sug q, body.hw-on #chat .mes_text .custom-hw-sug em q { color: inherit; font-style: normal; }
