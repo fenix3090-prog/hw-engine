@@ -38,6 +38,8 @@ let openL = false, openR = false;   // панели на узком экране
 const audio = new Audio();
 audio.loop = true;
 const openEnts = new Set(), openAttrs = new Set(), openSugs = new Set();
+const foldedImgs = new Set();
+let generating = false, decorating = false;
 let BASE = null;                    // исходные шаблоны и стартовые карточки из scenario.json
 let tipEl = null;
 
@@ -977,13 +979,8 @@ async function genPortrait(name, manual) {
     if (C().getCurrentChatId() !== chatId) return;
     await setImg(name, url);
 }
-async function attachImage(idx, url) {
+async function redrawMsg(idx, m) {
     const c = C();
-    const m = c.chat[idx];
-    if (!m) return;
-    const md = `![сцена](${safeUrl(url)})`;
-    const pos = String(m.mes).search(/<options>/i);
-    m.mes = pos >= 0 ? `${m.mes.slice(0, pos).trimEnd()}\n\n${md}\n\n${m.mes.slice(pos)}` : `${String(m.mes).trimEnd()}\n\n${md}`;
     if (Array.isArray(m.swipes) && m.swipe_id != null && m.swipes[m.swipe_id] !== undefined) m.swipes[m.swipe_id] = m.mes;
     if (m.extra?.hw_state) m.extra.hw_src = hashOf(m);
     try {
@@ -991,6 +988,34 @@ async function attachImage(idx, url) {
         else { const el = document.querySelector(`#chat .mes[mesid='${idx}'] .mes_text`); if (el) el.innerHTML = c.messageFormatting(m.mes, m.name, false, false, idx); }
     } catch (e) { console.warn('[HW] не удалось перерисовать сообщение', e); }
     await c.saveChat();
+    decorateBubbles();
+}
+async function attachImage(idx, url, replaceIdx = null) {
+    const m = C().chat[idx];
+    if (!m) return;
+    const md = `![сцена](${safeUrl(url)})`;
+    let replaced = false;
+    if (replaceIdx !== null && replaceIdx >= 0) {
+        let n = 0;
+        m.mes = String(m.mes).replace(/!\[сцена\]\([^)\n]*\)/g, (match) => {
+            if (n++ === replaceIdx) { replaced = true; return md; }
+            return match;
+        });
+    }
+    if (!replaced) {
+        const pos = String(m.mes).search(/<options>/i);
+        m.mes = pos >= 0 ? `${m.mes.slice(0, pos).trimEnd()}\n\n${md}\n\n${m.mes.slice(pos)}` : `${String(m.mes).trimEnd()}\n\n${md}`;
+    }
+    await redrawMsg(idx, m);
+}
+async function deleteSceneImage(idx, imgIdx) {
+    const c = C(), m = c.chat[idx];
+    if (!m) return;
+    if (!await c.callGenericPopup('Удалить эту картинку сцены из сообщения?', c.POPUP_TYPE.CONFIRM)) return;
+    let n = 0;
+    m.mes = String(m.mes).replace(/\n*!\[сцена\]\([^)\n]*\)/g, (match) => (n++ === imgIdx ? '' : match)).replace(/\n{3,}/g, '\n\n').trim();
+    for (const k of [...foldedImgs]) if (k.startsWith(`${idx}|`)) foldedImgs.delete(k);
+    await redrawMsg(idx, m);
 }
 function applyBg() {
     const el = document.getElementById('hw-bg');
@@ -1001,10 +1026,10 @@ function applyBg() {
     el.style.backgroundImage = `linear-gradient(rgba(12,10,9,${d}),rgba(12,10,9,${d})),url("${safeUrl(url)}")`;
     el.style.display = 'block';
 }
-async function sceneImage() {
+async function sceneImage(targetIdx = null, replaceImgIdx = null) {
     const c = C(), chatId = c.getCurrentChatId(), s = cfg();
     const st = findState().state;
-    const idx = lastNarrIdx();
+    const idx = (targetIdx !== null && targetIdx >= 0) ? targetIdx : lastNarrIdx();
     if (idx < 0) { toast('info', 'Нет ответа рассказчика, по которому можно нарисовать сцену'); return; }
     const msg = c.chat[idx];
     const text = recentText(3);
@@ -1020,8 +1045,7 @@ async function sceneImage() {
     }
     const url = await sdGenerate(prompt, s.imgSizeS);
     if (C().getCurrentChatId() !== chatId) return;
-    // 2.4: сцена с персонажами — только по запросу игрока и только в ленту чата; фоном она не ставится
-    if (C().chat[idx] === msg) await attachImage(idx, url);
+    if (C().chat[idx] === msg) await attachImage(idx, url, replaceImgIdx);
     else c.callGenericPopup(`<img src='${esc(safeUrl(url))}' style='max-width:100%'>`, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, okButton: 'Закрыть' });
 }
 // ---------- фон чата: только место, без персонажей ----------
@@ -1146,10 +1170,24 @@ function entRow(e, st) {
     }
     return h + '</div>';
 }
+function tabForGroup(g) {
+    if (g === 'Characters') return 'chars';
+    if (g === 'Предметы') return 'items';
+    if (g === 'Локации') return 'locs';
+    return 'world';
+}
 function renderRight(st) {
     const s = cfg();
     const p = st.ents.find(e => e.p) || st.ents[0];
+    const chars = st.ents.filter(e => !e.p && e.g === 'Characters');
+    const items = st.ents.filter(e => e.g === 'Предметы');
+    const locs = st.ents.filter(e => e.g === 'Локации');
+    const others = st.ents.filter(e => !e.p && e.g !== 'Characters' && e.g !== 'Предметы' && e.g !== 'Локации');
+    const hasChg = (list) => list.some(e => st.chg?.[e.n]);
+    const text = recentText(2);
+    const tools = `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='editor'>Шаблоны карточек</button></div>`;
     let body = '';
+
     if (s.tab === 'player') {
         const u = imgOf(p), cm = st.chg?.[p.n];
         body += `<div class='hw-portrait' data-ent='${esc(p.n)}'>${u ? `<img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : ''}<div class='hw-portrait-cap'><b>${esc(p.n)}</b><span>${esc(humanDate(st.time))} · ${clock(st.time)}</span></div></div>`;
@@ -1157,9 +1195,25 @@ function renderRight(st) {
         for (const a of attrList(p)) { const g = a.meta.group || 'Прочее'; let gg = groups.find(x => x.g === g); if (!gg) groups.push(gg = { g, items: [] }); gg.items.push(a); }
         body += `<div data-ent='${esc(p.n)}'>` + groups.map(g => `<details class='hw-group' open><summary>${esc(g.g)} <small>${g.items.length}</small></summary>${g.items.map(a => attrCard(a, cm?.[a.name], p.n)).join('')}</details>`).join('')
             + `<div class='hw-ent-tools'><button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
+    } else if (s.tab === 'chars') {
+        const now = chars.filter(e => text.includes(stem(e.n)));
+        const rest = chars.filter(e => !now.includes(e));
+        if (now.length) body += `<div class='hw-sec hw-sec-now'>В этом ходе <small>${now.length}</small></div>${now.map(e => entRow(e, st)).join('')}`;
+        if (rest.length) body += `<div class='hw-sec'>Персонажи <small>${rest.length}</small></div>${rest.map(e => entRow(e, st)).join('')}`;
+        if (!chars.length) body += `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Карточек персонажей пока нет.</div></div>`;
+        body += tools;
+    } else if (s.tab === 'items') {
+        body += items.length
+            ? `<div class='hw-sec'>Предметы <small>${items.length}</small></div>${items.map(e => entRow(e, st)).join('')}`
+            : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Уникальных предметов пока нет. Обычные вещи и изученная материя ведутся в карточке игрока.</div></div>`;
+        body += tools;
+    } else if (s.tab === 'locs') {
+        if (st.loc) body += `<div class='hw-timeline'><i class='fa-solid fa-location-dot'></i> Сейчас: ${esc(st.loc)}</div>`;
+        body += locs.length
+            ? `<div class='hw-sec'>Локации <small>${locs.length}</small></div>${locs.map(e => entRow(e, st)).join('')}`
+            : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Крупных локаций пока нет (усадьба Сильверов ведётся в карточке «Мир / Время» во вкладке «Мир»).</div></div>`;
+        body += tools;
     } else {
-        const text = recentText(2);
-        const others = st.ents.filter(e => !e.p);
         const now = others.filter(e => isSceneGroup(e.g) && text.includes(stem(e.n)));
         body += `<div class='hw-timeline' data-act='time' title='Изменить игровое время'><i class='fa-regular fa-clock'></i> ${esc(humanDate(st.time))}, ${clock(st.time)} · День ${dayNo(st.time)} <i class='fa-solid fa-pen'></i>${st.loc ? `<div class='hw-loc'><i class='fa-solid fa-location-dot'></i> ${esc(st.loc)}</div>` : ''}</div>`;
         if (now.length) body += `<div class='hw-sec hw-sec-now'>В этом ходе</div>${now.map(e => entRow(e, st)).join('')}`;
@@ -1168,9 +1222,19 @@ function renderRight(st) {
         for (const g of order) body += `<div class='hw-sec'>${esc(GROUP_TITLES[g.g] || g.g)} <small>${g.items.length}</small></div>${g.items.map(e => entRow(e, st)).join('')}`;
         if (st.tm?.length) body += `<div class='hw-sec'>Таймеры <small>${st.tm.length}</small></div>${st.tm.map(t => `<div class='hw-attr'><div class='hw-attr-n'>${esc(t.n)}<span>${esc(leftStr(st.time, t.u))}</span></div><div class='hw-attr-v full'>до ${esc(stamp(t.u))}${t.d ? ' — ' + esc(sub(t.d)) : ''}</div></div>`).join('')}`;
         if (st.pend?.length) body += `<div class='hw-sec'>События на подходе</div>${st.pend.map(x => `<div class='hw-attr'><div class='hw-attr-n'>${esc(x.t)}</div><div class='hw-attr-v'>${esc(sub(x.d))}</div></div>`).join('')}`;
-        body += `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='editor'>Шаблоны карточек</button></div>`;
+        body += tools;
     }
-    return `<div class='hw-tabs'><button data-act='tab' data-tab='player' class='${s.tab === 'player' ? 'on' : ''}'>Игрок</button><button data-act='tab' data-tab='world' class='${s.tab !== 'player' ? 'on' : ''}'>Мир</button><button data-act='right-min' class='hw-x' title='Свернуть панель'><i class='fa-solid fa-angles-right'></i></button></div><div class='hw-tab-body'>${body}</div>`;
+
+    const worldOn = !['player', 'chars', 'items', 'locs'].includes(s.tab);
+    const dot = (on) => (on ? `<i class='hw-dot'></i>` : '');
+    return `<div class='hw-tabs'>`
+        + `<button data-act='tab' data-tab='player' class='${s.tab === 'player' ? 'on' : ''}'>Игрок${dot(st.chg?.[p.n])}</button>`
+        + `<button data-act='tab' data-tab='chars' class='${s.tab === 'chars' ? 'on' : ''}'>Персонажи${dot(hasChg(chars))}</button>`
+        + `<button data-act='tab' data-tab='items' class='${s.tab === 'items' ? 'on' : ''}'>Предметы${items.length ? ` (${items.length})` : ''}${dot(hasChg(items))}</button>`
+        + `<button data-act='tab' data-tab='world' class='${worldOn ? 'on' : ''}'>Мир${dot(hasChg(others))}</button>`
+        + `<button data-act='tab' data-tab='locs' class='${s.tab === 'locs' ? 'on' : ''}'>Локации${locs.length ? ` (${locs.length})` : ''}${dot(hasChg(locs))}</button>`
+        + `<button data-act='right-min' class='hw-x' title='Свернуть панель'><i class='fa-solid fa-angles-right'></i></button>`
+        + `</div><div class='hw-tab-body'>${body}</div>`;
 }
 function parseOptions() {
     const idx = lastNarrIdx();
@@ -1199,24 +1263,57 @@ function markThoughts() {
         if (Q_EDGE.test(rest)) q.classList.add('hw-thought');
     });
 }
-function decorateBubbles() {
-    if (!isActive()) return;
-    markThoughts();
-    const st = findState().state;
-    document.querySelectorAll('#chat .custom-hw-say:not([data-hw])').forEach(el => {
-        el.setAttribute('data-hw', '1');
-        const ent = findEnt(st, el.getAttribute('data-n') || el.querySelector('.custom-hw-name')?.textContent || '');
-        const av = el.querySelector('.custom-hw-ava');
-        const u = ent ? imgOf(ent) : '';
-        if (u && av) {
-            const img = document.createElement('img');
-            img.referrerPolicy = 'no-referrer';
-            img.alt = '';
-            img.addEventListener('error', () => img.remove());
-            img.src = safeUrl(u);
-            av.appendChild(img);
-        }
+function decorateScenes() {
+    document.querySelectorAll('#chat .mes[mesid]').forEach(mesEl => {
+        const mesId = mesEl.getAttribute('mesid');
+        const imgs = [...mesEl.querySelectorAll('.mes_text img[alt="сцена"]')].filter(img => !img.closest('.custom-hw-ava'));
+        imgs.forEach((img, sIdx) => {
+            const key = `${mesId}|${sIdx}`;
+            let wrap = img.closest('.hw-scene-wrap');
+            if (!wrap) {
+                wrap = document.createElement('div');
+                wrap.className = 'hw-scene-wrap';
+                wrap.innerHTML = `<div class='hw-scene-bar'><span class='hw-scene-title' data-sact='fold'><i class='fa-regular fa-image'></i> Сцена</span><span class='hw-scene-btns'>`
+                    + `<button type='button' data-sact='fold' title='Свернуть / развернуть'><i class='fa-solid fa-chevron-up'></i></button>`
+                    + `<button type='button' data-sact='regen' title='Перегенерировать картинку'><i class='fa-solid fa-rotate'></i></button>`
+                    + `<button type='button' data-sact='del' title='Удалить картинку'><i class='fa-solid fa-trash-can'></i></button>`
+                    + `</span></div><div class='hw-scene-pic'></div>`;
+                img.parentNode.insertBefore(wrap, img);
+                wrap.querySelector('.hw-scene-pic').appendChild(img);
+            }
+            wrap.dataset.mes = mesId;
+            wrap.dataset.sidx = String(sIdx);
+            const folded = foldedImgs.has(key);
+            wrap.classList.toggle('folded', folded);
+            const ic = wrap.querySelector(`button[data-sact='fold'] i`);
+            if (ic) ic.className = `fa-solid fa-chevron-${folded ? 'down' : 'up'}`;
+        });
     });
+}
+function decorateBubbles() {
+    if (!isActive() || decorating) return;
+    decorating = true;
+    try {
+        markThoughts();
+        const st = findState().state;
+        document.querySelectorAll('#chat .custom-hw-say:not([data-hw])').forEach(el => {
+            el.setAttribute('data-hw', '1');
+            const ent = findEnt(st, el.getAttribute('data-n') || el.querySelector('.custom-hw-name')?.textContent || '');
+            const av = el.querySelector('.custom-hw-ava');
+            const u = ent ? imgOf(ent) : '';
+            if (u && av) {
+                const img = document.createElement('img');
+                img.referrerPolicy = 'no-referrer';
+                img.alt = '';
+                img.addEventListener('error', () => img.remove());
+                img.src = safeUrl(u);
+                av.appendChild(img);
+            }
+        });
+        decorateScenes();
+    } finally {
+        decorating = false;
+    }
 }
 function applyMusic(st) {
     const s = cfg();
@@ -1307,7 +1404,7 @@ async function newEntity() {
     const tpl = S.creation_templates[(parseInt(pick, 10) || 1) - 1] || S.creation_templates[0];
     await mutate(st => { if (findEnt(st, name)) return false; createEnt(st, name, tpl.title); });
     openEnts.add(name.trim());
-    cfg().tab = 'world';
+    cfg().tab = tabForGroup(tpl.target_group);
     refreshAll();
 }
 async function stateJson() {
@@ -1714,7 +1811,7 @@ function onClick(ev) {
         case 'music': s.music = !s.music; saveCfg(); syncSettingsUi(); refreshAll(); break;
         case 'hud-min': s.hudMin = !s.hudMin; saveCfg(); refreshAll(); break;
         case 'right-min': if (narrow()) openR = false; else s.rightMin = true; saveCfg(); applyLayout(); break;
-        case 'goto': s.tab = 'world'; s.rightMin = false; openR = true; openEnts.add(entName); saveCfg(); refreshAll(); document.querySelector(`#hw-right .hw-ent[data-ent='${CSS.escape(entName)}']`)?.scrollIntoView({ block: 'nearest' }); break;
+        case 'goto': { const ge = findState().state.ents.find(e => e.n === entName); s.tab = ge?.p ? 'player' : tabForGroup(ge?.g); s.rightMin = false; openR = true; openEnts.add(entName); saveCfg(); refreshAll(); document.querySelector(`#hw-right .hw-ent[data-ent='${CSS.escape(entName)}']`)?.scrollIntoView({ block: 'nearest' }); break; }
         case 'opt-toggle': s.optOpen = !s.optOpen; saveCfg(); renderOptions(); break;
         case 'opt': { const o = parseOptions()[Number(t.dataset.i)]; if (o) sendText(sub(o), ev.shiftKey); break; }
         default: break;
@@ -1869,15 +1966,38 @@ function buildDom() {
     $('#hw-tg-right').on('click', () => { if (narrow()) { openR = !openR; openL = false; } else { s.rightMin = false; saveCfg(); } applyLayout(); });
     window.addEventListener('resize', applyLayout);
     const chatEl = document.getElementById('chat');
+    const chatEl = document.getElementById('chat');
     if (chatEl) {
         let t = null;
-        new MutationObserver(() => { clearTimeout(t); t = setTimeout(decorateBubbles, 150); }).observe(chatEl, { childList: true, subtree: true });
+        new MutationObserver(() => {
+            if (decorating || generating) return;
+            clearTimeout(t);
+            t = setTimeout(decorateBubbles, 150);
+        }).observe(chatEl, { childList: true, subtree: true });
+        chatEl.addEventListener('click', (ev) => {
+            const btn = ev.target.closest('.hw-scene-wrap [data-sact]');
+            if (!btn) return;
+            const wrap = btn.closest('.hw-scene-wrap');
+            const mesIdx = Number(wrap.dataset.mes), sIdx = Number(wrap.dataset.sidx);
+            const key = `${mesIdx}|${sIdx}`;
+            if (btn.dataset.sact === 'fold') {
+                const folded = wrap.classList.toggle('folded');
+                if (folded) foldedImgs.add(key); else foldedImgs.delete(key);
+                const ic = wrap.querySelector(`button[data-sact='fold'] i`);
+                if (ic) ic.className = `fa-solid fa-chevron-${folded ? 'down' : 'up'}`;
+            } else if (btn.dataset.sact === 'regen') {
+                toast('info', 'Перегенерирую картинку сцены…');
+                queueImg(() => sceneImage(mesIdx, sIdx));
+            } else if (btn.dataset.sact === 'del') {
+                deleteSceneImage(mesIdx, sIdx);
+            }
+        });
     }
 }
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена: в готовом запросе рассказчику исходные имена из карточки, лора и пресета заменяются действующими
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -1898,9 +2018,9 @@ function bindEvents() {
     on('MESSAGE_UPDATED', refreshSoon);
     on('MORE_MESSAGES_LOADED', refreshSoon);
     on('CONNECTION_PROFILE_LOADED', refreshSoon);
-    on('GENERATION_STARTED', () => { const el = document.getElementById('hw-options'); if (el) el.style.display = 'none'; });
-    on('GENERATION_ENDED', refreshSoon);
-    on('GENERATION_STOPPED', refreshSoon);
+    on('GENERATION_STARTED', () => { generating = true; const el = document.getElementById('hw-options'); if (el) el.style.display = 'none'; });
+    on('GENERATION_ENDED', () => { generating = false; refreshSoon(); });
+    on('GENERATION_STOPPED', () => { generating = false; refreshSoon(); });
 }
 
 jQuery(async () => {
