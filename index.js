@@ -894,27 +894,38 @@ async function sdGenerate(prompt, size, extraNeg) {
     if (key) {
         const model = String(s.nanoModel || 'chroma').trim();
         const reqSize = m ? `${m[1]}x${m[2]}` : '1024x1024';
-        const post = (body) => fetch('https://nano-gpt.com/api/v1/images/generations', {
+        const post = (url, body) => fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}`, 'x-api-key': key },
+            headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'Authorization': `Bearer ${key}` },
             body: JSON.stringify(body),
         });
-        const base = { model, prompt: clean, size: reqSize, response_format: 'b64_json', showExplicitContent: true };
-        let res;
+        const base = { model, prompt: clean, size: reqSize, showExplicitContent: true, response_format: 'b64_json' };
+        const endpoints = [
+            'https://nano-gpt.com/api/generate-image',
+            'https://nano-gpt.com/api/v1/images/generations',
+        ];
+        let res, raw = '';
         try {
-            res = await post(neg ? { ...base, negative_prompt: neg } : base);
-            if (!res.ok && neg && (res.status === 400 || res.status === 422)) {
-                res = await post(base);
+            for (const ep of endpoints) {
+                res = await post(ep, neg ? { ...base, negative_prompt: neg } : base);
+                if (!res.ok && neg && (res.status === 400 || res.status === 422)) {
+                    res = await post(ep, base);
+                }
+                raw = await res.text();
+                if (res.ok || (res.status !== 404 && res.status !== 405)) break;
             }
         } catch (e) {
-            throw new Error('браузер заблокировал прямой запрос (CORS) или нет сети — очистите «Прямой ключ NanoGPT» для работы через Image Generation');
+            throw new Error('браузер заблокировал прямой запрос (CORS) или нет сети — очистите «Прямой ключ NanoGPT»');
         }
-        const raw = await res.text();
         if (!res.ok) throw new Error(`NanoGPT ${res.status}: ${raw.slice(0, 220)}`);
         const data = JSON.parse(raw);
         const item = data?.data?.[0];
-        if (item?.b64_json) return await uploadImgB64(item.b64_json);
-        if (item?.url) return item.url;
+        const rawB64 = item?.b64_json || data?.image || (typeof data?.data === 'string' ? data.data : '');
+        if (rawB64) {
+            const pureB64 = String(rawB64).replace(/^data:image\/[^;]+;base64,/i, '');
+            return await uploadImgB64(pureB64);
+        }
+        if (item?.url || data?.url) return item?.url || data?.url;
         throw new Error('NanoGPT не вернул картинку: ' + raw.slice(0, 180));
     }
 
