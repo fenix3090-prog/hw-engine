@@ -895,7 +895,10 @@ async function sdGenerate(prompt, size, extraNeg) {
     const key = String(s.nanoKey || '').trim();
     if (key) {
         const model = String(s.nanoModel || 'chroma').trim();
-        const reqSize = m ? `${m[1]}x${m[2]}` : '1024x1024';
+        const isQwen3 = /qwen-image-3/i.test(model);
+        const reqSize = isQwen3
+        ? (/^2k$/i.test(String(size || '').trim()) ? '2K' : '1K')
+        : (m ? `${m[1]}x${m[2]}` : '1024x1024');
         const post = (url, body) => fetch(url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'Authorization': `Bearer ${key}` },
