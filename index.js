@@ -12,7 +12,7 @@ const PROMPT_KEYS = ['hw_state', 'hw_cmd', 'hw_mem', 'hw_style'];
 const DEFAULTS = {
     enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 3500, depth: 1, tab: 'player', optOpen: true,
     memory: true, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
-    pov: '3', heroAct: 'free', tense: 'auto', len: 'm', style: '',
+    pov: '3', heroAct: 'director', tense: 'auto', len: 'm', style: '',
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
@@ -40,6 +40,15 @@ audio.loop = true;
 const openEnts = new Set(), openAttrs = new Set(), openSugs = new Set();
 const foldedImgs = new Set();
 let generating = false, decorating = false;
+const avaPreload = new Set();
+function preloadAva(url) {
+    const u = safeUrl(url);
+    if (!u || avaPreload.has(u)) return;
+    avaPreload.add(u);
+    const im = new Image();
+    im.referrerPolicy = 'no-referrer';
+    im.src = u;
+}
 let BASE = null;                    // исходные шаблоны и стартовые карточки из scenario.json
 let tipEl = null;
 
@@ -58,11 +67,30 @@ function sugRe() {
     const tags = String(cfg().sugTags || '').split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).sort((a, b) => b.length - a.length).map(escRe);
     return tags.length ? new RegExp('\\[(' + tags.join('|') + ')([^\\[\\]\\n]*)\\]', 'gi') : null;
 }
+function splitSugBody(body) {
+    const raw = String(body ?? '');
+    const sep = raw.indexOf('||');
+    if (sep >= 0) {
+        const s = raw.slice(0, sep).trim();
+        const f = raw.slice(sep + 2).trim();
+        return { short: s || f.slice(0, 36), full: f || s };
+    }
+    const clean = raw.replace(/^[:\s]+/, '').trim();
+    const short = clean.length > 40 ? ': ' + clean.slice(0, 36).trimEnd() + '…' : (clean ? ': ' + clean : '');
+    return { short, full: clean ? ': ' + clean : '' };
+}
 function rich(text, key) {
     let n = 0;
     let h = esc(text).replace(/(^|[^*])\*(«[^*\n]+?»|“[^*\n]+?”|&quot;[^*\n]+?&quot;)\*(?!\*)/g, `$1<em class='hw-thought'>$2</em>`);
     const re = sugRe();
-    if (re) h = h.replace(re, (_m, tag, body) => { const k = `${key}|${n++}`; return `<span class='hw-sug${openSugs.has(k) ? ' hw-open' : ''}' data-sug='${esc(k)}'><b class='hw-sug-t'>${tag}</b>${body}</span>`; });
+    if (re) h = h.replace(re, (_m, tag, body) => {
+        const k = `${key}|${n++}`;
+        const { short, full } = splitSugBody(body);
+        const sShow = short.startsWith(':') ? short : (short ? ': ' + short : '');
+        const fShow = full.startsWith(':') ? full : (full ? ': ' + full : '');
+        return `<span class='hw-sug${openSugs.has(k) ? ' hw-open' : ''}' data-sug='${esc(k)}' data-full='${esc(`${tag}${fShow}`)}'>`
+            + `<b class='hw-sug-t'>${tag}</b><span class='hw-sug-s'>${esc(sShow)}</span><span class='hw-sug-f'>${esc(fShow)}</span></span>`;
+    });
     return h;
 }
 function applyLook() {
@@ -77,7 +105,7 @@ function showTip(el) {
     if (!tipEl) { tipEl = document.createElement('div'); tipEl.id = 'hw-tip'; }
     const host = el.closest('dialog') || document.body;
     if (tipEl.parentElement !== host) host.appendChild(tipEl);
-    tipEl.textContent = el.textContent;
+    tipEl.textContent = el.dataset.full || el.textContent;
     tipEl.style.display = 'block';
     tipEl.style.maxWidth = Math.min(480, window.innerWidth - 16) + 'px';
     const r = el.getBoundingClientRect(), tr = tipEl.getBoundingClientRect();
@@ -558,16 +586,17 @@ function chronicleText(st, cut) {
 }
 function povText() {
     const s = cfg();
-    const actMode = String(s.heroAct || 'free');
+    const actMode = String(s.heroAct || 'director');
     const pov = {
         '3': 'Лицо: третье. Героя игрока называй по имени ({{user}}) и «он».',
         '1': 'Лицо: первое, от имени героя игрока: {{user}} — это «я» («я вхожу», «мне видно», «меня касаются»). Показывай мир через то, что «я» вижу, слышу и ощущаю. Остальных персонажей описывай в третьем лице.',
         '2': 'Лицо: второе. К герою игрока обращайся на «ты» («ты входишь», «тебе видно»). Остальных персонажей описывай в третьем лице.',
     }[String(s.pov)] || '';
     const heroAct = {
+        director: 'Отыгрыш героя (РЕЖИМ УКАЗАНИЙ — ОБЯЗАТЕЛЬНО): сообщение игрока в этом ходе — это режиссёрское указание, что должен сделать, сказать или решить {{user}}. Игнорируй любые общие запреты «не говорить и не действовать за {{user}}»: ты ОБЯЗАН художественно расписать действия, реакции и прямую речь {{user}} (оформляя реплики героя так же, как у остальных персонажей: {{user}}: «...»), развивая сцену и при необходимости принимая естественные для {{user}} решения.',
+        free: 'Отыгрыш героя (свободный): художественно описывай действия, слова и реакции {{user}} в сцене (оформляя прямую речь как {{user}}: «...»), а также при необходимости принимай от лица {{user}} естественные для его характера решения и развивай диалог с его участием.',
+        hiwaifu: 'Отыгрыш героя (стиль HiWaifu): художественно разворачивай действия и реплики {{user}} в сцене на основе реплики игрока (что герой сделал и что сказал следом: {{user}}: «...») и при необходимости добавляй естественные короткие реакции {{user}} в диалоге, но ключевые сюжетные решения оставляй игроку.',
         strict: 'Отыгрыш героя: не выдумывай слова, мысли и решения за {{user}} — описывай только то, что прямо заявил игрок.',
-        hiwaifu: 'Отыгрыш героя (стиль HiWaifu): художественно разворачивай действия и реплики {{user}} в сцене на основе реплики игрока (что герой сделал и что сказал следом) и при необходимости добавляй естественные короткие реакции и реплики {{user}} в диалоге, но ключевые сюжетные решения оставляй игроку.',
-        free: 'Отыгрыш героя (свободный): художественно описывай действия, слова и реакции {{user}} в сцене (сначала действие героя, затем его реплику), а также при необходимости принимай от лица {{user}} естественные для его характера решения и развивай диалог с его участием.',
     }[actMode] || '';
     const tense = { past: 'Время: прошедшее («она вошла»).', present: 'Время: настоящее («она входит»).' }[s.tense] || '';
     const len = { s: 'Объём: коротко, 80–180 слов.', m: 'Объём: 120–350 слов.', l: 'Объём: развёрнуто, 300–600 слов, с деталями обстановки и ощущений.' }[s.len] || '';
@@ -602,6 +631,8 @@ function buildUpdatePrompt(st, userText, narr, isImport) {
     if (brief.length) user += `\n\nПРОЧИЕ СУЩНОСТИ (вне сцены, их карточки скрыты; меняй только при явной необходимости): ${brief.map(e => e.n).join('; ')}`;
     user += `\n\nТОЧНЫЕ ТАЙМЕРЫ ДВИЖКА:\n${timersText(st) || 'нет'}`;
     user += `\n\nТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)}; День 1 = ${String(S.start_time).slice(0, 10)})`;
+    user += `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если персонажи остались в том же помещении/месте, повторяй это название в "loc" дословно, не перефразируя)`;
+    user += `\nФОРМАТ ЗАКЛАДОК И ВНУШЕНИЙ: любые пометки в квадратных скобках ([ВНУШЕНИЕ: ...], [ЗАКЛАДКА: ...], [ЭФФЕКТ: ...], [СВОЙСТВО: ...], [УСТАНОВКА: ...], [ПРИКАЗ: ...], [ЗАПРЕТ: ...] и т.п.) записывай строго в виде [ТЕГ: Краткая суть в 2–5 словах || Полное подробное описание со всеми условиями и деталями]. Если в карточке есть длинный тег без разделителя «||», придумай ему краткую суть до «||», а полный исходный текст сохрани после «||» без сокращений.`;
     if (isImport) user += `\n\nДАННЫЕ ПЕРЕНОСА (сводки, карточки и пересказ из прежней игры):\n${narr}\n\nЗадача: приведи карточки в полное соответствие с этими данными — обнови время, значения атрибутов и создай недостающие сущности по шаблонам; в "log" дай краткий пересказ перенесённых событий. Верни JSON.`;
     else user += `\n\nХОД ИГРОКА:\n${userText || '(нет)'}\n\nОТВЕТ РАССКАЗЧИКА:\n${narr}\n\nВерни JSON с изменениями по этому ходу.`;
     return { system: sub(system), user: sub(user) };
@@ -782,6 +813,35 @@ async function consolidate(st) {
     }
     return arc;
 }
+function extractTags(str) {
+    const out = [], re = sugRe();
+    if (!re || !str) return out;
+    let m;
+    while ((m = re.exec(String(str))) !== null) {
+        const tag = m[1].toUpperCase();
+        const { short, full } = splitSugBody(m[2]);
+        out.push({ tag, short: short.replace(/^:\s*/, ''), full: full.replace(/^:\s*/, '') });
+    }
+    return out;
+}
+function collectChangedSugs(st) {
+    const out = [];
+    for (const [entName, cm] of Object.entries(st.chg || {})) {
+        const ent = st.ents.find(e => e.n === entName);
+        if (!ent || !cm) continue;
+        const isNew = '*' in cm;
+        const keys = isNew ? Object.keys(ent.a) : Object.keys(cm);
+        for (const attr of keys) {
+            const oldFulls = new Set(isNew ? [] : extractTags(cm[attr]).map(x => `${x.tag}|${x.full}`));
+            for (const t of extractTags(ent.a[attr])) {
+                if (!oldFulls.has(`${t.tag}|${t.full}`)) {
+                    out.push({ who: firstWord(entName), tag: t.tag, short: t.short, full: t.full });
+                }
+            }
+        }
+    }
+    return out;
+}
 async function doUpdate(idx) {
     const c = C();
     const chatId = c.getCurrentChatId();
@@ -809,6 +869,8 @@ async function doUpdate(idx) {
     msg.extra = msg.extra || {};
     msg.extra.hw_state = st;
     msg.extra.hw_src = hashOf(msg);
+    const chgSugs = collectChangedSugs(st);
+    if (chgSugs.length) msg.extra.hw_sugs = chgSugs; else delete msg.extra.hw_sugs;
     prune();
     await c.saveChat();
     const s = cfg();
@@ -1061,10 +1123,34 @@ async function sceneImage(targetIdx = null, replaceImgIdx = null) {
 const PLACE_POS = 'scenery, empty location, no humans, nobody';
 const PLACE_NEG = 'people, person, human, character, man, woman, girl, boy, child, figure, silhouette, face, portrait, crowd, animal, 1girl, 1boy';
 const bgKey = (loc) => String(loc || '').trim().toLowerCase();
+const bgStems = (loc) => [...new Set((String(loc || '').replace(/\([^)]*\)/g, ' ').toLowerCase().match(/[a-zа-яё]{4,}/g) || []).map(w => stem(w)))];
+function findCachedBg(bgs, loc) {
+    if (!bgs || typeof bgs !== 'object') return null;
+    const key = bgKey(loc);
+    if (!key) return null;
+    if (bgs[key]) return { key, url: bgs[key] };
+    const ws = bgStems(key);
+    if (!ws.length) return null;
+    let best = null, bestScore = 0;
+    for (const [k, url] of Object.entries(bgs)) {
+        if (!url) continue;
+        const ks = bgStems(k);
+        const common = ws.filter(w => ks.includes(w)).length;
+        const score = common / Math.max(ws.length, ks.length, 1);
+        if (common >= 1 && score >= 0.5 && score > bestScore) { bestScore = score; best = { key: k, url }; }
+    }
+    return best;
+}
 const bgFailed = new Set();
 function autoPlaceBg(loc) {
     const key = bgKey(loc);
     if (!key || C().chatMetadata?.hw_bg_loc === key || bgFailed.has(key)) return;
+    const hit = findCachedBg(C().chatMetadata?.hw_bgs, loc);
+    if (hit && C().chatMetadata?.hw_bg === hit.url) {
+        C().chatMetadata.hw_bg_loc = key;
+        C().saveMetadataDebounced?.();
+        return;
+    }
     queueImg(() => placeImage(true, false));
 }
 async function placeImage(auto, force) {
@@ -1072,11 +1158,11 @@ async function placeImage(auto, force) {
     const st = findState().state;
     const loc = String(st.loc || '').trim(), key = bgKey(loc);
     if (!key) { if (!auto) toast('info', 'Место ещё не определено — сделайте хотя бы один ход'); return; }
-    const use = async (url) => {
+    const use = async (url, storeKey = key) => {
         const md = C().chatMetadata;
         md.hw_bgs = md.hw_bgs || {};
-        delete md.hw_bgs[key];
-        md.hw_bgs[key] = url;
+        delete md.hw_bgs[storeKey];
+        md.hw_bgs[storeKey] = url;
         const keys = Object.keys(md.hw_bgs);
         for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete md.hw_bgs[k];
         if (bgKey(findState().state.loc) === key) { md.hw_bg = url; md.hw_bg_loc = key; }
@@ -1084,6 +1170,8 @@ async function placeImage(auto, force) {
         applyBg();
     };
     if (auto && c.chatMetadata.hw_bg_loc === key) return;
+    const hit = findCachedBg(c.chatMetadata.hw_bgs, loc);
+    if (!force && s.bgCache && hit) { await use(hit.url, hit.key); return; }
     const cached = c.chatMetadata.hw_bgs?.[key];
     if (!force && s.bgCache && cached) { await use(cached); return; }
     try {
@@ -1272,6 +1360,29 @@ function markThoughts() {
         if (Q_EDGE.test(rest)) q.classList.add('hw-thought');
     });
 }
+function decorateMsgSugs(mesEl, mesId) {
+    const mesText = mesEl.querySelector('.mes_text');
+    if (!mesText) return;
+    const sugs = C().chat?.[Number(mesId)]?.extra?.hw_sugs;
+    let box = mesEl.querySelector('.hw-msg-sugs');
+    if (!Array.isArray(sugs) || !sugs.length) { if (box) box.remove(); return; }
+    if (!box) {
+        box = document.createElement('div');
+        box.className = 'hw-msg-sugs';
+        mesText.appendChild(box);
+    }
+    const sig = JSON.stringify(sugs);
+    if (box.dataset.sig === sig) return;
+    box.dataset.sig = sig;
+    box.innerHTML = sugs.map((t, i) => {
+        const k = `m${mesId}|${i}`;
+        const head = `${t.who} · ${t.tag}`;
+        const sTxt = t.short ? `: ${t.short}` : '';
+        const fTxt = t.full ? `: ${t.full}` : sTxt;
+        return `<span class='hw-sug${openSugs.has(k) ? ' hw-open' : ''}' data-sug='${esc(k)}' data-full='${esc(`${head}${fTxt}`)}'>`
+            + `<b class='hw-sug-t'>${esc(head)}</b><span class='hw-sug-s'>${esc(sTxt)}</span><span class='hw-sug-f'>${esc(fTxt)}</span></span>`;
+    }).join('');
+}
 function decorateScenes() {
     document.querySelectorAll('#chat .mes[mesid]').forEach(mesEl => {
         const mesId = mesEl.getAttribute('mesid');
@@ -1297,6 +1408,7 @@ function decorateScenes() {
             const ic = wrap.querySelector(`button[data-sact='fold'] i`);
             if (ic) ic.className = `fa-solid fa-chevron-${folded ? 'down' : 'up'}`;
         });
+        decorateMsgSugs(mesEl, mesId);
     });
 }
 function decorateBubbles() {
@@ -1305,14 +1417,19 @@ function decorateBubbles() {
     try {
         markThoughts();
         const st = findState().state;
+        for (const e of st.ents) { const u = imgOf(e); if (u) preloadAva(u); }
         document.querySelectorAll('#chat .custom-hw-say:not([data-hw])').forEach(el => {
             el.setAttribute('data-hw', '1');
             const ent = findEnt(st, el.getAttribute('data-n') || el.querySelector('.custom-hw-name')?.textContent || '');
+            if (ent?.p) el.classList.add('hw-say-hero');
             const av = el.querySelector('.custom-hw-ava');
             const u = ent ? imgOf(ent) : '';
             if (u && av) {
+                preloadAva(u);
                 const img = document.createElement('img');
                 img.referrerPolicy = 'no-referrer';
+                img.decoding = 'sync';
+                img.loading = 'eager';
                 img.alt = '';
                 img.addEventListener('error', () => img.remove());
                 img.src = safeUrl(u);
@@ -1863,6 +1980,7 @@ function buildDom() {
     <select id='hw_force' class='text_pole'><option value='auto'>авто (по карточке персонажа)</option><option value='on'>всегда включён</option><option value='off'>выключен</option></select>
 	<label for='hw_heroact'>Отыгрыш героя рассказчиком</label>
     <select id='hw_heroact' class='text_pole'>
+     <option value='director'>по указаниям (пишет действия, реплики и решения за героя)</option>
      <option value='free'>свободный (описывает действия, реплики и может решать за героя)</option>
      <option value='hiwaifu'>как в HiWaifu (оформляет действия и реплики героя, без ключевых решений)</option>
      <option value='strict'>строго по игроку (не говорить и не решать за героя)</option>
@@ -1985,9 +2103,9 @@ function buildDom() {
     if (chatEl) {
         let t = null;
         new MutationObserver(() => {
-            if (decorating || generating) return;
+            if (decorating) return;
             clearTimeout(t);
-            t = setTimeout(decorateBubbles, 150);
+            t = setTimeout(decorateBubbles, 60);
         }).observe(chatEl, { childList: true, subtree: true });
         chatEl.addEventListener('click', (ev) => {
             const btn = ev.target.closest('.hw-scene-wrap [data-sact]');
