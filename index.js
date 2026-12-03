@@ -1,6 +1,36 @@
 // HW Engine 2.4 — движок карточек, времени, памяти, команд и вариантов в стиле dream.hiwaifu для SillyTavern.
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
+if (!globalThis._hwFetchPatched) {
+    globalThis._hwFetchPatched = true;
+    const fixKimiBody = (raw) => {
+        if (typeof raw !== 'string' || !raw.includes('kimi-k3.1')) return null;
+        const data = JSON.parse(raw);
+        const ok = ['low', 'high', 'max'];
+        if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) data.reasoning_effort = 'low';
+        if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
+            data.reasoning.effort = 'low';
+        }
+        console.log('[HW] Исправлен reasoning_effort для Kimi ->', data.reasoning_effort);
+        return JSON.stringify(data);
+    };
+    const origFetch = globalThis.fetch.bind(globalThis);
+    globalThis.fetch = async (input, init) => {
+        try {
+            const isReq = typeof Request !== 'undefined' && input instanceof Request;
+            const url = typeof input === 'string' ? input : (input?.url || '');
+            if (url.includes('/api/backends/chat-completions/generate')) {
+                const rawBody = typeof init?.body === 'string' ? init.body : (isReq ? await input.clone().text() : '');
+                const fixed = fixKimiBody(rawBody);
+                if (fixed) {
+                    if (isReq) input = new Request(input, { body: fixed });
+                    else init = { ...init, body: fixed };
+                }
+            }
+        } catch (e) { /* noop */ }
+        return origFetch(input, init);
+    };
+}
 const EXT = 'hw-engine';
 const MOODS = ['tense', 'action', 'sad', 'mystery', 'romantic', 'joyful', 'calm', 'horror'];
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -2216,46 +2246,6 @@ jQuery(async () => {
         bindEvents();
         syncSettingsUi();
         refreshAll();
-        if (!window._hwFetchPatched) {
-            window._hwFetchPatched = true;
-            const fixKimiBody = (raw) => {
-                if (typeof raw !== 'string') return null;
-                const data = JSON.parse(raw);
-                if (!/kimi-k3\.1/i.test(String(data?.nanogpt_model || data?.model || ''))) return null;
-                const ok = ['low', 'high', 'max'];
-                if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) data.reasoning_effort = 'low';
-                if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
-                    data.reasoning.effort = 'low';
-                }
-                return JSON.stringify(data);
-            };
-            const origFetch = window.fetch.bind(window);
-            window.fetch = async (input, init) => {
-                try {
-                    const isReq = typeof Request !== 'undefined' && input instanceof Request;
-                    const url = typeof input === 'string' ? input : (input?.url || '');
-                    if (url.includes('/api/backends/chat-completions/generate')) {
-                        const rawBody = typeof init?.body === 'string' ? init.body : (isReq ? await input.clone().text() : '');
-                        const fixed = fixKimiBody(rawBody);
-                        if (fixed) {
-                            if (isReq) input = new Request(input, { body: fixed });
-                            else init = { ...init, body: fixed };
-                        }
-                    }
-                } catch (e) { /* noop */ }
-                return origFetch(input, init);
-            };
-            if (window.jQuery?.ajaxPrefilter) {
-                window.jQuery.ajaxPrefilter((options) => {
-                    try {
-                        if (String(options?.url || '').includes('/api/backends/chat-completions/generate')) {
-                            const fixed = fixKimiBody(options.data);
-                            if (fixed) options.data = fixed;
-                        }
-                    } catch (e) { /* noop */ }
-                });
-            }
-        }
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
         console.log('[HW] HW Engine готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
