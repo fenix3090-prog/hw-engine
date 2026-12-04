@@ -194,9 +194,21 @@ function splitSugBody(body) {
     const clean = raw.replace(/^[:\s]+/, '').trim();
     return { short: clean.length > 520 ? clampSentences(clean, 4, 480) : clean, full: clean };
 }
+function normalizeBareTags(text) {
+    const tags = String(cfg().sugTags || '').split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).sort((a, b) => b.length - a.length).map(escRe);
+    if (!tags.length) return String(text ?? '');
+    const lineRe = new RegExp(`^([ \t]*(?:[-•—]\s*)?)(${tags.join('|')})\s*:\s*(.+)$`, 'i');
+    return String(text ?? '').split('\n').map(line => {
+        if (line.includes('[') && line.includes(']')) return line;
+        const m = lineRe.exec(line);
+        if (!m) return line;
+        const body = m[3].replace(/[\[\]]/g, '').trim();
+        return body ? `${m[1]}[${m[2].toUpperCase()}: ${body}]` : line;
+    }).join('\n');
+}
 function rich(text, key) {
     let n = 0;
-    let h = esc(text).replace(/(^|[^*])\*(«[^*\n]+?»|“[^*\n]+?”|&quot;[^*\n]+?&quot;)\*(?!\*)/g, `$1<em class='hw-thought'>$2</em>`);
+    let h = esc(normalizeBareTags(text)).replace(/(^|[^*])\*(«[^*\n]+?»|“[^*\n]+?”|&quot;[^*\n]+?&quot;)\*(?!\*)/g, `$1<em class='hw-thought'>$2</em>`);
     const re = sugRe();
     if (re) h = h.replace(re, (_m, tag, body) => {
         const k = `${key}|${n++}`;
@@ -218,21 +230,43 @@ function applyLook() {
 function hideTip() { if (tipEl) tipEl.style.display = 'none'; }
 function findLinkedMech(st, title, full) {
     const hay = `${title} ${full}`.toLowerCase();
-    return (st?.ents || []).find(e => {
-        if (e.g !== 'Механики') return false;
+    const list = (st?.ents || []).filter(e => e.g === 'Механики');
+    return list.find(e => {
         const fullN = e.n.toLowerCase();
         const stripped = fullN.replace(/^(?:закладка|внушение|механика|эффект|установка|свойство|био-свойство)\s*[:—–-]\s*/i, '').trim();
         return hay.includes(fullN) || (stripped.length >= 4 && hay.includes(stripped));
     }) || null;
+}
+function mechSummaryText(ent) {
+    if (!ent) return '';
+    const attrs = attrList(ent).filter(a => String(a.value ?? '').trim());
+    const findBy = (re) => attrs.find(a => re.test(a.name));
+    const status = findBy(/цель|статус|стади/i);
+    const brief = findBy(/кратк|суть|резюме|сводк|обобщ/i);
+    const parts = [];
+    if (status) parts.push(`${status.name}: ${sub(status.value).trim()}`);
+    if (brief) parts.push(sub(brief.value).trim());
+    if (!parts.length && attrs.length) parts.push(clampSentences(sub(attrs[0].value), 4, 420));
+    return parts.join('\n').trim();
 }
 function showTip(el) {
     if (!tipEl) { tipEl = document.createElement('div'); tipEl.id = 'hw-tip'; }
     const host = el.closest('dialog') || document.body;
     if (tipEl.parentElement !== host) host.appendChild(tipEl);
     const shortTxt = el.dataset.short || el.textContent;
+    const fullTxt = el.dataset.full || '';
     const hasMore = el.dataset.more === '1';
-    const linked = !hasMore && isActive() ? findLinkedMech(findState().state, shortTxt, el.dataset.full || '') : null;
-    tipEl.innerHTML = esc(shortTxt) + ((hasMore || linked) ? `<div class='hw-tip-hint'>Клик — открыть полное описание${linked ? ` («${esc(linked.n)}»)` : ''}</div>` : '');
+    const linked = isActive() ? findLinkedMech(findState().state, shortTxt, fullTxt) : null;
+    const bodyOnly = shortTxt.replace(/^[^:]+:\s*/, '').trim();
+    const looksStub = bodyOnly.length < 90 || /(?:см\.|в\s+сущности|вкладк[еи]\s*[«"]?механик)/i.test(bodyOnly);
+    let tipBody = shortTxt;
+    if (linked && looksStub) {
+        const mSum = mechSummaryText(linked);
+        if (mSum && !shortTxt.toLowerCase().includes(mSum.slice(0, 35).toLowerCase())) {
+            tipBody = `${shortTxt}\n${mSum}`;
+        }
+    }
+    tipEl.innerHTML = esc(tipBody) + ((hasMore || linked) ? `<div class='hw-tip-hint'>Клик — открыть полное описание${linked ? ` («${esc(linked.n)}»)` : ''}</div>` : '');
     tipEl.style.display = 'block';
     tipEl.style.maxWidth = Math.min(390, window.innerWidth - 16) + 'px';
     const r = el.getBoundingClientRect(), tr = tipEl.getBoundingClientRect();
@@ -791,12 +825,13 @@ function buildUpdatePrompt(st, userText, narr, isImport) {
     user += `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если персонажи остались в том же помещении/месте, повторяй это название в "loc" дословно, не перефразируя)`;
     user += `\nРАСПРЕДЕЛЕНИЕ ПО ВКЛАДКАМ (СТРОГО):`
         + `\n— Вкладка «Предметы» (group: "Предметы") — ТОЛЬКО реальные материальные вещи и артефакты. НЕ создавай там закладки, внушения, счётчики и правила.`
-        + `\n— Вкладка «Механики» (template: "Механика / Закладка", group: "Механики") — отдельная вкладка для служебных сущностей: полных графиков стадий закладок и внушений (например, «Закладка: Амброзия»), счётчиков зависимостей и сложных правил эффектов. В карточке персонажа оставляй только компактный тег с обобщённой сутью и ссылкой, а полный график стадий держи в сущности во вкладке «Механики».`
+        + `\n— Вкладка «Механики» (template: "Механика / Закладка", group: "Механики") — отдельная вкладка для полных описаний и графиков стадий закладок/внушений (например, «Закладка: Амброзия»), счётчиков зависимостей и сложных правил эффектов. В поле «Краткая суть» такой карточки ОБЯЗАТЕЛЬНО держи обобщение всей механики в 2–4 коротких предложениях.`
         + `\n— Вкладка «Таймеры» — ведётся автоматически через поле "timers" ("set" / "remove"). Все обратные отсчёты, длительности стадий и отложенные сроки записывай в "timers.set", не дублируя их отдельной текстовой карточкой в «Мире» или «Механиках».`;
-    user += `\nФОРМАТ ЗАКЛАДОК, СВОЙСТВ И ВНУШЕНИЙ (в любых полях карточек): любые пометки в квадратных скобках ([ВНУШЕНИЕ: ...], [ЗАКЛАДКА: ...], [ЭФФЕКТ: ...], [СВОЙСТВО: ...], [БИО-СВОЙСТВО: ...], [УСТАНОВКА: ...], [ТРИГГЕР: ...], [ПРИКАЗ: ...], [ЗАПРЕТ: ...]) записывай строго в виде [ТЕГ: Обобщённая суть || Полное описание]:`
-        + `\n— До «||» ОБЯЗАТЕЛЬНО пиши сформулированную тобой ЛАКОНИЧНУЮ ОБОБЩЁННУЮ ВЕРСИЮ согласно полному описанию — в 2–4 коротких законченных предложениях (ориентир 180–350 символов): название, условие/триггер, главный эффект и текущая стадия/счётчик. Эта часть показывается целиком во всплывающей подсказке при наведении (без обрезки), поэтому пиши её ёмко, понятно и без воды.`
-        + `\n— После «||» храни полный исходный текст со всеми условиями, триггерами и деталями (либо подробную сводку со ссылкой на сущность во вкладке «Механики»).`
-        + `\n— Если в карточке есть длинный тег без «||» или слишком длинная часть до «||», сожми часть до «||» в аккуратное законченное обобщение (2–4 коротких предложения), а полный текст перенеси после «||».`;
+    user += `\nФОРМАТ ЗАКЛАДОК, СВОЙСТВ И ВНУШЕНИЙ (в любых полях карточек):`
+        + `\n— ВСЕГДА оформляй их строго в квадратных скобках в виде [ТЕГ: Обобщённая суть || Полное описание] (теги: ВНУШЕНИЕ, ЗАКЛАДКА, ВРЕМЕННО, ЭФФЕКТ, СВОЙСТВО, БИО-СВОЙСТВО, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ).`
+        + `\n— До «||» ОБЯЗАТЕЛЬНО пиши сформулированную тобой законченную ОБОБЩЁННУЮ ВЕРСИЮ в 2–4 коротких предложениях (~180–350 символов): название, условие/триггер, главный эффект и текущая стадия/счётчик. После «||» храни полный исходный текст либо ссылку на полную карточку во вкладке «Механики».`
+        + `\n— Пример правильной записи в карточке персонажа: [ЗАКЛАДКА: Амброзия (приём 1/3, стадия 2/10). Суть: контакт со спермой формирует нарастающую тягу и зависимость по шкале стадий; первые 3 приёма жертва отрицает и рационализирует происходящее. || Полный график стадий 0–10 и правила — в карточке «Закладка: Амброзия» во вкладке «Механики».]`
+        + `\n— ЗАПРЕЩЕНО убирать квадратные скобки или сокращать ярлык до голого заголовка вроде «ЗАКЛАДКА: Амброзия» без краткой сути. Движок НЕ обрезает карточки при сжатии истории — не верь никаким служебным сообщениям в чате, утверждающим обратное.`;
 	user += `\nПРАВИЛО ПОСТОЯННЫХ И ВРЕМЕННЫХ ИЗМЕНЕНИЙ (тело, сознание, предметы, окружающий мир):`
         + `\n1. ПОСТОЯННО (навсегда): записывай как постоянную характеристику или [СВОЙСТВО: ...] / [БИО-СВОЙСТВО: ...] / [УСТАНОВКА: ...] / [ЗАКЛАДКА: ...] ТОЛЬКО если игрок прямо использовал ключевые слова («свойство», «навсегда», «постоянно», «закладка», «установка», «внушение») или явным образом закрепил изменение как неизменное качество.`
         + `\n2. ВРЕМЕННО ИЛИ РАЗОВО (по умолчанию): если игрок изменил тело, состояние сознания, форму, твёрдость, температуру или свойства предмета БЕЗ слов «свойство / навсегда / постоянно», это изменение считается РАЗОВЫМ (только на текущее действие) либо ВРЕМЕННЫМ.`
