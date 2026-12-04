@@ -104,6 +104,7 @@ const audio = new Audio();
 audio.loop = true;
 const openEnts = new Set(), openAttrs = new Set(), openSugs = new Set();
 const foldedImgs = new Set();
+let oldCharsOpen = false;
 let generating = false, decorating = false;
 const avaCache = new Map();
 let sayLookup = [];
@@ -453,6 +454,8 @@ function retitle(st, a, b) {
     if (!st || !Array.isArray(st.ents)) return;
     for (const e of st.ents) if (e.n === a) e.n = b;
     if (st.chg && a in st.chg) { st.chg[b] = st.chg[a]; delete st.chg[a]; }
+    if (Array.isArray(st.here)) st.here = st.here.map(x => (x === a ? b : x));
+    if (st.seen && a in st.seen) { st.seen[b] = st.seen[a]; delete st.seen[a]; }
 }
 // замена имён в уже идущей игре: сообщения, снимки карточек, хроника, архив, картинки
 async function renameInChat(map, title) {
@@ -640,6 +643,8 @@ function norm(st) {
     st.chg = (st.chg && typeof st.chg === 'object') ? st.chg : {};
     st.ev = st.ev || {};
     st.loc = st.loc || '';
+    st.here = Array.isArray(st.here) ? st.here : null;
+    st.seen = (st.seen && typeof st.seen === 'object') ? st.seen : {};
     return st;
 }
 function initialState() {
@@ -688,13 +693,68 @@ function stem(n) {
     const w = firstWord(n).toLowerCase();
     return (w.length >= 4 && 'аяоеёуюыиьй'.includes(w[w.length - 1])) ? w.slice(0, -1) : w;
 }
+function hasName(text, name) {
+    const st = stem(name);
+    if (!st || !text) return false;
+    return new RegExp(`(?:^|[^а-яёa-z0-9_])${escRe(st)}`, 'i').test(text);
+}
 function recentText(n, list) {
     const chat = (list || C().chat || []).filter(m => m && !m.is_system);
-    return chat.slice(-n).map(m => m.mes || '').join('\n').toLowerCase();
+    return chat.slice(-n).map(m => stripNarr(m.mes || '')).join('\n').toLowerCase();
 }
-function inScene(e, text) {
+function inScene(e, text, st) {
     if (e.p || !isSceneGroup(e.g)) return true;
-    return text.includes(stem(e.n));
+    if (Array.isArray(st?.here) && st.here.includes(e.n)) return true;
+    return hasName(text, e.n);
+}
+function isClearlyElsewhere(e, st) {
+    const eLoc = String(e.a?.['Состояние и место'] || '').toLowerCase();
+    if (!eLoc) return false;
+    const p = st.ents.find(x => x.p);
+    const pLoc = `${st.loc || ''} ${p?.a?.['Состояние и место'] || ''}`.toLowerCase();
+    const floorOf = (t) => (/подвал/.test(t) ? 'b' : (/(?:1-?й|перв\w*)\s+этаж|общий\s+зал/.test(t) ? '1' : (/(?:2-?й|втор\w*)\s+этаж|спальн/.test(t) ? '2' : '')));
+    const ef = floorOf(eLoc), pf = floorOf(pLoc);
+    if (ef && pf && ef !== pf) return true;
+    const awayRe = [
+        /пост\s+страж|на\s+посту/, /в\s+гостях/, /в\s+деревне/, /в\s+городе/,
+        /на\s+рынке/, /в\s+таверне/, /в\s+лесу/, /вне\s+(?:дома|усадьб)/,
+        /ушёл|ушла|уехал|отсутствует|далеко/
+    ];
+    for (const re of awayRe) if (re.test(eLoc) && !re.test(pLoc)) return true;
+    return false;
+}
+function classifyChars(st, chars) {
+    const core = (C().chat || []).filter(m => m && !m.is_system);
+    const total = core.length;
+    const RECENT_MSGS = 20;
+    const lastMention = (name, limit) => {
+        const start = Math.max(0, total - limit);
+        for (let i = total - 1; i >= start; i--) {
+            if (hasName(stripNarr(core[i].mes || ''), name)) return i;
+        }
+        return -1;
+    };
+    const lastTxt = total ? stripNarr(core[total - 1].mes || '') : '';
+    const now = [], recent = [], old = [];
+    const hereSet = Array.isArray(st.here) ? new Set(st.here) : null;
+    for (const e of chars) {
+        const isNow = hereSet
+            ? hereSet.has(e.n)
+            : (!isClearlyElsewhere(e, st) && hasName(lastTxt, e.n));
+        if (isNow) { now.push(e); continue; }
+        const seen = Number.isFinite(st.seen?.[e.n]) ? st.seen[e.n] : null;
+        if (seen !== null) {
+            if ((total - seen) <= RECENT_MSGS) recent.push({ e, rank: seen });
+            else old.push({ e, rank: seen });
+        } else {
+            const mIdx = lastMention(e.n, 14);
+            if (mIdx >= 0) recent.push({ e, rank: mIdx });
+            else old.push({ e, rank: -1 });
+        }
+    }
+    recent.sort((a, b) => b.rank - a.rank);
+    old.sort((a, b) => b.rank - a.rank);
+    return { now, recent: recent.map(x => x.e), old: old.map(x => x.e) };
 }
 function findEnt(st, name) {
     const n = String(name ?? '').trim().toLowerCase();
@@ -740,7 +800,7 @@ function timersText(st) {
 function narratorText(st, list) {
     const text = recentText(6, list);
     const full = [], brief = [];
-    for (const e of st.ents) (inScene(e, text) ? full : brief).push(e);
+    for (const e of st.ents) (inScene(e, text, st) ? full : brief).push(e);
     let out = '[ПАМЯТЬ МИРА — актуальные карточки движка. Это каноничное состояние на данный момент: опирайся на него и не противоречь ему. Карточки ведёт технический модуль — не выводи их в ответе.]\n'
         + `Сейчас: ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)}).\n\n`
         + full.map(e => entBlock(e, false)).join('\n\n');
@@ -811,7 +871,7 @@ function commandText(list) {
 function buildUpdatePrompt(st, userText, narr, isImport) {
     const text = (userText + '\n' + narr).toLowerCase() + '\n' + recentText(4);
     const full = [], brief = [];
-    for (const e of st.ents) ((isImport || inScene(e, text)) ? full : brief).push(e);
+    for (const e of st.ents) ((isImport || inScene(e, text, st)) ? full : brief).push(e);
     const tpl = S.creation_templates.map(t => `• «${t.title}» → группа «${t.target_group}»${t.name_source ? ` (имя карточки: ${t.name_source})` : ''}.\n  Когда создавать: ${t.trigger}\n  Когда удалять: ${t.delete_trigger}\n  Атрибуты: ` + t.attributes.map(a => `${a.name} (${a.rule})`).join('; ')).join('\n');
     const system = S.tracker_system + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА ЭТОЙ ИГРЫ:\n' + (S.tracker_notes || []).map(n => `— ${n}`).join('\n');
     let user = `ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ:\n${tpl}\n\nТЕКУЩИЕ КАРТОЧКИ:\n${full.map(e => entBlock(e, true)).join('\n\n')}`;
@@ -821,7 +881,8 @@ function buildUpdatePrompt(st, userText, narr, isImport) {
     user += `\nОБЯЗАТЕЛЬНЫЙ ПРОТОКОЛ ВРЕМЕНИ И СЧЁТЧИКОВ (выполняй в каждом JSON-ответе без исключений):`
         + `\n1. Поле "time" ОБЯЗАТЕЛЬНО должно сдвигаться вперёд на фактическую длительность сцены (короткая реплика: +1–2 мин, разговор: +3–5 мин, перемещение/быт/процедуры: +10–30 мин). Оставлять время без изменений разрешено ТОЛЬКО если ход описывает мгновенную мысль или реакцию в 1–2 секунды.`
         + `\n2. Любая временная ступень закладки, внушения или эффекта (например, «1ст ШОК (30м)», «2ст ОТХОДНЯК (1ч)» и т.п.) ОБЯЗАТЕЛЬНО дублируется в "timers.set" с точным временем окончания "until" = новое "time" + длительность ступени (например: {"name": "Ступень закладки (Имя)", "until": "1566-09-01 09:55", "note": "Перевести на следующую ступень"}).`
-        + `\n3. При каждом новом приёме/контакте с веществом закладки сразу увеличивай счётчик приёмов и переводи ступень на стартовую в этом же ходе.`;
+        + `\n3. При каждом новом приёме/контакте с веществом закладки сразу увеличивай счётчик приёмов и переводи ступень на стартовую в этом же ходе.`
+        + `\n4. Поле "present": [...] — ОБЯЗАТЕЛЬНО верни массив имён (точно как в карточках) ТОЛЬКО тех персонажей, которые ФИЗИЧЕСКИ находятся прямо сейчас в одной комнате/сцене рядом с {{user}} (в прямой видимости или личном контакте). Если персонаж на другом этаже, в другом здании/месте, ушёл или лишь упоминался в мыслях/разговоре — его НЕ должно быть в "present" (если {{user}} сейчас один, верни "present": []).`;
     user += `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если персонажи остались в том же помещении/месте, повторяй это название в "loc" дословно, не перефразируя)`;
     user += `\nРАСПРЕДЕЛЕНИЕ ПО ВКЛАДКАМ (СТРОГО):`
         + `\n— Вкладка «Предметы» (group: "Предметы") — ТОЛЬКО реальные материальные вещи и артефакты. НЕ создавай там закладки, внушения, счётчики и правила.`
@@ -915,7 +976,28 @@ function applyPatch(st, p, opt = {}) {
     }
     for (const name of Array.isArray(p.delete) ? p.delete : []) {
         const ent = findEnt(st, name);
-        if (ent && !ent.p && !S.entities.some(e => e.name === ent.n)) st.ents = st.ents.filter(e => e !== ent);
+        if (ent && !ent.p && !/^мир\s*\/\s*время$/i.test(ent.n)) {
+            st.ents = st.ents.filter(e => e !== ent);
+            if (Array.isArray(st.here)) st.here = st.here.filter(x => x !== ent.n);
+            delete st.seen[ent.n];
+        }
+    }
+    if (Array.isArray(p.present)) {
+        const seenAt = opt.logIdx ?? (C().chat || []).filter(m => m && !m.is_system).length;
+        const here = [];
+        for (const rawName of p.present) {
+            const ent = findEnt(st, rawName);
+            if (ent && !ent.p && !here.includes(ent.n)) {
+                here.push(ent.n);
+                st.seen[ent.n] = seenAt;
+            }
+        }
+        st.here = here;
+    } else if (Array.isArray(st.here)) {
+        st.here = st.here.filter(n => {
+            const ent = st.ents.find(x => x.n === n);
+            return ent && !isClearlyElsewhere(ent, st);
+        });
     }
     const tm = p.timers;
     if (tm && typeof tm === 'object') {
@@ -1312,7 +1394,8 @@ async function sceneImage(targetIdx = null, replaceImgIdx = null) {
     const msg = c.chat[idx];
     const text = recentText(3);
     const p = st.ents.find(e => e.p) || st.ents[0];
-    const who = st.ents.filter(e => e.g === 'Characters' && (e.p || text.includes(stem(e.n)))).slice(0, 5)
+    const inNow = new Set(classifyChars(st, st.ents.filter(e => !e.p && e.g === 'Characters')).now.map(e => e.n));
+    const who = st.ents.filter(e => e.g === 'Characters' && (e.p || inNow.has(e.n))).slice(0, 5)
         .map(e => `— ${e.n}: ${e.a['Внешность и параметры'] || ''} Одежда: ${e.a['Экипировка'] || ''} Сейчас: ${e.a['Состояние и место'] || ''}`).join('\n');
     const src = `МЕСТО И ВРЕМЯ: ${st.loc || ''}; ${humanDate(st.time)}, ${clock(st.time)}. ${p.a['Состояние и место'] || ''}\n\nКТО В СЦЕНЕ:\n${who}\n\nТЕКСТ СЦЕНЫ:\n${stripNarr(msg.mes).slice(-2500)}`;
     let prompt = await buildImgPrompt('scene', src, `${st.loc}. ${stripNarr(msg.mes).slice(0, 500)}`);
@@ -1436,10 +1519,9 @@ function renderLeft(st) {
     const time = `<div class='hw-time'><i class='fa-regular fa-clock'></i> <b>${clock(st.time)}</b> ${esc(humanDate(st.time))} · День ${dayNo(st.time)}</div>`;
     if (s.hudMin) return `<div class='hw-card hw-hud hw-mini'>${avatar(p, 'hw-av')}<div class='hw-hud-body'><div class='hw-hud-name'>${esc(p.n)}</div>${time}</div>${ctl}</div>${status}`;
     const rows = attrList(p).filter(a => a.meta.hud).map(a => `<div class='hw-row' title='${esc(sub(a.name + ': ' + a.value))}'><span class='hw-k'>${esc(hudKey(a.name))}</span><span class='hw-v'>${esc(sub(a.value))}</span></div>`).join('');
-    const text = recentText(2);
-    const present = st.ents.filter(e => !e.p && e.g === 'Characters' && text.includes(stem(e.n))).map(e => `<a data-act='goto' data-ent='${esc(e.n)}'>${esc(e.n)}</a>`);
+    const present = classifyChars(st, st.ents.filter(e => !e.p && e.g === 'Characters')).now.map(e => `<a data-act='goto' data-ent='${esc(e.n)}'>${esc(e.n)}</a>`);
     return `<div class='hw-card hw-hud'>${avatar(p, 'hw-av hw-av-lg')}<div class='hw-hud-body'><div class='hw-hud-name'>${esc(p.n)}</div>${rows}${time}</div>${ctl}</div>`
-        + (present.length ? `<div class='hw-chip'><span>ПЕРСОНАЖИ</span> ${present.join(', ')}</div>` : '')
+        + (present.length ? `<div class='hw-chip'><span>В СЦЕНЕ</span> ${present.join(', ')}</div>` : '')
         + `<div class='hw-tools'>`
         + `<button data-act='update' title='Пересчитать карточки по последнему ходу'><i class='fa-solid fa-rotate'></i></button>`
         + `<button data-act='scene' title='Нарисовать текущую сцену с персонажами (картинка в ленту чата)'><i class='fa-solid fa-image'></i></button>`
@@ -1469,7 +1551,7 @@ function entRow(e, st) {
     if (isOpen) {
         const isSysCard = e.g === 'Механики' || e.g === 'Таймеры';
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${attrs.map(a => attrCard(a, cm?.[a.name], e.n)).join('')}`
-            + `<div class='hw-ent-tools'>${isSysCard ? '' : `<button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button>`}<button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${S.entities.some(x => x.name === e.n) ? '' : `<button data-act='del'>Удалить</button>`}</div></div>`;
+            + `<div class='hw-ent-tools'>${isSysCard ? '' : `<button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button>`}<button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
@@ -1505,10 +1587,10 @@ function renderRight(st) {
         body += `<div data-ent='${esc(p.n)}'>` + groups.map(g => `<details class='hw-group' open><summary>${esc(g.g)} <small>${g.items.length}</small></summary>${g.items.map(a => attrCard(a, cm?.[a.name], p.n)).join('')}</details>`).join('')
             + `<div class='hw-ent-tools'><button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
     } else if (s.tab === 'chars') {
-        const now = chars.filter(e => text.includes(stem(e.n)));
-        const rest = chars.filter(e => !now.includes(e));
-        if (now.length) body += `<div class='hw-sec hw-sec-now'>В этом ходе <small>${now.length}</small></div>${now.map(e => entRow(e, st)).join('')}`;
-        if (rest.length) body += `<div class='hw-sec'>Персонажи <small>${rest.length}</small></div>${rest.map(e => entRow(e, st)).join('')}`;
+        const { now, recent, old } = classifyChars(st, chars);
+        if (now.length) body += `<div class='hw-sec hw-sec-now'>В сцене сейчас <small>${now.length}</small></div>${now.map(e => entRow(e, st)).join('')}`;
+        if (recent.length) body += `<div class='hw-sec'>Недавние <small>${recent.length}</small></div>${recent.map(e => entRow(e, st)).join('')}`;
+        if (old.length) body += `<details class='hw-group hw-old-group' data-old-chars='1'${oldCharsOpen ? ' open' : ''}><summary>Давние <small>${old.length}</small>${hasChg(old) ? `<i class='hw-dot'></i>` : ''}</summary>${old.map(e => entRow(e, st)).join('')}</details>`;
         if (!chars.length) body += `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Карточек персонажей пока нет.</div></div>`;
         body += tools;
     } else if (s.tab === 'items') {
@@ -1556,7 +1638,7 @@ function renderRight(st) {
             : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Крупных локаций пока нет (усадьба Сильверов ведётся в карточке «Мир / Время» во вкладке «Мир»).</div></div>`;
         body += tools;
     } else {
-        const now = others.filter(e => isSceneGroup(e.g) && text.includes(stem(e.n)));
+        const now = others.filter(e => isSceneGroup(e.g) && hasName(text, e.n));
         body += `<div class='hw-timeline' data-act='time' title='Изменить игровое время'><i class='fa-regular fa-clock'></i> ${esc(humanDate(st.time))}, ${clock(st.time)} · День ${dayNo(st.time)} <i class='fa-solid fa-pen'></i>${st.loc ? `<div class='hw-loc'><i class='fa-solid fa-location-dot'></i> ${esc(st.loc)}</div>` : ''}</div>`;
         if (now.length) body += `<div class='hw-sec hw-sec-now'>В этом ходе</div>${now.map(e => entRow(e, st)).join('')}`;
         const order = [];
@@ -2266,7 +2348,21 @@ function onClick(ev) {
         case 'edit': editAttr(entName, t.closest('[data-attr]')?.dataset.attr); break;
         case 'img': editImage(entName); break;
         case 'gen': queueImg(() => genPortrait(entName, true)); break;
-        case 'del': C().callGenericPopup(`Удалить карточку «${esc(entName)}»?`, C().POPUP_TYPE.CONFIRM).then(r => { if (r) mutate(st => { st.ents = st.ents.filter(e => e.n !== entName); }); }); break;
+        case 'del': {
+            const isBase = S.entities.some(x => x.name === entName);
+            const note = isBase ? `<br><small>Карточка исчезнет только в текущей игре (в новых чатах стартовые карточки сохранятся).</small>` : '';
+            C().callGenericPopup(`Удалить карточку «${esc(entName)}»?${note}`, C().POPUP_TYPE.CONFIRM).then(r => {
+                if (!r) return;
+                openEnts.delete(entName);
+                mutate(st => {
+                    st.ents = st.ents.filter(e => e.n !== entName);
+                    if (Array.isArray(st.here)) st.here = st.here.filter(x => x !== entName);
+                    if (st.seen) delete st.seen[entName];
+                    if (st.chg) delete st.chg[entName];
+                });
+            });
+            break;
+        }
         case 'new': newEntity(); break;
         case 'new-mech': newMechanic(); break;
         case 'move-ent': moveEnt(entName); break;
@@ -2283,7 +2379,18 @@ function onClick(ev) {
         case 'music': s.music = !s.music; saveCfg(); syncSettingsUi(); refreshAll(); break;
         case 'hud-min': s.hudMin = !s.hudMin; saveCfg(); refreshAll(); break;
         case 'right-min': if (narrow()) openR = false; else s.rightMin = true; saveCfg(); applyLayout(); break;
-        case 'goto': { const ge = findState().state.ents.find(e => e.n === entName); s.tab = ge?.p ? 'player' : tabForGroup(ge?.g); s.rightMin = false; openR = true; openEnts.add(entName); saveCfg(); refreshAll(); document.querySelector(`#hw-right .hw-ent[data-ent='${CSS.escape(entName)}']`)?.scrollIntoView({ block: 'nearest' }); break; }
+        case 'goto': {
+            const stNow = findState().state;
+            const ge = stNow.ents.find(e => e.n === entName);
+            s.tab = ge?.p ? 'player' : tabForGroup(ge?.g);
+            if (s.tab === 'chars') {
+                const { old } = classifyChars(stNow, stNow.ents.filter(e => !e.p && e.g === 'Characters'));
+                if (old.some(e => e.n === entName)) oldCharsOpen = true;
+            }
+            s.rightMin = false; openR = true; openEnts.add(entName); saveCfg(); refreshAll();
+            document.querySelector(`#hw-right .hw-ent[data-ent='${CSS.escape(entName)}']`)?.scrollIntoView({ block: 'nearest' });
+            break;
+        }
         case 'opt-toggle': s.optOpen = !s.optOpen; saveCfg(); renderOptions(); break;
         case 'opt': { const o = parseOptions()[Number(t.dataset.i)]; if (o) sendText(sub(o), ev.shiftKey); break; }
         default: break;
@@ -2437,6 +2544,7 @@ function buildDom() {
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     left.addEventListener('click', onClick);
     right.addEventListener('click', onClick);
+    right.addEventListener('toggle', (ev) => { if (ev.target?.matches?.(`details[data-old-chars='1']`)) oldCharsOpen = !!ev.target.open; }, true);
     document.getElementById('hw-options').addEventListener('click', onClick);
     left.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.hw-grip')) startDrag(ev); });
     left.addEventListener('dblclick', (ev) => { if (ev.target.closest('.hw-grip')) { s.hudPos = null; saveCfg(); applyLayout(); } });
@@ -2476,7 +2584,7 @@ function buildDom() {
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); oldCharsOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена: в готовом запросе рассказчику исходные имена из карточки, лора и пресета заменяются действующими
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {

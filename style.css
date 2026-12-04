@@ -342,3 +342,37 @@ body.hw-on .custom-hw-ava.hw-has-ava {
     border-top: 1px solid rgba(255, 255, 255, .14);
 }
 .hw-mech-link h4 { margin: 0 0 6px; color: #e6b95c; }
+
+/* Сворачиваемая секция «Давние» и кнопка удаления карточки */
+.hw-old-group {
+    margin-top: 10px;
+    background: rgba(255, 255, 255, .02);
+    border: 1px solid var(--hw-line);
+    border-radius: 12px;
+    padding: 6px 8px;
+}
+.hw-old-group > summary {
+    cursor: pointer;
+    font-weight: 700;
+    font-size: 12px;
+    color: var(--hw-dim);
+    padding: 2px 2px 4px;
+    list-style: none;
+}
+.hw-old-group > summary::before {
+    content: '\25B8\00A0';
+    display: inline-block;
+    opacity: .8;
+}
+.hw-old-group[open] > summary::before { content: '\25BE\00A0'; }
+.hw-old-group[open] > summary { margin-bottom: 6px; color: #cfcabf; }
+.hw-old-group > summary::-webkit-details-marker { display: none; }
+.hw-ent-tools button.hw-btn-del {
+    border-color: rgba(235, 95, 95, .35);
+    color: #e69595;
+}
+.hw-ent-tools button.hw-btn-del:hover {
+    border-color: #ff6b6b;
+    color: #ff8585;
+    background: rgba(235, 95, 95, .12);
+}
