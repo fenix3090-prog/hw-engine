@@ -56,7 +56,20 @@ if (!globalThis._hwFetchPatched) {
 const EXT = 'hw-engine';
 const MOODS = ['tense', 'action', 'sad', 'mystery', 'romantic', 'joyful', 'calm', 'horror'];
 const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-const GROUP_TITLES = { Characters: 'Персонажи', Quests: 'Задания' };
+const GROUP_TITLES = { Characters: 'Персонажи', Quests: 'Задания', 'Механики': 'Механики', 'Таймеры': 'Таймеры' };
+const ALWAYS_FULL_GROUPS = ['Quests', 'Механики', 'Таймеры'];
+const MECH_TEMPLATE = {
+    title: 'Механика / Закладка',
+    target_group: 'Механики',
+    name_source: 'название механики или закладки (например: «Закладка: Амброзия»)',
+    trigger: 'Создавай для служебных сущностей, которые не являются материальными предметами, персонажами или заданиями: полные графики стадий закладок и внушений, счётчики зависимостей, скрытые правила и системные эффекты. В карточках персонажей оставляй только компактный тег с обобщённой сутью и ссылкой.',
+    delete_trigger: 'Удаляй, когда механика или закладка полностью снята и больше не действует в мире.',
+    attributes: [
+        { name: 'Цель и статус', type: 'text', value: '', rule: 'На кого действует, текущая стадия, счётчик приёмов/срабатываний, активна ли сейчас.' },
+        { name: 'Краткая суть', type: 'text', value: '', rule: 'Обобщённая суть в 2–4 коротких предложениях: что делает механика, условие срабатывания и главный эффект.' },
+        { name: 'Полные правила и стадии', type: 'text', value: '', rule: 'Подробный график стадий, длительности, триггеры переходов и детальное описание поведения без сокращений.' },
+    ],
+};
 const SCENE_GROUPS = ['Characters', 'Предметы', 'Локации', 'Спутники и творения'];
 const PORTRAIT_GROUPS = ['Characters', 'Спутники и творения'];
 const LOOK_ATTRS = ['Описание и возраст', 'Внешность и параметры', 'Экипировка', 'Вид, происхождение и облик', 'Описание и свойства', 'Расположение и облик'];
@@ -92,27 +105,69 @@ audio.loop = true;
 const openEnts = new Set(), openAttrs = new Set(), openSugs = new Set();
 const foldedImgs = new Set();
 let generating = false, decorating = false;
-const avaPreload = new Set();
+const avaCache = new Map();
+let sayLookup = [];
 function preloadAva(url) {
     const u = safeUrl(url);
-    if (!u || avaPreload.has(u)) return;
-    avaPreload.add(u);
-    const im = new Image();
-    im.referrerPolicy = 'no-referrer';
-    im.src = u;
+    if (!u || avaCache.has(u)) return;
+    const entry = { img: new Image(), ok: false, err: false };
+    entry.img.referrerPolicy = 'no-referrer';
+    entry.img.onload = () => { entry.ok = true; decorateSayFast(true); };
+    entry.img.onerror = () => { entry.err = true; };
+    entry.img.src = u;
+    avaCache.set(u, entry);
+}
+function cssEscStr(s) { return String(s ?? '').replace(/\\/g, '\\\\').replace(/"/g, '\\"'); }
+function syncSayCache(st) {
+    if (!st || !Array.isArray(st.ents)) return;
+    sayLookup = [];
+    let dyn = '';
+    for (const e of st.ents) {
+        const u = safeUrl(imgOf(e));
+        if (u) preloadAva(u);
+        const full = e.n.toLowerCase();
+        const first = firstWord(e.n).toLowerCase();
+        sayLookup.push({ full, first, isHero: !!e.p, url: u });
+        const names = [...new Set([e.n, firstWord(e.n)].map(x => String(x || '').trim()).filter(Boolean))];
+        if (!names.length) continue;
+        if (e.p) {
+            const saySel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i], body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i]`).join(', ');
+            const avaSel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i] .custom-hw-ava, body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i] .custom-hw-ava`).join(', ');
+            const nameSel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i] .custom-hw-name, body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i] .custom-hw-name`).join(', ');
+            const bubSel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i] .custom-hw-bubble, body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i] .custom-hw-bubble`).join(', ');
+            dyn += `${saySel}{grid-template-columns:minmax(0,1fr) 46px;width:fit-content;max-width:84%;margin:.25em 0 .25em auto;}`
+                + `${avaSel}{grid-column:2;grid-row:1 / span 2;}`
+                + `${nameSel}{grid-column:1;text-align:right;}`
+                + `${bubSel}{grid-column:1;background:rgba(84,62,34,.42);border-color:rgba(230,185,92,.32);}`;
+        }
+        if (u && !avaCache.get(u)?.err) {
+            const avaSel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i] .custom-hw-ava, body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i] .custom-hw-ava`).join(', ');
+            dyn += `${avaSel}{background-image:url("${u}") !important;background-size:cover !important;background-position:var(--hw-ava-pos,center 15%) !important;background-repeat:no-repeat !important;font-size:0 !important;}`;
+        }
+    }
+    let stEl = document.getElementById('hw-dyn-css');
+    if (!stEl) { stEl = document.createElement('style'); stEl.id = 'hw-dyn-css'; document.head.appendChild(stEl); }
+    if (stEl.textContent !== dyn) stEl.textContent = dyn;
+}
+function lookupSayEnt(rawName) {
+    const n = String(rawName ?? '').trim().toLowerCase();
+    if (!n) return null;
+    const fw = firstWord(n).toLowerCase();
+    return sayLookup.find(x => x.full === n) || sayLookup.find(x => x.first === fw) || null;
 }
 let BASE = null;                    // исходные шаблоны и стартовые карточки из scenario.json
 let tipEl = null;
 
 const C = () => SillyTavern.getContext();
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const unesc = (s) => String(s ?? '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const sub = (s) => { try { return C().substituteParams(String(s ?? '')); } catch (e) { return String(s ?? ''); } };
 const toast = (type, msg) => { try { globalThis.toastr?.[type]?.(msg, 'HW Engine'); } catch (e) { /* noop */ } };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const narrow = () => window.matchMedia('(max-width: 1280px)').matches;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const escRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-function isSceneGroup(g) { return SCENE_GROUPS.includes(g) || (S?.creation_templates || []).some(t => t.target_group === g); }
+function isSceneGroup(g) { if (ALWAYS_FULL_GROUPS.includes(g)) return false; return SCENE_GROUPS.includes(g) || (S?.creation_templates || []).some(t => t.target_group === g); }
 
 // ---------- оформление: мысли (голубые) и внушения (фиолетовые, свёрнутые) ----------
 function sugRe() {
@@ -134,10 +189,10 @@ function splitSugBody(body) {
     if (sep >= 0) {
         const s = raw.slice(0, sep).replace(/^[:\s]+/, '').trim();
         const f = raw.slice(sep + 2).replace(/^[:\s]+/, '').trim();
-        return { short: clampSentences(s || f, 5, 480), full: f || s };
+        return { short: s || clampSentences(f, 4, 480), full: f || s };
     }
     const clean = raw.replace(/^[:\s]+/, '').trim();
-    return { short: clampSentences(clean, 4, 380), full: clean };
+    return { short: clean.length > 520 ? clampSentences(clean, 4, 480) : clean, full: clean };
 }
 function rich(text, key) {
     let n = 0;
@@ -145,7 +200,7 @@ function rich(text, key) {
     const re = sugRe();
     if (re) h = h.replace(re, (_m, tag, body) => {
         const k = `${key}|${n++}`;
-        const { short, full } = splitSugBody(body);
+        const { short, full } = splitSugBody(unesc(body));
         const sTxt = short ? `: ${short}` : '';
         const hasMore = full && full !== short;
         return `<span class='hw-sug' data-sug='${esc(k)}' data-short='${esc(`${tag}${sTxt}`)}' data-full='${esc(full || short)}' data-more='${hasMore ? '1' : ''}'>`
@@ -161,15 +216,25 @@ function applyLook() {
     document.body.classList.toggle('hw-em-thought', !!s.thoughtEm);
 }
 function hideTip() { if (tipEl) tipEl.style.display = 'none'; }
+function findLinkedMech(st, title, full) {
+    const hay = `${title} ${full}`.toLowerCase();
+    return (st?.ents || []).find(e => {
+        if (e.g !== 'Механики') return false;
+        const fullN = e.n.toLowerCase();
+        const stripped = fullN.replace(/^(?:закладка|внушение|механика|эффект|установка|свойство|био-свойство)\s*[:—–-]\s*/i, '').trim();
+        return hay.includes(fullN) || (stripped.length >= 4 && hay.includes(stripped));
+    }) || null;
+}
 function showTip(el) {
     if (!tipEl) { tipEl = document.createElement('div'); tipEl.id = 'hw-tip'; }
     const host = el.closest('dialog') || document.body;
     if (tipEl.parentElement !== host) host.appendChild(tipEl);
     const shortTxt = el.dataset.short || el.textContent;
     const hasMore = el.dataset.more === '1';
-    tipEl.innerHTML = esc(shortTxt) + (hasMore ? `<div class='hw-tip-hint'>Клик — открыть полную версию</div>` : '');
+    const linked = !hasMore && isActive() ? findLinkedMech(findState().state, shortTxt, el.dataset.full || '') : null;
+    tipEl.innerHTML = esc(shortTxt) + ((hasMore || linked) ? `<div class='hw-tip-hint'>Клик — открыть полное описание${linked ? ` («${esc(linked.n)}»)` : ''}</div>` : '');
     tipEl.style.display = 'block';
-    tipEl.style.maxWidth = Math.min(480, window.innerWidth - 16) + 'px';
+    tipEl.style.maxWidth = Math.min(390, window.innerWidth - 16) + 'px';
     const r = el.getBoundingClientRect(), tr = tipEl.getBoundingClientRect();
     let y = r.bottom + 6;
     if (y + tr.height > window.innerHeight - 8) y = Math.max(8, r.top - tr.height - 6);
@@ -178,11 +243,21 @@ function showTip(el) {
 }
 function openSugModal(sg) {
     hideTip();
-    const title = sg.dataset.short || sg.querySelector('.hw-sug-t, .custom-hw-sug-t')?.textContent || 'Подробности';
-    const full = sg.dataset.full || title;
+    const tagTitle = sg.querySelector('.hw-sug-t, .custom-hw-sug-t')?.textContent?.trim() || 'Подробности';
+    const shortTxt = sg.dataset.short || tagTitle;
+    const full = sg.dataset.full || shortTxt;
     const bodyHtml = esc(full).replace(/\n/g, '<br>');
+    const st = isActive() ? findState().state : null;
+    const linked = st ? findLinkedMech(st, shortTxt, full) : null;
+    let mechHtml = '';
+    if (linked) {
+        const rows = attrList(linked).filter(a => String(a.value ?? '').trim()).map(a => `<p><b>${esc(a.name)}:</b><br>${esc(sub(a.value)).replace(/\n/g, '<br>')}</p>`).join('');
+        mechHtml = `<div class='hw-mech-link'><h4>Механика: ${esc(linked.n)}</h4>${rows}</div>`;
+    }
+    const sumHtml = (shortTxt && full && shortTxt !== full && !shortTxt.endsWith(full))
+        ? `<div class='hw-mech-sum'><b>Краткая суть:</b> ${esc(shortTxt)}</div>` : '';
     C().callGenericPopup(
-        `<div class='hw-aside'><h3>${esc(title)}</h3><p style='line-height:1.55;white-space:pre-wrap'>${bodyHtml}</p></div>`,
+        `<div class='hw-aside'><h3>${esc(tagTitle)}</h3>${sumHtml}<p style='line-height:1.55;white-space:pre-wrap'>${bodyHtml}</p>${mechHtml}</div>`,
         C().POPUP_TYPE.TEXT,
         '',
         { wide: true, allowVerticalScrolling: true, okButton: 'Закрыть' }
@@ -300,6 +375,8 @@ function applyScenario() {
     const src = clone(BASE);
     if (Array.isArray(o?.templates) && o.templates.length) src.creation_templates = clone(o.templates);
     if (Array.isArray(o?.entities) && o.entities.length) src.entities = clone(o.entities);
+    if (!Array.isArray(src.creation_templates)) src.creation_templates = [];
+    if (!src.creation_templates.some(t => t.target_group === 'Механики')) src.creation_templates.push(clone(MECH_TEMPLATE));
     S = deepRn(src, nmRules, false);
 }
 function ensureScenario() {
@@ -712,7 +789,14 @@ function buildUpdatePrompt(st, userText, narr, isImport) {
         + `\n2. Любая временная ступень закладки, внушения или эффекта (например, «1ст ШОК (30м)», «2ст ОТХОДНЯК (1ч)» и т.п.) ОБЯЗАТЕЛЬНО дублируется в "timers.set" с точным временем окончания "until" = новое "time" + длительность ступени (например: {"name": "Ступень закладки (Имя)", "until": "1566-09-01 09:55", "note": "Перевести на следующую ступень"}).`
         + `\n3. При каждом новом приёме/контакте с веществом закладки сразу увеличивай счётчик приёмов и переводи ступень на стартовую в этом же ходе.`;
     user += `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если персонажи остались в том же помещении/месте, повторяй это название в "loc" дословно, не перефразируя)`;
-    user += `\nФОРМАТ ЗАКЛАДОК И ВНУШЕНИЙ: любые пометки в квадратных скобках ([ВНУШЕНИЕ: ...], [ЗАКЛАДКА: ...], [ЭФФЕКТ: ...], [СВОЙСТВО: ...], [УСТАНОВКА: ...], [ПРИКАЗ: ...], [ЗАПРЕТ: ...] и т.п.) записывай строго в виде [ТЕГ: Понятная сокращённая версия в 3–5 предложениях (объясняющая, что именно делает эта установка/закладка и каков её эффект) || Полный исходный текст со всеми стадиями, условиями, триггерами и деталями без единого сокращения]. Если в карточке есть длинный тег без разделителя «||», напиши для него понятную сокращённую версию в 3–5 предложениях до «||», а весь исходный текст полностью перенеси после «||».`;
+    user += `\nРАСПРЕДЕЛЕНИЕ ПО ВКЛАДКАМ (СТРОГО):`
+        + `\n— Вкладка «Предметы» (group: "Предметы") — ТОЛЬКО реальные материальные вещи и артефакты. НЕ создавай там закладки, внушения, счётчики и правила.`
+        + `\n— Вкладка «Механики» (template: "Механика / Закладка", group: "Механики") — отдельная вкладка для служебных сущностей: полных графиков стадий закладок и внушений (например, «Закладка: Амброзия»), счётчиков зависимостей и сложных правил эффектов. В карточке персонажа оставляй только компактный тег с обобщённой сутью и ссылкой, а полный график стадий держи в сущности во вкладке «Механики».`
+        + `\n— Вкладка «Таймеры» — ведётся автоматически через поле "timers" ("set" / "remove"). Все обратные отсчёты, длительности стадий и отложенные сроки записывай в "timers.set", не дублируя их отдельной текстовой карточкой в «Мире» или «Механиках».`;
+    user += `\nФОРМАТ ЗАКЛАДОК, СВОЙСТВ И ВНУШЕНИЙ (в любых полях карточек): любые пометки в квадратных скобках ([ВНУШЕНИЕ: ...], [ЗАКЛАДКА: ...], [ЭФФЕКТ: ...], [СВОЙСТВО: ...], [БИО-СВОЙСТВО: ...], [УСТАНОВКА: ...], [ТРИГГЕР: ...], [ПРИКАЗ: ...], [ЗАПРЕТ: ...]) записывай строго в виде [ТЕГ: Обобщённая суть || Полное описание]:`
+        + `\n— До «||» ОБЯЗАТЕЛЬНО пиши сформулированную тобой ЛАКОНИЧНУЮ ОБОБЩЁННУЮ ВЕРСИЮ согласно полному описанию — в 2–4 коротких законченных предложениях (ориентир 180–350 символов): название, условие/триггер, главный эффект и текущая стадия/счётчик. Эта часть показывается целиком во всплывающей подсказке при наведении (без обрезки), поэтому пиши её ёмко, понятно и без воды.`
+        + `\n— После «||» храни полный исходный текст со всеми условиями, триггерами и деталями (либо подробную сводку со ссылкой на сущность во вкладке «Механики»).`
+        + `\n— Если в карточке есть длинный тег без «||» или слишком длинная часть до «||», сожми часть до «||» в аккуратное законченное обобщение (2–4 коротких предложения), а полный текст перенеси после «||».`;
 	user += `\nПРАВИЛО ПОСТОЯННЫХ И ВРЕМЕННЫХ ИЗМЕНЕНИЙ (тело, сознание, предметы, окружающий мир):`
         + `\n1. ПОСТОЯННО (навсегда): записывай как постоянную характеристику или [СВОЙСТВО: ...] / [БИО-СВОЙСТВО: ...] / [УСТАНОВКА: ...] / [ЗАКЛАДКА: ...] ТОЛЬКО если игрок прямо использовал ключевые слова («свойство», «навсегда», «постоянно», «закладка», «установка», «внушение») или явным образом закрепил изменение как неизменное качество.`
         + `\n2. ВРЕМЕННО ИЛИ РАЗОВО (по умолчанию): если игрок изменил тело, состояние сознания, форму, твёрдость, температуру или свойства предмета БЕЗ слов «свойство / навсегда / постоянно», это изменение считается РАЗОВЫМ (только на текущее действие) либо ВРЕМЕННЫМ.`
@@ -800,6 +884,7 @@ function applyPatch(st, p, opt = {}) {
     }
     const tm = p.timers;
     if (tm && typeof tm === 'object') {
+        const prevTm = JSON.stringify(st.tm);
         const rem = Array.isArray(tm.remove) ? tm.remove.map(x => String(x).trim().toLowerCase()) : [];
         if (rem.length) st.tm = st.tm.filter(t => !rem.includes(t.n.toLowerCase()));
         for (const t of Array.isArray(tm) ? tm : (Array.isArray(tm.set) ? tm.set : [])) {
@@ -810,6 +895,7 @@ function applyPatch(st, p, opt = {}) {
         }
         st.tm.sort((a, b) => (a.u < b.u ? -1 : 1));
         if (st.tm.length > 30) st.tm = st.tm.slice(0, 30);
+        if (JSON.stringify(st.tm) !== prevTm) chg['__tm__'] = { '*': '' };
     }
     const lg = typeof p.log === 'string' ? p.log.trim() : '';
     if (lg && opt.logIdx !== undefined) st.log.push({ t: st.time, s: lg.slice(0, 700), i: opt.logIdx });
@@ -1118,7 +1204,7 @@ async function setImg(name, url) {
     c.chatMetadata.hw_img = c.chatMetadata.hw_img || {};
     if (url) c.chatMetadata.hw_img[name] = url; else delete c.chatMetadata.hw_img[name];
     await c.saveMetadata();
-    document.querySelectorAll('#chat .custom-hw-say[data-hw]').forEach(el => { el.removeAttribute('data-hw'); el.querySelector('.custom-hw-ava img')?.remove(); });
+    document.querySelectorAll('#chat .custom-hw-say[data-hw]').forEach(el => { el.removeAttribute('data-hw'); const av = el.querySelector('.custom-hw-ava'); if (av) { av.classList.remove('hw-has-ava'); av.style.backgroundImage = ''; av.querySelector('img')?.remove(); } });
     refreshAll();
 }
 async function genPortrait(name, manual) {
@@ -1346,14 +1432,17 @@ function entRow(e, st) {
     const u = imgOf(e);
     let h = `<div class='hw-ent${isOpen ? ' open' : ''}${cm ? ' chg' : ''}' data-ent='${esc(e.n)}'><div class='hw-ent-head' data-act='toggle'>${avatar(e, 'hw-av')}<div class='hw-ent-t'><div class='hw-ent-n'>${esc(e.n)}${cm ? `<i class='hw-dot' title='${cm['*'] !== undefined ? 'Новая карточка' : 'Изменено за ход'}'></i>` : ''}</div><div class='hw-ent-s'>${esc(sub(briefOf(e)))}</div></div>${num ? bar(num) : ''}</div>`;
     if (isOpen) {
+        const isSysCard = e.g === 'Механики' || e.g === 'Таймеры';
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${attrs.map(a => attrCard(a, cm?.[a.name], e.n)).join('')}`
-            + `<div class='hw-ent-tools'><button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button>${S.entities.some(x => x.name === e.n) ? '' : `<button data-act='del'>Удалить</button>`}</div></div>`;
+            + `<div class='hw-ent-tools'>${isSysCard ? '' : `<button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button>`}<button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${S.entities.some(x => x.name === e.n) ? '' : `<button data-act='del'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
 function tabForGroup(g) {
     if (g === 'Characters') return 'chars';
     if (g === 'Предметы') return 'items';
+    if (g === 'Механики') return 'mechs';
+    if (g === 'Таймеры') return 'timers';
     if (g === 'Локации') return 'locs';
     return 'world';
 }
@@ -1362,9 +1451,13 @@ function renderRight(st) {
     const p = st.ents.find(e => e.p) || st.ents[0];
     const chars = st.ents.filter(e => !e.p && e.g === 'Characters');
     const items = st.ents.filter(e => e.g === 'Предметы');
+    const mechs = st.ents.filter(e => e.g === 'Механики');
+    const timerEnts = st.ents.filter(e => e.g === 'Таймеры');
     const locs = st.ents.filter(e => e.g === 'Локации');
-    const others = st.ents.filter(e => !e.p && e.g !== 'Characters' && e.g !== 'Предметы' && e.g !== 'Локации');
+    const others = st.ents.filter(e => !e.p && !['Characters', 'Предметы', 'Механики', 'Таймеры', 'Локации'].includes(e.g));
     const hasChg = (list) => list.some(e => st.chg?.[e.n]);
+    const tmCount = (st.tm?.length || 0) + timerEnts.length;
+    const tmChg = !!st.chg?.['__tm__'] || !!st.pend?.length || hasChg(timerEnts);
     const text = recentText(2);
     const tools = `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='editor'>Шаблоны карточек</button></div>`;
     let body = '';
@@ -1386,8 +1479,41 @@ function renderRight(st) {
     } else if (s.tab === 'items') {
         body += items.length
             ? `<div class='hw-sec'>Предметы <small>${items.length}</small></div>${items.map(e => entRow(e, st)).join('')}`
-            : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Уникальных предметов пока нет. Обычные вещи и изученная материя ведутся в карточке игрока.</div></div>`;
+            : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Уникальных материальных предметов пока нет. Закладки и служебные эффекты хранятся во вкладке «Механики».</div></div>`;
         body += tools;
+    } else if (s.tab === 'mechs') {
+        body += mechs.length
+            ? `<div class='hw-sec'>Механики и закладки <small>${mechs.length}</small></div>${mechs.map(e => entRow(e, st)).join('')}`
+            : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Служебных механик и закладок пока нет. Сюда сохраняются полные графики стадий внушений, счётчики зависимостей и системные эффекты. Уже созданную карточку из «Предметов» можно перенести сюда кнопкой «Вкладка» внутри неё.</div></div>`;
+        body += `<div class='hw-ent-tools'><button data-act='new-mech'>+ Новая механика</button><button data-act='editor'>Шаблоны карточек</button></div>`;
+    } else if (s.tab === 'timers') {
+        body += `<div class='hw-timeline' data-act='time' title='Изменить игровое время'><i class='fa-regular fa-clock'></i> ${esc(humanDate(st.time))}, ${clock(st.time)} · День ${dayNo(st.time)} <i class='fa-solid fa-pen'></i></div>`;
+        body += `<div class='hw-sec'>Активные таймеры <small>${st.tm?.length || 0}</small></div>`;
+        if (st.tm?.length) {
+            body += st.tm.map((t, i) => `<div class='hw-attr hw-tm-card' data-tm='${i}'>`
+                + `<div class='hw-attr-n'><b>${esc(t.n)}</b><span>${esc(leftStr(st.time, t.u))}</span><em class='hw-ic'><i class='fa-solid fa-pen' data-act='tm-edit' title='Изменить таймер'></i><i class='fa-solid fa-trash-can' data-act='tm-del' title='Удалить таймер'></i></em></div>`
+                + `<div class='hw-attr-v full'>до ${esc(stamp(t.u))}${t.d ? ' — ' + rich(sub(t.d), `tm|${i}`) : ''}</div>`
+                + `</div>`).join('');
+        } else {
+            body += `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Активных таймеров сейчас нет.</div></div>`;
+        }
+        if (st.pend?.length) {
+            body += `<div class='hw-sec hw-sec-now'>Сработавшие сроки и события <small>${st.pend.length}</small></div>`
+                + st.pend.map(x => `<div class='hw-attr chg'><div class='hw-attr-n'>${esc(x.t)}</div><div class='hw-attr-v full'>${esc(sub(x.d))}</div></div>`).join('');
+        }
+        if (timerEnts.length) {
+            body += `<div class='hw-sec'>Служебные сводки таймеров <small>${timerEnts.length}</small></div>${timerEnts.map(e => entRow(e, st)).join('')}`;
+        }
+        const recs = S.recurring_events || [];
+        if (recs.length) {
+            body += `<details class='hw-group' style='margin-top:10px'><summary>Расписание мира <small>${recs.length}</small></summary>`
+                + recs.map(ev => {
+                    const nextT = st.ev?.[ev.id] || ev.next_trigger_time;
+                    return `<div class='hw-attr'><div class='hw-attr-n'>${esc(ev.title)}<span>${esc(leftStr(st.time, nextT))}</span></div><div class='hw-attr-v'>следующее: ${esc(stamp(nextT))} — ${esc(sub(ev.description))}</div></div>`;
+                }).join('')
+                + `</details>`;
+        }
+        body += `<div class='hw-ent-tools'><button data-act='tm-add'>+ Новый таймер</button></div>`;
     } else if (s.tab === 'locs') {
         if (st.loc) body += `<div class='hw-timeline'><i class='fa-solid fa-location-dot'></i> Сейчас: ${esc(st.loc)}</div>`;
         body += locs.length
@@ -1401,17 +1527,17 @@ function renderRight(st) {
         const order = [];
         for (const e of others) { if (now.includes(e)) continue; let g = order.find(x => x.g === e.g); if (!g) order.push(g = { g: e.g, items: [] }); g.items.push(e); }
         for (const g of order) body += `<div class='hw-sec'>${esc(GROUP_TITLES[g.g] || g.g)} <small>${g.items.length}</small></div>${g.items.map(e => entRow(e, st)).join('')}`;
-        if (st.tm?.length) body += `<div class='hw-sec'>Таймеры <small>${st.tm.length}</small></div>${st.tm.map(t => `<div class='hw-attr'><div class='hw-attr-n'>${esc(t.n)}<span>${esc(leftStr(st.time, t.u))}</span></div><div class='hw-attr-v full'>до ${esc(stamp(t.u))}${t.d ? ' — ' + esc(sub(t.d)) : ''}</div></div>`).join('')}`;
-        if (st.pend?.length) body += `<div class='hw-sec'>События на подходе</div>${st.pend.map(x => `<div class='hw-attr'><div class='hw-attr-n'>${esc(x.t)}</div><div class='hw-attr-v'>${esc(sub(x.d))}</div></div>`).join('')}`;
         body += tools;
     }
 
-    const worldOn = !['player', 'chars', 'items', 'locs'].includes(s.tab);
+    const worldOn = !['player', 'chars', 'items', 'mechs', 'timers', 'locs'].includes(s.tab);
     const dot = (on) => (on ? `<i class='hw-dot'></i>` : '');
     return `<div class='hw-tabs'>`
         + `<button data-act='tab' data-tab='player' class='${s.tab === 'player' ? 'on' : ''}'>Игрок${dot(st.chg?.[p.n])}</button>`
         + `<button data-act='tab' data-tab='chars' class='${s.tab === 'chars' ? 'on' : ''}'>Персонажи${dot(hasChg(chars))}</button>`
         + `<button data-act='tab' data-tab='items' class='${s.tab === 'items' ? 'on' : ''}'>Предметы${items.length ? ` (${items.length})` : ''}${dot(hasChg(items))}</button>`
+        + `<button data-act='tab' data-tab='mechs' class='${s.tab === 'mechs' ? 'on' : ''}'>Механики${mechs.length ? ` (${mechs.length})` : ''}${dot(hasChg(mechs))}</button>`
+        + `<button data-act='tab' data-tab='timers' class='${s.tab === 'timers' ? 'on' : ''}'>Таймеры${tmCount ? ` (${tmCount})` : ''}${dot(tmChg)}</button>`
         + `<button data-act='tab' data-tab='world' class='${worldOn ? 'on' : ''}'>Мир${dot(hasChg(others))}</button>`
         + `<button data-act='tab' data-tab='locs' class='${s.tab === 'locs' ? 'on' : ''}'>Локации${locs.length ? ` (${locs.length})` : ''}${dot(hasChg(locs))}</button>`
         + `<button data-act='right-min' class='hw-x' title='Свернуть панель'><i class='fa-solid fa-angles-right'></i></button>`
@@ -1496,31 +1622,34 @@ function decorateScenes() {
         decorateMsgSugs(mesEl, mesId);
     });
 }
-function decorateBubbles() {
+function decorateSayFast(recheckAll = false) {
+    if (!isActive() || decorating) return;
+    if (!sayLookup.length) syncSayCache(findState().state);
+    const nodes = document.querySelectorAll(recheckAll ? '#chat .custom-hw-say' : '#chat .custom-hw-say:not([data-hw])');
+    if (!nodes.length) return;
+    decorating = true;
+    try {
+        nodes.forEach(el => {
+            el.setAttribute('data-hw', '1');
+            const raw = el.getAttribute('data-n') || el.querySelector('.custom-hw-name')?.textContent || '';
+            const info = lookupSayEnt(raw);
+            if (info?.isHero) el.classList.add('hw-say-hero');
+            const av = el.querySelector('.custom-hw-ava');
+            if (av && info?.url && !avaCache.get(info.url)?.err) {
+                const bg = `url("${info.url}")`;
+                if (av.style.backgroundImage !== bg) av.style.backgroundImage = bg;
+                av.classList.add('hw-has-ava');
+            }
+        });
+    } finally {
+        decorating = false;
+    }
+}
+function decorateExtras() {
     if (!isActive() || decorating) return;
     decorating = true;
     try {
         markThoughts();
-        const st = findState().state;
-        for (const e of st.ents) { const u = imgOf(e); if (u) preloadAva(u); }
-        document.querySelectorAll('#chat .custom-hw-say:not([data-hw])').forEach(el => {
-            el.setAttribute('data-hw', '1');
-            const ent = findEnt(st, el.getAttribute('data-n') || el.querySelector('.custom-hw-name')?.textContent || '');
-            if (ent?.p) el.classList.add('hw-say-hero');
-            const av = el.querySelector('.custom-hw-ava');
-            const u = ent ? imgOf(ent) : '';
-            if (u && av) {
-                preloadAva(u);
-                const img = document.createElement('img');
-                img.referrerPolicy = 'no-referrer';
-                img.decoding = 'sync';
-                img.loading = 'eager';
-                img.alt = '';
-                img.addEventListener('error', () => img.remove());
-                img.src = safeUrl(u);
-                av.appendChild(img);
-            }
-        });
         document.querySelectorAll('#chat .custom-hw-sug:not([data-hw])').forEach(el => {
             el.setAttribute('data-hw', '1');
             const tagEl = el.querySelector('.custom-hw-sug-t');
@@ -1538,6 +1667,12 @@ function decorateBubbles() {
     } finally {
         decorating = false;
     }
+}
+function decorateBubbles() {
+    if (!isActive()) return;
+    syncSayCache(findState().state);
+    decorateSayFast(false);
+    decorateExtras();
 }
 function applyMusic(st) {
     const s = cfg();
@@ -1630,6 +1765,79 @@ async function newEntity() {
     openEnts.add(name.trim());
     cfg().tab = tabForGroup(tpl.target_group);
     refreshAll();
+}
+async function newMechanic() {
+    const name = await ask('Название новой механики или закладки (например: «Закладка: Амброзия»)', '', 1);
+    if (!name || !name.trim()) return;
+    const nm = name.trim();
+    await mutate(st => { if (findEnt(st, nm)) return false; createEnt(st, nm, 'Механика / Закладка', 'Механики'); });
+    openEnts.add(nm);
+    cfg().tab = 'mechs';
+    saveCfg();
+    refreshAll();
+}
+async function moveEnt(entName) {
+    const cur = findState().state.ents.find(e => e.n === entName);
+    if (!cur || cur.p) return;
+    const groups = [
+        ['Characters', 'Персонажи'],
+        ['Предметы', 'Предметы'],
+        ['Механики', 'Механики'],
+        ['Таймеры', 'Таймеры'],
+        ['Локации', 'Локации'],
+        ['Quests', 'Задания (вкладка «Мир»)'],
+        ['Спутники и творения', 'Спутники и творения (вкладка «Мир»)'],
+    ];
+    const defIdx = Math.max(1, groups.findIndex(g => g[0] === cur.g) + 1);
+    const list = groups.map((g, i) => `${i + 1} — ${g[1]}`).join('<br>');
+    const pick = await ask(`В какую вкладку перенести карточку «${esc(entName)}»?<br>${list}`, String(defIdx), 1);
+    if (pick === null) return;
+    const target = groups[(parseInt(pick, 10) || 0) - 1];
+    if (!target || target[0] === cur.g) return;
+    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; e.g = target[0]; });
+    openEnts.add(entName);
+    cfg().tab = tabForGroup(target[0]);
+    saveCfg();
+    refreshAll();
+    toast('success', `Перенесено во вкладку «${target[1]}»`);
+}
+async function addTimer() {
+    const st0 = findState().state;
+    const name = await ask('Название нового таймера (например: «Амброзия-Лили: стадия 3»)', '', 1);
+    if (!name || !name.trim()) return;
+    const d0 = parseT(st0.time);
+    const defUntil = d0 ? fmtT(new Date(d0.getTime() + 3600000)) : st0.time;
+    const until = await ask('Когда сработает (формат <b>ГГГГ-ММ-ДД ЧЧ:ММ</b>):', defUntil, 1);
+    if (!until || !parseT(until)) { if (until !== null) toast('error', 'Неверный формат даты. Пример: 1566-09-01 11:06'); return; }
+    const note = await ask('Что должно произойти по истечении срока (необязательно):', '', 3);
+    if (note === null) return;
+    await mutate(st => {
+        st.tm = (st.tm || []).filter(x => x.n.toLowerCase() !== name.trim().toLowerCase());
+        st.tm.push({ n: name.trim().slice(0, 80), u: fmtT(parseT(until)), d: String(note || '').trim().slice(0, 300) });
+        st.tm.sort((a, b) => (a.u < b.u ? -1 : 1));
+    });
+}
+async function editTimer(idx) {
+    const st0 = findState().state;
+    const t = st0.tm?.[idx];
+    if (!t) return;
+    const until = await ask(`Срок таймера «${esc(t.n)}» (формат <b>ГГГГ-ММ-ДД ЧЧ:ММ</b>):`, t.u, 1);
+    if (until === null) return;
+    if (!parseT(until)) { toast('error', 'Неверный формат даты. Пример: 1566-09-01 11:06'); return; }
+    const note = await ask(`Описание таймера «${esc(t.n)}»:`, t.d || '', 3);
+    if (note === null) return;
+    await mutate(st => {
+        if (!st.tm?.[idx]) return false;
+        st.tm[idx].u = fmtT(parseT(until));
+        st.tm[idx].d = String(note || '').trim().slice(0, 300);
+        st.tm.sort((a, b) => (a.u < b.u ? -1 : 1));
+    });
+}
+async function delTimer(idx) {
+    const t = findState().state.tm?.[idx];
+    if (!t) return;
+    if (!await C().callGenericPopup(`Удалить таймер «${esc(t.n)}»?`, C().POPUP_TYPE.CONFIRM)) return;
+    await mutate(st => { if (!st.tm?.[idx]) return false; st.tm.splice(idx, 1); });
 }
 async function stateJson() {
     const f = findState();
@@ -2025,6 +2233,11 @@ function onClick(ev) {
         case 'gen': queueImg(() => genPortrait(entName, true)); break;
         case 'del': C().callGenericPopup(`Удалить карточку «${esc(entName)}»?`, C().POPUP_TYPE.CONFIRM).then(r => { if (r) mutate(st => { st.ents = st.ents.filter(e => e.n !== entName); }); }); break;
         case 'new': newEntity(); break;
+        case 'new-mech': newMechanic(); break;
+        case 'move-ent': moveEnt(entName); break;
+        case 'tm-add': addTimer(); break;
+        case 'tm-edit': editTimer(Number(t.closest('[data-tm]')?.dataset.tm)); break;
+        case 'tm-del': delTimer(Number(t.closest('[data-tm]')?.dataset.tm)); break;
         case 'time': editTime(); break;
         case 'update': updateLast(); break;
         case 'scene': queueImg(() => sceneImage()); break;
@@ -2200,9 +2413,10 @@ function buildDom() {
     if (chatEl) {
         let t = null;
         new MutationObserver(() => {
-            if (decorating) return;
+            if (decorating || !isActive()) return;
+            decorateSayFast(false);
             clearTimeout(t);
-            t = setTimeout(decorateBubbles, 60);
+            t = setTimeout(decorateExtras, 80);
         }).observe(chatEl, { childList: true, subtree: true });
         chatEl.addEventListener('click', (ev) => {
             const btn = ev.target.closest('.hw-scene-wrap [data-sact]');
@@ -2227,7 +2441,7 @@ function buildDom() {
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена: в готовом запросе рассказчику исходные имена из карточки, лора и пресета заменяются действующими
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
