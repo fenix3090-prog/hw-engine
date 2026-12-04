@@ -83,7 +83,7 @@ const DEFAULTS = {
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
     hudPos: null, hudMin: false, rightMin: false,
-    colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: 'ВНУШЕНИЕ, ЗАКЛАДКА, ВРЕМЕННО, ЭФФЕКТ, СВОЙСТВО, БИО-СВОЙСТВО, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ', scn: null, names: {}, nameExtra: '',
+    colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: 'ВНУШЕНИЕ, ЗАКЛАДКА, ЗАЧАРОВАНИЕ, БИО-СВОЙСТВО, СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, МЕТКА', scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
     portrait: 'You convert a character sheet from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — species, apparent age (every character is an adult), build, hair, eyes, face, expression, the clothing listed in the sheet, a simple background. Framing: bust portrait, looking at the viewer. No names, no story, no explanations, no quotes.',
@@ -229,14 +229,43 @@ function applyLook() {
     document.body.classList.toggle('hw-em-thought', !!s.thoughtEm);
 }
 function hideTip() { if (tipEl) tipEl.style.display = 'none'; }
+function stripTagPrefix(s) {
+    return String(s ?? '').toLowerCase().replace(/^(?:закладка|внушение|механика|зачарование|эффект|установка|свойство|био-свойство|временно|триггер|приказ|запрет|печать|проклятие|ритуал|метка|артефакт)\s*[:—–-]\s*/i, '').trim();
+}
 function findLinkedMech(st, title, full) {
     const hay = `${title} ${full}`.toLowerCase();
     const list = (st?.ents || []).filter(e => e.g === 'Механики');
     return list.find(e => {
         const fullN = e.n.toLowerCase();
-        const stripped = fullN.replace(/^(?:закладка|внушение|механика|эффект|установка|свойство|био-свойство)\s*[:—–-]\s*/i, '').trim();
-        return hay.includes(fullN) || (stripped.length >= 4 && hay.includes(stripped));
+        const stripped = stripTagPrefix(fullN);
+        const keyWord = stripped.split(/[\s—–\-(,:]+/)[0] || '';
+        return hay.includes(fullN)
+            || (stripped.length >= 4 && hay.includes(stripped))
+            || (keyWord.length >= 5 && hay.includes(keyWord));
     }) || null;
+}
+function findLinkedTimers(st, title, full, linkedMech, ownerName) {
+    if (!Array.isArray(st?.tm) || !st.tm.length) return [];
+    const tokens = new Set();
+    const addCore = (raw) => {
+        const clean = stripTagPrefix(raw).replace(/^[^:]+:\s*/, '');
+        const head = clean.split(/[.!?(||—–,;\n]/)[0].trim();
+        for (const w of (head.match(/[а-яёa-z]{4,}/gi) || []).slice(0, 3)) tokens.add(stem(w));
+    };
+    addCore(title);
+    if (linkedMech) addCore(linkedMech.n);
+    const ownerStem = ownerName ? stem(ownerName) : '';
+    if (!tokens.size) return [];
+    return st.tm.filter(t => {
+        const th = `${t.n} ${t.d || ''}`.toLowerCase();
+        const hitName = [...tokens].some(k => k.length >= 4 && th.includes(k));
+        if (!hitName) return false;
+        if (ownerStem && ownerStem.length >= 3) {
+            const otherChar = (st.ents || []).some(e => e.g === 'Characters' && stem(e.n) !== ownerStem && hasName(th, e.n));
+            if (otherChar && !hasName(th, ownerName)) return false;
+        }
+        return true;
+    }).slice(0, 2);
 }
 function mechSummaryText(ent) {
     if (!ent) return '';
@@ -257,7 +286,10 @@ function showTip(el) {
     const shortTxt = el.dataset.short || el.textContent;
     const fullTxt = el.dataset.full || '';
     const hasMore = el.dataset.more === '1';
-    const linked = isActive() ? findLinkedMech(findState().state, shortTxt, fullTxt) : null;
+    const st = isActive() ? findState().state : null;
+    const ownerName = el.closest('[data-ent]')?.dataset.ent || '';
+    const linked = st ? findLinkedMech(st, shortTxt, fullTxt) : null;
+    const timers = st ? findLinkedTimers(st, shortTxt, fullTxt, linked, ownerName) : [];
     const bodyOnly = shortTxt.replace(/^[^:]+:\s*/, '').trim();
     const looksStub = bodyOnly.length < 90 || /(?:см\.|в\s+сущности|вкладк[еи]\s*[«"]?механик)/i.test(bodyOnly);
     let tipBody = shortTxt;
@@ -267,9 +299,17 @@ function showTip(el) {
             tipBody = `${shortTxt}\n${mSum}`;
         }
     }
-    tipEl.innerHTML = esc(tipBody) + ((hasMore || linked) ? `<div class='hw-tip-hint'>Клик — открыть полное описание${linked ? ` («${esc(linked.n)}»)` : ''}</div>` : '');
+    let liveHtml = '';
+    if (linked && !looksStub) {
+        const stAttr = attrList(linked).find(a => /цель|статус|стади/i.test(a.name) && String(a.value ?? '').trim());
+        if (stAttr) liveHtml += `<div class='hw-tip-live'><b>Актуальный статус («${esc(linked.n)}»):</b> ${esc(sub(stAttr.value).trim())}</div>`;
+    }
+    if (timers.length) {
+        liveHtml += timers.map(t => `<div class='hw-tip-live'>⏱ <b>${esc(t.n)}:</b> до ${esc(stamp(t.u))} (${esc(leftStr(st.time, t.u))})</div>`).join('');
+    }
+    tipEl.innerHTML = esc(tipBody) + liveHtml + ((hasMore || linked) ? `<div class='hw-tip-hint'>Клик — открыть полное описание${linked ? ` («${esc(linked.n)}»)` : ''}</div>` : '');
     tipEl.style.display = 'block';
-    tipEl.style.maxWidth = Math.min(390, window.innerWidth - 16) + 'px';
+    tipEl.style.maxWidth = Math.min(410, window.innerWidth - 16) + 'px';
     const r = el.getBoundingClientRect(), tr = tipEl.getBoundingClientRect();
     let y = r.bottom + 6;
     if (y + tr.height > window.innerHeight - 8) y = Math.max(8, r.top - tr.height - 6);
@@ -283,11 +323,17 @@ function openSugModal(sg) {
     const full = sg.dataset.full || shortTxt;
     const bodyHtml = esc(full).replace(/\n/g, '<br>');
     const st = isActive() ? findState().state : null;
+    const ownerName = sg.closest('[data-ent]')?.dataset.ent || '';
     const linked = st ? findLinkedMech(st, shortTxt, full) : null;
+    const timers = st ? findLinkedTimers(st, shortTxt, full, linked, ownerName) : [];
     let mechHtml = '';
+    if (timers.length) {
+        mechHtml += `<div class='hw-mech-link'><h4>Связанные таймеры (сейчас: ${esc(stamp(st.time))})</h4>`
+            + timers.map(t => `<p><b>${esc(t.n)}</b> — до ${esc(stamp(t.u))} (${esc(leftStr(st.time, t.u))})${t.d ? `<br>${esc(sub(t.d))}` : ''}</p>`).join('') + `</div>`;
+    }
     if (linked) {
         const rows = attrList(linked).filter(a => String(a.value ?? '').trim()).map(a => `<p><b>${esc(a.name)}:</b><br>${esc(sub(a.value)).replace(/\n/g, '<br>')}</p>`).join('');
-        mechHtml = `<div class='hw-mech-link'><h4>Механика: ${esc(linked.n)}</h4>${rows}</div>`;
+        mechHtml += `<div class='hw-mech-link'><h4>Механика: ${esc(linked.n)}</h4>${rows}</div>`;
     }
     const sumHtml = (shortTxt && full && shortTxt !== full && !shortTxt.endsWith(full))
         ? `<div class='hw-mech-sum'><b>Краткая суть:</b> ${esc(shortTxt)}</div>` : '';
@@ -552,6 +598,15 @@ function cfg() {
     const es = C().extensionSettings;
     if (!es[EXT]) es[EXT] = {};
     for (const k in DEFAULTS) if (es[EXT][k] === undefined) es[EXT][k] = DEFAULTS[k];
+    if (!es[EXT]._sugV5) {
+        const cur = String(es[EXT].sugTags || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+        const upper = new Set(cur.map(x => x.toUpperCase()));
+        for (const t of ['ЗАЧАРОВАНИЕ', 'ПЕЧАТЬ', 'ПРОКЛЯТИЕ', 'РИТУАЛ', 'МЕТКА']) {
+            if (!upper.has(t)) cur.push(t);
+        }
+        es[EXT].sugTags = cur.join(', ');
+        es[EXT]._sugV5 = true;
+    }
     return es[EXT];
 }
 function saveCfg() { C().saveSettingsDebounced(); }
@@ -802,7 +857,10 @@ function narratorText(st, list) {
     const full = [], brief = [];
     for (const e of st.ents) (inScene(e, text, st) ? full : brief).push(e);
     let out = '[ПАМЯТЬ МИРА — актуальные карточки движка. Это каноничное состояние на данный момент: опирайся на него и не противоречь ему. Карточки ведёт технический модуль — не выводи их в ответе.\n'
-        + 'СТРОГИЕ ПРАВИЛА СЦЕНЫ: 1) Анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали в сцене; скрытые Аспекты, закладки, мысли и события без свидетелей другим NPC неизвестны. 2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.]\n'
+        + 'СТРОГИЕ ПРАВИЛА СЦЕНЫ:\n'
+        + '1) Анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали в сцене; скрытые Аспекты, закладки, мысли и события без свидетелей другим NPC неизвестны.\n'
+        + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
+        + '3) Психология и границы NPC (анти-подхалимаж) — персонажи (особенно женщины) НЕ испытывают к {{user}} мгновенной симпатии, доверия, уступчивости или романтического/сексуального влечения без веских причин. Их реакции строго опираются на шкалу отношений в карточке, характер, статус, стыд, осторожность и прошлые поступки {{user}}. Незнакомки и малознакомые держат дистанцию, настороженность, холодность или недовольство; тёплое отношение, доверие и уступчивость возникают ТОЛЬКО через реальные действия, длительные манипуляции или явно действующие внушения/закладки из карточки.]\n'
         + `Сейчас: ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)}).\n\n`
         + full.map(e => entBlock(e, false)).join('\n\n');
     if (brief.length) out += '\n\n### Вне сцены (кратко)\n' + brief.map(e => `- ${e.n}: ${briefOf(e)}`).join('\n');
@@ -869,7 +927,20 @@ function commandText(list) {
     if (!lc || lc.cmd.mode !== 'story') return '';
     return sub(`[КОМАНДА ИГРОКА «/${lc.cmd.name}» — выполни её в этом ответе по инструкции ниже.\n${lc.cmd.prompt}${lc.arg ? `\nУточнение игрока: ${lc.arg}` : ''}]`);
 }
-function buildUpdatePrompt(st, userText, narr, isImport) {
+function buildSyncLedger(st) {
+    const lines = [];
+    for (const e of st.ents || []) {
+        if (e.g === 'Механики') continue;
+        for (const [attr, val] of Object.entries(e.a || {})) {
+            const tags = extractTags(normalizeBareTags(String(val ?? '')));
+            for (const t of tags) {
+                lines.push(`• ${e.n} → поле «${attr}» → [${t.tag}: ${t.short.slice(0, 120)}]`);
+            }
+        }
+    }
+    return lines.join('\n');
+}
+function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
     const text = (userText + '\n' + narr).toLowerCase() + '\n' + recentText(4);
     const full = [], brief = [];
     for (const e of st.ents) ((isImport || inScene(e, text, st)) ? full : brief).push(e);
@@ -878,6 +949,12 @@ function buildUpdatePrompt(st, userText, narr, isImport) {
     let user = `ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ:\n${tpl}\n\nТЕКУЩИЕ КАРТОЧКИ:\n${full.map(e => entBlock(e, true)).join('\n\n')}`;
     if (brief.length) user += `\n\nПРОЧИЕ СУЩНОСТИ (вне сцены, их карточки скрыты; меняй только при явной необходимости): ${brief.map(e => e.n).join('; ')}`;
     user += `\n\nТОЧНЫЕ ТАЙМЕРЫ ДВИЖКА:\n${timersText(st) || 'нет'}`;
+    if (Array.isArray(prevPend) && prevPend.length) {
+        user += `\n\nСРАБОТАВШИЕ СРОКИ И ТАЙМЕРЫ (наступили к этому ходу — ОБЯЗАТЕЛЬНО обнови связанные ярлыки в карточках, карточки в «Механиках» и поставь таймеры на следующие стадии либо удали истёкшие временные эффекты):\n`
+            + prevPend.map(p => `• ${p.t}: ${p.d}`).join('\n');
+    }
+    const ledger = buildSyncLedger(st);
+    if (ledger) user += `\n\nРЕЕСТР ВСЕХ АКТИВНЫХ ЯРЛЫКОВ В КАРТОЧКАХ (для сквозной сверки):\n${ledger}`;
     user += `\n\nТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)}; День 1 = ${String(S.start_time).slice(0, 10)})`;
     user += `\nОБЯЗАТЕЛЬНЫЙ ПРОТОКОЛ ВРЕМЕНИ И СЧЁТЧИКОВ (выполняй в каждом JSON-ответе без исключений):`
         + `\n1. Поле "time" ОБЯЗАТЕЛЬНО должно сдвигаться вперёд на фактическую длительность сцены (короткая реплика: +1–2 мин, разговор: +3–5 мин, перемещение/быт/процедуры: +10–30 мин). Оставлять время без изменений разрешено ТОЛЬКО если ход описывает мгновенную мысль или реакцию в 1–2 секунды.`
@@ -887,13 +964,20 @@ function buildUpdatePrompt(st, userText, narr, isImport) {
         + `\n   — Пример: {"name": "Возвращение Альберта со смены", "until": "1566-09-01 19:00", "note": "Альберт возвращается домой с поста стражи"}. Если событие уже произошло раньше срока или отменено — убирай его через "timers.remove".`
         + `\n3. При каждом новом приёме/контакте с веществом закладки сразу увеличивай счётчик приёмов и переводи ступень на стартовую в этом же ходе.`
         + `\n4. Поле "present": [...] — ОБЯЗАТЕЛЬНО верни массив имён (точно как в карточках) ТОЛЬКО тех персонажей, которые ФИЗИЧЕСКИ находятся прямо сейчас в одной комнате/сцене рядом с {{user}} (в прямой видимости или личном контакте). Если персонаж на другом этаже, в другом здании/месте, ушёл или лишь упоминался в мыслях/разговоре — его НЕ должно быть в "present" (если {{user}} сейчас один, верни "present": []).`;
+    user += `\n5. СКВОЗНАЯ СИНХРОНИЗАЦИЯ ЯРЛЫКОВ, «МЕХАНИК», ТАЙМЕРОВ И ЧАСОВ (КРИТИЧНО):`
+        + `\n   — Сравни новое время "time" с КАЖДЫМ таймером в списке «ТОЧНЫЕ ТАЙМЕРЫ ДВИЖКА» и проверь «СРАБОТАВШИЕ СРОКИ».`
+        + `\n   — Если любой таймер сработал (новое "time" >= его "until") ИЛИ в ходе изменилась стадия, заряд, длительность или статус ЛЮБОЙ механики (закладки, внушения, зачарования, био-свойства, печати, проклятия, временного эффекта), ты ОБЯЗАН в ЭТОМ ЖЕ JSON-ответе синхронно обновить ВСЕ 3 места сразу:`
+        + `\n     (а) сам ярлык [ТЕГ: ...] внутри нужного поля карточки владельца (игрока, NPC, предмета или локации — в "set" обнови текст поля с новой стадией/счётчиком/статусом или убери истёкший [ВРЕМЕННО]/[ЭФФЕКТ]);`
+        + `\n     (б) карточку во вкладке «Механики» (обнови «Цель и статус» и при необходимости «Краткую суть»);`
+        + `\n     (в) таймер в "timers.set" на следующую стадию/срок (или убери отработавший в "timers.remove").`
+        + `\n   — Никогда не оставляй в карточке устаревшую стадию ярлыка, если таймер или «Механики» уже перешли на следующую ступень.`;
     user += `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если персонажи остались в том же помещении/месте, повторяй это название в "loc" дословно, не перефразируя)`;
     user += `\nРАСПРЕДЕЛЕНИЕ ПО ВКЛАДКАМ (СТРОГО):`
         + `\n— Вкладка «Предметы» (group: "Предметы") — ТОЛЬКО реальные материальные вещи и артефакты. НЕ создавай там закладки, внушения, счётчики и правила.`
         + `\n— Вкладка «Механики» (template: "Механика / Закладка", group: "Механики") — отдельная вкладка для полных описаний и графиков стадий закладок/внушений (например, «Закладка: Амброзия»), счётчиков зависимостей и сложных правил эффектов. В поле «Краткая суть» такой карточки ОБЯЗАТЕЛЬНО держи обобщение всей механики в 2–4 коротких предложениях.`
         + `\n— Вкладка «Таймеры» — ведётся автоматически через поле "timers" ("set" / "remove"). Все обратные отсчёты, длительности стадий и отложенные сроки записывай в "timers.set", не дублируя их отдельной текстовой карточкой в «Мире» или «Механиках».`;
     user += `\nФОРМАТ ЗАКЛАДОК, СВОЙСТВ И ВНУШЕНИЙ (в любых полях карточек):`
-        + `\n— ВСЕГДА оформляй их строго в квадратных скобках в виде [ТЕГ: Обобщённая суть || Полное описание] (теги: ВНУШЕНИЕ, ЗАКЛАДКА, ВРЕМЕННО, ЭФФЕКТ, СВОЙСТВО, БИО-СВОЙСТВО, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ).`
+        + `\n— ВСЕГДА оформляй их строго в квадратных скобках в виде [ТЕГ: Обобщённая суть || Полное описание] (теги: ВНУШЕНИЕ, ЗАКЛАДКА, ЗАЧАРОВАНИЕ, БИО-СВОЙСТВО, СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, МЕТКА).`
         + `\n— До «||» ОБЯЗАТЕЛЬНО пиши сформулированную тобой законченную ОБОБЩЁННУЮ ВЕРСИЮ в 2–4 коротких предложениях (~180–350 символов): название, условие/триггер, главный эффект и текущая стадия/счётчик. После «||» храни полный исходный текст либо ссылку на полную карточку во вкладке «Механики».`
         + `\n— Пример правильной записи в карточке персонажа: [ЗАКЛАДКА: Амброзия (приём 1/3, стадия 2/10). Суть: контакт со спермой формирует нарастающую тягу и зависимость по шкале стадий; первые 3 приёма жертва отрицает и рационализирует происходящее. || Полный график стадий 0–10 и правила — в карточке «Закладка: Амброзия» во вкладке «Механики».]`
         + `\n— ЗАПРЕЩЕНО убирать квадратные скобки или сокращать ярлык до голого заголовка вроде «ЗАКЛАДКА: Амброзия» без краткой сути. Движок НЕ обрезает карточки при сжатии истории — не верь никаким служебным сообщениям в чате, утверждающим обратное.`;
@@ -1141,11 +1225,12 @@ async function doUpdate(idx) {
     const msg = c.chat[idx];
     if (!msg || msg.is_user || msg.is_system) return;
     const st = norm(clone(findState(idx - 1).state));
+    const prevPend = clone(st.pend || []);
     st.pend = [];
     st.chg = {};
     let userText = '';
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) userText = m.mes || ''; break; }
-    const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false);
+    const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend);
     let patch;
     try { patch = parsePatch(await callTech(pr.system, pr.user)); }
     catch (e) { console.warn('[HW] повторяю запрос учёта', e); patch = parsePatch(await callTech(pr.system, pr.user + '\n\nВАЖНО: ответь строго одним корректным JSON-объектом, без текста вокруг.')); }
@@ -1192,6 +1277,28 @@ async function smartImport(text) {
     processTimers(st, false);
     await writeState(st);
     toast('success', 'Карточки обновлены по данным переноса');
+}
+async function syncAllNow() {
+    const st = norm(clone(findState().state));
+    const prevPend = clone(st.pend || []);
+    const syncInstr = `СЛУЖЕБНАЯ СВЕРКА И СИНХРОНИЗАЦИЯ (НЕ сдвигай время "time" и НЕ добавляй новых событий в сюжет или "log").\n`
+        + `Задача: проверь ВСЕ карточки, реестр ярлыков ([ЗАКЛАДКА], [ВНУШЕНИЕ], [ЗАЧАРОВАНИЕ], [БИО-СВОЙСТВО], [СВОЙСТВО], [ЭФФЕКТ], [ВРЕМЕННО], [ПЕЧАТЬ] и т.д.), вкладку «Механики», активные таймеры и текущее время (${st.time}).\n`
+        + `1. Если какой-то ярлык в карточке игрока, NPC или предмета показывает старую стадию/счётчик/статус по сравнению с часами, таймерами или карточкой в «Механиках» — перезапиши это поле целиком в "set", приведя ярлык в соответствие (строго в формате [ТЕГ: Обобщённая суть || Полное описание]).\n`
+        + `2. Если срок временного эффекта истёк относительно ${st.time} — убери этот [ВРЕМЕННО]/[ЭФФЕКТ] из карточки и его таймер из "timers.remove".\n`
+        + `3. Если у стадии закладки, эффекта, зачарования или расписания NPC нет соответствующего таймера в "timers" — добавь его в "timers.set".\n`
+        + `4. Если сложная закладка/зачарование/механика расписана только в карточке персонажа — продублируй полные правила во вкладку «Механики» (group: "Механики", template: "Механика / Закладка"), а статус в «Механиках» синхронизируй с ярлыком и таймером.\n`
+        + `Оставь "time": "${st.time}" без изменений и верни только JSON-патч с исправлениями (если всё уже сходится — верни {}).`;
+    const pr = buildUpdatePrompt(st, '', syncInstr, true, prevPend);
+    const raw = await callTech(pr.system, pr.user, Math.max(cfg().maxTokens, 5000), 0.15);
+    const patch = parsePatch(raw);
+    delete patch.time;
+    delete patch.log;
+    st.chg = {};
+    applyPatch(st, patch, { allowBack: true });
+    processTimers(st, true);
+    await writeState(st);
+    const nChg = Object.keys(st.chg || {}).length;
+    toast('success', nChg ? `Синхронизация завершена: обновлено блоков — ${nChg}` : 'Сверка завершена: расхождений не найдено');
 }
 
 // ---------- перехватчик генерации: хроника, карточки, команда, стиль ----------
@@ -1606,7 +1713,7 @@ function renderRight(st) {
         body += mechs.length
             ? `<div class='hw-sec'>Механики и закладки <small>${mechs.length}</small></div>${mechs.map(e => entRow(e, st)).join('')}`
             : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Служебных механик и закладок пока нет. Сюда сохраняются полные графики стадий внушений, счётчики зависимостей и системные эффекты. Уже созданную карточку из «Предметов» можно перенести сюда кнопкой «Вкладка» внутри неё.</div></div>`;
-        body += `<div class='hw-ent-tools'><button data-act='new-mech'>+ Новая механика</button><button data-act='editor'>Шаблоны карточек</button></div>`;
+        body += `<div class='hw-ent-tools'><button data-act='new-mech'>+ Новая механика</button><button data-act='sync' title='Сверить и синхронизировать все ярлыки, механики, таймеры и часы без сдвига сюжета'>Синхронизировать всё</button><button data-act='editor'>Шаблоны карточек</button></div>`;
     } else if (s.tab === 'timers') {
         body += `<div class='hw-timeline' data-act='time' title='Изменить игровое время'><i class='fa-regular fa-clock'></i> ${esc(humanDate(st.time))}, ${clock(st.time)} · День ${dayNo(st.time)} <i class='fa-solid fa-pen'></i></div>`;
         body += `<div class='hw-sec'>Активные таймеры <small>${st.tm?.length || 0}</small></div>`;
@@ -1634,7 +1741,7 @@ function renderRight(st) {
                 }).join('')
                 + `</details>`;
         }
-        body += `<div class='hw-ent-tools'><button data-act='tm-add'>+ Новый таймер</button></div>`;
+        body += `<div class='hw-ent-tools'><button data-act='tm-add'>+ Новый таймер</button><button data-act='sync' title='Сверить и синхронизировать все ярлыки, механики, таймеры и часы без сдвига сюжета'>Синхронизировать всё</button></div>`;
     } else if (s.tab === 'locs') {
         if (st.loc) body += `<div class='hw-timeline'><i class='fa-solid fa-location-dot'></i> Сейчас: ${esc(st.loc)}</div>`;
         body += locs.length
@@ -2314,6 +2421,7 @@ function registerCommands() {
     if (!taken.has('хроника')) add('хроника', 'Показать хронику — долгую память игры', async () => { if (guard()) memoryDialog(); return ''; });
     add('hw-portraits', 'HW Engine: нарисовать портреты всем персонажам без сгенерированной картинки', async () => { if (guard()) portraitsForAll(); return ''; });
     add('hw-update', 'HW Engine: пересчитать карточки по последнему ходу', async () => { await updateLast(); return ''; });
+    add('hw-sync', 'HW Engine: сверить и синхронизировать все ярлыки, механики, таймеры и часы', async () => { if (guard()) await queueUpdate(syncAllNow); return ''; });
     add('hw-import', 'HW Engine: умный импорт данных из другой игры (текст аргументом или в окне)', async (_a, v) => { if (String(v ?? '').trim()) await queueUpdate(() => smartImport(String(v))); else await importDialog(); return ''; });
     add('hw-state', 'HW Engine: показать/править состояние мира (JSON)', async () => { await stateJson(); return ''; });
 }
@@ -2375,6 +2483,7 @@ function onClick(ev) {
         case 'tm-del': delTimer(Number(t.closest('[data-tm]')?.dataset.tm)); break;
         case 'time': editTime(); break;
         case 'update': updateLast(); break;
+        case 'sync': queueUpdate(syncAllNow); break;
         case 'scene': queueImg(() => sceneImage()); break;
         case 'bg': queueImg(() => placeImage(false, true)); break;
         case 'memory': memoryDialog(); break;

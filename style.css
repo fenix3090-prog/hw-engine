@@ -376,3 +376,13 @@ body.hw-on .custom-hw-ava.hw-has-ava {
     color: #ff8585;
     background: rgba(235, 95, 95, .12);
 }
+
+/* Живой статус из «Механик» и таймера внутри всплывающей подсказки ярлыка */
+.hw-tip-live {
+    margin-top: 5px;
+    padding-top: 4px;
+    border-top: 1px solid rgba(255, 255, 255, .12);
+    font-size: 11.5px;
+    color: #e6b95c;
+}
+.hw-tip-live b { color: #f3d796; }
