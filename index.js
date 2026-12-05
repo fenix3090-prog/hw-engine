@@ -115,7 +115,7 @@ const DEFAULTS = {
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
-    hudPos: null, tgPos: null, hudMin: false, rightMin: false,
+    hudPos: null, tgPos: null, hudMin: false, rightMin: false, showHidden: false,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -136,6 +136,7 @@ let openL = false, openR = false;   // панели на узком экране
 const audio = new Audio();
 audio.loop = true;
 const openEnts = new Set(), openAttrs = new Set(), openSugs = new Set();
+const closedGroups = new Set(), revealedEnts = new Set();
 const locNav = new Map();
 const foldedImgs = new Set();
 let oldCharsOpen = false;
@@ -890,16 +891,43 @@ async function writeState(st) {
     if (f.idx >= 0) { c.chat[f.idx].extra.hw_state = st; await c.saveChat(); }
     else { c.chatMetadata.hw_init = st; await c.saveMetadata(); }
 }
+function defaultAttrGroup(ent, attrName) {
+    if (ent?.g !== 'Characters') return '';
+    const n = String(attrName ?? '').trim().toLowerCase();
+    if (/^(?:описание|внешность|родство|ранг|талант)/.test(n)) return 'Профиль';
+    if (/^(?:характер|ориентация|сознание)/.test(n)) return 'Личность';
+    if (/^(?:состояние|установки|информированность|экипировка|инвентарь|деньги)/.test(n)) return 'Динамика';
+    if (/^(?:здоровье|интимная|сексуальный)/.test(n)) return 'Тело и интим';
+    return 'Прочее';
+}
+function findBaseEnt(ent) {
+    if (!S?.entities) return null;
+    return S.entities.find(e => e.name === ent.n)
+        || (ent.p ? S.entities.find(e => e.is_player) : S.entities.find(e => !e.is_player && e.group === ent.g && firstWord(e.name).toLowerCase() === firstWord(ent.n).toLowerCase()))
+        || null;
+}
 function metaFor(ent) {
-    const base = S.entities.find(e => e.name === ent.n);
+    const base = findBaseEnt(ent);
     if (base) return base.attributes;
     const tpl = S.creation_templates.find(t => t.target_group === ent.g);
     return tpl ? tpl.attributes : [];
 }
+function mergeAttrMeta(ent, attrName, baseMeta) {
+    const tpl = (!ent?.p && S?.creation_templates) ? S.creation_templates.find(t => t.target_group === ent.g) : null;
+    const tplMeta = tpl?.attributes?.find(a => a.name === attrName) || null;
+    const ov = (ent?.m && typeof ent.m === 'object') ? ent.m[attrName] : null;
+    const m = { ...(tplMeta || {}), ...(baseMeta || {}), ...(ov && typeof ov === 'object' ? ov : {}) };
+    if (!m.group) {
+        const dg = defaultAttrGroup(ent, attrName);
+        if (dg) m.group = dg;
+    }
+    m.hidden = !!m.hidden;
+    return m;
+}
 function attrList(ent) {
     const out = [], seen = new Set();
-    for (const m of metaFor(ent)) if (m.name in ent.a) { out.push({ name: m.name, value: ent.a[m.name], meta: m }); seen.add(m.name); }
-    for (const k of Object.keys(ent.a)) if (!seen.has(k)) out.push({ name: k, value: ent.a[k], meta: {} });
+    for (const m of metaFor(ent)) if (m.name in ent.a) { out.push({ name: m.name, value: ent.a[m.name], meta: mergeAttrMeta(ent, m.name, m) }); seen.add(m.name); }
+    for (const k of Object.keys(ent.a)) if (!seen.has(k)) out.push({ name: k, value: ent.a[k], meta: mergeAttrMeta(ent, k, {}) });
     return out;
 }
 const firstWord = (n) => String(n).trim().split(/[\s—–\-\/]+/)[0] || String(n);
@@ -1016,8 +1044,15 @@ function entBlock(e, withRules) {
     return `### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n${lines.join('\n')}`;
 }
 function briefOf(e) {
-    const v = e.a['Состояние и место'] ?? e.a['Владелец и место'] ?? e.a['Облик и устав'] ?? e.a['Расположение и облик'] ?? Object.values(e.a)[0] ?? '';
-    return String(v).slice(0, 240);
+    const list = attrList(e);
+    const vis = list.filter(a => !a.meta.hidden);
+    const pref = ['Состояние и место', 'Владелец и место', 'Облик и устав', 'Расположение и облик'];
+    for (const k of pref) {
+        const hit = vis.find(a => a.name === k && String(a.value ?? '').trim());
+        if (hit) return String(hit.value).slice(0, 240);
+    }
+    const first = vis.find(a => String(a.value ?? '').trim());
+    return String(first?.value ?? '').slice(0, 240);
 }
 function timersText(st) {
     return (st.tm || []).map(t => `- ${t.n}: до ${stamp(t.u)} (${leftStr(st.time, t.u)})${t.d ? ' — ' + t.d : ''}`).join('\n');
@@ -1379,8 +1414,10 @@ function collectChangedSugs(st) {
         const ent = st.ents.find(e => e.n === entName);
         if (!ent || !cm) continue;
         const isNew = '*' in cm;
+        const hiddenSet = new Set(attrList(ent).filter(a => a.meta.hidden).map(a => a.name));
         const keys = isNew ? Object.keys(ent.a) : Object.keys(cm);
         for (const attr of keys) {
+            if (hiddenSet.has(attr)) continue;
             const oldFulls = new Set(isNew ? [] : extractTags(cm[attr]).map(x => `${x.tag}|${x.full}`));
             for (const t of extractTags(ent.a[attr])) {
                 if (!oldFulls.has(`${t.tag}|${t.full}`)) {
@@ -1814,7 +1851,7 @@ function renderLeft(st) {
     const status = `<div class='hw-status${busy ? ' active' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}` : esc(lastError)}</div>`;
     const time = `<div class='hw-time'><i class='fa-regular fa-clock'></i> <b>${clock(st.time)}</b> ${esc(humanDate(st.time))} · День ${dayNo(st.time)}</div>`;
     if (s.hudMin) return `<div class='hw-card hw-hud hw-mini'>${avatar(p, 'hw-av')}<div class='hw-hud-body'><div class='hw-hud-name'>${esc(p.n)}</div>${time}</div>${ctl}</div>${status}`;
-    const rows = attrList(p).filter(a => a.meta.hud).map(a => `<div class='hw-row' title='${esc(sub(a.name + ': ' + a.value))}'><span class='hw-k'>${esc(hudKey(a.name))}</span><span class='hw-v'>${esc(sub(a.value))}</span></div>`).join('');
+    const rows = attrList(p).filter(a => a.meta.hud && (!a.meta.hidden || s.showHidden)).map(a => `<div class='hw-row' title='${esc(sub(a.name + ': ' + a.value))}'><span class='hw-k'>${esc(hudKey(a.name))}</span><span class='hw-v'>${esc(sub(a.value))}</span></div>`).join('');
     const present = classifyChars(st, st.ents.filter(e => !e.p && e.g === 'Characters')).now.map(e => `<a data-act='goto' data-ent='${esc(e.n)}'>${esc(e.n)}</a>`);
     return `<div class='hw-card hw-hud'>${avatar(p, 'hw-av hw-av-lg')}<div class='hw-hud-body'><div class='hw-hud-name'>${esc(p.n)}</div>${rows}${time}</div>${ctl}</div>`
         + (present.length ? `<div class='hw-chip'><span>В СЦЕНЕ</span> ${present.join(', ')}</div>` : '')
@@ -1831,11 +1868,48 @@ function renderLeft(st) {
 function attrCard(a, was, owner) {
     const num = a.meta.type === 'number' && a.meta.max != null;
     const ch = was !== undefined;
+    const hid = !!a.meta.hidden;
     const k = `${owner}|${a.name}`;
-    return `<div class='hw-attr${ch ? ' chg' : ''}' data-attr='${esc(a.name)}'>${ch ? `<span class='hw-badge'>Изменено за ход</span>` : ''}`
-        + `<div class='hw-attr-n'>${esc(a.name)}<em class='hw-ic'><i class='fa-solid fa-pen' data-act='edit' title='Изменить значение'></i><i class='fa-solid fa-trash-can' data-act='attr-del' title='Убрать это поле из карточки'></i></em></div>`
+    const eyeIcon = hid ? 'fa-eye' : 'fa-eye-slash';
+    const eyeTitle = hid ? 'Сделать видимым во время игры' : 'Скрыть от игрока во время игры (ИИ продолжит учитывать)';
+    return `<div class='hw-attr${ch ? ' chg' : ''}${hid ? ' hw-hidden' : ''}' data-attr='${esc(a.name)}'>`
+        + (ch ? `<span class='hw-badge'>Изменено за ход</span>` : (hid ? `<span class='hw-badge hw-badge-hid'>Скрыто</span>` : ''))
+        + `<div class='hw-attr-n'><b class='hw-attr-t'>${esc(a.name)}${hid && ch ? ' <small>(скрыто)</small>' : ''}</b><em class='hw-ic'>`
+        + `<i class='fa-regular ${eyeIcon}' data-act='attr-hide' title='${eyeTitle}'></i>`
+        + `<i class='fa-solid fa-sliders' data-act='attr-cfg' title='Настройки поля: раздел, условие для ИИ, скрытость'></i>`
+        + `<i class='fa-solid fa-pen' data-act='edit' title='Изменить значение'></i>`
+        + `<i class='fa-solid fa-trash-can' data-act='attr-del' title='Убрать это поле из карточки'></i></em></div>`
         + `<div class='hw-attr-v${openAttrs.has(k) ? ' full' : ''}' data-act='more'>${rich(sub(a.value), k)}${num ? ` / ${a.meta.max}` : ''}</div>`
         + (ch && was !== '' ? `<div class='hw-was'>Было: ${esc(sub(was))}</div>` : '') + (num ? bar(a) : '') + '</div>';
+}
+function renderEntityAttrs(e, attrs, cm) {
+    const s = cfg();
+    const showAll = !!s.showHidden || revealedEnts.has(e.n);
+    const hiddenCount = attrs.filter(a => a.meta.hidden).length;
+    const visible = showAll ? attrs : attrs.filter(a => !a.meta.hidden);
+    const groups = [];
+    for (const a of visible) {
+        const g = a.meta.group || (e.g === 'Characters' ? 'Прочее' : '');
+        let gg = groups.find(x => x.g === g);
+        if (!gg) groups.push(gg = { g, items: [] });
+        gg.items.push(a);
+    }
+    const useGroups = (e.g === 'Characters' && groups.length > 0) || (groups.length > 1 && groups.some(x => x.g));
+    let html = '';
+    if (!visible.length) {
+        html = `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>${hiddenCount ? `Все поля этой карточки скрыты (${hiddenCount}). Нажмите «Скрыто» ниже, чтобы посмотреть.` : 'Полей пока нет.'}</div></div>`;
+    } else if (useGroups) {
+        html = groups.map(g => {
+            const gTitle = g.g || 'Прочее';
+            const gk = `${e.n}|${gTitle}`;
+            const isOpen = !closedGroups.has(gk);
+            const hasDot = cm && g.items.some(a => cm[a.name] !== undefined);
+            return `<details class='hw-group' data-grpkey='${esc(gk)}'${isOpen ? ' open' : ''}><summary>${esc(gTitle)} <small>${g.items.length}</small>${hasDot ? `<i class='hw-dot'></i>` : ''}</summary>${g.items.map(a => attrCard(a, cm?.[a.name], e.n)).join('')}</details>`;
+        }).join('');
+    } else {
+        html = visible.map(a => attrCard(a, cm?.[a.name], e.n)).join('');
+    }
+    return { html, hiddenCount, showAll };
 }
 function parseLocTree(attrs) {
     const tabs = [];
@@ -1901,9 +1975,12 @@ function entRow(e, st) {
     if (isOpen) {
         const isSysCard = e.g === 'Механики' || e.g === 'Таймеры';
         const isLoc = e.g === 'Локации';
-        const inner = isLoc ? renderLocBody(e, attrs, cm) : attrs.map(a => attrCard(a, cm?.[a.name], e.n)).join('');
-        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${inner}`
-            + `<div class='hw-ent-tools'>${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img'>Картинка по ссылке</button>`}${isLoc ? '' : `<button data-act='attr-add'>+ Поле</button>`}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
+        const grouped = isLoc ? { html: renderLocBody(e, attrs, cm), hiddenCount: 0, showAll: false } : renderEntityAttrs(e, attrs, cm);
+        const hidBtn = grouped.hiddenCount > 0
+            ? `<button data-act='reveal-ent' class='hw-btn-hid${grouped.showAll ? ' on' : ''}' title='Показать или скрыть скрытые характеристики этой карточки'><i class='fa-regular fa-eye${grouped.showAll ? '-slash' : ''}'></i> ${grouped.showAll ? 'Скрыть' : 'Скрыто'} (${grouped.hiddenCount})</button>`
+            : '';
+        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${grouped.html}`
+            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img'>Картинка по ссылке</button>`}${isLoc ? '' : `<button data-act='attr-add'>+ Поле</button>`}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
@@ -1934,10 +2011,12 @@ function renderRight(st) {
     if (s.tab === 'player') {
         const u = imgOf(p), cm = st.chg?.[p.n];
         body += `<div class='hw-portrait' data-ent='${esc(p.n)}'>${u ? `<img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : ''}<div class='hw-portrait-cap'><b>${esc(p.n)}</b><span>${esc(humanDate(st.time))} · ${clock(st.time)}</span></div></div>`;
-        const groups = [];
-        for (const a of attrList(p)) { const g = a.meta.group || 'Прочее'; let gg = groups.find(x => x.g === g); if (!gg) groups.push(gg = { g, items: [] }); gg.items.push(a); }
-        body += `<div data-ent='${esc(p.n)}'>` + groups.map(g => `<details class='hw-group' open><summary>${esc(g.g)} <small>${g.items.length}</small></summary>${g.items.map(a => attrCard(a, cm?.[a.name], p.n)).join('')}</details>`).join('')
-            + `<div class='hw-ent-tools'><button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
+        const grouped = renderEntityAttrs(p, attrList(p), cm);
+        const hidBtn = grouped.hiddenCount > 0
+            ? `<button data-act='reveal-ent' class='hw-btn-hid${grouped.showAll ? ' on' : ''}' title='Показать или скрыть скрытые характеристики героя'><i class='fa-regular fa-eye${grouped.showAll ? '-slash' : ''}'></i> ${grouped.showAll ? 'Скрыть' : 'Скрыто'} (${grouped.hiddenCount})</button>`
+            : '';
+        body += `<div data-ent='${esc(p.n)}'>${grouped.html}`
+            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
     } else if (s.tab === 'chars') {
         const { now, recent, old } = classifyChars(st, chars);
         if (now.length) body += `<div class='hw-sec hw-sec-now'>В сцене сейчас <small>${now.length}</small></div>${now.map(e => entRow(e, st)).join('')}`;
@@ -2389,17 +2468,19 @@ function memoryDialog() {
 // ---------- редактор сценария: шаблоны карточек и стартовые карточки ----------
 function cleanScn(W) {
     const num = (v, d) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? d : Number(v));
-    const attrs = (list, isEnt) => {
+    const attrs = (list, isEnt, groupName) => {
         const seen = new Set(), out = [];
         for (const a of Array.isArray(list) ? list : []) {
             const name = String(a?.name ?? '').trim();
             if (!name || seen.has(name)) continue;
             seen.add(name);
-            const o = { ...a, name, type: a.type === 'number' ? 'number' : 'text', rule: String(a.rule ?? '') };
+            const o = { ...a, name, type: a.type === 'number' ? 'number' : 'text', rule: String(a.rule ?? ''), hidden: !!a.hidden };
             delete o._o;
             if (o.type === 'number') { o.min = num(a.min, 0); o.max = Math.max(o.min + 1, num(a.max, 10)); o.value = clamp(num(a.value, o.min), o.min, o.max); }
             else { o.min = null; o.max = null; o.value = String(a.value ?? ''); }
-            if (isEnt) o.group = String(a.group ?? '').trim() || 'Прочее';
+            const grpVal = String(a.group ?? '').trim();
+            if (grpVal) o.group = grpVal;
+            else if (isEnt) o.group = defaultAttrGroup({ g: groupName }, name) || 'Прочее';
             out.push(o);
         }
         return out;
@@ -2409,7 +2490,8 @@ function cleanScn(W) {
         const title = String(t?.title ?? '').trim();
         if (!title || tn.has(title)) continue;
         tn.add(title);
-        const o = { ...t, title, target_group: String(t.target_group ?? '').trim() || title, name_source: String(t.name_source ?? ''), trigger: String(t.trigger ?? ''), delete_trigger: String(t.delete_trigger ?? ''), attributes: attrs(t.attributes, false) };
+        const tg = String(t.target_group ?? '').trim() || title;
+        const o = { ...t, title, target_group: tg, name_source: String(t.name_source ?? ''), trigger: String(t.trigger ?? ''), delete_trigger: String(t.delete_trigger ?? ''), attributes: attrs(t.attributes, false, tg) };
         delete o._o;
         if (o.attributes.length) templates.push(o);
     }
@@ -2417,7 +2499,8 @@ function cleanScn(W) {
         const name = String(e?.name ?? '').trim();
         if (!name || en.has(name)) continue;
         en.add(name);
-        const o = { ...e, name, group: String(e.group ?? '').trim() || 'Characters', is_player: !!e.is_player, image: String(e.image ?? '').trim(), attributes: attrs(e.attributes, true) };
+        const eg = String(e.group ?? '').trim() || 'Characters';
+        const o = { ...e, name, group: eg, is_player: !!e.is_player, image: String(e.image ?? '').trim(), attributes: attrs(e.attributes, true, eg) };
         delete o._o;
         entities.push(o);
     }
@@ -2428,17 +2511,22 @@ function cleanScn(W) {
     else pl.slice(1).forEach(e => { e.is_player = false; });
     return { templates, entities };
 }
-// перенос правок шаблонов в карточки текущей игры: группы, переименования полей, новые поля
+// перенос правок шаблонов и стартовых карточек в текущую игру: группы, переименования полей, новые поля
 async function syncCards(ren, grp, wasBase) {
     let n = 0;
     await mutate(st => {
         for (const e of st.ents) {
-            const base = S.entities.some(x => x.name === e.n);
+            const baseEnt = findBaseEnt(e);
+            const base = !!baseEnt;
             if (!base && (e.p || wasBase.has(e.n))) continue;
             if (!base) for (const g of grp) if (e.g === g.from) { e.g = g.to; n++; }
             for (const r of ren) {
-                const hit = r.ent ? (base && r.ent === e.n) : (!base && r.group === e.g);
-                if (hit && r.from in e.a && !(r.to in e.a)) { e.a = Object.fromEntries(Object.entries(e.a).map(([k, v]) => [k === r.from ? r.to : k, v])); n++; }
+                const hit = r.ent ? (base && (r.ent === e.n || r.ent === baseEnt?.name)) : (!e.p && r.group === e.g);
+                if (hit && r.from in e.a && !(r.to in e.a)) {
+                    e.a = Object.fromEntries(Object.entries(e.a).map(([k, v]) => [k === r.from ? r.to : k, v]));
+                    if (e.m && r.from in e.m) { e.m[r.to] = e.m[r.from]; delete e.m[r.from]; }
+                    n++;
+                }
             }
             for (const m of metaFor(e)) if (!(m.name in e.a)) { e.a[m.name] = m.value ?? ''; n++; }
         }
@@ -2449,10 +2537,41 @@ async function saveScn(scn, ren, grp) {
     const wasBase = new Set(S.entities.map(e => e.name));
     cfg().scn = deepRn(scn, compileNames(invertNames(activeNames())), false);
     saveCfg();
+    try { await C().saveSettings?.(); } catch (e) { /* noop */ }
     applyScenario();
     let n = 0;
     if (isActive()) n = await syncCards(ren || [], grp || [], wasBase); else refreshAll();
     toast('success', 'Шаблоны и стартовые карточки сохранены' + (n ? `. В карточках текущей игры обновлено полей: ${n}` : ''));
+}
+function syncTemplateToStarters(W, tpl) {
+    const tg = String(tpl?.target_group ?? '').trim();
+    if (!tg) return 0;
+    let added = 0;
+    for (const ent of W.entities) {
+        if (ent.is_player || String(ent.group ?? '').trim() !== tg) continue;
+        for (const ta of tpl.attributes) {
+            const nm = String(ta?.name ?? '').trim();
+            if (!nm) continue;
+            const existing = ent.attributes.find(x => String(x?.name ?? '').trim() === nm);
+            if (!existing) {
+                ent.attributes.push({
+                    group: String(ta.group ?? '').trim() || defaultAttrGroup({ g: tg }, nm) || 'Прочее',
+                    name: nm,
+                    type: ta.type === 'number' ? 'number' : 'text',
+                    min: ta.min ?? null,
+                    max: ta.max ?? null,
+                    value: ta.value ?? '',
+                    rule: ta.rule ?? '',
+                    hidden: !!ta.hidden,
+                });
+                added++;
+            } else {
+                if (ta.group && !existing.group) existing.group = ta.group;
+                if (ta.rule && !existing.rule) existing.rule = ta.rule;
+            }
+        }
+    }
+    return added;
 }
 async function editorDialog() {
     const c = C();
@@ -2460,6 +2579,7 @@ async function editorDialog() {
     for (const t of W.templates) { t._o = t.target_group; for (const a of t.attributes) a._o = a.name; }
     for (const e of W.entities) { e._o = e.name; for (const a of e.attributes) a._o = a.name; }
     let sel = 't0';
+    let syncTplOnSave = true;
     const root = document.createElement('div');
     root.className = 'hw-ed';
     const isT = () => sel[0] === 't';
@@ -2468,10 +2588,27 @@ async function editorDialog() {
     const optT = (t) => `${t.title || '(без названия)'} — полей: ${t.attributes.length}`;
     const optE = (e) => `${e.name || '(без имени)'}${e.is_player ? ' — герой игрока' : ''} — полей: ${e.attributes.length}`;
     const inp = (label, key, val, rows) => `<label>${label}</label>` + (rows ? `<textarea class='text_pole' rows='${rows}' data-f='${key}'>${esc(val ?? '')}</textarea>` : `<input class='text_pole' data-f='${key}' value='${esc(val ?? '')}'>`);
+    const flushDom = () => {
+        const it = item();
+        if (!it) return;
+        root.querySelectorAll('[data-f]').forEach(el => {
+            it[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value;
+        });
+        root.querySelectorAll('.hw-ed-attr[data-i]').forEach(box => {
+            const a = it.attributes[Number(box.dataset.i)];
+            if (!a) return;
+            box.querySelectorAll('[data-a]').forEach(el => {
+                a[el.dataset.a] = el.type === 'checkbox' ? el.checked : el.value;
+            });
+        });
+        const scb = root.querySelector(`input[data-ed='sync-tpl']`);
+        if (scb) syncTplOnSave = !!scb.checked;
+    };
     const draw = () => {
         const it = item(), T = isT();
         let h = `<h3>Шаблоны и стартовые карточки</h3>`
-            + `<p class='hw-ed-note'>Шаблон — это набор полей, который получает новая карточка (персонаж, предмет, локация, существо), и инструкции технической модели: когда карточку создавать, когда удалять и что писать в каждое поле. Правки шаблонов действуют сразу, в том числе в текущей игре: новые поля добавятся в уже созданные карточки этой группы, переименованные поля переименуются. Стартовые карточки — те, с которых начинается новый чат; их правки видны с новой игры. Макрос {{user}} заменяется именем вашей персоны. Имена основных персонажей меняйте не здесь, а в настройках движка, раздел «Имена»: тогда они изменятся ещё и в лоре, и в правилах.</p>`
+            + `<p class='hw-ed-note'>Правки шаблонов действуют сразу в текущей игре и новых чатах. Включённая галочка синхронизации ниже автоматически переносит новые поля шаблона (например, «Новый персонаж (NPC)») и в стартовые карточки той же группы (семью героя). Поля можно раскладывать по сворачиваемым разделам («Профиль», «Личность», «Динамика», «Тело и интим») и скрывать от игрока во время игры (ИИ продолжит их учитывать).</p>`
+            + `<datalist id='hw-ed-grps'><option value='Профиль'><option value='Личность'><option value='Динамика'><option value='Тело и интим'><option value='Секреты'><option value='Прочее'></datalist>`
             + `<div class='hw-ed-top'><select class='text_pole' data-ed='sel'>`
             + `<optgroup label='Шаблоны новых карточек'>${W.templates.map((t, i) => `<option value='t${i}'${sel === 't' + i ? ' selected' : ''}>${esc(optT(t))}</option>`).join('')}</optgroup>`
             + `<optgroup label='Стартовые карточки новой игры'>${W.entities.map((e, i) => `<option value='e${i}'${sel === 'e' + i ? ' selected' : ''}>${esc(optE(e))}</option>`).join('')}</optgroup></select>`
@@ -2479,34 +2616,40 @@ async function editorDialog() {
         if (it) {
             if (T) {
                 h += inp('Название шаблона', 'title', it.title)
-                    + inp('Группа на панели «Мир» (Characters = «Персонажи», Quests = «Задания»; новое название создаст новую группу)', 'target_group', it.target_group)
+                    + inp('Группа (Characters = «Персонажи», Quests = «Задания», Локации, Предметы, Механики)', 'target_group', it.target_group)
                     + inp('Откуда брать имя карточки', 'name_source', it.name_source)
-                    + inp('Когда создавать карточку — инструкция технической модели', 'trigger', it.trigger, 4)
-                    + inp('Когда удалять карточку', 'delete_trigger', it.delete_trigger, 2);
+                    + inp('Когда создавать карточку — инструкция технической модели', 'trigger', it.trigger, 3)
+                    + inp('Когда удалять карточку', 'delete_trigger', it.delete_trigger, 2)
+                    + `<div class='hw-ed-sync'><label class='checkbox_label'><input type='checkbox' data-ed='sync-tpl'${syncTplOnSave ? ' checked' : ''}> Добавлять новые поля шаблона также в стартовые карточки этой группы (семья и др.)</label>`
+                    + `<div class='menu_button' data-ed='tpl-push' title='Сразу скопировать недостающие поля этого шаблона во все стартовые карточки той же группы'>Раздать поля в стартовые карточки сейчас</div></div>`;
             } else {
                 h += inp('Имя карточки', 'name', it.name)
                     + inp('Группа (Characters = «Персонажи», Quests = «Задания»)', 'group', it.group)
                     + inp('Картинка — ссылка (можно оставить пустой и нарисовать портрет уже в игре)', 'image', it.image)
                     + `<label class='checkbox_label'><input type='checkbox' data-f='is_player'${it.is_player ? ' checked' : ''}> Это герой игрока (его карточка — на вкладке «Игрок» и в HUD)</label>`;
             }
+            const curGroup = T ? it.target_group : it.group;
             h += `<h4>Поля карточки <small>${it.attributes.length}</small></h4>` + it.attributes.map((a, i) => {
                 const numb = a.type === 'number';
-                return `<div class='hw-ed-attr' data-i='${i}'><div class='hw-ed-row'><b>${i + 1}</b><input class='text_pole hw-ed-name' data-a='name' value='${esc(a.name ?? '')}' placeholder='Название поля'>`
-                    + (T ? '' : `<input class='text_pole hw-ed-grp' data-a='group' value='${esc(a.group ?? '')}' placeholder='Раздел' title='Раздел, в котором поле показано на вкладке «Игрок»'>`)
+                const grpPh = defaultAttrGroup({ g: curGroup }, a.name) || 'Раздел';
+                return `<div class='hw-ed-attr${a.hidden ? ' hw-ed-hid' : ''}' data-i='${i}'><div class='hw-ed-row'><b>${i + 1}</b><input class='text_pole hw-ed-name' data-a='name' value='${esc(a.name ?? '')}' placeholder='Название поля'>`
+                    + `<input class='text_pole hw-ed-grp' list='hw-ed-grps' data-a='group' value='${esc(a.group ?? '')}' placeholder='${esc(grpPh)}' title='Сворачиваемый раздел карточки (Профиль, Личность, Динамика, Тело и интим…)'>`
                     + `<select class='text_pole hw-ed-type' data-a='type' title='Текст или числовая шкала с полоской'><option value='text'${numb ? '' : ' selected'}>текст</option><option value='number'${numb ? ' selected' : ''}>шкала</option></select>`
                     + (numb ? `<input class='text_pole hw-ed-num' type='number' data-a='min' value='${esc(a.min ?? 0)}' title='Минимум'><input class='text_pole hw-ed-num' type='number' data-a='max' value='${esc(a.max ?? 10)}' title='Максимум'>` : '')
+                    + `<label class='checkbox_label' title='Скрыть это поле от игрока во время игры (ИИ всё равно видит и обновляет его)'><input type='checkbox' data-a='hidden'${a.hidden ? ' checked' : ''}> Скрыто</label>`
                     + (!T && it.is_player ? `<label class='checkbox_label' title='Показывать это поле в HUD слева'><input type='checkbox' data-a='hud'${a.hud ? ' checked' : ''}> HUD</label>` : '')
                     + `<span class='hw-ed-btns'><i class='fa-solid fa-arrow-up' data-ed='attr-up' title='Выше'></i><i class='fa-solid fa-arrow-down' data-ed='attr-down' title='Ниже'></i><i class='fa-solid fa-trash-can' data-ed='attr-del' title='Удалить поле'></i></span></div>`
-                    + `<textarea class='text_pole' rows='2' data-a='rule' placeholder='Правило: что и в каком виде записывать в это поле (инструкция технической модели)'>${esc(a.rule ?? '')}</textarea>`
+                    + `<textarea class='text_pole' rows='2' data-a='rule' placeholder='Условие заполнения / правило для технической модели'>${esc(a.rule ?? '')}</textarea>`
                     + `<textarea class='text_pole' rows='${T ? 1 : 3}' data-a='value' placeholder='${T ? 'Значение по умолчанию (обычно пусто — поле заполнит техническая модель)' : 'Стартовое значение'}'>${esc(a.value ?? '')}</textarea></div>`;
             }).join('') + `<div class='menu_button' data-ed='attr-add'>+ Поле</div>`;
         }
         root.innerHTML = h;
     };
-    root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
-    root.addEventListener('input', (ev) => {
+    const onFieldEdit = (ev) => {
         const t = ev.target, it = item();
-        if (!it || t.dataset.ed) return;
+        if (!it) return;
+        if (t.dataset.ed === 'sync-tpl') { syncTplOnSave = !!t.checked; return; }
+        if (t.dataset.ed) return;
         const val = t.type === 'checkbox' ? t.checked : t.value;
         if (t.dataset.f) {
             it[t.dataset.f] = val;
@@ -2514,24 +2657,39 @@ async function editorDialog() {
             const o = root.querySelector(`select[data-ed='sel'] option[value='${sel}']`);
             if (o) o.textContent = isT() ? optT(it) : optE(it);
         } else if (t.dataset.a) {
-            const a = it.attributes[Number(t.closest('[data-i]')?.dataset.i)];
-            if (a) a[t.dataset.a] = val;
+            const box = t.closest('[data-i]');
+            const a = it.attributes[Number(box?.dataset.i)];
+            if (a) {
+                a[t.dataset.a] = val;
+                if (t.dataset.a === 'hidden' && box) box.classList.toggle('hw-ed-hid', !!val);
+            }
         }
-    });
+    };
+    root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
+    root.addEventListener('input', onFieldEdit);
     root.addEventListener('change', (ev) => {
         const t = ev.target;
-        if (t.dataset.ed === 'sel') { sel = t.value; draw(); }
-        else if (t.dataset.a === 'type' || t.dataset.f === 'is_player') draw();
+        if (t.dataset.ed === 'sel') { flushDom(); sel = t.value; draw(); return; }
+        onFieldEdit(ev);
+        if (t.dataset.a === 'type' || t.dataset.f === 'is_player') draw();
     });
     root.addEventListener('click', (ev) => {
         const b = ev.target.closest('[data-ed]');
-        if (!b || b.tagName === 'SELECT') return;
+        if (!b || b.tagName === 'SELECT' || b.tagName === 'INPUT') return;
+        flushDom();
         const it = item(), i = Number(b.closest('[data-i]')?.dataset.i), A = it?.attributes || [];
         switch (b.dataset.ed) {
-            case 'tpl-add': W.templates.push({ title: `Новый шаблон ${W.templates.length + 1}`, trigger: '', target_group: 'Новая группа', name_source: 'название', delete_trigger: '', attributes: [{ name: 'Описание', type: 'text', value: '', rule: '', min: null, max: null }] }); sel = 't' + (W.templates.length - 1); break;
+            case 'tpl-add': W.templates.push({ title: `Новый шаблон ${W.templates.length + 1}`, trigger: '', target_group: 'Новая группа', name_source: 'название', delete_trigger: '', attributes: [{ name: 'Описание', group: 'Профиль', type: 'text', value: '', rule: '', hidden: false, min: null, max: null }] }); sel = 't' + (W.templates.length - 1); break;
+            case 'tpl-push': {
+                if (!isT() || !it) return;
+                const n = syncTemplateToStarters(W, it);
+                toast('info', n ? `Добавлено полей в стартовые карточки группы: ${n} (нажмите «Сохранить» для применения)` : 'Все поля этого шаблона уже есть в стартовых карточках группы');
+                draw();
+                return;
+            }
             case 'ent-add': {
                 const tpl = W.templates.find(t => t.target_group === 'Characters') || W.templates[0];
-                W.entities.push({ group: tpl.target_group, name: `Новый персонаж ${W.entities.length + 1}`, is_player: false, image: '', attributes: clone(tpl.attributes).map(a => { delete a._o; return { group: 'Профиль', ...a }; }) });
+                W.entities.push({ group: tpl.target_group, name: `Новый персонаж ${W.entities.length + 1}`, is_player: false, image: '', attributes: clone(tpl.attributes).map(a => { delete a._o; return { group: a.group || defaultAttrGroup({ g: tpl.target_group }, a.name) || 'Профиль', ...a }; }) });
                 sel = 'e' + (W.entities.length - 1);
                 break;
             }
@@ -2552,7 +2710,7 @@ async function editorDialog() {
                 list().splice(Number(sel.slice(1)), 1);
                 sel = sel[0] + '0';
                 break;
-            case 'attr-add': A.push(isT() ? { name: '', type: 'text', value: '', rule: '', min: null, max: null } : { group: A[A.length - 1]?.group || 'Профиль', name: '', type: 'text', value: '', rule: '' }); break;
+            case 'attr-add': A.push({ group: A[A.length - 1]?.group || 'Динамика', name: '', type: 'text', value: '', rule: '', hidden: false, min: null, max: null }); break;
             case 'attr-up': if (i > 0) [A[i - 1], A[i]] = [A[i], A[i - 1]]; break;
             case 'attr-down': if (i < A.length - 1) [A[i + 1], A[i]] = [A[i], A[i + 1]]; break;
             case 'attr-del': A.splice(i, 1); break;
@@ -2564,6 +2722,13 @@ async function editorDialog() {
     draw();
     const r = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
     if (!r) return;
+    flushDom();
+    if (syncTplOnSave) {
+        for (const t of W.templates) {
+            const newOnly = { ...t, attributes: t.attributes.filter(a => !a._o && String(a?.name ?? '').trim()) };
+            if (newOnly.attributes.length) syncTemplateToStarters(W, newOnly);
+        }
+    }
     const ren = [], grp = [];
     const nm = (a) => String(a.name ?? '').trim();
     for (const t of W.templates) {
@@ -2593,13 +2758,74 @@ async function resetScn() {
     refreshAll();
     toast('success', 'Возвращены исходные шаблоны и стартовые карточки');
 }
-async function addAttr(entName) {
-    const name = await ask(`Название нового поля в карточке «${esc(entName)}».<br><small>Поле появится только в этой карточке. Чтобы поле было у всех новых карточек, добавьте его в шаблон.</small>`, '', 1);
-    const nm = String(name ?? '').trim();
-    if (!nm) return;
-    let ok = false;
-    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e || nm in e.a) return false; e.a[nm] = ''; ok = true; });
-    if (ok) await editAttr(entName, nm); else toast('warning', 'Такое поле в карточке уже есть');
+async function attrConfigDialog(entName, existingAttrName = null) {
+    const c = C();
+    const ent = findState().state.ents.find(x => x.n === entName);
+    if (!ent) return;
+    const isNew = !existingAttrName;
+    const curItem = isNew ? null : attrList(ent).find(a => a.name === existingAttrName);
+    const initName = isNew ? '' : existingAttrName;
+    const initGroup = isNew ? (ent.g === 'Characters' ? 'Динамика' : '') : (curItem?.meta?.group || '');
+    const initRule = isNew ? '' : (curItem?.meta?.rule || '');
+    const initVal = isNew ? '' : String(ent.a[existingAttrName] ?? '');
+    const initHid = isNew ? false : !!curItem?.meta?.hidden;
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3>${isNew ? `Новое поле в «${esc(entName)}»` : `Настройки поля «${esc(existingAttrName)}»`}</h3>`
+        + `<datalist id='hw-attr-grps'><option value='Профиль'><option value='Личность'><option value='Динамика'><option value='Тело и интим'><option value='Секреты'><option value='Прочее'></datalist>`
+        + `<label>Название поля</label><input class='text_pole' data-k='name' value='${esc(initName)}' placeholder='например: Информированность'>`
+        + `<label>Раздел / группа (для сворачивания)</label><input class='text_pole' list='hw-attr-grps' data-k='group' value='${esc(initGroup)}' placeholder='Профиль, Личность, Динамика, Тело и интим…'>`
+        + `<label>Условие заполнения (правило для технической модели ИИ)</label><textarea class='text_pole' rows='3' data-k='rule' placeholder='Что, когда и в каком формате ИИ обязан записывать в это поле'>${esc(initRule)}</textarea>`
+        + `<label>Текущее значение</label><textarea class='text_pole' rows='4' data-k='value' placeholder='Значение поля'>${esc(initVal)}</textarea>`
+        + `<label class='checkbox_label'><input type='checkbox' data-k='hidden'${initHid ? ' checked' : ''}> Скрыть эту характеристику от игрока во время игры (ИИ продолжит её видеть и обновлять)</label>`;
+    root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
+
+    const r = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
+    if (!r) return;
+    const nm = String(root.querySelector(`[data-k='name']`)?.value ?? '').trim();
+    const grp = String(root.querySelector(`[data-k='group']`)?.value ?? '').trim();
+    const rule = String(root.querySelector(`[data-k='rule']`)?.value ?? '').trim();
+    const val = String(root.querySelector(`[data-k='value']`)?.value ?? '');
+    const hid = !!root.querySelector(`[data-k='hidden']`)?.checked;
+    if (!nm) { toast('warning', 'Название поля не может быть пустым'); return; }
+    let err = '';
+    await mutate(st => {
+        const e = st.ents.find(x => x.n === entName);
+        if (!e) return false;
+        if (isNew && nm in e.a) { err = 'Такое поле в карточке уже есть'; return false; }
+        if (!isNew && nm !== existingAttrName && nm in e.a) { err = 'Поле с таким названием уже есть'; return false; }
+        e.m = (e.m && typeof e.m === 'object') ? e.m : {};
+        if (!isNew && nm !== existingAttrName) {
+            e.a = Object.fromEntries(Object.entries(e.a).map(([k, v]) => [k === existingAttrName ? nm : k, v]));
+            if (existingAttrName in e.m) { e.m[nm] = e.m[existingAttrName]; delete e.m[existingAttrName]; }
+        }
+        setAttr(e, nm, val);
+        const meta = { ...(e.m[nm] || {}), rule, hidden: hid };
+        if (grp) meta.group = grp; else delete meta.group;
+        e.m[nm] = meta;
+    });
+    if (err) toast('warning', err);
+    else if (hid && !cfg().showHidden && !revealedEnts.has(entName)) {
+        toast('info', `Поле «${nm}» скрыто во время игры. Чтобы заглянуть — нажмите «Скрыто» внизу карточки.`);
+    }
+}
+async function addAttr(entName) { return attrConfigDialog(entName, null); }
+async function editAttrConfig(entName, attrName) { if (attrName) return attrConfigDialog(entName, attrName); }
+async function toggleAttrHidden(entName, attrName) {
+    if (!attrName) return;
+    let nextHid = false;
+    await mutate(st => {
+        const e = st.ents.find(x => x.n === entName);
+        if (!e) return false;
+        const cur = attrList(e).find(a => a.name === attrName);
+        nextHid = !cur?.meta?.hidden;
+        e.m = (e.m && typeof e.m === 'object') ? e.m : {};
+        e.m[attrName] = { ...(e.m[attrName] || {}), hidden: nextHid };
+    });
+    toast('info', nextHid
+        ? `Поле «${attrName}» скрыто во время игры (ИИ продолжит его учитывать)`
+        : `Поле «${attrName}» снова видимо в карточке`);
 }
 async function addLocTab(entName) {
     const raw = await ask(`Название новой вкладки в локации «${esc(entName)}»<br><small>Например: «Конюшня», «Сад» или сразу с подвкладкой через слэш: «Дом / Кабинет».</small>`, '', 1);
@@ -2667,7 +2893,7 @@ async function renameAttr(entName, attrName) {
 async function delAttr(entName, attrName) {
     const c = C();
     if (!attrName || !await c.callGenericPopup(`Убрать поле «${esc(attrName)}» из карточки «${esc(entName)}»?`, c.POPUP_TYPE.CONFIRM)) return;
-    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; delete e.a[attrName]; });
+    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; delete e.a[attrName]; if (e.m) delete e.m[attrName]; });
 }
 function updateLast() {
     const idx = lastNarrIdx();
@@ -2807,6 +3033,9 @@ function onClick(ev) {
             break;
         }
         case 'attr-add': addAttr(entName); break;
+        case 'attr-cfg': editAttrConfig(entName, t.closest('[data-attr]')?.dataset.attr); break;
+        case 'attr-hide': toggleAttrHidden(entName, t.closest('[data-attr]')?.dataset.attr); break;
+        case 'reveal-ent': if (revealedEnts.has(entName)) revealedEnts.delete(entName); else revealedEnts.add(entName); refreshAll(); break;
         case 'attr-ren': renameAttr(entName, t.closest('[data-attr]')?.dataset.attr); break;
         case 'loc-tab': locNav.set(entName, { tab: t.dataset.ltab, sub: '' }); refreshAll(); break;
         case 'loc-sub': locNav.set(entName, { tab: t.dataset.ltab, sub: t.dataset.lsub || '' }); refreshAll(); break;
@@ -2873,7 +3102,7 @@ const BINDS = [
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
-    ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
+    ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
 ];
 function fillProfiles() {
     const sel = $('#hw_profile');
@@ -2957,6 +3186,7 @@ function buildDom() {
     <label class='checkbox_label'><input type='checkbox' id='hw_emth'> Красить как мысли весь курсив в ленте, а не только курсив с кавычками</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_sugfold'> Показывать внушения свёрнутыми: тег и начало текста; клик разворачивает и сворачивает</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_sughover'> При наведении на свёрнутое внушение показывать его целиком во всплывающей подсказке</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_showhid'> Показывать скрытые характеристики во всех карточках (режим отладки)</label>
     <label for='hw_sugtags'>Теги, которые считаются внушениями на панелях карточек (через запятую). Для ленты чата такой же список стоит в скрипте Regex «HW · внушения и закладки»</label>
     <textarea id='hw_sugtags' class='text_pole' rows='2'></textarea>
     <h4>Музыка</h4>
@@ -3015,7 +3245,13 @@ function buildDom() {
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     left.addEventListener('click', onClick);
     right.addEventListener('click', onClick);
-    right.addEventListener('toggle', (ev) => { if (ev.target?.matches?.(`details[data-old-chars='1']`)) oldCharsOpen = !!ev.target.open; }, true);
+    right.addEventListener('toggle', (ev) => {
+        if (ev.target?.matches?.(`details[data-old-chars='1']`)) oldCharsOpen = !!ev.target.open;
+        else if (ev.target?.matches?.(`details[data-grpkey]`)) {
+            const gk = ev.target.dataset.grpkey;
+            if (ev.target.open) closedGroups.delete(gk); else closedGroups.add(gk);
+        }
+    }, true);
     document.getElementById('hw-options').addEventListener('click', onClick);
     left.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.hw-grip')) startDrag(ev); });
     left.addEventListener('dblclick', (ev) => { if (ev.target.closest('.hw-grip')) { s.hudPos = null; saveCfg(); applyLayout(); } });
@@ -3088,7 +3324,7 @@ function buildDom() {
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); locNav.clear(); oldCharsOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена: в готовом запросе рассказчику исходные имена из карточки, лора и пресета заменяются действующими
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
