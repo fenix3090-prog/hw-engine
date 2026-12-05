@@ -467,3 +467,99 @@ body.hw-on .custom-hw-ava.hw-has-ava {
 #hw-tip.hw-tag-ether { --hw-sug: var(--hw-tag-ether); }
 #hw-tip.hw-tag-life { --hw-sug: var(--hw-tag-life); }
 #hw-tip.hw-tag-matter { --hw-sug: var(--hw-tag-matter); }
+
+/* ---- v7: переносимые кнопки панелей (ниже 2-й шапки ST) и вкладки/подвкладки Локаций ---- */
+.hw-tg { touch-action: none; user-select: none; -webkit-user-select: none; }
+@media (max-width: 1280px) {
+    body.hw-on .hw-tg {
+        top: calc(var(--topBarBlockSize, 45px) + 52px);
+    }
+    body.hw-on #hw-left, body.hw-on #hw-right {
+        top: calc(var(--topBarBlockSize, 45px) + 92px);
+    }
+}
+@media (max-width: 768px) {
+    body.hw-on .hw-tg {
+        top: calc(var(--topBarBlockSize, 45px) + 52px);
+        width: 36px;
+        height: 34px;
+        box-shadow: 0 3px 12px rgba(0, 0, 0, .55);
+    }
+    body.hw-on #hw-left,
+    body.hw-on #hw-right {
+        top: calc(var(--topBarBlockSize, 45px) + 92px) !important;
+        height: calc(100vh - 148px) !important;
+        height: calc(100dvh - 148px) !important;
+        min-height: 62vh !important;
+    }
+}
+
+/* Вкладки и подвкладки внутри карточки локации */
+.hw-loc-tabs,
+.hw-loc-subtabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 6px;
+}
+.hw-loc-tabs {
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid var(--hw-line);
+    border-radius: 10px;
+    padding: 4px;
+}
+.hw-loc-subtabs {
+    padding: 2px 2px 4px;
+    border-bottom: 1px solid var(--hw-line);
+}
+.hw-loc-tabs button,
+.hw-loc-subtabs button {
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: rgba(255, 255, 255, .04);
+    color: var(--hw-dim);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.hw-loc-tabs button small {
+    opacity: .65;
+    font-weight: 400;
+    margin-left: 2px;
+}
+.hw-loc-tabs button:hover,
+.hw-loc-subtabs button:hover {
+    color: #e9e6df;
+    border-color: rgba(230, 185, 92, .4);
+}
+.hw-loc-tabs button.on {
+    background: rgba(230, 185, 92, .22);
+    border-color: rgba(230, 185, 92, .65);
+    color: #f6d58b;
+}
+.hw-loc-subtabs button {
+    font-size: 11px;
+    padding: 3px 7px;
+}
+.hw-loc-subtabs button.on {
+    background: rgba(92, 200, 255, .18);
+    border-color: rgba(92, 200, 255, .6);
+    color: #9ce0ff;
+}
+.hw-loc-tabs button.hw-loc-add,
+.hw-loc-subtabs button.hw-loc-add {
+    background: transparent;
+    border: 1px dashed rgba(255, 255, 255, .22);
+    color: var(--hw-dim);
+}
+.hw-loc-tabs button.hw-loc-add:hover,
+.hw-loc-subtabs button.hw-loc-add:hover {
+    color: var(--hw-gold);
+    border-color: var(--hw-gold);
+}
+.hw-loc-card .hw-attr-n span {
+    color: #e9e6df;
+    font-weight: 700;
+}

@@ -88,11 +88,18 @@ const MANOR_ENTITY = {
     is_player: false,
     image: '',
     attributes: [
-        { name: 'Расположение и облик', type: 'text', value: 'Крепкая двухэтажная каменная усадьба на отшибе за пустырём (соседей нет, до деревни несколько минут пешком). Высокий глухой каменный забор с коваными железными воротами и калиткой. Толстые каменные стены и своды обеспечивают 100% звукоизоляцию при закрытых дверях и окнах.', rule: 'Местоположение, внешний вид, защита и звукоизоляция.' },
-        { name: 'Двор и постройки', type: 'text', value: 'Большой двор за забором: каменный склад-мастерская купца (полки, лари, алхимическая утварь, верстак), хозяйственный сарай, сад и грядки, отхожее место, отдельная каменная субботняя баня в глубине двора.', rule: 'Все постройки на территории двора и их текущее состояние.' },
-        { name: 'Жилой дом (1–2 этажи и чердак)', type: 'text', value: '1-й этаж: прихожая, чулан (ключи от ворот, калитки, склада и подвала), общий зал с кухней/печью, спальня Альберта и Лили, внутренняя дверь в тёплую каменную купальню-пристройку (бадья на 2–3 чел. на горячем песке). 2-й этаж: спальня {{user}} и Розы + 3 пустые комнаты. Чердак: тёплое помещение с окном, топчаном и вещами купца.', rule: 'Планировка, жильцы комнат, переделки и обстановка.' },
-        { name: 'Тайный подвал (К1–К6)', type: 'text', value: 'Отдельный уличный спуск позади дома за окованной дверью с замком (живущие наверху ничего не слышат и не знают, кто там). Внутри: холодный погреб и коридор с 6 глухими железными комнатами с цепями и оковами К1–К6 (пусты).', rule: 'Состояние подвала, кто заперт в К1–К6, тайники.' },
-        { name: 'Устав и состояние', type: 'text', value: 'Обычный семейный устав. Дом ухожен; особые чары, руны и творения: нет.', rule: 'Правила дома, наложенные чары/руны и заметные изменения.' },
+        { name: 'Дом / 1-й этаж', type: 'text', value: 'Прихожая, чулан (ключи от ворот, калитки, склада и подвала на гвозде), общий зал с кухней, печью и столовой, спальня Альберта и Лили, внутренняя дверь в тёплую каменную купальню-пристройку.', rule: 'Обстановка, переделки, жильцы и чары 1-го этажа.' },
+        { name: 'Дом / 2-й этаж', type: 'text', value: 'Коридор, лестница на чердак и четыре комнаты: в одной спят {{user}} и Роза, три комнаты пустуют.', rule: 'Жильцы комнат 2-го этажа, обстановка и изменения.' },
+        { name: 'Дом / Купальня', type: 'text', value: 'Тёплая каменная пристройка со входом прямо из дома; большая деревянная бадья на 2–3 человек на подогреваемом песке, полная звукоизоляция.', rule: 'Состояние купальни, переделки и чары.' },
+        { name: 'Дом / Чердак', type: 'text', value: 'Тёплое уединённое помещение под крышей с окном, топчаном и старыми вещами купца.', rule: 'Состояние чердака и хранящиеся вещи.' },
+        { name: 'Подвал / Погреб и вход', type: 'text', value: 'Отдельный уличный спуск по каменным ступеням позади дома за окованной дверью с замком (живущие наверху ничего не слышат). Внутри: холодный погреб с припасами.', rule: 'Доступ, защита входа и припасы в погребе.' },
+        { name: 'Подвал / Комнаты К1–К6', type: 'text', value: 'Коридор за погребом на 6 глухих железных комнат без окон (К1–К6): деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пусты.', rule: 'Кто заперт в К1–К6, состояние замков и переделки.' },
+        { name: 'Двор / Ограда и территория', type: 'text', value: 'Большой двор за высоким глухим каменным забором (выше человеческого роста, с улицы не виден). С фасада — кованые железные ворота и калитка с засовом и замком. Усадьба на отшибе за пустырём, соседей нет, 100% звукоизоляция каменных стен.', rule: 'Защита периметра, ворота, чары двора и общий облик.' },
+        { name: 'Двор / Сарай и сад', type: 'text', value: 'Хозяйственный сарай (сено, дрова, инвентарь), грядки, сад и отхожее место.', rule: 'Состояние сарая, сада и хозяйственных построек.' },
+        { name: 'Мастерская', type: 'text', value: 'Рабочая зона в каменном здании купца: верстак, слесарный инструмент, алхимическая утварь (ступка, тигли, колбы), место под алхимию и сборку големов.', rule: 'Оборудование, порядок, проекты и наложенные руны.' },
+        { name: 'Склад', type: 'text', value: 'Полки в три яруса и три окованных ларя с запасами (мешковина, шерсть, соль, кожа, скрытый ларь купца).', rule: 'Запасы, лари, тайники и содержимое склада.' },
+        { name: 'Баня', type: 'text', value: 'Отдельная каменная субботняя баня в глубине двора с парной и предбанником.', rule: 'Состояние бани, запасы и изменения.' },
+        { name: 'Облик и устав', type: 'text', value: 'Крепкая двухэтажная каменная усадьба на отшибе. Устав дома: обычный семейный. Особые чары, руны и творения: нет.', rule: 'Общий статус усадьбы, правила дома и глобальные чары.' },
     ],
 };
 const ALL_SUG_TAGS = 'ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ, ЭФИР, БИО-СВОЙСТВО, БИО, ПЛОТЬ, ВРЕМЕННО, ЭФФЕКТ, МЕТКА, СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ';
@@ -108,7 +115,7 @@ const DEFAULTS = {
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
-    hudPos: null, hudMin: false, rightMin: false,
+    hudPos: null, tgPos: null, hudMin: false, rightMin: false,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -129,6 +136,7 @@ let openL = false, openR = false;   // панели на узком экране
 const audio = new Audio();
 audio.loop = true;
 const openEnts = new Set(), openAttrs = new Set(), openSugs = new Set();
+const locNav = new Map();
 const foldedImgs = new Set();
 let oldCharsOpen = false;
 let generating = false, decorating = false;
@@ -518,8 +526,7 @@ function applyScenario() {
                 e.attributes.splice(1, 0, attr);
             }
             if (/^мир\s*\/\s*время$/i.test(e.name) && Array.isArray(e.attributes)) {
-                const dom = e.attributes.find(a => /^дом:/i.test(a.name));
-                if (dom) dom.value = 'Основной дом: см. карточку «Усадьба Сильверов» во вкладке «Локации».';
+                e.attributes = e.attributes.filter(a => !/^дом:/i.test(a.name));
             }
         }
         if (!src.entities.some(e => e.group === 'Локации' && /усадьба/i.test(e.name))) {
@@ -775,19 +782,42 @@ function norm(st) {
                 if (FAMILY_WORLDVIEW[fw]) e.a[WORLDVIEW_ATTR.name] = FAMILY_WORLDVIEW[fw];
             }
         }
-        if (!st.ents.some(e => e.g === 'Локации' && /усадьба/i.test(e.n))) {
-            const manor = { n: MANOR_ENTITY.name, g: 'Локации', p: false, img: '', a: Object.fromEntries(MANOR_ENTITY.attributes.map(a => [a.name, a.value])) };
-            const mw = st.ents.find(e => /^мир\s*\/\s*время$/i.test(e.n));
-            if (mw && mw.a) {
-                for (const k of Object.keys(mw.a)) {
-                    const rawDom = String(mw.a[k] ?? '').trim();
-                    if (/^дом:/i.test(k) && rawDom.length > 90 && !/^основной дом:\s*см\./i.test(rawDom)) {
-                        manor.a['Устав и состояние'] = `Текущие изменения дома (перенесено из «Мир / Время»): ${rawDom}`;
-                        mw.a[k] = 'Основной дом: см. карточку «Усадьба Сильверов» во вкладке «Локации».';
-                    }
+        let manor = st.ents.find(e => e.g === 'Локации' && /усадьба/i.test(e.n));
+        if (!manor) {
+            manor = { n: MANOR_ENTITY.name, g: 'Локации', p: false, img: '', a: Object.fromEntries(MANOR_ENTITY.attributes.map(a => [a.name, a.value])) };
+            st.ents.push(manor);
+        } else if (manor.a && !Object.keys(manor.a).some(k => /\s+\/\s+/.test(k))) {
+            // мягкий перенос плоской карточки Усадьбы из v6/v6.1 во вкладки/подвкладки без потери правок
+            const oldA = manor.a;
+            const nextA = Object.fromEntries(MANOR_ENTITY.attributes.map(a => [a.name, a.value]));
+            const extraNotes = [];
+            for (const [k, v] of Object.entries(oldA)) {
+                const sv = String(v ?? '').trim();
+                if (!sv) continue;
+                if (k === 'Устав и состояние') {
+                    if (!/^обычный семейный устав\.\s*дом ухожен/i.test(sv)) extraNotes.push(sv);
+                } else if (!['Расположение и облик', 'Двор и постройки', 'Жилой дом (1–2 этажи и чердак)', 'Тайный подвал (К1–К6)'].includes(k)) {
+                    nextA[k] = sv;
+                } else if (/перенесено из|к1|к2|руна|чар|голем|ошейник/i.test(sv) && sv.length > 260) {
+                    extraNotes.push(`${k}: ${sv}`);
                 }
             }
-            st.ents.push(manor);
+            if (extraNotes.length) nextA['Облик и устав'] = extraNotes.join('\n');
+            manor.a = nextA;
+        }
+        const mw = st.ents.find(e => /^мир\s*\/\s*время$/i.test(e.n));
+        if (mw && mw.a) {
+            for (const k of Object.keys(mw.a)) {
+                if (!/^дом:/i.test(k)) continue;
+                const rawDom = String(mw.a[k] ?? '').trim();
+                if (rawDom.length > 90 && !/^основной дом:\s*см\./i.test(rawDom)) {
+                    const prev = String(manor.a['Облик и устав'] || '');
+                    if (!prev.includes(rawDom.slice(0, 40))) {
+                        manor.a['Облик и устав'] = (prev ? prev + '\n' : '') + `Перенесено из «Мир / Время»: ${rawDom}`;
+                    }
+                }
+                delete mw.a[k];
+            }
         }
     }
     return st;
@@ -850,7 +880,18 @@ function recentText(n, list) {
 function inScene(e, text, st) {
     if (e.p || !isSceneGroup(e.g)) return true;
     if (Array.isArray(st?.here) && st.here.includes(e.n)) return true;
-    return hasName(text, e.n);
+    if (hasName(text, e.n)) return true;
+    if (e.g === 'Локации' && st?.loc) {
+        const locL = String(st.loc).toLowerCase();
+        if (hasName(locL, e.n)) return true;
+        for (const k of Object.keys(e.a || {})) {
+            for (const seg of k.split(/\s+\/\s+/)) {
+                const s = seg.trim();
+                if (s.length >= 4 && hasName(locL, s)) return true;
+            }
+        }
+    }
+    return false;
 }
 function isClearlyElsewhere(e, st) {
     const eLoc = String(e.a?.['Состояние и место'] || '').toLowerCase();
@@ -936,7 +977,7 @@ function entBlock(e, withRules) {
     return `### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n${lines.join('\n')}`;
 }
 function briefOf(e) {
-    const v = e.a['Состояние и место'] ?? e.a['Владелец и место'] ?? Object.values(e.a)[0] ?? '';
+    const v = e.a['Состояние и место'] ?? e.a['Владелец и место'] ?? e.a['Облик и устав'] ?? e.a['Расположение и облик'] ?? Object.values(e.a)[0] ?? '';
     return String(v).slice(0, 240);
 }
 function timersText(st) {
@@ -1066,6 +1107,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
         + `\n— Вкладка «Предметы» (group: "Предметы") — ТОЛЬКО реальные материальные вещи и артефакты. НЕ создавай там закладки, внушения, счётчики и правила.`
         + `\n— Вкладка «Механики» (template: "Механика / Закладка", group: "Механики") — отдельная вкладка для полных описаний и графиков стадий закладок/внушений (например, «Закладка: Амброзия»), счётчиков зависимостей и сложных правил эффектов. В поле «Краткая суть» такой карточки ОБЯЗАТЕЛЬНО держи обобщение всей механики в 2–4 коротких предложениях.`
         + `\n— Вкладка «Таймеры» — ведётся автоматически через поле "timers" ("set" / "remove"). Все обратные отсчёты, длительности стадий и отложенные сроки записывай в "timers.set", не дублируя их отдельной текстовой карточкой в «Мире» или «Механиках».`;
+    user += `\n— Вкладка «Локации» (group: "Локации") — поля внутри локации могут иметь вложенность через « / » («Вкладка / Подвкладка», например: "Дом / 1-й этаж", "Дом / 2-й этаж", "Подвал / Комнаты К1–К6", "Мастерская", "Склад", "Баня"). Обновляй изменения строго в нужном разделе локации и НЕ дублируй описание дома в карточке «Мир / Время».`;
     user += `\nФОРМАТ ЯРЛЫКОВ ДЛЯ ВСЕХ СПОСОБНОСТЕЙ, ЭФФЕКТОВ И СВОЙСТВ (в любых полях карточек — персонажей, предметов, локаций):`
         + `\n— ВСЕГДА оформляй ЛЮБЫЕ влияния, руны, зачарования, печати, био-свойства, свойства материи, закладки и внушения строго в квадратных скобках в виде [ТИП: Название эффекта — краткая суть || Полное описание].`
         + `\n— Типы по Аспектам: ментальные (ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ); эфирные (РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ); жизни и тела (БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА); материи (СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ).`
@@ -1372,14 +1414,14 @@ async function smartImport(text) {
 async function syncAllNow() {
     const st = norm(clone(findState().state));
     const prevPend = clone(st.pend || []);
-    const chron = chronicleText(st, -1).slice(-4500);
-    const recent = recentText(8).slice(-3500);
+    const chron = chronicleText(st, -1).slice(-5000);
+    const recent = recentText(14).slice(-5000);
     const syncInstr = `СЛУЖЕБНАЯ СВЕРКА И СИНХРОНИЗАЦИЯ (НЕ сдвигай время "time" и НЕ добавляй новых событий в сюжет или "log").\n`
         + `Задача: проверь ВСЕ карточки, реестр ярлыков (ментальные, эфирные, жизни и тела, материи), вкладку «Механики», «Локации», активные таймеры и текущее время (${st.time}) с учётом накопленной хроники и последних сцен.\n`
         + `1. Ярлыки всех способностей: оформи все влияния, руны, зачарования, печати, био-свойства, свойства материи, закладки и внушения в формате [ТИП: Название эффекта — краткая суть || Полное описание]. Если стадия/счётчик/статус отстаёт от часов, таймеров или «Механик» — обнови поле в "set".\n`
         + `2. Истёкшие временные эффекты: если срок истёк относительно ${st.time} — убери [ВРЕМЕННО]/[ЭФФЕКТ] из карточки и его таймер из "timers.remove". Недостающие таймеры добавь в "timers.set".\n`
-        + `3. Поле «Характер и мировоззрение» у всех NPC (включая Альберта, Лили, Розу и новых персонажей): заполни (если пусто) или скорректируй с учётом уже произошедших в игре глубоких перемен, внушений, ошейников и отношений из карточек/хроники — сохраняя при этом природные границы тех, на кого не воздействовали.\n`
-        + `4. Локация «Усадьба Сильверов»: разложи все реальные изменения дома из поля «Устав и состояние» (если туда перенёсся старый текст из «Мир / Время»), хроники и карточек (убранный склад, вскрытый ларь, наложенные руны/чары, жильцы, занятые комнаты К1–К6, устав) по нужным полям карточки «Усадьба Сильверов» без потери деталей.\n`
+        + `3. КРИТИЧНО — поле «Характер и мировоззрение» у ВСЕХ NPC (включая Розу, Лили, Альберта и новых персонажей): ОБЯЗАТЕЛЬНО проверь его и ПЕРЕПИШИ для каждого персонажа, чей характер, взгляды, подчинение или отношения уже изменились в игре! Стартовая заготовка 1-го дня может быть устаревшей — сверься с полями «Установки и внушения», «Сексуальный опыт», «Родство и отношения», «Сознание и планы», хроникой и последними сценами. Если на персонажа уже повлияли (например, Роза уже перешла в подчинение/особую привязанность, носит ошейник/игрушки или пережила сильные перемены) — чётко отрази и базовую натуру, и реальный новый сдвиг характера. У тех NPC, на кого не воздействовали (как Альберт), сохрани твёрдые природные границы.\n`
+        + `4. Локация «Усадьба Сильверов» (вкладка «Локации», разделы формата «Вкладка / Подвкладка»): разложи все реальные изменения дома из поля «Облик и устав», хроники и последних сцен по соответствующим разделам ("Дом / 1-й этаж", "Дом / 2-й этаж", "Дом / Купальня", "Подвал / Комнаты К1–К6", "Мастерская", "Склад", "Баня", "Облик и устав") без потери деталей.\n`
         + (chron ? `\nХРОНИКА ИГРЫ (для сверки уже произошедших перемен):\n${chron}\n` : '')
         + (recent ? `\nПОСЛЕДНИЕ СЦЕНЫ (для сверки текущих перемен):\n${recent}\n` : '')
         + `Оставь "time": "${st.time}" без изменений и верни только JSON-патч с исправлениями (если всё уже сходится — верни {}).`;
@@ -1521,7 +1563,16 @@ async function buildImgPrompt(kind, src, fallback) {
     const extra = kind === 'scene' ? s.imgScene : (kind === 'portrait' ? s.imgPortrait : (isPlace ? s.imgBg : ''));
     return [one(s.imgStyle), isPlace ? PLACE_POS : '', body, one(extra)].filter(Boolean).join(', ');
 }
-const lookSource = (e) => `${e.n}\n` + LOOK_ATTRS.filter(k => e.a[k]).map(k => `${k}: ${e.a[k]}`).join('\n');
+const lookSource = (e) => {
+    const picked = LOOK_ATTRS.filter(k => e.a[k]).map(k => `${k}: ${e.a[k]}`);
+    if (!picked.length && e.a) {
+        for (const [k, v] of Object.entries(e.a)) {
+            if (String(v ?? '').trim()) picked.push(`${k}: ${v}`);
+            if (picked.length >= 4) break;
+        }
+    }
+    return `${e.n}\n` + picked.join('\n');
+};
 async function setImg(name, url) {
     const c = C();
     c.chatMetadata.hw_img = c.chatMetadata.hw_img || {};
@@ -1747,6 +1798,60 @@ function attrCard(a, was, owner) {
         + `<div class='hw-attr-v${openAttrs.has(k) ? ' full' : ''}' data-act='more'>${rich(sub(a.value), k)}${num ? ` / ${a.meta.max}` : ''}</div>`
         + (ch && was !== '' ? `<div class='hw-was'>Было: ${esc(sub(was))}</div>` : '') + (num ? bar(a) : '') + '</div>';
 }
+function parseLocTree(attrs) {
+    const tabs = [];
+    for (const a of attrs) {
+        const parts = String(a.name).split(/\s+\/\s+/);
+        const tabName = parts[0].trim() || a.name;
+        const subName = parts.length > 1 ? parts.slice(1).join(' / ').trim() : '';
+        let grp = tabs.find(t => t.name === tabName);
+        if (!grp) tabs.push(grp = { name: tabName, items: [] });
+        grp.items.push({ sub: subName, attr: a });
+    }
+    return tabs;
+}
+function renderLocBody(e, attrs, cm) {
+    const tabs = parseLocTree(attrs);
+    if (!tabs.length) {
+        return `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Разделов локации пока нет. Нажмите «+ Вкладка», чтобы добавить постройку или комнату.</div></div>`
+            + `<div class='hw-loc-tabs'><button class='hw-loc-add' data-act='loc-tab-add'>+ Вкладка</button></div>`;
+    }
+    const nav = locNav.get(e.n) || {};
+    const curTab = tabs.find(t => t.name === nav.tab) || tabs[0];
+    const hasSubs = curTab.items.length > 1 || !!curTab.items[0].sub;
+    const curItem = curTab.items.find(x => x.sub === nav.sub) || curTab.items[0];
+    locNav.set(e.n, { tab: curTab.name, sub: curItem.sub });
+
+    let h = `<div class='hw-loc-tabs'>`
+        + tabs.map(t => {
+            const dot = cm && t.items.some(x => cm[x.attr.name] !== undefined) ? `<i class='hw-dot'></i>` : '';
+            const cnt = (t.items.length > 1 || t.items[0].sub) ? ` <small>${t.items.length}</small>` : '';
+            return `<button data-act='loc-tab' data-ltab='${esc(t.name)}' class='${t === curTab ? 'on' : ''}'>${esc(t.name)}${cnt}${dot}</button>`;
+        }).join('')
+        + `<button class='hw-loc-add' data-act='loc-tab-add' title='Добавить вкладку (здание, зону)'>+ Вкладка</button></div>`;
+
+    h += `<div class='hw-loc-subtabs'>`;
+    if (hasSubs) {
+        h += curTab.items.map(x => {
+            const label = x.sub || 'Общее';
+            const dot = cm && cm[x.attr.name] !== undefined ? `<i class='hw-dot'></i>` : '';
+            return `<button data-act='loc-sub' data-ltab='${esc(curTab.name)}' data-lsub='${esc(x.sub)}' class='${x === curItem ? 'on' : ''}'>${esc(label)}${dot}</button>`;
+        }).join('');
+    }
+    h += `<button class='hw-loc-add' data-act='loc-sub-add' data-ltab='${esc(curTab.name)}' title='Добавить подвкладку внутрь «${esc(curTab.name)}»'>+ Подвкладка</button></div>`;
+
+    const a = curItem.attr;
+    const was = cm?.[a.name];
+    const ch = was !== undefined;
+    const k = `${e.n}|${a.name}`;
+    const displayTitle = curItem.sub ? `${curTab.name} · ${curItem.sub}` : curTab.name;
+    h += `<div class='hw-attr hw-loc-card${ch ? ' chg' : ''}' data-attr='${esc(a.name)}'>${ch ? `<span class='hw-badge'>Изменено за ход</span>` : ''}`
+        + `<div class='hw-attr-n'><span>${esc(displayTitle)}</span><em class='hw-ic'><i class='fa-solid fa-pen' data-act='edit' title='Изменить описание'></i><i class='fa-solid fa-tag' data-act='attr-ren' title='Переименовать вкладку / подвкладку'></i><i class='fa-solid fa-trash-can' data-act='attr-del' title='Удалить этот раздел'></i></em></div>`
+        + `<div class='hw-attr-v full' data-act='more'>${rich(sub(a.value), k)}</div>`
+        + (ch && was !== '' ? `<div class='hw-was'>Было: ${esc(sub(was))}</div>` : '')
+        + `</div>`;
+    return h;
+}
 function entRow(e, st) {
     const isOpen = openEnts.has(e.n);
     const attrs = attrList(e);
@@ -1756,8 +1861,10 @@ function entRow(e, st) {
     let h = `<div class='hw-ent${isOpen ? ' open' : ''}${cm ? ' chg' : ''}' data-ent='${esc(e.n)}'><div class='hw-ent-head' data-act='toggle'>${avatar(e, 'hw-av')}<div class='hw-ent-t'><div class='hw-ent-n'>${esc(e.n)}${cm ? `<i class='hw-dot' title='${cm['*'] !== undefined ? 'Новая карточка' : 'Изменено за ход'}'></i>` : ''}</div><div class='hw-ent-s'>${esc(sub(briefOf(e)))}</div></div>${num ? bar(num) : ''}</div>`;
     if (isOpen) {
         const isSysCard = e.g === 'Механики' || e.g === 'Таймеры';
-        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${attrs.map(a => attrCard(a, cm?.[a.name], e.n)).join('')}`
-            + `<div class='hw-ent-tools'>${isSysCard ? '' : `<button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button>`}<button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
+        const isLoc = e.g === 'Локации';
+        const inner = isLoc ? renderLocBody(e, attrs, cm) : attrs.map(a => attrCard(a, cm?.[a.name], e.n)).join('');
+        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${inner}`
+            + `<div class='hw-ent-tools'>${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img'>Картинка по ссылке</button>`}${isLoc ? '' : `<button data-act='attr-add'>+ Поле</button>`}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
@@ -2027,6 +2134,22 @@ function applyLayout() {
         left.style.left = clamp(p.x, 0, Math.max(0, window.innerWidth - Math.min(left.offsetWidth || 330, window.innerWidth))) + 'px';
         left.style.top = clamp(p.y, 0, Math.max(0, window.innerHeight - 70)) + 'px';
     } else { left.classList.remove('hw-free'); left.style.left = ''; left.style.top = ''; }
+    const tp = s.tgPos || {};
+    for (const [id, key] of [['hw-tg-left', 'left'], ['hw-tg-right', 'right']]) {
+        const btn = document.getElementById(id);
+        if (!btn) continue;
+        const pos = tp[key];
+        if (pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) {
+            const bw = btn.offsetWidth || 36, bh = btn.offsetHeight || 34;
+            btn.style.left = clamp(pos.x, 4, Math.max(4, window.innerWidth - bw - 4)) + 'px';
+            btn.style.right = 'auto';
+            btn.style.top = clamp(pos.y, 4, Math.max(4, window.innerHeight - bh - 4)) + 'px';
+        } else {
+            btn.style.left = '';
+            btn.style.right = '';
+            btn.style.top = '';
+        }
+    }
 }
 let refreshTimer = null;
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshAll, 120); }
@@ -2414,6 +2537,69 @@ async function addAttr(entName) {
     await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e || nm in e.a) return false; e.a[nm] = ''; ok = true; });
     if (ok) await editAttr(entName, nm); else toast('warning', 'Такое поле в карточке уже есть');
 }
+async function addLocTab(entName) {
+    const raw = await ask(`Название новой вкладки в локации «${esc(entName)}»<br><small>Например: «Конюшня», «Сад» или сразу с подвкладкой через слэш: «Дом / Кабинет».</small>`, '', 1);
+    const nm = String(raw ?? '').trim().replace(/\s*\/\s*/g, ' / ');
+    if (!nm) return;
+    let ok = false;
+    await mutate(st => {
+        const e = st.ents.find(x => x.n === entName);
+        if (!e || nm in e.a) return false;
+        e.a[nm] = '';
+        ok = true;
+    });
+    if (!ok) { toast('warning', 'Такая вкладка или раздел уже есть'); return; }
+    const parts = nm.split(' / ');
+    locNav.set(entName, { tab: parts[0], sub: parts.slice(1).join(' / ') });
+    refreshAll();
+    await editAttr(entName, nm);
+}
+async function addLocSubTab(entName, tabName) {
+    const raw = await ask(`Новая подвкладка внутри «${esc(tabName)}» (локация «${esc(entName)}»)<br><small>Например: «1-й этаж», «2-й этаж», «Комната Рушана», «Парная».</small>`, '', 1);
+    const subNm = String(raw ?? '').trim().replace(/\s*\/\s*/g, ' — ');
+    if (!subNm) return;
+    const fullKey = `${tabName} / ${subNm}`;
+    let ok = false;
+    await mutate(st => {
+        const e = st.ents.find(x => x.n === entName);
+        if (!e || fullKey in e.a) return false;
+        // если у вкладки раньше был один плоский текст, бережно переносим его в подвкладку «Общее»
+        if (tabName in e.a) {
+            const oldVal = e.a[tabName];
+            const rebuilt = {};
+            for (const [k, v] of Object.entries(e.a)) {
+                if (k === tabName) {
+                    if (String(oldVal ?? '').trim()) rebuilt[`${tabName} / Общее`] = oldVal;
+                    rebuilt[fullKey] = '';
+                } else rebuilt[k] = v;
+            }
+            e.a = rebuilt;
+        } else {
+            e.a[fullKey] = '';
+        }
+        ok = true;
+    });
+    if (!ok) { toast('warning', 'Такая подвкладка уже существует'); return; }
+    locNav.set(entName, { tab: tabName, sub: subNm });
+    refreshAll();
+    await editAttr(entName, fullKey);
+}
+async function renameAttr(entName, attrName) {
+    const raw = await ask(`Новое название раздела в «${esc(entName)}»<br><small>Используйте « / » для вложенности «Вкладка / Подвкладка» (например: Дом / 2-й этаж).</small>`, attrName, 1);
+    const nn = String(raw ?? '').trim().replace(/\s*\/\s*/g, ' / ');
+    if (!nn || nn === attrName) return;
+    let ok = false;
+    await mutate(st => {
+        const e = st.ents.find(x => x.n === entName);
+        if (!e || !(attrName in e.a) || nn in e.a) return false;
+        e.a = Object.fromEntries(Object.entries(e.a).map(([k, v]) => [k === attrName ? nn : k, v]));
+        ok = true;
+    });
+    if (!ok) { toast('warning', 'Раздел с таким названием уже есть'); return; }
+    const parts = nn.split(' / ');
+    locNav.set(entName, { tab: parts[0], sub: parts.slice(1).join(' / ') });
+    refreshAll();
+}
 async function delAttr(entName, attrName) {
     const c = C();
     if (!attrName || !await c.callGenericPopup(`Убрать поле «${esc(attrName)}» из карточки «${esc(entName)}»?`, c.POPUP_TYPE.CONFIRM)) return;
@@ -2557,6 +2743,11 @@ function onClick(ev) {
             break;
         }
         case 'attr-add': addAttr(entName); break;
+        case 'attr-ren': renameAttr(entName, t.closest('[data-attr]')?.dataset.attr); break;
+        case 'loc-tab': locNav.set(entName, { tab: t.dataset.ltab, sub: '' }); refreshAll(); break;
+        case 'loc-sub': locNav.set(entName, { tab: t.dataset.ltab, sub: t.dataset.lsub || '' }); refreshAll(); break;
+        case 'loc-tab-add': addLocTab(entName); break;
+        case 'loc-sub-add': addLocSubTab(entName, t.dataset.ltab); break;
         case 'rename': renameEnt(entName); break;
         case 'attr-del': delAttr(entName, t.closest('[data-attr]')?.dataset.attr); break;
         case 'editor': editorDialog(); break;
@@ -2748,7 +2939,7 @@ function buildDom() {
     $('#hw_btn_portraits').on('click', portraitsForAll);
     $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await c.saveMetadata(); applyBg(); });
     $('#hw_btn_bgnew').on('click', () => { if (isActive()) queueImg(() => placeImage(false, true)); });
-    $('#hw_btn_hud').on('click', () => { s.hudPos = null; s.hudMin = false; s.rightMin = false; saveCfg(); refreshAll(); });
+    $('#hw_btn_hud').on('click', () => { s.hudPos = null; s.tgPos = null; s.hudMin = false; s.rightMin = false; saveCfg(); refreshAll(); });
     $('#hw_btn_import').on('click', importDialog);
     $('#hw_btn_json').on('click', stateJson);
     $('#hw_btn_help').on('click', helpDialog);
@@ -2765,8 +2956,41 @@ function buildDom() {
     left.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.hw-grip')) startDrag(ev); });
     left.addEventListener('dblclick', (ev) => { if (ev.target.closest('.hw-grip')) { s.hudPos = null; saveCfg(); applyLayout(); } });
     left.addEventListener('change', (ev) => { if (ev.target.matches(`select[data-chg='profile']`) && ev.target.value) switchProfile(ev.target.value); });
-    $('#hw-tg-left').on('click', () => { openL = !openL; openR = false; applyLayout(); });
-    $('#hw-tg-right').on('click', () => { if (narrow()) { openR = !openR; openL = false; } else { s.rightMin = false; saveCfg(); } applyLayout(); });
+    const bindTgDrag = (id, key, onTap) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener('pointerdown', (ev) => {
+            if (ev.button !== undefined && ev.button !== 0) return;
+            const r = el.getBoundingClientRect();
+            const sx = ev.clientX, sy = ev.clientY, ox = sx - r.left, oy = sy - r.top;
+            let moved = false;
+            try { el.setPointerCapture(ev.pointerId); } catch (e) { /* noop */ }
+            const move = (e) => {
+                if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) < 7) return;
+                moved = true;
+                const bw = el.offsetWidth || 36, bh = el.offsetHeight || 34;
+                const nx = clamp(Math.round(e.clientX - ox), 4, Math.max(4, window.innerWidth - bw - 4));
+                const ny = clamp(Math.round(e.clientY - oy), 4, Math.max(4, window.innerHeight - bh - 4));
+                el.style.left = nx + 'px';
+                el.style.right = 'auto';
+                el.style.top = ny + 'px';
+                s.tgPos = { ...(s.tgPos || {}), [key]: { x: nx, y: ny } };
+            };
+            const up = (e) => {
+                el.removeEventListener('pointermove', move);
+                el.removeEventListener('pointerup', up);
+                el.removeEventListener('pointercancel', up);
+                try { el.releasePointerCapture(ev.pointerId); } catch (_) { /* noop */ }
+                if (moved) saveCfg();
+                else if (e.type === 'pointerup') onTap();
+            };
+            el.addEventListener('pointermove', move);
+            el.addEventListener('pointerup', up);
+            el.addEventListener('pointercancel', up);
+        });
+    };
+    bindTgDrag('hw-tg-left', 'left', () => { openL = !openL; openR = false; applyLayout(); });
+    bindTgDrag('hw-tg-right', 'right', () => { if (narrow()) { openR = !openR; openL = false; } else { s.rightMin = false; saveCfg(); } applyLayout(); });
     window.addEventListener('resize', applyLayout);
     const chatEl = document.getElementById('chat');
     if (chatEl) {
@@ -2800,7 +3024,7 @@ function buildDom() {
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); oldCharsOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); locNav.clear(); oldCharsOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена: в готовом запросе рассказчику исходные имена из карточки, лора и пресета заменяются действующими
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
