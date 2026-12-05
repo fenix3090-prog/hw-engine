@@ -386,3 +386,52 @@ body.hw-on .custom-hw-ava.hw-has-ava {
     color: #e6b95c;
 }
 .hw-tip-live b { color: #f3d796; }
+
+/* ---- адаптация для телефонов: полная ширина, защита от обрезки и 1 строка вкладок ---- */
+@media (max-width: 768px) {
+    body.hw-on #hw-left,
+    body.hw-on #hw-right {
+        left: 8px;
+        right: 8px;
+        width: auto !important;
+        max-width: none !important;
+        top: calc(var(--topBarBlockSize, 45px) + 42px);
+        bottom: 8px;
+        max-height: calc(100dvh - var(--topBarBlockSize, 45px) - 50px);
+        z-index: 999;
+        padding: 10px;
+        border-radius: 14px;
+    }
+    body.hw-on #hw-left { transform: translateX(-110%); }
+    body.hw-on #hw-right { transform: translateX(110%); }
+    body.hw-on #hw-left.open,
+    body.hw-on #hw-right.open { transform: none; }
+    body.hw-on .hw-tg { z-index: 1000; }
+    body.hw-on #hw-right .hw-tabs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+        gap: 4px;
+        padding: 4px;
+        margin-bottom: 8px;
+    }
+    body.hw-on #hw-right .hw-tabs::-webkit-scrollbar { display: none; }
+    body.hw-on #hw-right .hw-tabs button {
+        flex: 0 0 auto;
+        padding: 6px 10px;
+        font-size: 12px;
+    }
+    body.hw-on #hw-right .hw-tabs .hw-x {
+        position: sticky;
+        right: 0;
+        background: rgba(24, 22, 22, .96);
+        flex: 0 0 30px;
+    }
+    body.hw-on #hw-right .hw-tab-body {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+}
