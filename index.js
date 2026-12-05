@@ -526,7 +526,7 @@ function applyScenario() {
                 e.attributes.splice(1, 0, attr);
             }
             if (/^мир\s*\/\s*время$/i.test(e.name) && Array.isArray(e.attributes)) {
-                e.attributes = e.attributes.filter(a => !/^дом:/i.test(a.name));
+                e.attributes = e.attributes.filter(a => !/^дом:/i.test(a.name) && !/^активные таймеры$/i.test(a.name));
             }
         }
         if (!src.entities.some(e => e.group === 'Локации' && /усадьба/i.test(e.name))) {
@@ -731,16 +731,53 @@ function freqMs(e) {
     const unit = { minutes: 60000, hours: 3600000, days: 86400000, weeks: 604800000 }[e.frequency_unit] || 86400000;
     return Math.max(60000, unit * (Number(e.frequency_value) || 1));
 }
+function isOneShotEvent(e) {
+    if (!e) return false;
+    if (e.once === true || e.repeat === false) return true;
+    const step = freqMs(e);
+    if (step >= 300 * 86400000) return true; // разовые события из HiWaifu часто заданы с периодом 365+ дней
+    const start = parseT(e.next_trigger_time);
+    const exp = e.expire_time ? parseT(e.expire_time) : null;
+    if (start && exp && (start.getTime() + step > exp.getTime())) return true;
+    return false;
+}
+function cleanOneShotEvents(st) {
+    if (!st || !S?.recurring_events) return;
+    st.ev = st.ev || {};
+    const now = parseT(st.time);
+    for (const e of S.recurring_events) {
+        const curRaw = st.ev[e.id];
+        if (curRaw === 'done') continue;
+        const orig = parseT(e.next_trigger_time);
+        const cur = parseT(curRaw || e.next_trigger_time);
+        const exp = e.expire_time ? parseT(e.expire_time) : null;
+        if (exp && cur && cur > exp) { st.ev[e.id] = 'done'; continue; }
+        if (exp && now && now > exp && orig && now > orig) { st.ev[e.id] = 'done'; continue; }
+        if (isOneShotEvent(e) && orig && cur && cur.getTime() > orig.getTime()) {
+            st.ev[e.id] = 'done';
+        }
+    }
+}
 // fire=true — наступившие события попадают в st.pend; fire=false — расписание просто перематывается вперёд
 function processEvents(st, fire) {
     const now = parseT(st.time);
     if (!now) return;
     st.ev = st.ev || {};
     st.pend = st.pend || [];
+    cleanOneShotEvents(st);
     for (const e of S.recurring_events || []) {
+        if (st.ev[e.id] === 'done') continue;
         let next = parseT(st.ev[e.id] || e.next_trigger_time);
         if (!next) continue;
         const exp = e.expire_time ? parseT(e.expire_time) : null;
+        const once = isOneShotEvent(e);
+        if (once) {
+            if (now >= next) {
+                if (fire && !(exp && now > exp)) st.pend.push({ t: e.title, d: e.description });
+                st.ev[e.id] = 'done';
+            }
+            continue;
+        }
         const step = freqMs(e);
         let due = false, guard = 0;
         while (now >= next && guard++ < 2000) {
@@ -748,7 +785,7 @@ function processEvents(st, fire) {
             next = new Date(next.getTime() + step);
         }
         if (due && fire && !(exp && now > exp)) st.pend.push({ t: e.title, d: e.description });
-        st.ev[e.id] = fmtT(next);
+        st.ev[e.id] = (exp && next > exp) ? 'done' : fmtT(next);
     }
 }
 // точные таймеры: истёкшие превращаются в событие для рассказчика
@@ -808,6 +845,7 @@ function norm(st) {
         const mw = st.ents.find(e => /^мир\s*\/\s*время$/i.test(e.n));
         if (mw && mw.a) {
             for (const k of Object.keys(mw.a)) {
+                if (/^активные таймеры$/i.test(k)) { delete mw.a[k]; continue; }
                 if (!/^дом:/i.test(k)) continue;
                 const rawDom = String(mw.a[k] ?? '').trim();
                 if (rawDom.length > 90 && !/^основной дом:\s*см\./i.test(rawDom)) {
@@ -820,6 +858,7 @@ function norm(st) {
             }
         }
     }
+    cleanOneShotEvents(st);
     return st;
 }
 function initialState() {
@@ -1106,7 +1145,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
     user += `\nРАСПРЕДЕЛЕНИЕ ПО ВКЛАДКАМ (СТРОГО):`
         + `\n— Вкладка «Предметы» (group: "Предметы") — ТОЛЬКО реальные материальные вещи и артефакты. НЕ создавай там закладки, внушения, счётчики и правила.`
         + `\n— Вкладка «Механики» (template: "Механика / Закладка", group: "Механики") — отдельная вкладка для полных описаний и графиков стадий закладок/внушений (например, «Закладка: Амброзия»), счётчиков зависимостей и сложных правил эффектов. В поле «Краткая суть» такой карточки ОБЯЗАТЕЛЬНО держи обобщение всей механики в 2–4 коротких предложениях.`
-        + `\n— Вкладка «Таймеры» — ведётся автоматически через поле "timers" ("set" / "remove"). Все обратные отсчёты, длительности стадий и отложенные сроки записывай в "timers.set", не дублируя их отдельной текстовой карточкой в «Мире» или «Механиках».`;
+        + `\n— Вкладка «Таймеры» — ведётся автоматически через поле "timers" ("set" / "remove"). Все обратные отсчёты, длительности стадий и отложенные сроки записывай ТОЛЬКО в "timers.set"; ЗАПРЕЩЕНО создавать или обновлять поле «Активные таймеры» внутри карточки «Мир / Время» или дублировать таймеры отдельной карточкой.`;
     user += `\n— Вкладка «Локации» (group: "Локации") — поля внутри локации могут иметь вложенность через « / » («Вкладка / Подвкладка», например: "Дом / 1-й этаж", "Дом / 2-й этаж", "Подвал / Комнаты К1–К6", "Мастерская", "Склад", "Баня"). Обновляй изменения строго в нужном разделе локации и НЕ дублируй описание дома в карточке «Мир / Время».`;
     user += `\nФОРМАТ ЯРЛЫКОВ ДЛЯ ВСЕХ СПОСОБНОСТЕЙ, ЭФФЕКТОВ И СВОЙСТВ (в любых полях карточек — персонажей, предметов, локаций):`
         + `\n— ВСЕГДА оформляй ЛЮБЫЕ влияния, руны, зачарования, печати, био-свойства, свойства материи, закладки и внушения строго в квадратных скобках в виде [ТИП: Название эффекта — краткая суть || Полное описание].`
@@ -1935,12 +1974,21 @@ function renderRight(st) {
             body += `<div class='hw-sec'>Служебные сводки таймеров <small>${timerEnts.length}</small></div>${timerEnts.map(e => entRow(e, st)).join('')}`;
         }
         const recs = S.recurring_events || [];
-        if (recs.length) {
-            body += `<details class='hw-group' style='margin-top:10px'><summary>Расписание мира <small>${recs.length}</small></summary>`
-                + recs.map(ev => {
-                    const nextT = st.ev?.[ev.id] || ev.next_trigger_time;
-                    return `<div class='hw-attr'><div class='hw-attr-n'>${esc(ev.title)}<span>${esc(leftStr(st.time, nextT))}</span></div><div class='hw-attr-v'>следующее: ${esc(stamp(nextT))} — ${esc(sub(ev.description))}</div></div>`;
-                }).join('')
+        const activeRecs = [], doneRecs = [];
+        for (const ev of recs) {
+            if (st.ev?.[ev.id] === 'done') doneRecs.push(ev);
+            else activeRecs.push(ev);
+        }
+        if (activeRecs.length || doneRecs.length) {
+            body += `<details class='hw-group' style='margin-top:10px'><summary>Расписание мира <small>${activeRecs.length}</small></summary>`
+                + (activeRecs.length
+                    ? activeRecs.map(ev => {
+                        const nextT = st.ev?.[ev.id] || ev.next_trigger_time;
+                        const onceMark = isOneShotEvent(ev) ? ' · разовое' : '';
+                        return `<div class='hw-attr'><div class='hw-attr-n'>${esc(ev.title)}<span>${esc(leftStr(st.time, nextT))}</span></div><div class='hw-attr-v'>${isOneShotEvent(ev) ? 'событие' : 'следующее'}: ${esc(stamp(nextT))}${onceMark} — ${esc(sub(ev.description))}</div></div>`;
+                    }).join('')
+                    : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Запланированных событий больше нет.</div></div>`)
+                + (doneRecs.length ? `<div class='hw-attr' style='opacity:.6'><div class='hw-attr-n'>Завершённые разовые события (${doneRecs.length})</div><div class='hw-attr-v full'>${doneRecs.map(e => esc(e.title)).join(', ')}</div></div>` : '')
                 + `</details>`;
         }
         body += `<div class='hw-ent-tools'><button data-act='tm-add'>+ Новый таймер</button><button data-act='sync' title='Сверить и синхронизировать все ярлыки, механики, таймеры и часы без сдвига сюжета'>Синхронизировать всё</button></div>`;
@@ -2152,6 +2200,8 @@ function applyLayout() {
     }
 }
 let refreshTimer = null;
+let savedTabScroll = 0;
+let scrollActiveTab = false;
 function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refreshAll, 120); }
 function refreshAll() {
     ensureScenario();
@@ -2163,10 +2213,24 @@ function refreshAll() {
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     if (!left || !right) return;
     const sc = right.querySelector('.hw-tab-body')?.scrollTop || 0;
+    const prevTabs = right.querySelector('.hw-tabs');
+    if (prevTabs) savedTabScroll = prevTabs.scrollLeft;
     left.innerHTML = renderLeft(st);
     right.innerHTML = renderRight(st);
     const tb = right.querySelector('.hw-tab-body');
     if (tb) tb.scrollTop = sc;
+    const nextTabs = right.querySelector('.hw-tabs');
+    if (nextTabs) {
+        nextTabs.scrollLeft = savedTabScroll;
+        const onBtn = nextTabs.querySelector('button.on');
+        if (onBtn && (scrollActiveTab || onBtn.offsetLeft < nextTabs.scrollLeft || (onBtn.offsetLeft + onBtn.offsetWidth) > (nextTabs.scrollLeft + nextTabs.clientWidth - 36))) {
+            const target = Math.max(0, onBtn.offsetLeft - Math.max(12, Math.round((nextTabs.clientWidth - 36 - onBtn.offsetWidth) / 2)));
+            nextTabs.scrollLeft = target;
+            savedTabScroll = nextTabs.scrollLeft;
+        }
+        nextTabs.addEventListener('scroll', () => { savedTabScroll = nextTabs.scrollLeft; }, { passive: true });
+    }
+    scrollActiveTab = false;
     document.querySelectorAll('#hw-left img, #hw-right img').forEach(i => i.addEventListener('error', () => { const box = i.closest('.hw-ent-img'); if (box) box.remove(); else i.remove(); }));
     applyLayout();
     renderOptions();
@@ -2794,7 +2858,7 @@ function onClick(ev) {
                 const { old } = classifyChars(stNow, stNow.ents.filter(e => !e.p && e.g === 'Characters'));
                 if (old.some(e => e.n === entName)) oldCharsOpen = true;
             }
-            s.rightMin = false; openR = true; openEnts.add(entName); saveCfg(); refreshAll();
+            s.rightMin = false; openR = true; openEnts.add(entName); scrollActiveTab = true; saveCfg(); refreshAll();
             document.querySelector(`#hw-right .hw-ent[data-ent='${CSS.escape(entName)}']`)?.scrollIntoView({ block: 'nearest' });
             break;
         }

@@ -563,3 +563,19 @@ body.hw-on .custom-hw-ava.hw-has-ava {
     color: #e9e6df;
     font-weight: 700;
 }
+
+/* ---- v8: чистый правый край полосы вкладок на смартфоне (без просвечивания за «»») ---- */
+@media (max-width: 768px) {
+    body.hw-on #hw-right .hw-tabs {
+        padding: 4px 0 4px 4px !important;
+    }
+    body.hw-on #hw-right .hw-tabs .hw-x {
+        position: sticky !important;
+        right: 0 !important;
+        z-index: 3 !important;
+        background: #181616 !important;
+        box-shadow: -8px 0 10px rgba(24, 22, 22, .96) !important;
+        margin-left: 2px;
+        border-radius: 0 9px 9px 0 !important;
+    }
+}
