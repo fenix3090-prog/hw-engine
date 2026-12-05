@@ -454,3 +454,16 @@ body.hw-on .custom-hw-ava.hw-has-ava {
         -webkit-overflow-scrolling: touch;
     }
 }
+
+/* ---- Цветовая кодировка ярлыков по Аспектам ---- */
+:root {
+    --hw-tag-ether: #5cc8ff;   /* Эфир: руны, зачарования, печати, проклятия */
+    --hw-tag-life: #62d989;    /* Жизнь и тело: био-свойства, эффекты, временно, метки */
+    --hw-tag-matter: #f2c94c;  /* Материя: свойства вещей, артефакты, физ-свойства */
+}
+.hw-sug.hw-tag-ether, .custom-hw-sug.hw-tag-ether { --hw-sug: var(--hw-tag-ether); }
+.hw-sug.hw-tag-life, .custom-hw-sug.hw-tag-life { --hw-sug: var(--hw-tag-life); }
+.hw-sug.hw-tag-matter, .custom-hw-sug.hw-tag-matter { --hw-sug: var(--hw-tag-matter); }
+#hw-tip.hw-tag-ether { --hw-sug: var(--hw-tag-ether); }
+#hw-tip.hw-tag-life { --hw-sug: var(--hw-tag-life); }
+#hw-tip.hw-tag-matter { --hw-sug: var(--hw-tag-matter); }

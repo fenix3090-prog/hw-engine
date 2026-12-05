@@ -70,6 +70,32 @@ const MECH_TEMPLATE = {
         { name: 'Полные правила и стадии', type: 'text', value: '', rule: 'Подробный график стадий, длительности, триггеры переходов и детальное описание поведения без сокращений.' },
     ],
 };
+const WORLDVIEW_ATTR = {
+    name: 'Характер и мировоззрение',
+    type: 'text',
+    group: 'Личность',
+    value: '',
+    rule: 'Стойкие черты характера, моральные принципы, взгляд на жизнь и мир, отношение к чужакам, власти и семье, личные границы и причины недоверия. Меняется только после глубоких событий или прямого Аспекта Сознания — не смягчай характер без веской причины.',
+};
+const FAMILY_WORLDVIEW = {
+    'альберт': 'Прямолинейный, дисциплинированный и жёсткий воин старой закалки. Верит в порядок, закон, честь службы и долг главы семьи; чужаков и просителей держит на дистанции, не терпит фальши, лести и нарушителей. За семью стоит горой, но строг и требователен.',
+    'лили': 'Заботливая, терпеливая, но внутренне твёрдая женщина с сильным чувством долга и семейной верности. Ценит спокойный быт, честность и скромность; к посторонним вежлива, но держит строгую дистанцию. Без воздействия закладок или внушений твёрдо придерживается морали, стыдливости и верности мужу.',
+    'роза': 'Тихая, застенчивая, впечатлительная и домашняя девушка. Боится грубости, чужих взглядов и резких людей; доверяет только самым близким и легко замыкается от давления. Привязана к семье, но обладает высокой природной стыдливостью и строгими семейными границами — без реального повода или влияния не переходит черту.',
+};
+const MANOR_ENTITY = {
+    name: 'Усадьба Сильверов',
+    group: 'Локации',
+    is_player: false,
+    image: '',
+    attributes: [
+        { name: 'Расположение и облик', type: 'text', value: 'Крепкая двухэтажная каменная усадьба на отшибе за пустырём (соседей нет, до деревни несколько минут пешком). Высокий глухой каменный забор с коваными железными воротами и калиткой. Толстые каменные стены и своды обеспечивают 100% звукоизоляцию при закрытых дверях и окнах.', rule: 'Местоположение, внешний вид, защита и звукоизоляция.' },
+        { name: 'Двор и постройки', type: 'text', value: 'Большой двор за забором: каменный склад-мастерская купца (полки, лари, алхимическая утварь, верстак), хозяйственный сарай, сад и грядки, отхожее место, отдельная каменная субботняя баня в глубине двора.', rule: 'Все постройки на территории двора и их текущее состояние.' },
+        { name: 'Жилой дом (1–2 этажи и чердак)', type: 'text', value: '1-й этаж: прихожая, чулан (ключи от ворот, калитки, склада и подвала), общий зал с кухней/печью, спальня Альберта и Лили, внутренняя дверь в тёплую каменную купальню-пристройку (бадья на 2–3 чел. на горячем песке). 2-й этаж: спальня {{user}} и Розы + 3 пустые комнаты. Чердак: тёплое помещение с окном, топчаном и вещами купца.', rule: 'Планировка, жильцы комнат, переделки и обстановка.' },
+        { name: 'Тайный подвал (К1–К6)', type: 'text', value: 'Отдельный уличный спуск позади дома за окованной дверью с замком (живущие наверху ничего не слышат и не знают, кто там). Внутри: холодный погреб и коридор с 6 глухими железными комнатами с цепями и оковами К1–К6 (пусты).', rule: 'Состояние подвала, кто заперт в К1–К6, тайники.' },
+        { name: 'Устав и состояние', type: 'text', value: 'Обычный семейный устав. Дом ухожен; особые чары, руны и творения: нет.', rule: 'Правила дома, наложенные чары/руны и заметные изменения.' },
+    ],
+};
+const ALL_SUG_TAGS = 'ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ, ЭФИР, БИО-СВОЙСТВО, БИО, ПЛОТЬ, ВРЕМЕННО, ЭФФЕКТ, МЕТКА, СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ';
 const SCENE_GROUPS = ['Characters', 'Предметы', 'Локации', 'Спутники и творения'];
 const PORTRAIT_GROUPS = ['Characters', 'Спутники и творения'];
 const LOOK_ATTRS = ['Описание и возраст', 'Внешность и параметры', 'Экипировка', 'Вид, происхождение и облик', 'Описание и свойства', 'Расположение и облик'];
@@ -83,7 +109,7 @@ const DEFAULTS = {
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
     hudPos: null, hudMin: false, rightMin: false,
-    colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: 'ВНУШЕНИЕ, ЗАКЛАДКА, ЗАЧАРОВАНИЕ, БИО-СВОЙСТВО, СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, МЕТКА', scn: null, names: {}, nameExtra: '',
+    colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
     portrait: 'You convert a character sheet from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — species, apparent age (every character is an adult), build, hair, eyes, face, expression, the clothing listed in the sheet, a simple background. Framing: bust portrait, looking at the viewer. No names, no story, no explanations, no quotes.',
@@ -207,6 +233,22 @@ function normalizeBareTags(text) {
         return body ? `${m[1]}[${m[2].toUpperCase()}: ${body}]` : line;
     }).join('\n');
 }
+function tagColorClass(tag) {
+    const t = String(tag ?? '').toUpperCase().trim();
+    if (/^(?:РУНА|ЗАЧАРОВАНИЕ|ПЕЧАТЬ|ПРОКЛЯТИЕ|РИТУАЛ|ЧАРЫ|ЭФИР)$/.test(t)) return 'hw-tag-ether';
+    if (/^(?:БИО-СВОЙСТВО|БИО|ПЛОТЬ|ВРЕМЕННО|ЭФФЕКТ|МЕТКА)$/.test(t)) return 'hw-tag-life';
+    if (/^(?:СВОЙСТВО|МАТЕРИЯ|ФИЗ-СВОЙСТВО|АРТЕФАКТ)$/.test(t)) return 'hw-tag-matter';
+    return 'hw-tag-mind';
+}
+function tagEffectName(shortTxt) {
+    const clean = String(shortTxt ?? '').replace(/^[:|\s]+/, '').trim();
+    if (!clean) return '';
+    const pipe = clean.indexOf('|');
+    if (pipe > 0 && pipe <= 42) return clean.slice(0, pipe).trim();
+    const head = clean.split(/(?:\s+[—–-]\s+|[.!?;\n(])/)[0].trim();
+    const res = head || clean;
+    return res.length > 36 ? res.slice(0, 35).replace(/\s+\S*$/, '').trimEnd() + '…' : res;
+}
 function rich(text, key) {
     let n = 0;
     let h = esc(normalizeBareTags(text)).replace(/(^|[^*])\*(«[^*\n]+?»|“[^*\n]+?”|&quot;[^*\n]+?&quot;)\*(?!\*)/g, `$1<em class='hw-thought'>$2</em>`);
@@ -214,10 +256,13 @@ function rich(text, key) {
     if (re) h = h.replace(re, (_m, tag, body) => {
         const k = `${key}|${n++}`;
         const { short, full } = splitSugBody(unesc(body));
+        const cls = tagColorClass(tag);
+        const effName = tagEffectName(short);
+        const pillLabel = effName ? ` | ${effName}` : '';
         const sTxt = short ? `: ${short}` : '';
-        const hasMore = full && full !== short;
-        return `<span class='hw-sug' data-sug='${esc(k)}' data-short='${esc(`${tag}${sTxt}`)}' data-full='${esc(full || short)}' data-more='${hasMore ? '1' : ''}'>`
-            + `<b class='hw-sug-t'>${tag}</b>${esc(sTxt)}</span>`;
+        const hasMore = (full && full !== short) || (short && short.length > effName.length + 2);
+        return `<span class='hw-sug ${cls}' data-sug='${esc(k)}' data-tagcls='${cls}' data-short='${esc(`${tag}${sTxt}`)}' data-full='${esc(full || short)}' data-more='${hasMore ? '1' : ''}'>`
+            + `<b class='hw-sug-t'>${tag}</b>${esc(pillLabel)}</span>`;
     });
     return h;
 }
@@ -230,7 +275,7 @@ function applyLook() {
 }
 function hideTip() { if (tipEl) tipEl.style.display = 'none'; }
 function stripTagPrefix(s) {
-    return String(s ?? '').toLowerCase().replace(/^(?:закладка|внушение|механика|зачарование|эффект|установка|свойство|био-свойство|временно|триггер|приказ|запрет|печать|проклятие|ритуал|метка|артефакт)\s*[:—–-]\s*/i, '').trim();
+    return String(s ?? '').toLowerCase().replace(/^(?:закладка|внушение|механика|руна|зачарование|чары|эфир|эффект|установка|свойство|материя|физ-свойство|био-свойство|био|плоть|временно|триггер|приказ|запрет|печать|проклятие|ритуал|метка|артефакт)\s*[:|—–-]\s*/i, '').trim();
 }
 function findLinkedMech(st, title, full) {
     const hay = `${title} ${full}`.toLowerCase();
@@ -307,6 +352,7 @@ function showTip(el) {
     if (timers.length) {
         liveHtml += timers.map(t => `<div class='hw-tip-live'>⏱ <b>${esc(t.n)}:</b> до ${esc(stamp(t.u))} (${esc(leftStr(st.time, t.u))})</div>`).join('');
     }
+    tipEl.className = el.dataset.tagcls || '';
     tipEl.innerHTML = esc(tipBody) + liveHtml + ((hasMore || linked) ? `<div class='hw-tip-hint'>Клик — открыть полное описание${linked ? ` («${esc(linked.n)}»)` : ''}</div>` : '');
     tipEl.style.display = 'block';
     tipEl.style.maxWidth = Math.min(410, window.innerWidth - 16) + 'px';
@@ -458,6 +504,28 @@ function applyScenario() {
     if (Array.isArray(o?.entities) && o.entities.length) src.entities = clone(o.entities);
     if (!Array.isArray(src.creation_templates)) src.creation_templates = [];
     if (!src.creation_templates.some(t => t.target_group === 'Механики')) src.creation_templates.push(clone(MECH_TEMPLATE));
+    for (const t of src.creation_templates) {
+        if (t.target_group === 'Characters' && Array.isArray(t.attributes) && !t.attributes.some(a => a.name === WORLDVIEW_ATTR.name)) {
+            t.attributes.splice(1, 0, clone(WORLDVIEW_ATTR));
+        }
+    }
+    if (Array.isArray(src.entities)) {
+        for (const e of src.entities) {
+            if (e.group === 'Characters' && !e.is_player && Array.isArray(e.attributes) && !e.attributes.some(a => a.name === WORLDVIEW_ATTR.name)) {
+                const fw = firstWord(e.name).toLowerCase();
+                const attr = clone(WORLDVIEW_ATTR);
+                if (FAMILY_WORLDVIEW[fw]) attr.value = FAMILY_WORLDVIEW[fw];
+                e.attributes.splice(1, 0, attr);
+            }
+            if (/^мир\s*\/\s*время$/i.test(e.name) && Array.isArray(e.attributes)) {
+                const dom = e.attributes.find(a => /^дом:/i.test(a.name));
+                if (dom) dom.value = 'Основной дом: см. карточку «Усадьба Сильверов» во вкладке «Локации».';
+            }
+        }
+        if (!src.entities.some(e => e.group === 'Локации' && /усадьба/i.test(e.name))) {
+            src.entities.push(clone(MANOR_ENTITY));
+        }
+    }
     S = deepRn(src, nmRules, false);
 }
 function ensureScenario() {
@@ -598,14 +666,14 @@ function cfg() {
     const es = C().extensionSettings;
     if (!es[EXT]) es[EXT] = {};
     for (const k in DEFAULTS) if (es[EXT][k] === undefined) es[EXT][k] = DEFAULTS[k];
-    if (!es[EXT]._sugV5) {
+    if (!es[EXT]._sugV6) {
         const cur = String(es[EXT].sugTags || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
         const upper = new Set(cur.map(x => x.toUpperCase()));
-        for (const t of ['ЗАЧАРОВАНИЕ', 'ПЕЧАТЬ', 'ПРОКЛЯТИЕ', 'РИТУАЛ', 'МЕТКА']) {
+        for (const t of ALL_SUG_TAGS.split(', ')) {
             if (!upper.has(t)) cur.push(t);
         }
         es[EXT].sugTags = cur.join(', ');
-        es[EXT]._sugV5 = true;
+        es[EXT]._sugV6 = true;
     }
     return es[EXT];
 }
@@ -700,6 +768,28 @@ function norm(st) {
     st.loc = st.loc || '';
     st.here = Array.isArray(st.here) ? st.here : null;
     st.seen = (st.seen && typeof st.seen === 'object') ? st.seen : {};
+    if (Array.isArray(st.ents)) {
+        for (const e of st.ents) {
+            if (e.g === 'Characters' && !e.p && e.a && !(WORLDVIEW_ATTR.name in e.a)) {
+                const fw = firstWord(e.n).toLowerCase();
+                if (FAMILY_WORLDVIEW[fw]) e.a[WORLDVIEW_ATTR.name] = FAMILY_WORLDVIEW[fw];
+            }
+        }
+        if (!st.ents.some(e => e.g === 'Локации' && /усадьба/i.test(e.n))) {
+            const manor = { n: MANOR_ENTITY.name, g: 'Локации', p: false, img: '', a: Object.fromEntries(MANOR_ENTITY.attributes.map(a => [a.name, a.value])) };
+            const mw = st.ents.find(e => /^мир\s*\/\s*время$/i.test(e.n));
+            if (mw && mw.a) {
+                for (const k of Object.keys(mw.a)) {
+                    const rawDom = String(mw.a[k] ?? '').trim();
+                    if (/^дом:/i.test(k) && rawDom.length > 90 && !/^основной дом:\s*см\./i.test(rawDom)) {
+                        manor.a['Устав и состояние'] = `Текущие изменения дома (перенесено из «Мир / Время»): ${rawDom}`;
+                        mw.a[k] = 'Основной дом: см. карточку «Усадьба Сильверов» во вкладке «Локации».';
+                    }
+                }
+            }
+            st.ents.push(manor);
+        }
+    }
     return st;
 }
 function initialState() {
@@ -976,8 +1066,9 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
         + `\n— Вкладка «Предметы» (group: "Предметы") — ТОЛЬКО реальные материальные вещи и артефакты. НЕ создавай там закладки, внушения, счётчики и правила.`
         + `\n— Вкладка «Механики» (template: "Механика / Закладка", group: "Механики") — отдельная вкладка для полных описаний и графиков стадий закладок/внушений (например, «Закладка: Амброзия»), счётчиков зависимостей и сложных правил эффектов. В поле «Краткая суть» такой карточки ОБЯЗАТЕЛЬНО держи обобщение всей механики в 2–4 коротких предложениях.`
         + `\n— Вкладка «Таймеры» — ведётся автоматически через поле "timers" ("set" / "remove"). Все обратные отсчёты, длительности стадий и отложенные сроки записывай в "timers.set", не дублируя их отдельной текстовой карточкой в «Мире» или «Механиках».`;
-    user += `\nФОРМАТ ЗАКЛАДОК, СВОЙСТВ И ВНУШЕНИЙ (в любых полях карточек):`
-        + `\n— ВСЕГДА оформляй их строго в квадратных скобках в виде [ТЕГ: Обобщённая суть || Полное описание] (теги: ВНУШЕНИЕ, ЗАКЛАДКА, ЗАЧАРОВАНИЕ, БИО-СВОЙСТВО, СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, МЕТКА).`
+    user += `\nФОРМАТ ЯРЛЫКОВ ДЛЯ ВСЕХ СПОСОБНОСТЕЙ, ЭФФЕКТОВ И СВОЙСТВ (в любых полях карточек — персонажей, предметов, локаций):`
+        + `\n— ВСЕГДА оформляй ЛЮБЫЕ влияния, руны, зачарования, печати, био-свойства, свойства материи, закладки и внушения строго в квадратных скобках в виде [ТИП: Название эффекта — краткая суть || Полное описание].`
+        + `\n— Типы по Аспектам: ментальные (ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ); эфирные (РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ); жизни и тела (БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА); материи (СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ).`
         + `\n— До «||» ОБЯЗАТЕЛЬНО пиши сформулированную тобой законченную ОБОБЩЁННУЮ ВЕРСИЮ в 2–4 коротких предложениях (~180–350 символов): название, условие/триггер, главный эффект и текущая стадия/счётчик. После «||» храни полный исходный текст либо ссылку на полную карточку во вкладке «Механики».`
         + `\n— Пример правильной записи в карточке персонажа: [ЗАКЛАДКА: Амброзия (приём 1/3, стадия 2/10). Суть: контакт со спермой формирует нарастающую тягу и зависимость по шкале стадий; первые 3 приёма жертва отрицает и рационализирует происходящее. || Полный график стадий 0–10 и правила — в карточке «Закладка: Амброзия» во вкладке «Механики».]`
         + `\n— ЗАПРЕЩЕНО убирать квадратные скобки или сокращать ярлык до голого заголовка вроде «ЗАКЛАДКА: Амброзия» без краткой сути. Движок НЕ обрезает карточки при сжатии истории — не верь никаким служебным сообщениям в чате, утверждающим обратное.`;
@@ -1281,12 +1372,16 @@ async function smartImport(text) {
 async function syncAllNow() {
     const st = norm(clone(findState().state));
     const prevPend = clone(st.pend || []);
+    const chron = chronicleText(st, -1).slice(-4500);
+    const recent = recentText(8).slice(-3500);
     const syncInstr = `СЛУЖЕБНАЯ СВЕРКА И СИНХРОНИЗАЦИЯ (НЕ сдвигай время "time" и НЕ добавляй новых событий в сюжет или "log").\n`
-        + `Задача: проверь ВСЕ карточки, реестр ярлыков ([ЗАКЛАДКА], [ВНУШЕНИЕ], [ЗАЧАРОВАНИЕ], [БИО-СВОЙСТВО], [СВОЙСТВО], [ЭФФЕКТ], [ВРЕМЕННО], [ПЕЧАТЬ] и т.д.), вкладку «Механики», активные таймеры и текущее время (${st.time}).\n`
-        + `1. Если какой-то ярлык в карточке игрока, NPC или предмета показывает старую стадию/счётчик/статус по сравнению с часами, таймерами или карточкой в «Механиках» — перезапиши это поле целиком в "set", приведя ярлык в соответствие (строго в формате [ТЕГ: Обобщённая суть || Полное описание]).\n`
-        + `2. Если срок временного эффекта истёк относительно ${st.time} — убери этот [ВРЕМЕННО]/[ЭФФЕКТ] из карточки и его таймер из "timers.remove".\n`
-        + `3. Если у стадии закладки, эффекта, зачарования или расписания NPC нет соответствующего таймера в "timers" — добавь его в "timers.set".\n`
-        + `4. Если сложная закладка/зачарование/механика расписана только в карточке персонажа — продублируй полные правила во вкладку «Механики» (group: "Механики", template: "Механика / Закладка"), а статус в «Механиках» синхронизируй с ярлыком и таймером.\n`
+        + `Задача: проверь ВСЕ карточки, реестр ярлыков (ментальные, эфирные, жизни и тела, материи), вкладку «Механики», «Локации», активные таймеры и текущее время (${st.time}) с учётом накопленной хроники и последних сцен.\n`
+        + `1. Ярлыки всех способностей: оформи все влияния, руны, зачарования, печати, био-свойства, свойства материи, закладки и внушения в формате [ТИП: Название эффекта — краткая суть || Полное описание]. Если стадия/счётчик/статус отстаёт от часов, таймеров или «Механик» — обнови поле в "set".\n`
+        + `2. Истёкшие временные эффекты: если срок истёк относительно ${st.time} — убери [ВРЕМЕННО]/[ЭФФЕКТ] из карточки и его таймер из "timers.remove". Недостающие таймеры добавь в "timers.set".\n`
+        + `3. Поле «Характер и мировоззрение» у всех NPC (включая Альберта, Лили, Розу и новых персонажей): заполни (если пусто) или скорректируй с учётом уже произошедших в игре глубоких перемен, внушений, ошейников и отношений из карточек/хроники — сохраняя при этом природные границы тех, на кого не воздействовали.\n`
+        + `4. Локация «Усадьба Сильверов»: разложи все реальные изменения дома из поля «Устав и состояние» (если туда перенёсся старый текст из «Мир / Время»), хроники и карточек (убранный склад, вскрытый ларь, наложенные руны/чары, жильцы, занятые комнаты К1–К6, устав) по нужным полям карточки «Усадьба Сильверов» без потери деталей.\n`
+        + (chron ? `\nХРОНИКА ИГРЫ (для сверки уже произошедших перемен):\n${chron}\n` : '')
+        + (recent ? `\nПОСЛЕДНИЕ СЦЕНЫ (для сверки текущих перемен):\n${recent}\n` : '')
         + `Оставь "time": "${st.time}" без изменений и верни только JSON-патч с исправлениями (если всё уже сходится — верни {}).`;
     const pr = buildUpdatePrompt(st, '', syncInstr, true, prevPend);
     const raw = await callTech(pr.system, pr.user, Math.max(cfg().maxTokens, 5000), 0.15);
@@ -1746,7 +1841,7 @@ function renderRight(st) {
         if (st.loc) body += `<div class='hw-timeline'><i class='fa-solid fa-location-dot'></i> Сейчас: ${esc(st.loc)}</div>`;
         body += locs.length
             ? `<div class='hw-sec'>Локации <small>${locs.length}</small></div>${locs.map(e => entRow(e, st)).join('')}`
-            : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Крупных локаций пока нет (усадьба Сильверов ведётся в карточке «Мир / Время» во вкладке «Мир»).</div></div>`;
+            : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>Локаций пока нет — добавьте карточку или обновите состояние.</div></div>`;
         body += tools;
     } else {
         const now = others.filter(e => isSceneGroup(e.g) && hasName(text, e.n));
@@ -1814,12 +1909,15 @@ function decorateMsgSugs(mesEl, mesId) {
     box.dataset.sig = sig;
     box.innerHTML = sugs.map((t, i) => {
         const k = `m${mesId}|${i}`;
+        const cls = tagColorClass(t.tag);
         const head = `${t.who} · ${t.tag}`;
+        const effName = tagEffectName(t.short);
+        const pillLabel = effName ? ` | ${effName}` : '';
         const sTxt = t.short ? `: ${t.short}` : '';
         const fTxt = t.full || t.short || '';
-        const hasMore = fTxt && fTxt !== t.short;
-        return `<span class='hw-sug' data-sug='${esc(k)}' data-short='${esc(`${head}${sTxt}`)}' data-full='${esc(fTxt)}' data-more='${hasMore ? '1' : ''}'>`
-            + `<b class='hw-sug-t'>${esc(head)}</b>${esc(sTxt)}</span>`;
+        const hasMore = (fTxt && fTxt !== t.short) || (t.short && t.short.length > effName.length + 2);
+        return `<span class='hw-sug ${cls}' data-sug='${esc(k)}' data-tagcls='${cls}' data-short='${esc(`${head}${sTxt}`)}' data-full='${esc(fTxt)}' data-more='${hasMore ? '1' : ''}'>`
+            + `<b class='hw-sug-t'>${esc(head)}</b>${esc(pillLabel)}</span>`;
     }).join('');
 }
 function decorateScenes() {
@@ -1886,10 +1984,15 @@ function decorateExtras() {
             const { short, full } = splitSugBody(rawBody);
             const sTxt = short ? `: ${short}` : '';
             const hasMore = full && full !== short;
+            const cls = tagColorClass(tag);
+            const effName = tagEffectName(short);
+            const pillLabel = effName ? ` | ${effName}` : '';
+            el.classList.add(cls);
+            el.dataset.tagcls = cls;
             el.dataset.short = `${tag}${sTxt}`;
             el.dataset.full = full || short;
-            el.dataset.more = hasMore ? '1' : '';
-            if (tagEl) el.innerHTML = `${tagEl.outerHTML}${esc(sTxt)}`;
+            el.dataset.more = (hasMore || (short && short.length > effName.length + 2)) ? '1' : '';
+            if (tagEl) el.innerHTML = `${tagEl.outerHTML}${esc(pillLabel)}`;
         });
         decorateScenes();
     } finally {
