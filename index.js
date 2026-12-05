@@ -1515,10 +1515,41 @@ async function syncAllNow() {
 }
 
 // ---------- перехватчик генерации: хроника, карточки, команда, стиль ----------
+// Совместимость с Vector Storage: обрезка старых сообщений откладывается до завершения vectors_rearrangeChat,
+// чтобы Vector Storage искал хэши по полной истории чата, а не по уже урезанному хвосту.
+let hwPendingCut = null;
+function ensureVectorHook() {
+    const fn = globalThis.vectors_rearrangeChat;
+    if (typeof fn !== 'function' || fn._hwWrapped) return typeof fn === 'function';
+    const wrapped = async function (chat) {
+        try {
+            return await fn.apply(this, arguments);
+        } finally {
+            if (Array.isArray(chat)) chat._hwVecDone = true;
+            if (isActive()) {
+                const vp = C().extensionPrompts?.['3_vectors'];
+                if (vp && typeof vp.value === 'string' && /<options>/i.test(vp.value)) {
+                    vp.value = vp.value.replace(/\n*<options>[\s\S]*?<\/options>/gi, '').trim();
+                }
+            }
+            if (hwPendingCut && hwPendingCut.chat === chat) {
+                const { anchor, keepN } = hwPendingCut;
+                hwPendingCut = null;
+                const idx = anchor ? chat.indexOf(anchor) : -1;
+                if (idx > 0) chat.splice(0, idx);
+                else if (keepN > 0 && chat.length > keepN) chat.splice(0, chat.length - keepN);
+            }
+        }
+    };
+    wrapped._hwWrapped = true;
+    globalThis.vectors_rearrangeChat = wrapped;
+    return true;
+}
 async function interceptor(chat, _ctxSize, _abort, type) {
     const c = C();
     try {
         ensureScenario();
+        hwPendingCut = null;
         if (!isActive()) { for (const k of PROMPT_KEYS) c.setExtensionPrompt(k, '', 1, 0); return; }
         if (updating) { try { await Promise.race([updating, new Promise(r => setTimeout(r, 120000))]); } catch (e) { /* noop */ } }
         const real = Array.isArray(chat);
@@ -1529,7 +1560,11 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         let cut = 0;
         if (real && (st.log.length + st.sum.length) > 0) {
             cut = cutPoint(chat.length);
-            if (cut > 0 && f.idx >= cut - 1) chat.splice(0, cut); else cut = 0;
+            if (cut > 0 && f.idx >= cut - 1) {
+                const vecOn = !!c.extensionSettings?.vectors?.enabled_chats && ensureVectorHook() && !chat._hwVecDone;
+                if (vecOn) hwPendingCut = { chat, anchor: chat[cut], keepN: chat.length - cut };
+                else chat.splice(0, cut);
+            } else cut = 0;
         }
         const mem = chronicleText(st, cut);
         c.setExtensionPrompt('hw_mem', mem ? mem + recallText(list) : '', 0, 0, false, 0);
@@ -3325,20 +3360,39 @@ function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
     on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
-    // имена: в готовом запросе рассказчику исходные имена из карточки, лора и пресета заменяются действующими
+    // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
             if (!isActive() || !Array.isArray(data?.chat)) return;
             if (/kimi-k3\.1/i.test(String(data?.model || '')) && data?.reasoning?.effort && !['low', 'high', 'max'].includes(data.reasoning.effort)) {
                 data.reasoning.effort = 'low';
             }
-            const r = nameRules();
-            if (!r.length) return;
-            for (const m of data.chat) {
-                if (typeof m?.content === 'string') m.content = rnWith(r, m.content);
-                else if (Array.isArray(m?.content)) for (const p of m.content) if (p && typeof p.text === 'string') p.text = rnWith(r, p.text);
+            let lastAsst = -1;
+            for (let i = data.chat.length - 1; i >= 0; i--) {
+                if (data.chat[i]?.role === 'assistant') { lastAsst = i; break; }
             }
-        } catch (e) { console.error('[HW] имена в запросе', e); }
+            const cleanOpt = (txt) => {
+                if (typeof txt !== 'string' || !/<options>/i.test(txt)) return txt;
+                const res = txt.replace(/\n*<options>[\s\S]*?<\/options>/gi, '').trim();
+                return res || txt;
+            };
+            const r = nameRules();
+            for (let i = 0; i < data.chat.length; i++) {
+                const m = data.chat[i];
+                if (!m) continue;
+                const stripOldOpt = m.role === 'assistant' && i !== lastAsst;
+                if (typeof m.content === 'string') {
+                    if (stripOldOpt) m.content = cleanOpt(m.content);
+                    if (r.length) m.content = rnWith(r, m.content);
+                } else if (Array.isArray(m.content)) {
+                    for (const p of m.content) {
+                        if (!p || typeof p.text !== 'string') continue;
+                        if (stripOldOpt) p.text = cleanOpt(p.text);
+                        if (r.length) p.text = rnWith(r, p.text);
+                    }
+                }
+            }
+        } catch (e) { console.error('[HW] обработка готового запроса', e); }
     });
     on('CHARACTER_MESSAGE_RENDERED', onCharMessage);
     on('USER_MESSAGE_RENDERED', refreshSoon);
@@ -3353,8 +3407,8 @@ function bindEvents() {
         generating = true;
         refreshAll();
     });
-    on('GENERATION_ENDED', () => { generating = false; refreshSoon(); });
-    on('GENERATION_STOPPED', () => { generating = false; refreshSoon(); });
+    on('GENERATION_ENDED', () => { generating = false; hwPendingCut = null; refreshSoon(); });
+    on('GENERATION_STOPPED', () => { generating = false; hwPendingCut = null; refreshSoon(); });
 }
 
 jQuery(async () => {
@@ -3374,6 +3428,7 @@ jQuery(async () => {
         applyLook();
         registerCommands();
         bindEvents();
+        ensureVectorHook();
         syncSettingsUi();
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
