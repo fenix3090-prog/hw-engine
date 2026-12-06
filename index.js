@@ -119,14 +119,14 @@ const GRIM_SORTS = [
     ['src', 'По источнику (Игрок → ИИ → База)'],
 ];
 const DEFAULTS = {
-    enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 3500, depth: 1, tab: 'player', optOpen: true,
+    enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 3500, depth: 1, tab: 'player', optOpen: false, optAutoFold: true,
     memory: true, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
     pov: '3', heroAct: 'director', tense: 'auto', len: 'm', style: '',
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
-    hudPos: null, tgPos: null, grimPos: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
+    hudPos: null, tgPos: null, grimPos: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -150,7 +150,7 @@ const openGrimIds = new Set();
 let grimCombo = [];
 const audio = new Audio();
 audio.loop = true;
-const openEnts = new Set(), openAttrs = new Set(), openSugs = new Set();
+const openEnts = new Set(), openAttrs = new Set();
 const closedGroups = new Set(), revealedEnts = new Set();
 const locNav = new Map();
 const foldedImgs = new Set();
@@ -240,7 +240,7 @@ function allKnownSugTags() {
     }
     return out;
 }
-function syncGrimTags(updateUi = true) {
+function syncGrimTags(updateUi = true, includeBase = false) {
     const s = cfg();
     const cur = String(s.sugTags || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
     const upper = new Set(cur.map(x => x.toUpperCase()));
@@ -251,7 +251,9 @@ function syncGrimTags(updateUi = true) {
         const up = clean.toUpperCase();
         if (!upper.has(up)) { upper.add(up); cur.push(up); changed = true; }
     };
-    for (const t of ALL_SUG_TAGS.split(', ')) addTag(t);
+    if (includeBase) {
+        for (const t of ALL_SUG_TAGS.split(', ')) addTag(t);
+    }
     for (const a of GRIM_SCHEMA) {
         for (const subItem of grimSubsFor(a)) {
             if (subItem?.tag) addTag(subItem.tag);
@@ -269,7 +271,7 @@ function syncGrimTags(updateUi = true) {
 }
 function sugRe() {
     const tags = allKnownSugTags().sort((a, b) => b.length - a.length).map(escRe);
-    return tags.length ? new RegExp('\\[(' + tags.join('|') + ')([^\\[\\]\\n]*)\\]', 'gi') : null;
+    return tags.length ? new RegExp('\\[(' + tags.join('|') + ')(?=[\\s:|—–\\-\\]])([^\\[\\]\\n]*)\\]', 'gi') : null;
 }
 function clampSentences(text, maxSent = 4, maxChars = 420) {
     const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
@@ -303,8 +305,9 @@ function findGrimByExactTitle(rawTitle) {
 function normalizeBareTags(text) {
     const tags = allKnownSugTags().sort((a, b) => b.length - a.length).map(escRe);
     const knownUpper = new Set(allKnownSugTags().map(t => t.toUpperCase()));
-    const tagLineRe = tags.length ? new RegExp(`^([ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?)(?:\\*\\*)?(${tags.join('|')})(?:\\*\\*)?\\s*:\\s*(.+)$`, 'i') : null;
-    const bareNameLineRe = /^([ \t]*(?:(?:[-•—*]|\d+[.)])\s*)?)(?:\*\*)?([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z0-9\s«»"'()-]{2,55}?)(?:\*\*)?\s*(?::|[—–])\s*(.+)$/;
+    const startsWithTagRe = tags.length ? new RegExp(`^[ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?\\[(?:${tags.join('|')})(?=[\\s:|—–\\-\\]])`, 'i') : null;
+    const tagLineRe = tags.length ? new RegExp(`^([ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?)(?:\\*\\*)?(${tags.join('|')})(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$`, 'i') : null;
+    const bareNameLineRe = /^([ \t]*(?:(?:[-•—*]|\d+[.)])\s*)?)(?:\*\*)?([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z0-9\s«»"'()-]{2,55}?)(?:\*\*)?\s*(?::|[—–])\s*(?:\*\*)?\s*(.+)$/;
     const bracketedRe = /\[([^\[\]\n:]{2,58}?)\s*(?::|[—–])\s*([^\[\]\n]+)\]/g;
 
     return String(text ?? '').split('\n').map(line => {
@@ -317,9 +320,9 @@ function normalizeBareTags(text) {
             const tag = grimTagOf(hit);
             return `[${tag}: ${hit.name} — ${body.trim()}]`;
         });
-        if (out.includes('[') && out.includes(']')) return out;
+        if (startsWithTagRe && startsWithTagRe.test(out)) return out;
 
-        // 2) Строка без скобок вида «- УСТАНОВКА: ...» или «**Свойство:** ...»
+        // 2) Строка без скобок вида «- УСТАНОВКА: ...», «**Свойство:** ...» или «1. РУНА: ...»
         if (tagLineRe) {
             const m = tagLineRe.exec(out);
             if (m) {
@@ -520,7 +523,7 @@ function bindLook() {
     });
     document.addEventListener('click', (ev) => {
         const sg = ev.target?.closest?.('.hw-sug, .custom-hw-sug');
-        if (!sg || sg.closest('#hw-left, #hw-right')) return;
+        if (!sg || sg.closest('#hw-left, #hw-right, #hw-options')) return;
         ev.preventDefault();
         ev.stopPropagation();
         openSugModal(sg);
@@ -1209,7 +1212,6 @@ function ensureGrimoire() {
     }
     if (!s.grimSorts || typeof s.grimSorts !== 'object') s.grimSorts = {};
     if (!s.grimCustomSubs || typeof s.grimCustomSubs !== 'object') s.grimCustomSubs = {};
-    syncGrimTags(true);
     return s.grimoire;
 }
 function grimLoadState() {
@@ -1510,7 +1512,7 @@ function filterUnauthorizedPowers(st, patch) {
                 const oldTags = extractTags(normalizeBareTags(oldVal));
                 const newNorm = normalizeBareTags(v);
                 const newTags = extractTags(newNorm);
-                if (newTags.length <= oldTags.length) continue;
+                if (!newTags.length) continue;
                 let cleaned = newNorm;
                 let removedHere = 0;
                 cleaned = cleaned.replace(re, (fullMatch, tag, body) => {
@@ -2086,6 +2088,7 @@ async function grimJsonDialog() {
         const parsed = JSON.parse(val);
         if (!Array.isArray(parsed)) throw new Error('ожидается JSON-массив');
         cfg().grimoire = parsed.length ? parsed : clone(GRIM_DEFAULTS);
+        syncGrimTags(true);
         grimSaveNow();
         updateGrimBadge();
         renderGrim();
@@ -2356,7 +2359,6 @@ function onGrimClick(ev) {
         }
         case 'imp-cards': grimImportFromCardsDialog(); break;
         case 'tools': grimToolsDialog(); break;
-        case 'json': grimJsonDialog(); break;
         case 'fav':
             if (!it) return;
             it.fav = !it.fav;
@@ -2860,8 +2862,8 @@ function collectChangedSugs(st) {
         const keys = isNew ? Object.keys(ent.a) : Object.keys(cm);
         for (const attr of keys) {
             if (hiddenSet.has(attr)) continue;
-            const oldFulls = new Set(isNew ? [] : extractTags(cm[attr]).map(x => `${x.tag}|${x.full}`));
-            for (const t of extractTags(ent.a[attr])) {
+            const oldFulls = new Set(isNew ? [] : extractTags(normalizeBareTags(cm[attr])).map(x => `${x.tag}|${x.full}`));
+            for (const t of extractTags(normalizeBareTags(ent.a[attr]))) {
                 if (!oldFulls.has(`${t.tag}|${t.full}`)) {
                     out.push({ who: firstWord(entName), tag: t.tag, short: t.short, full: t.full });
                 }
@@ -3209,7 +3211,7 @@ async function sceneImage(targetIdx = null, replaceImgIdx = null) {
     if (idx < 0) { toast('info', 'Нет ответа рассказчика, по которому можно нарисовать сцену'); return; }
     const msg = c.chat[idx];
     const text = recentText(3);
-    const p = st.ents.find(e => e.p) || st.ents[0];
+    const p = st.ents.find(e => e.p) || st.ents[0] || { n: 'Игрок', g: 'Characters', p: true, a: {} };
     const inNow = new Set(classifyChars(st, st.ents.filter(e => !e.p && e.g === 'Characters')).now.map(e => e.n));
     const who = st.ents.filter(e => e.g === 'Characters' && (e.p || inNow.has(e.n))).slice(0, 5)
         .map(e => `— ${e.n}: ${e.a['Внешность и параметры'] || ''} Одежда: ${e.a['Экипировка'] || ''} Сейчас: ${e.a['Состояние и место'] || ''}`).join('\n');
@@ -3327,7 +3329,7 @@ function modelSelect() {
 }
 function renderLeft(st) {
     const s = cfg();
-    const p = st.ents.find(e => e.p) || st.ents[0];
+    const p = st.ents.find(e => e.p) || st.ents[0] || { n: 'Игрок', g: 'Characters', p: true, a: {} };
     const ctl = `<span class='hw-hud-ctl'><span class='hw-grip' title='Потяните, чтобы переместить. Двойной клик — вернуть на место'><i class='fa-solid fa-grip'></i></span>`
         + `<button data-act='hud-min' title='${s.hudMin ? 'Развернуть' : 'Свернуть'}'><i class='fa-solid fa-chevron-${s.hudMin ? 'down' : 'up'}'></i></button></span>`;
     const busy = generating ? 'рассказчик пишет…' : (updating ? 'обновляю карточки…' : (imgBusy > 0 ? 'рисую картинку…' : ''));
@@ -3344,6 +3346,8 @@ function renderLeft(st) {
         + `<button data-act='bg' title='Нарисовать фон чата: текущее место без персонажей'><i class='fa-solid fa-mountain-sun'></i></button>`
         + `<button data-act='memory' title='Хроника — долгая память игры'><i class='fa-solid fa-book-open'></i></button>`
         + `<button data-act='music' title='Музыка по настроению сцены' class='${s.music ? 'on' : ''}'><i class='fa-solid fa-music'></i></button>`
+        + `<button data-act='fullscreen' title='Полный экран (удобно на телефоне)' class='${isFullscreenNow() ? 'on' : ''}'><i class='fa-solid fa-${isFullscreenNow() ? 'compress' : 'expand'}'></i></button>`
+        + `<button data-act='notop' title='Скрыть или показать верхнюю панель SillyTavern' class='${s.hideTopBar ? 'on' : ''}'><i class='fa-solid fa-up-down'></i></button>`
         + `<button data-act='help' title='Команды игры'><i class='fa-solid fa-terminal'></i></button>`
         + `<button data-act='settings' title='Настройки движка: лицо повествования, память, картинки'><i class='fa-solid fa-gear'></i></button>`
         + `</div>` + modelSelect() + status;
@@ -3477,7 +3481,7 @@ function tabForGroup(g) {
 }
 function renderRight(st) {
     const s = cfg();
-    const p = st.ents.find(e => e.p) || st.ents[0];
+    const p = st.ents.find(e => e.p) || st.ents[0] || { n: 'Игрок', g: 'Characters', p: true, a: {} };
     const chars = st.ents.filter(e => !e.p && e.g === 'Characters');
     const items = st.ents.filter(e => e.g === 'Предметы');
     const mechs = st.ents.filter(e => e.g === 'Механики');
@@ -3597,8 +3601,8 @@ function renderOptions() {
     if (!opts.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
     const s = cfg();
     el.style.display = 'block';
-    el.innerHTML = `<div class='hw-opt-head'><span>ВАРИАНТЫ</span><button data-act='opt-toggle'>${s.optOpen ? `<i class='fa-solid fa-chevron-down'></i> Скрыть` : `<i class='fa-solid fa-chevron-up'></i> Показать`}</button></div>`
-        + (s.optOpen ? `<div class='hw-opt-list'>${opts.map((o, i) => `<button class='hw-opt' data-act='opt' data-i='${i}' title='Клик — отправить, Shift+клик — вставить в поле ввода'><b>${i + 1}</b> ${esc(sub(o))}</button>`).join('')}</div>` : '');
+    el.innerHTML = `<div class='hw-opt-head'><span>ВАРИАНТЫ (${opts.length})</span><button type='button' data-act='opt-toggle'>${s.optOpen ? `<i class='fa-solid fa-chevron-down'></i> Скрыть` : `<i class='fa-solid fa-chevron-up'></i> Показать`}</button></div>`
+        + (s.optOpen ? `<div class='hw-opt-list'>${opts.map((o, i) => `<div class='hw-opt' role='button' tabindex='0' data-act='opt' data-i='${i}' title='Клик — отправить, Shift+клик — вставить в поле ввода'><b>${i + 1}</b> <span class='hw-opt-txt'>${rich(sub(o), `opt|${i}`)}</span></div>`).join('')}</div>` : '');
 }
 // 2.4: мысль, записанная как «*текст*» (курсив внутри кавычек), — тоже голубая; остальные варианты красит style.css
 const Q_EDGE = /^[\s«»"“”„'.,!?…—–-]*$/;
@@ -3696,7 +3700,7 @@ function decorateExtras() {
         document.querySelectorAll('#chat .custom-hw-sug:not([data-hw])').forEach(el => {
             el.setAttribute('data-hw', '1');
             const tagEl = el.querySelector('.custom-hw-sug-t');
-            const tag = (tagEl?.textContent || '').trim();
+            const tag = (tagEl?.textContent || '').replace(/[:\s]+$/, '').trim();
             const rawBody = tagEl ? el.textContent.slice(tagEl.textContent.length) : el.textContent;
             const { short, full } = splitSugBody(rawBody);
             const sTxt = short ? `: ${short}` : '';
@@ -3730,6 +3734,135 @@ function applyMusic(st) {
     if (audio.dataset.url !== url) { audio.dataset.url = url; audio.src = url; }
     audio.play().catch(() => { /* браузер разрешит звук после первого клика */ });
 }
+
+// ---------- v16: Полный экран, скрытие шапки SillyTavern и защита от свайпа «Назад» на смартфоне ----------
+let backExitUntil = 0;
+let backGuardArmed = false;
+function isFullscreenNow() {
+    return !!(document.fullscreenElement || document.webkitFullscreenElement);
+}
+function syncMobileUi() {
+    const active = isActive();
+    const s = cfg();
+    const fs = isFullscreenNow();
+    const guardOn = active && !!s.backGuard;
+    const hideTop = active && !!s.hideTopBar;
+    document.documentElement.classList.toggle('hw-guard-on', guardOn);
+    document.body.classList.toggle('hw-guard-on', guardOn);
+    document.body.classList.toggle('hw-notop', hideTop);
+    document.body.classList.toggle('hw-fs-on', fs);
+    document.body.classList.toggle('hw-fs-btn-on', active && !!s.fsFloat);
+    const fsBtn = document.getElementById('hw-tg-fs');
+    if (fsBtn) {
+        fsBtn.classList.toggle('on', fs);
+        fsBtn.title = fs ? 'Выйти из полноэкранного режима' : 'Полный экран (скрывает панели браузера и включает защиту от краевых свайпов)';
+        const ic = fsBtn.querySelector('i');
+        if (ic) ic.className = `fa-solid fa-${fs ? 'compress' : 'expand'}`;
+    }
+    const topBtn = document.getElementById('hw-tg-top');
+    if (topBtn) {
+        topBtn.title = 'Вернуть верхнюю панель SillyTavern';
+    }
+    if (guardOn) armBackGuard();
+}
+function armBackGuard() {
+    if (backGuardArmed || !isActive() || !cfg().backGuard) return;
+    try {
+        if (!history.state || !history.state.hwGuard) {
+            history.pushState({ ...(history.state || {}), hwGuard: 1 }, '', location.href);
+        }
+        backGuardArmed = true;
+    } catch (_) { /* noop */ }
+}
+async function toggleFullscreen() {
+    try {
+        if (isFullscreenNow()) {
+            if (document.exitFullscreen) await document.exitFullscreen();
+            else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+        } else {
+            const el = document.documentElement;
+            if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
+            else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+            else {
+                toast('info', 'Ваш браузер (например Safari на iPhone) не поддерживает API полного экрана — добавьте страницу на «Экран Домой» через меню браузера.');
+                return;
+            }
+        }
+    } catch (e) {
+        console.warn('[HW] fullscreen', e);
+        toast('warning', 'Браузер не дал переключить полный экран: ' + (e?.message || 'попробуйте добавить страницу на главный экран'));
+    } finally {
+        syncMobileUi();
+        refreshSoon();
+    }
+}
+function toggleHideTopBar() {
+    const s = cfg();
+    s.hideTopBar = !s.hideTopBar;
+    saveCfg();
+    const cb = document.getElementById('hw_notop');
+    if (cb) cb.checked = !!s.hideTopBar;
+    syncMobileUi();
+    applyLayout();
+    refreshSoon();
+}
+function bindMobileGuards() {
+    const onFsChange = () => { syncMobileUi(); applyLayout(); refreshSoon(); };
+    document.addEventListener('fullscreenchange', onFsChange);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', applyLayout);
+
+    // 1) Перехват системного свайпа / кнопки «Назад» через History API
+    window.addEventListener('popstate', () => {
+        backGuardArmed = false;
+        if (!isActive() || !cfg().backGuard) return;
+
+        // Если открыто какое-то окно движка — свайп «Назад» просто аккуратно его закрывает
+        if (openGrim) {
+            openGrim = false;
+            applyLayout();
+            armBackGuard();
+            return;
+        }
+        if (narrow() && (openR || openL)) {
+            openR = false;
+            openL = false;
+            applyLayout();
+            armBackGuard();
+            return;
+        }
+        const openDlg = document.querySelector('dialog[open]');
+        if (openDlg) {
+            openDlg.querySelector('.popup-button-cancel, .popup-button-ok')?.click();
+            armBackGuard();
+            return;
+        }
+
+        // Если все панели закрыты — требуем двойной свайп в течение 2.5 сек, чтобы не закрыть игру случайно
+        const now = Date.now();
+        if (now < backExitUntil) {
+            backExitUntil = 0;
+            history.back();
+            return;
+        }
+        backExitUntil = now + 2500;
+        armBackGuard();
+        toast('info', 'Защита от выхода: свайпните «Назад» ещё раз в течение 2 сек, чтобы закрыть страницу');
+    });
+
+    // 2) Блокировка браузерного горизонтального свайпа у самых краёв экрана (16px зона)
+    document.addEventListener('touchstart', (ev) => {
+        if (!isActive() || !cfg().backGuard) return;
+        if (!ev.touches || ev.touches.length !== 1) return;
+        const x = ev.touches[0].clientX;
+        const edge = 16;
+        if (x > edge && x < (window.innerWidth - edge)) return;
+        // Не мешаем нажатиям на кнопки, поля ввода и перетаскиваемые ярлыки
+        if (ev.target?.closest?.('button, a, input, textarea, select, label, .hw-tg, .drawer-toggle, .hw-gr-drag, .hw-grip')) return;
+        if (ev.cancelable) ev.preventDefault();
+    }, { passive: false });
+}
+
 function applyLayout() {
     const s = cfg(), nw = narrow();
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
@@ -3745,7 +3878,7 @@ function applyLayout() {
         left.style.top = clamp(p.y, 0, Math.max(0, window.innerHeight - 70)) + 'px';
     } else { left.classList.remove('hw-free'); left.style.left = ''; left.style.top = ''; }
     const tp = s.tgPos || {};
-    for (const [id, key] of [['hw-tg-left', 'left'], ['hw-tg-right', 'right'], ['hw-tg-grim', 'grim']]) {
+    for (const [id, key] of [['hw-tg-left', 'left'], ['hw-tg-right', 'right'], ['hw-tg-grim', 'grim'], ['hw-tg-fs', 'fs']]) {
         const btn = document.getElementById(id);
         if (!btn) continue;
         const pos = tp[key];
@@ -3789,7 +3922,7 @@ function refreshAll() {
     const on = isActive();
     document.body.classList.toggle('hw-on', on);
     applyBg();
-    if (!on) { openGrim = false; document.getElementById('hw-grim')?.classList.remove('open'); audio.pause(); renderOptions(); return; }
+    if (!on) { openGrim = false; document.getElementById('hw-grim')?.classList.remove('open'); syncMobileUi(); audio.pause(); renderOptions(); return; }
     const st = findState().state;
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     if (!left || !right) return;
@@ -3813,6 +3946,7 @@ function refreshAll() {
     }
     scrollActiveTab = false;
     document.querySelectorAll('#hw-left img, #hw-right img').forEach(i => i.addEventListener('error', () => { const box = i.closest('.hw-ent-img'); if (box) box.remove(); else i.remove(); }));
+    syncMobileUi();
     applyLayout();
     renderOptions();
     decorateBubbles();
@@ -3992,17 +4126,27 @@ function mbAnalyze(bookData) {
     const c = C();
     const chat = c.chat || [];
     const lastId = Math.max(0, chat.length - 1);
+    const curChatId = String(c.getCurrentChatId?.() || '').trim();
     const rawEntries = Object.values(bookData?.entries || {});
-    const mbEntries = rawEntries
+    let mbEntries = rawEntries
         .filter(e => e && !e.disable && (e.stmemorybooks || (Number.isFinite(Number(e.STMB_start)) && Number.isFinite(Number(e.STMB_end)))))
         .map(e => ({
             uid: e.uid,
             title: String(e.comment || `#${e.uid}`),
             start: Number(e.STMB_start),
             end: Number(e.STMB_end),
-            chatId: String(e.STMB_chatId || ''),
+            chatId: String(e.STMB_chatId || '').trim(),
         }))
-        .filter(e => Number.isFinite(e.start) && Number.isFinite(e.end) && e.end >= e.start)
+        .filter(e => Number.isFinite(e.start) && Number.isFinite(e.end) && e.end >= e.start);
+
+    // Если в одной книге хранятся записи разных чатов, берём записи текущего чата (если они есть)
+    if (curChatId) {
+        const sameChat = mbEntries.filter(e => e.chatId === curChatId);
+        if (sameChat.length) mbEntries = sameChat;
+    }
+    mbEntries = mbEntries
+        .filter(e => e.start <= lastId)
+        .map(e => ({ ...e, end: Math.min(e.end, lastId) }))
         .sort((a, b) => (a.start - b.start) || (a.end - b.end));
 
     // Считаем все скрытые сообщения в чате (в SillyTavern скрытые через /hide имеют is_system === true)
@@ -4026,10 +4170,12 @@ function mbAnalyze(bookData) {
     let cursor = 0;
     for (const iv of merged) {
         if (iv.start > cursor) {
-            const s = cursor, e = iv.start - 1;
-            let hid = 0;
-            for (let i = s; i <= e; i++) if (hiddenSet.has(i)) hid++;
-            gaps.push({ start: s, end: e, total: e - s + 1, hidden: hid });
+            const s = cursor, e = Math.min(iv.start - 1, lastId);
+            if (e >= s) {
+                let hid = 0;
+                for (let i = s; i <= e; i++) if (hiddenSet.has(i)) hid++;
+                gaps.push({ start: s, end: e, total: e - s + 1, hidden: hid });
+            }
         }
         cursor = Math.max(cursor, iv.end + 1);
     }
@@ -4051,15 +4197,24 @@ function mbAnalyze(bookData) {
 }
 async function mbUnhideRanges(ranges) {
     const c = C();
+    const lastId = Math.max(0, (c.chat?.length || 1) - 1);
     let count = 0;
     for (const r of ranges) {
-        if (!r || r.end < r.start) continue;
+        if (!r) continue;
+        const a = Math.max(0, Number(r.start) || 0);
+        const b = Math.min(lastId, Number(r.end) ?? -1);
+        if (b < a) continue;
+        const arg = a === b ? `${a}` : `${a}-${b}`;
         try {
-            await c.executeSlashCommandsWithOptions(`/unhide ${r.start}-${r.end}`);
-            count += (r.end - r.start + 1);
+            await c.executeSlashCommandsWithOptions(`/unhide ${arg}`);
+            count += (b - a + 1);
         } catch (_) {
-            for (let i = r.start; i <= r.end; i++) {
-                if (c.chat?.[i]?.is_system) { c.chat[i].is_system = false; count++; }
+            for (let i = a; i <= b; i++) {
+                if (c.chat?.[i]?.is_system) {
+                    c.chat[i].is_system = false;
+                    try { c.updateMessageBlock?.(i, c.chat[i]); } catch (__) { /* noop */ }
+                    count++;
+                }
             }
         }
     }
@@ -4138,17 +4293,27 @@ async function memoryBooksRepairDialog() {
             bookName = String(root.querySelector(`[data-mb='book']`)?.value || '').trim();
             await renderBody();
         } else if (act === 'unhide-bad' && rep) {
-            btn.disabled = true;
             const targets = [...rep.gaps.filter(g => g.hidden > 0), ...rep.hiddenTail];
-            if (!targets.length) { toast('info', 'Скрытых сообщений в дырах и хвосте нет'); btn.disabled = false; return; }
-            await mbUnhideRanges(targets);
-            toast('success', `Раскрыты диапазоны: ${targets.map(r => `${r.start}-${r.end}`).join(', ')}`);
-            await renderBody();
+            if (!targets.length) { toast('info', 'Скрытых сообщений в дырах и хвосте нет'); return; }
+            btn.disabled = true;
+            try {
+                await mbUnhideRanges(targets);
+                toast('success', `Раскрыты диапазоны: ${targets.map(r => `${r.start}-${r.end}`).join(', ')}`);
+                await renderBody();
+            } catch (e) {
+                toast('error', 'Не удалось раскрыть сообщения: ' + (e?.message || e));
+                btn.disabled = false;
+            }
         } else if (act === 'unhide-all' && rep) {
             btn.disabled = true;
-            await mbUnhideRanges([{ start: 0, end: rep.lastId }]);
-            toast('success', `Раскрыты все скрытые сообщения чата (0–${rep.lastId})`);
-            await renderBody();
+            try {
+                await mbUnhideRanges([{ start: 0, end: rep.lastId }]);
+                toast('success', `Раскрыты все скрытые сообщения чата (0–${rep.lastId})`);
+                await renderBody();
+            } catch (e) {
+                toast('error', 'Не удалось раскрыть сообщения: ' + (e?.message || e));
+                btn.disabled = false;
+            }
         } else if (act === 'rebuild-gaps' && rep) {
             const picked = [];
             root.querySelectorAll('input[data-mbgap]:checked').forEach(cb => {
@@ -4734,6 +4899,9 @@ function registerCommands() {
     if (!taken.has('фон')) add('фон', 'Нарисовать заново фон чата: текущее место без персонажей', bgNow);
     if (!taken.has('хроника')) add('хроника', 'Показать хронику — долгую память игры', async () => { if (guard()) memoryDialog(); return ''; });
     if (!taken.has('гримуар')) add('гримуар', 'Открыть или закрыть Гримуар Владыки', async () => { if (guard()) { openGrim = !openGrim; if (openGrim) renderGrim(); applyLayout(); } return ''; });
+    add('hw-fullscreen', 'HW Engine: переключить полноэкранный режим', async () => { await toggleFullscreen(); return ''; });
+    if (!taken.has('экран')) add('экран', 'Переключить полноэкранный режим браузера', async () => { await toggleFullscreen(); return ''; });
+    add('hw-topbar', 'HW Engine: скрыть или вернуть верхнюю панель SillyTavern', async () => { if (guard()) toggleHideTopBar(); return ''; });
     add('hw-portraits', 'HW Engine: нарисовать портреты всем персонажам без сгенерированной картинки', async () => { if (guard()) portraitsForAll(); return ''; });
     add('hw-update', 'HW Engine: пересчитать карточки по последнему ходу', async () => { await updateLast(); return ''; });
     add('hw-sync', 'HW Engine: сверить и синхронизировать все ярлыки, механики, таймеры и часы', async () => { if (guard()) await queueUpdate(syncAllNow); return ''; });
@@ -4747,6 +4915,7 @@ function registerCommands() {
 function onCharMessage(id, type) {
     generating = false;
     if (!isActive()) { refreshSoon(); return; }
+    if (cfg().optAutoFold) cfg().optOpen = false;
     if (type === 'first_message') syncFirstMessage().catch(() => {});
     const chat = C().chat || [];
     const m = chat[id];
@@ -4815,6 +4984,8 @@ function onClick(ev) {
         case 'settings': openSettings(); break;
         case 'help': helpDialog(); break;
         case 'music': s.music = !s.music; saveCfg(); syncSettingsUi(); refreshAll(); break;
+        case 'fullscreen': toggleFullscreen(); break;
+        case 'notop': toggleHideTopBar(); break;
         case 'hud-min': s.hudMin = !s.hudMin; saveCfg(); refreshAll(); break;
         case 'right-min': if (narrow()) openR = false; else s.rightMin = true; saveCfg(); applyLayout(); break;
         case 'goto': {
@@ -4830,7 +5001,13 @@ function onClick(ev) {
             break;
         }
         case 'opt-toggle': s.optOpen = !s.optOpen; saveCfg(); renderOptions(); break;
-        case 'opt': { const o = parseOptions()[Number(t.dataset.i)]; if (o) sendText(sub(o), ev.shiftKey); break; }
+        case 'opt': {
+            const sg = ev.target.closest('.hw-sug');
+            if (sg) { openSugModal(sg); break; }
+            const o = parseOptions()[Number(t.dataset.i)];
+            if (o) sendText(sub(o), ev.shiftKey);
+            break;
+        }
         default: break;
     }
 }
@@ -4840,7 +5017,7 @@ const BINDS = [
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
-    ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
+    ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
 ];
 function fillProfiles() {
     const sel = $('#hw_profile');
@@ -4862,6 +5039,8 @@ function buildDom() {
     $('body').append(`<div id='hw-bg'></div><div id='hw-left' class='hw-panel'></div><div id='hw-right' class='hw-panel'></div><div id='hw-grim' class='hw-panel'></div>`
         + `<div id='hw-tg-left' class='hw-tg' title='Игрок (HUD)'><i class='fa-solid fa-user'></i></div>`
         + `<div id='hw-tg-grim' class='hw-tg hw-tg-grim' title='Гримуар Владыки (потяните, чтобы переместить)'><i class='fa-solid fa-book-bookmark'></i><span>Гримуар</span></div>`
+        + `<div id='hw-tg-fs' class='hw-tg hw-tg-fs' title='Полный экран'><i class='fa-solid fa-expand'></i></div>`
+        + `<div id='hw-tg-top' class='hw-tg-top' title='Вернуть верхнюю панель SillyTavern'><i class='fa-solid fa-chevron-down'></i> Панель ST</div>`
         + `<div id='hw-tg-right' class='hw-tg' title='Карточки: Игрок / Мир'><i class='fa-solid fa-book-atlas'></i></div>`);
     $('#form_sheld').prepend(`<div id='hw-options'></div>`);
     $('#extensions_settings2').append(`
@@ -4930,6 +5109,11 @@ function buildDom() {
     <div class='flex-container'><div class='flex1'><label for='hw_colth'>Цвет мыслей персонажей</label><input type='color' id='hw_colth'></div><div class='flex1'><label for='hw_colsug'>Цвет внушений и закладок</label><input type='color' id='hw_colsug'></div></div>
     <label class='checkbox_label'><input type='checkbox' id='hw_emth'> Красить как мысли весь курсив в ленте, а не только курсив с кавычками</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_sugfold'> Показывать внушения свёрнутыми: тег и начало текста; клик разворачивает и сворачивает</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_optfold'> Сворачивать варианты ответов над полем ввода по умолчанию (раскрываются кнопкой «Показать»)</label>
+    <h4>Смартфон и полный экран</h4>
+    <label class='checkbox_label'><input type='checkbox' id='hw_backguard'> Защита от случайного закрытия свайпом «Назад» (закрывает открытые панели, а выход из игры требует двойного свайпа)</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_fsfloat'> Показывать плавающую кнопку «Полный экран» на мобильных/узких экранах</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_notop'> Скрывать верхнюю панель иконок SillyTavern (максимум места для текста; вернуть можно кнопкой вверху)</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_sughover'> При наведении на свёрнутое внушение показывать его целиком во всплывающей подсказке</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_showhid'> Показывать скрытые характеристики во всех карточках (режим отладки)</label>
     <label for='hw_sugtags'>Теги, которые считаются внушениями на панелях карточек (через запятую). Для ленты чата такой же список стоит в скрипте Regex «HW · внушения и закладки»</label>
@@ -4963,6 +5147,8 @@ function buildDom() {
             if (key === 'volume') audio.volume = clamp(v, 0, 1);
             else if (key === 'bgDim') applyBg();
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm') applyLook();
+            else if (key === 'optAutoFold') { if (v) { s.optOpen = false; saveCfg(); } renderOptions(); }
+            else if (key === 'backGuard' || key === 'hideTopBar' || key === 'fsFloat') { syncMobileUi(); applyLayout(); refreshSoon(); }
             else if (key === 'nameExtra') namesChanged();
             else if (kind !== 's' || key === 'profileId' || key === 'sugTags') refreshSoon();
         });
@@ -4998,7 +5184,14 @@ function buildDom() {
             if (ev.target.open) closedGroups.delete(gk); else closedGroups.add(gk);
         }
     }, true);
-    document.getElementById('hw-options').addEventListener('click', onClick);
+    const optEl = document.getElementById('hw-options');
+    optEl.addEventListener('click', onClick);
+    optEl.addEventListener('keydown', (ev) => {
+        if ((ev.key === 'Enter' || ev.key === ' ') && ev.target?.matches?.('.hw-opt')) {
+            ev.preventDefault();
+            ev.target.click();
+        }
+    });
     left.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.hw-grip')) startDrag(ev); });
     left.addEventListener('dblclick', (ev) => { if (ev.target.closest('.hw-grip')) { s.hudPos = null; saveCfg(); applyLayout(); } });
     left.addEventListener('change', (ev) => { if (ev.target.matches(`select[data-chg='profile']`) && ev.target.value) switchProfile(ev.target.value); });
@@ -5039,6 +5232,8 @@ function buildDom() {
     bindTgDrag('hw-tg-left', 'left', () => { openL = !openL; openR = false; if (narrow()) openGrim = false; applyLayout(); });
     bindTgDrag('hw-tg-right', 'right', () => { if (narrow()) { openR = !openR; openL = false; openGrim = false; } else { s.rightMin = false; saveCfg(); } applyLayout(); });
     bindTgDrag('hw-tg-grim', 'grim', () => { openGrim = !openGrim; if (narrow() && openGrim) { openL = false; openR = false; } if (openGrim) renderGrim(); applyLayout(); });
+    bindTgDrag('hw-tg-fs', 'fs', () => { toggleFullscreen(); });
+    document.getElementById('hw-tg-top')?.addEventListener('click', () => { toggleHideTopBar(); });
     const grimEl = document.getElementById('hw-grim');
     if (grimEl) {
         grimEl.addEventListener('click', onGrimClick);
@@ -5100,7 +5295,7 @@ function buildDom() {
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); openSugs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -5164,13 +5359,16 @@ jQuery(async () => {
     try {
         BASE = clone(S);
         applyScenario();
+        if (cfg().optAutoFold) cfg().optOpen = false;
         buildDom();
         bindLook();
+        bindMobileGuards();
         applyLook();
         registerCommands();
         bindEvents();
         ensureVectorHook();
         syncSettingsUi();
+        syncMobileUi();
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
         console.log('[HW] HW Engine готов:', S.title);

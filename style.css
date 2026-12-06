@@ -20,13 +20,73 @@ body.hw-on .custom-hw-bubble q { color: inherit; }
 body.hw-on .custom-hw-opts { display: none; }
 
 /* ---- варианты над полем ввода ---- */
-body.hw-on #hw-options { padding: 4px 6px 6px; font-family: var(--mainFontFamily, sans-serif); }
-#hw-options .hw-opt-head { display: flex; justify-content: space-between; align-items: center; font-size: 11px; letter-spacing: .12em; font-weight: 700; color: var(--hw-dim); padding: 2px 4px 4px; }
-#hw-options .hw-opt-head button { background: none; border: 0; color: #e9e6df; font-weight: 700; font-size: 12px; cursor: pointer; }
-#hw-options .hw-opt-list { display: flex; flex-direction: column; gap: 5px; max-height: 34vh; overflow-y: auto; }
-#hw-options .hw-opt { text-align: left; background: rgba(34, 32, 33, .95); color: #e9e6df; border: 1px solid var(--hw-line); border-radius: 12px; padding: 8px 12px; font-size: 14px; line-height: 1.35; cursor: pointer; }
+body.hw-on #hw-options {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+    padding: 4px 6px 6px;
+    font-family: var(--mainFontFamily, sans-serif);
+}
+#hw-options .hw-opt-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    letter-spacing: .12em;
+    font-weight: 700;
+    color: var(--hw-dim);
+    padding: 2px 4px 4px;
+}
+#hw-options .hw-opt-head button {
+    background: none;
+    border: 0;
+    color: #e9e6df;
+    font-weight: 700;
+    font-size: 12px;
+    cursor: pointer;
+    flex: 0 0 auto;
+    padding: 2px 6px;
+}
+#hw-options .hw-opt-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 34vh;
+    overflow-y: auto;
+    overflow-x: hidden;
+    width: 100%;
+    box-sizing: border-box;
+}
+#hw-options .hw-opt {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    text-align: left;
+    background: rgba(34, 32, 33, .95);
+    color: #e9e6df;
+    border: 1px solid var(--hw-line);
+    border-radius: 12px;
+    padding: 8px 11px;
+    font-size: 14px;
+    line-height: 1.38;
+    cursor: pointer;
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
 #hw-options .hw-opt:hover { border-color: var(--hw-gold); }
-#hw-options .hw-opt b { color: var(--hw-gold); margin-right: 6px; }
+#hw-options .hw-opt > b { color: var(--hw-gold); flex: 0 0 auto; }
+#hw-options .hw-opt-txt { flex: 1 1 auto; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+#hw-options .hw-opt .hw-sug { max-width: 100%; vertical-align: baseline; }
+@media (max-width: 768px) {
+    body.hw-on #hw-options { padding: 4px 4px 6px; }
+    #hw-options .hw-opt { padding: 7px 9px; font-size: 13px; border-radius: 10px; }
+}
 
 /* ---- панели ---- */
 body.hw-on #hw-left, body.hw-on #hw-right { display: block; position: fixed; top: calc(var(--topBarBlockSize, 45px) + 10px); width: min(350px, calc((100vw - var(--sheldWidth, 50vw)) / 2 - 22px)); z-index: 25; font-family: var(--mainFontFamily, sans-serif); font-size: 13px; line-height: 1.35; color: #e9e6df; overflow-y: auto; scrollbar-width: thin; box-sizing: border-box; }
@@ -1591,4 +1651,79 @@ body.hw-on #hw-grim.open { display: flex; }
     font-size: 12px;
     color: #a8e4ff;
     min-height: 16px;
+}
+
+/* ---- v16: защита от свайпов, кнопка полного экрана на мобильных, скрытие шапки SillyTavern ---- */
+html.hw-guard-on,
+body.hw-on.hw-guard-on {
+    overscroll-behavior: none !important;
+    overscroll-behavior-x: none !important;
+}
+body.hw-on.hw-guard-on #chat {
+    overscroll-behavior-y: contain;
+    touch-action: pan-y;
+}
+.hw-tools { flex-wrap: wrap; }
+
+/* Кнопка «Полный экран» (показывается на узких/мобильных экранах, перетаскивается как остальные .hw-tg) */
+#hw-tg-fs { display: none; }
+@media (max-width: 1280px) {
+    body.hw-on.hw-fs-btn-on #hw-tg-fs {
+        display: flex;
+        right: 6px;
+        left: auto;
+        top: calc(var(--topBarBlockSize, 45px) + 94px);
+    }
+}
+body.hw-on #hw-tg-fs.on {
+    border-color: var(--hw-gold);
+    background: rgba(230, 185, 92, .22);
+    color: #fff2cc;
+}
+
+/* Режим скрытой верхней панели SillyTavern */
+.hw-tg-top { display: none; }
+body.hw-on.hw-notop {
+    --topBarBlockSize: 0px !important;
+}
+body.hw-on.hw-notop #top-settings-holder,
+body.hw-on.hw-notop #top-bar {
+    display: none !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+}
+body.hw-on.hw-notop #sheld {
+    top: 0 !important;
+    height: 100vh !important;
+    height: 100dvh !important;
+    max-height: 100dvh !important;
+}
+body.hw-on.hw-notop #hw-tg-top {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    position: fixed;
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1015;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(24, 22, 22, .88);
+    border: 1px solid rgba(230, 185, 92, .42);
+    color: #e6b95c;
+    font-family: var(--mainFontFamily, sans-serif);
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, .45);
+    opacity: .72;
+    transition: opacity .15s ease;
+}
+body.hw-on.hw-notop #hw-tg-top:hover { opacity: 1; }
+@media (max-width: 1280px) {
+    body.hw-on.hw-notop .hw-tg { top: 8px; }
+    body.hw-on.hw-notop #hw-tg-grim { top: 48px; }
+    body.hw-on.hw-notop.hw-fs-btn-on #hw-tg-fs { top: 48px; }
 }
