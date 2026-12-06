@@ -221,8 +221,54 @@ const escRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function isSceneGroup(g) { if (ALWAYS_FULL_GROUPS.includes(g)) return false; return SCENE_GROUPS.includes(g) || (S?.creation_templates || []).some(t => t.target_group === g); }
 
 // ---------- оформление: мысли (голубые) и внушения (фиолетовые, свёрнутые) ----------
+function allKnownSugTags() {
+    const raw = String(cfg().sugTags || '').split(/[,;\n]+/).map(t => t.trim()).filter(Boolean);
+    const out = [];
+    const seen = new Set();
+    const pushTag = (t) => {
+        const clean = String(t || '').trim();
+        if (!clean) return;
+        const up = clean.toUpperCase();
+        if (!seen.has(up)) { seen.add(up); out.push(clean); }
+    };
+    for (const t of raw) pushTag(t);
+    for (const a of GRIM_SCHEMA) {
+        for (const s of grimSubsFor(a)) {
+            if (s?.tag) pushTag(s.tag);
+            if (s?.name) pushTag(s.name.toUpperCase());
+        }
+    }
+    return out;
+}
+function syncGrimTags(updateUi = true) {
+    const s = cfg();
+    const cur = String(s.sugTags || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+    const upper = new Set(cur.map(x => x.toUpperCase()));
+    let changed = false;
+    const addTag = (t) => {
+        const clean = String(t || '').trim();
+        if (!clean) return;
+        const up = clean.toUpperCase();
+        if (!upper.has(up)) { upper.add(up); cur.push(up); changed = true; }
+    };
+    for (const t of ALL_SUG_TAGS.split(', ')) addTag(t);
+    for (const a of GRIM_SCHEMA) {
+        for (const subItem of grimSubsFor(a)) {
+            if (subItem?.tag) addTag(subItem.tag);
+        }
+    }
+    if (changed) {
+        s.sugTags = cur.join(', ');
+        saveCfg();
+    }
+    if (updateUi) {
+        const el = document.getElementById('hw_sugtags');
+        if (el && el.value !== s.sugTags) el.value = s.sugTags;
+    }
+    return changed;
+}
 function sugRe() {
-    const tags = String(cfg().sugTags || '').split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).sort((a, b) => b.length - a.length).map(escRe);
+    const tags = allKnownSugTags().sort((a, b) => b.length - a.length).map(escRe);
     return tags.length ? new RegExp('\\[(' + tags.join('|') + ')([^\\[\\]\\n]*)\\]', 'gi') : null;
 }
 function clampSentences(text, maxSent = 4, maxChars = 420) {
@@ -245,16 +291,53 @@ function splitSugBody(body) {
     const clean = raw.replace(/^[:\s]+/, '').trim();
     return { short: clean.length > 520 ? clampSentences(clean, 4, 480) : clean, full: clean };
 }
+function findGrimByExactTitle(rawTitle) {
+    const clean = String(rawTitle || '').replace(/^\*+|\*+$/g, '').replace(/^[«"']+|[»"']+$/g, '').trim();
+    if (clean.length < 3) return null;
+    const low = clean.toLowerCase();
+    const items = Array.isArray(cfg().grimoire) ? cfg().grimoire : GRIM_DEFAULTS;
+    return items.find(it => String(it?.name || '').trim().toLowerCase() === low)
+        || items.find(it => grimNameSimilar(it?.name, clean))
+        || null;
+}
 function normalizeBareTags(text) {
-    const tags = String(cfg().sugTags || '').split(/[,;\n]+/).map(t => t.trim()).filter(Boolean).sort((a, b) => b.length - a.length).map(escRe);
-    if (!tags.length) return String(text ?? '');
-    const lineRe = new RegExp(`^([ \t]*(?:[-•—]\s*)?)(${tags.join('|')})\s*:\s*(.+)$`, 'i');
+    const tags = allKnownSugTags().sort((a, b) => b.length - a.length).map(escRe);
+    const knownUpper = new Set(allKnownSugTags().map(t => t.toUpperCase()));
+    const tagLineRe = tags.length ? new RegExp(`^([ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?)(?:\\*\\*)?(${tags.join('|')})(?:\\*\\*)?\\s*:\\s*(.+)$`, 'i') : null;
+    const bareNameLineRe = /^([ \t]*(?:(?:[-•—*]|\d+[.)])\s*)?)(?:\*\*)?([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z0-9\s«»"'()-]{2,55}?)(?:\*\*)?\s*(?::|[—–])\s*(.+)$/;
+    const bracketedRe = /\[([^\[\]\n:]{2,58}?)\s*(?::|[—–])\s*([^\[\]\n]+)\]/g;
+
     return String(text ?? '').split('\n').map(line => {
-        if (line.includes('[') && line.includes(']')) return line;
-        const m = lineRe.exec(line);
-        if (!m) return line;
-        const body = m[3].replace(/[\[\]]/g, '').trim();
-        return body ? `${m[1]}[${m[2].toUpperCase()}: ${body}]` : line;
+        // 1) Если внутри [Название эффекта: описание] модель вписала название из Гримуара вместо категории — подставляем его тег из Гримуара
+        let out = line.replace(bracketedRe, (full, head, body) => {
+            const hClean = head.trim();
+            if (knownUpper.has(hClean.toUpperCase())) return full;
+            const hit = findGrimByExactTitle(hClean);
+            if (!hit) return full;
+            const tag = grimTagOf(hit);
+            return `[${tag}: ${hit.name} — ${body.trim()}]`;
+        });
+        if (out.includes('[') && out.includes(']')) return out;
+
+        // 2) Строка без скобок вида «- УСТАНОВКА: ...» или «**Свойство:** ...»
+        if (tagLineRe) {
+            const m = tagLineRe.exec(out);
+            if (m) {
+                const body = m[3].replace(/[\[\]]/g, '').trim();
+                if (body) return `${m[1]}[${m[2].toUpperCase()}: ${body}]`;
+            }
+        }
+        // 3) Строка без скобок вида «Незабвенное Впечатление: описание свойства» -> ищем название в Гримуаре и подставляем его категорию!
+        const m2 = bareNameLineRe.exec(out);
+        if (m2) {
+            const hit = findGrimByExactTitle(m2[2]);
+            if (hit) {
+                const tag = grimTagOf(hit);
+                const body = m2[3].replace(/[\[\]]/g, '').trim();
+                if (body) return `${m2[1]}[${tag}: ${hit.name} — ${body}]`;
+            }
+        }
+        return out;
     }).join('\n');
 }
 function tagColorClass(tag) {
@@ -263,6 +346,8 @@ function tagColorClass(tag) {
     if (/^(?:БИО-СВОЙСТВО|БИО|ПЛОТЬ|ВРЕМЕННО|ЭФФЕКТ|МЕТКА)$/.test(t)) return 'hw-tag-life';
     if (/^(?:СВОЙСТВО|МАТЕРИЯ|ФИЗ-СВОЙСТВО|АРТЕФАКТ)$/.test(t)) return 'hw-tag-matter';
     if (/^(?:ЗНАНИЕ|ЗНАНИЯ|ТЕНЬ|ПОХИЩЕНИЕ)$/.test(t)) return 'hw-tag-other';
+    const hit = grimFindSubAcross(t);
+    if (hit?.aspect?.cls) return hit.aspect.cls;
     return 'hw-tag-mind';
 }
 function tagEffectName(shortTxt) {
@@ -1124,6 +1209,7 @@ function ensureGrimoire() {
     }
     if (!s.grimSorts || typeof s.grimSorts !== 'object') s.grimSorts = {};
     if (!s.grimCustomSubs || typeof s.grimCustomSubs !== 'object') s.grimCustomSubs = {};
+    syncGrimTags(true);
     return s.grimoire;
 }
 function grimLoadState() {
@@ -1827,9 +1913,7 @@ async function grimAddSubDialog(aspectId) {
     const cs = cfg().grimCustomSubs = (cfg().grimCustomSubs && typeof cfg().grimCustomSubs === 'object') ? cfg().grimCustomSubs : {};
     cs[aObj.id] = Array.isArray(cs[aObj.id]) ? cs[aObj.id] : [];
     cs[aObj.id].push({ name, tag, desc, custom: true });
-    // добавим новый тег в подсветку sugTags, если его там нет
-    const curTags = String(cfg().sugTags || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
-    if (!curTags.some(t => t.toUpperCase() === tag)) { curTags.push(tag); cfg().sugTags = curTags.join(', '); }
+    syncGrimTags(true);
     grimTab = aObj.id;
     grimSub[aObj.id] = name;
     grimPersistState();
@@ -1967,6 +2051,7 @@ function grimUploadBackup(replaceAll) {
                 }
                 toast('success', added ? `Добавлено новых эффектов из файла: ${added}` : 'Все эффекты из файла уже есть в Гримуаре');
             }
+            syncGrimTags(true);
             grimSaveNow();
             updateGrimBadge();
             renderGrim();
@@ -2524,7 +2609,8 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
     user += `\n— Вкладка «Локации» (group: "Локации") — поля внутри локации могут иметь вложенность через « / » («Вкладка / Подвкладка», например: "Дом / 1-й этаж", "Дом / 2-й этаж", "Подвал / Комнаты К1–К6", "Мастерская", "Склад", "Баня"). Обновляй изменения строго в нужном разделе локации и НЕ дублируй описание дома в карточке «Мир / Время».`;
     user += `\nФОРМАТ ЯРЛЫКОВ ДЛЯ ВСЕХ СПОСОБНОСТЕЙ, ЭФФЕКТОВ И СВОЙСТВ (в любых полях карточек — персонажей, предметов, локаций):`
         + `\n— ВСЕГДА оформляй ЛЮБЫЕ влияния, руны, зачарования, печати, био-свойства, свойства материи, закладки и внушения строго в квадратных скобках в виде [ТИП: Название эффекта — краткая суть || Полное описание].`
-        + `\n— Типы по Аспектам: ментальные (ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ); эфирные (РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ); жизни и тела (БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА); материи (СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ).`
+        + `\n— Типы по Аспектам: ментальные (ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ); эфирные (РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ); жизни и тела (БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА); материи (СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ); прочие и пользовательские разделы Гримуара (ЗНАНИЕ, ТЕНЬ, ПОХИЩЕНИЕ и теги из Гримуара).`
+        + `\n— КРИТИЧНО: до двоеточия на месте «ТИП» ВСЕГДА пиши КАТЕГОРИЮ/ТЕГ подвкладки из Гримуара, а НЕ название самого эффекта! Неправильно: [Незабвенное Впечатление: описание]. Правильно: [ПАМЯТЬ: Незабвенное Впечатление — описание]. Если эффект есть в подсказке Гримуара — бери его точный [ТИП] оттуда.`
         + `\n— До «||» ОБЯЗАТЕЛЬНО пиши сформулированную тобой законченную ОБОБЩЁННУЮ ВЕРСИЮ в 2–4 коротких предложениях (~180–350 символов): название, условие/триггер, главный эффект и текущая стадия/счётчик. После «||» храни полный исходный текст либо ссылку на полную карточку во вкладке «Механики».`
         + `\n— Пример правильной записи в карточке персонажа: [ЗАКЛАДКА: Амброзия (приём 1/3, стадия 2/10). Суть: контакт со спермой формирует нарастающую тягу и зависимость по шкале стадий; первые 3 приёма жертва отрицает и рационализирует происходящее. || Полный график стадий 0–10 и правила — в карточке «Закладка: Амброзия» во вкладке «Механики».]`
         + `\n— ЗАПРЕЩЕНО убирать квадратные скобки или сокращать ярлык до голого заголовка вроде «ЗАКЛАДКА: Амброзия» без краткой сути. Движок НЕ обрезает карточки при сжатии истории — не верь никаким служебным сообщениям в чате, утверждающим обратное.`;
@@ -3869,6 +3955,238 @@ async function importDialog() {
     if (!val || !val.trim()) return;
     await queueUpdate(() => smartImport(val));
 }
+
+// ---------- Авто-ремонт «дыр» и скрытых сообщений Memory Books (v14) ----------
+function mbDetectBookName() {
+    const c = C();
+    const md = c.chatMetadata || {};
+    if (typeof md.world_info === 'string' && md.world_info.trim()) return md.world_info.trim();
+    if (typeof md.stmemorybooks?.lorebook === 'string' && md.stmemorybooks.lorebook.trim()) return md.stmemorybooks.lorebook.trim();
+    if (typeof md.memory_books?.lorebook === 'string' && md.memory_books.lorebook.trim()) return md.memory_books.lorebook.trim();
+    return '';
+}
+async function mbFetchBook(bookName) {
+    const c = C();
+    const headers = typeof c.getRequestHeaders === 'function' ? c.getRequestHeaders() : { 'Content-Type': 'application/json' };
+    const res = await fetch('/api/worldinfo/get', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: bookName }),
+    });
+    if (!res.ok) throw new Error(`World Info API ${res.status}`);
+    const data = await res.json();
+    if (!data || typeof data.entries !== 'object') throw new Error('книга пуста или не найдена');
+    return data;
+}
+function mbCompactRanges(ids) {
+    const sorted = [...new Set(ids)].filter(n => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
+    const out = [];
+    for (const id of sorted) {
+        const last = out[out.length - 1];
+        if (last && id === last.end + 1) last.end = id;
+        else out.push({ start: id, end: id });
+    }
+    return out;
+}
+function mbAnalyze(bookData) {
+    const c = C();
+    const chat = c.chat || [];
+    const lastId = Math.max(0, chat.length - 1);
+    const rawEntries = Object.values(bookData?.entries || {});
+    const mbEntries = rawEntries
+        .filter(e => e && !e.disable && (e.stmemorybooks || (Number.isFinite(Number(e.STMB_start)) && Number.isFinite(Number(e.STMB_end)))))
+        .map(e => ({
+            uid: e.uid,
+            title: String(e.comment || `#${e.uid}`),
+            start: Number(e.STMB_start),
+            end: Number(e.STMB_end),
+            chatId: String(e.STMB_chatId || ''),
+        }))
+        .filter(e => Number.isFinite(e.start) && Number.isFinite(e.end) && e.end >= e.start)
+        .sort((a, b) => (a.start - b.start) || (a.end - b.end));
+
+    // Считаем все скрытые сообщения в чате (в SillyTavern скрытые через /hide имеют is_system === true)
+    const hiddenIds = [];
+    for (let i = 0; i < chat.length; i++) {
+        if (chat[i]?.is_system) hiddenIds.push(i);
+    }
+    const hiddenSet = new Set(hiddenIds);
+
+    // Строим объединённые покрытые интервалы
+    const merged = [];
+    for (const e of mbEntries) {
+        const last = merged[merged.length - 1];
+        if (last && e.start <= last.end + 1) last.end = Math.max(last.end, e.end);
+        else merged.push({ start: e.start, end: e.end });
+    }
+    const maxEnd = merged.length ? merged[merged.length - 1].end : -1;
+
+    // 1) Дыры внутри диапазона 0 .. maxEnd
+    const gaps = [];
+    let cursor = 0;
+    for (const iv of merged) {
+        if (iv.start > cursor) {
+            const s = cursor, e = iv.start - 1;
+            let hid = 0;
+            for (let i = s; i <= e; i++) if (hiddenSet.has(i)) hid++;
+            gaps.push({ start: s, end: e, total: e - s + 1, hidden: hid });
+        }
+        cursor = Math.max(cursor, iv.end + 1);
+    }
+
+    // 2) Скрытые сообщения в хвосте после maxEnd (остались после удаления последней главы в World Info)
+    const tailHiddenIds = hiddenIds.filter(id => id > maxEnd);
+    const hiddenTail = mbCompactRanges(tailHiddenIds).map(r => ({ ...r, total: r.end - r.start + 1, hidden: r.end - r.start + 1 }));
+
+    return {
+        totalMsgs: chat.length,
+        lastId,
+        entries: mbEntries,
+        maxEnd,
+        gaps,
+        hiddenTail,
+        allHiddenRanges: mbCompactRanges(hiddenIds),
+        totalHidden: hiddenIds.length,
+    };
+}
+async function mbUnhideRanges(ranges) {
+    const c = C();
+    let count = 0;
+    for (const r of ranges) {
+        if (!r || r.end < r.start) continue;
+        try {
+            await c.executeSlashCommandsWithOptions(`/unhide ${r.start}-${r.end}`);
+            count += (r.end - r.start + 1);
+        } catch (_) {
+            for (let i = r.start; i <= r.end; i++) {
+                if (c.chat?.[i]?.is_system) { c.chat[i].is_system = false; count++; }
+            }
+        }
+    }
+    await c.saveChat();
+    return count;
+}
+async function memoryBooksRepairDialog() {
+    const c = C();
+    let bookName = mbDetectBookName();
+    const root = document.createElement('div');
+    root.className = 'hw-ed hw-mb-dlg';
+
+    const renderBody = async () => {
+        root.innerHTML = `<h3><i class='fa-solid fa-book-medical'></i> Диагностика и авто-ремонт Memory Books</h3>`
+            + `<div class='hw-mb-top'><input class='text_pole' data-mb='book' value='${esc(bookName)}' placeholder='Имя книги World Info (например: Memory_Chat)'>`
+            + `<button type='button' class='menu_button' data-mb='scan'><i class='fa-solid fa-magnifying-glass'></i> Проверить</button></div>`
+            + `<div class='hw-mb-body' data-mb='body'><p class='hw-ed-note'><i class='fa-solid fa-spinner fa-spin'></i> Сканирую книгу памяти и чат…</p></div>`;
+
+        const bodyEl = root.querySelector(`[data-mb='body']`);
+        if (!bookName) {
+            bodyEl.innerHTML = `<p class='hw-ed-note'>К этому чату не привязана книга World Info (Chat Lore). Впишите название книги памяти выше и нажмите «Проверить» — либо сначала привяжите книгу в настройках чата.</p>`;
+            return;
+        }
+        try {
+            const data = await mbFetchBook(bookName);
+            const rep = mbAnalyze(data);
+            let h = `<div class='hw-mb-stat'>`
+                + `<span>Глав в книге: <b>${rep.entries.length}</b></span>`
+                + `<span>Граница памяти: <b>${rep.maxEnd >= 0 ? `0–${rep.maxEnd}` : 'нет'}</b></span>`
+                + `<span>Сообщений в чате: <b>${rep.totalMsgs}</b> (0–${rep.lastId})</span>`
+                + `<span>Скрыто всего: <b>${rep.totalHidden}</b></span>`
+                + `</div>`;
+
+            if (!rep.gaps.length && !rep.hiddenTail.length) {
+                h += `<div class='hw-mb-ok'><i class='fa-solid fa-circle-check'></i> Проблем не найдено: дыр между главами нет, скрытых хвостов после последней записи нет.</div>`;
+            } else {
+                if (rep.gaps.length) {
+                    h += `<h4>Найдены «дыры» в середине книги (${rep.gaps.length})</h4>`
+                        + `<p class='hw-ed-note'>Эти отрезки выпали между главами (например, после удаления записи в World Info). Отметьте нужные для автоматического раскрытия и пересборки:</p>`
+                        + rep.gaps.map((g, i) => `<label class='checkbox_label hw-gr-imp-row'><input type='checkbox' data-mbgap='${i}' checked><span>Сообщения <b>${g.start}–${g.end}</b> (${g.total} шт., скрыто: <b>${g.hidden}</b>)</span></label>`).join('');
+                }
+                if (rep.hiddenTail.length) {
+                    h += `<h4>Скрытые сообщения в хвосте после границы #${rep.maxEnd} (${rep.hiddenTail.length})</h4>`
+                        + `<p class='hw-ed-note'>Эти сообщения остались скрытыми после удаления последней главы. Раскройте их — тогда ИИ снова их увидит, а Memory Books позже сама сожмёт их заново:</p>`
+                        + rep.hiddenTail.map(r => `<div class='hw-mb-tail-row'>• Сообщения <b>${r.start}–${r.end}</b> (${r.total} шт., скрыто)</div>`).join('');
+                }
+            }
+
+            h += `<div class='hw-mb-acts'>`;
+            if (rep.gaps.length || rep.hiddenTail.length) {
+                h += `<button type='button' class='menu_button' data-mb='unhide-bad'><i class='fa-regular fa-eye'></i> Раскрыть дыры и хвост (/unhide)</button>`;
+            }
+            if (rep.gaps.length) {
+                h += `<button type='button' class='menu_button hw-mb-primary' data-mb='rebuild-gaps'><i class='fa-solid fa-wand-magic-sparkles'></i> Раскрыть и пересобрать дыры (/scenememory)</button>`;
+            }
+            if (rep.totalHidden > 0) {
+                h += `<button type='button' class='menu_button' data-mb='unhide-all'><i class='fa-solid fa-eye'></i> Раскрыть вообще все скрытые (0–${rep.lastId})</button>`;
+            }
+            h += `</div><div class='hw-mb-log' data-mb='log'></div>`;
+            bodyEl.innerHTML = h;
+            bodyEl._rep = rep;
+        } catch (e) {
+            bodyEl.innerHTML = `<p class='hw-ed-note' style='color:#ff9b9b'>Не удалось загрузить книгу «${esc(bookName)}»: ${esc(e?.message || e)}</p>`;
+        }
+    };
+
+    root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
+    root.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('[data-mb]');
+        if (!btn || btn.tagName === 'INPUT') return;
+        const act = btn.dataset.mb;
+        const bodyEl = root.querySelector(`[data-mb='body']`);
+        const logEl = root.querySelector(`[data-mb='log']`);
+        const rep = bodyEl?._rep;
+        if (act === 'scan') {
+            bookName = String(root.querySelector(`[data-mb='book']`)?.value || '').trim();
+            await renderBody();
+        } else if (act === 'unhide-bad' && rep) {
+            btn.disabled = true;
+            const targets = [...rep.gaps.filter(g => g.hidden > 0), ...rep.hiddenTail];
+            if (!targets.length) { toast('info', 'Скрытых сообщений в дырах и хвосте нет'); btn.disabled = false; return; }
+            await mbUnhideRanges(targets);
+            toast('success', `Раскрыты диапазоны: ${targets.map(r => `${r.start}-${r.end}`).join(', ')}`);
+            await renderBody();
+        } else if (act === 'unhide-all' && rep) {
+            btn.disabled = true;
+            await mbUnhideRanges([{ start: 0, end: rep.lastId }]);
+            toast('success', `Раскрыты все скрытые сообщения чата (0–${rep.lastId})`);
+            await renderBody();
+        } else if (act === 'rebuild-gaps' && rep) {
+            const picked = [];
+            root.querySelectorAll('input[data-mbgap]:checked').forEach(cb => {
+                const g = rep.gaps[Number(cb.dataset.mbgap)];
+                if (g) picked.push(g);
+            });
+            if (!picked.length) { toast('warning', 'Не отмечено ни одной дыры для пересборки'); return; }
+            btn.disabled = true;
+            const orig = btn.innerHTML;
+            btn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Пересобираю…`;
+            try {
+                for (let i = 0; i < picked.length; i++) {
+                    const g = picked[i];
+                    if (logEl) logEl.textContent = `Шаг ${i + 1}/${picked.length}: раскрываю и собираю ${g.start}–${g.end}…`;
+                    await mbUnhideRanges([g]);
+                    await c.executeSlashCommandsWithOptions(`/scenememory ${g.start}-${g.end}`);
+                    await new Promise(r => setTimeout(r, 900));
+                }
+                if (rep.hiddenTail.length) {
+                    if (logEl) logEl.textContent = `Раскрываю скрытый хвост после границы…`;
+                    await mbUnhideRanges(rep.hiddenTail);
+                }
+                toast('success', `Пересобрано дыр: ${picked.length}. Обновите страницу (F5), чтобы обновилась жёлтая полоса.`);
+                await renderBody();
+            } catch (e) {
+                console.error('[HW] ремонт Memory Books', e);
+                toast('error', 'Ошибка пересборки: ' + (e?.message || e));
+                if (logEl) logEl.textContent = 'Ошибка: ' + (e?.message || e);
+                btn.disabled = false;
+                btn.innerHTML = orig;
+            }
+        }
+    });
+
+    renderBody();
+    await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
+}
+
 function helpDialog() {
     const c = C();
     const rows = S.slash_commands.map(x => `<tr><td><code>/${esc(x.name)}</code></td><td>${x.mode === 'aside' ? 'сводка' : 'сюжет'}</td><td>${esc(x.description)}</td></tr>`).join('');
@@ -4419,6 +4737,8 @@ function registerCommands() {
     add('hw-portraits', 'HW Engine: нарисовать портреты всем персонажам без сгенерированной картинки', async () => { if (guard()) portraitsForAll(); return ''; });
     add('hw-update', 'HW Engine: пересчитать карточки по последнему ходу', async () => { await updateLast(); return ''; });
     add('hw-sync', 'HW Engine: сверить и синхронизировать все ярлыки, механики, таймеры и часы', async () => { if (guard()) await queueUpdate(syncAllNow); return ''; });
+    add('hw-mb-fix', 'HW Engine: диагностика и авто-ремонт дыр и скрытых сообщений Memory Books', async () => { await memoryBooksRepairDialog(); return ''; });
+    if (!taken.has('память-ремонт')) add('память-ремонт', 'Диагностика и авто-ремонт дыр и скрытых сообщений Memory Books', async () => { await memoryBooksRepairDialog(); return ''; });
     add('hw-import', 'HW Engine: умный импорт данных из другой игры (текст аргументом или в окне)', async (_a, v) => { if (String(v ?? '').trim()) await queueUpdate(() => smartImport(String(v))); else await importDialog(); return ''; });
     add('hw-state', 'HW Engine: показать/править состояние мира (JSON)', async () => { await stateJson(); return ''; });
 }
@@ -4530,6 +4850,7 @@ function fillProfiles() {
     sel.val(cfg().profileId || '');
 }
 function syncSettingsUi() {
+    syncGrimTags(false);
     const s = cfg();
     fillProfiles();
     for (const [sel, key, kind] of BINDS) { if (kind === 'b') $(sel).prop('checked', !!s[key]); else $(sel).val(s[key] ?? ''); }
@@ -4627,7 +4948,7 @@ function buildDom() {
     <small>Шаблоны, по которым создаются карточки новых персонажей, предметов, локаций и существ, и стартовые карточки новой игры. Правки шаблонов действуют сразу, стартовых карточек — с нового чата.</small>
     <div class='flex-container'><div class='menu_button' id='hw_btn_editor'>Шаблоны и стартовые карточки</div><div class='menu_button' id='hw_btn_scnjson'>Сценарий (JSON)</div><div class='menu_button' id='hw_btn_scnreset'>Вернуть исходные</div></div>
     <h4>Сервис</h4>
-    <div class='flex-container'><div class='menu_button' id='hw_btn_memory'>Хроника</div><div class='menu_button' id='hw_btn_portraits'>Портреты всем</div><div class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</div><div class='menu_button' id='hw_btn_bg'>Убрать фон</div><div class='menu_button' id='hw_btn_hud'>Вернуть HUD на место</div><div class='menu_button' id='hw_btn_json'>Состояние (JSON)</div><div class='menu_button' id='hw_btn_import'>Умный импорт</div><div class='menu_button' id='hw_btn_help'>Команды</div></div>
+    <div class='flex-container'><div class='menu_button' id='hw_btn_memory'>Хроника</div><div class='menu_button' id='hw_btn_mbfix' title='Найти и починить дыры и скрытые хвосты в Memory Books'>Ремонт Memory Books</div><div class='menu_button' id='hw_btn_portraits'>Портреты всем</div><div class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</div><div class='menu_button' id='hw_btn_bg'>Убрать фон</div><div class='menu_button' id='hw_btn_hud'>Вернуть HUD на место</div><div class='menu_button' id='hw_btn_json'>Состояние (JSON)</div><div class='menu_button' id='hw_btn_import'>Умный импорт</div><div class='menu_button' id='hw_btn_help'>Команды</div></div>
   </div>
 </div>`);
     const s = cfg();
@@ -4654,6 +4975,7 @@ function buildDom() {
         refreshAll();
     });
     $('#hw_btn_memory').on('click', memoryDialog);
+    $('#hw_btn_mbfix').on('click', memoryBooksRepairDialog);
     $('#hw_btn_portraits').on('click', portraitsForAll);
     $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await c.saveMetadata(); applyBg(); });
     $('#hw_btn_bgnew').on('click', () => { if (isActive()) queueImg(() => placeImage(false, true)); });

@@ -1535,3 +1535,60 @@ body.hw-on #hw-grim.open { display: flex; }
     100% { box-shadow: none; }
 }
 .hw-gr-flash { animation: hwGrFlash 1.2s ease; }
+
+/* ---- v14: окно диагностики и авто-ремонта Memory Books ---- */
+.hw-mb-top {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin: 8px 0 10px;
+}
+.hw-mb-top input { flex: 1 1 auto; margin: 0; }
+.hw-mb-top .menu_button { margin: 0; white-space: nowrap; gap: 6px; }
+.hw-mb-stat {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .09);
+    font-size: 12.5px;
+    margin-bottom: 10px;
+}
+.hw-mb-stat b { color: #f4d996; }
+.hw-mb-ok {
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: rgba(98, 217, 137, .12);
+    border: 1px solid rgba(98, 217, 137, .4);
+    color: #c2f5d2;
+    font-size: 12.5px;
+}
+.hw-mb-tail-row {
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: rgba(230, 185, 92, .08);
+    border: 1px solid rgba(230, 185, 92, .25);
+    font-size: 12px;
+    margin-top: 5px;
+}
+.hw-mb-acts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 12px;
+}
+.hw-mb-acts .menu_button { margin: 0; gap: 6px; }
+.hw-mb-acts .hw-mb-primary {
+    border-color: rgba(230, 185, 92, .7) !important;
+    background: rgba(230, 185, 92, .18) !important;
+    color: #fae3a2 !important;
+    font-weight: 700;
+}
+.hw-mb-log {
+    margin-top: 8px;
+    font-size: 12px;
+    color: #a8e4ff;
+    min-height: 16px;
+}
