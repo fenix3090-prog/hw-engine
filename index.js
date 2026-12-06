@@ -126,7 +126,7 @@ const DEFAULTS = {
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
-    hudPos: null, tgPos: null, grimPos: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
+    hudPos: null, tgPos: null, grimPos: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -1236,35 +1236,248 @@ function grimActiveCarriersMap(st) {
     }
     return map;
 }
-function referencedGrimoireText(list, extraText = '', st = null) {
+// ---------- Защита от самовольного применения сил + нечёткий поиск по Гримуару + ИИ-генератор описаний ----------
+const GRIM_FUZZY_STOP = new Set(
+    'применяю применяет использую использует активирую накладываю вкладываю вшиваю вешаю ставлю творю кастую колдую аспект аспекто силу силой способность способностью гримуар '
+    + 'чтобы когда потом после перед будет было были была этот этого этой этом свою свой своей своего себя тоже только очень если него ними более также через который которая которые которого сейчас теперь снова пока затем хочу надо нужно можно сделать сделай делает позволяет заставляю заставляет новый новую новое просто примерно похожее эффект эффекта эффекты действие цели цель'.split(' ')
+);
+function ruStem(word) {
+    const base = String(word || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, '');
+    if (base.length <= 3) return base;
+    let w = base.replace(/(?:остью|ением|анием|овать|евать|ивать|ывать|аться|яться|иться|ться|ость|ение|ание|ами|ями|ого|его|ому|ему|ыми|ими|тся)$/, '');
+    if (w === base) {
+        const v2 = base.replace(/(?:ать|ять|ить|еть|ешь|ишь)$/, '');
+        if (v2.length >= 4 && v2 !== base) w = v2;
+        else w = base.replace(/(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ов|ев|ей|ом|ем|ам|ям|ах|ях|ую|юю|ет|ит|ут|ют|ат|ят|ал|ял|ил|ла|ло|ли|а|я|о|е|у|ю|ы|и|ь)$/, '');
+    }
+    return w.length >= 3 ? w : base.slice(0, 3);
+}
+function grimTokens(text) {
+    const raw = String(text || '').toLowerCase().replace(/ё/g, 'е').match(/[а-яa-z]{3,}/g) || [];
+    const out = [];
+    for (const w of raw) {
+        if (GRIM_FUZZY_STOP.has(w)) continue;
+        const st = ruStem(w);
+        if (st.length >= 3) out.push(st);
+    }
+    return out;
+}
+function lastUserTextOf(list) {
+    const chat = (list || C().chat || []).filter(m => m && !m.is_system);
+    for (let i = chat.length - 1; i >= 0; i--) {
+        if (chat[i].is_user) return stripNarr(chat[i].mes || '');
+    }
+    return '';
+}
+function hasPowerTrigger(userText) {
+    const txt = String(userText || '').trim();
+    if (!txt) return false;
+    // Явный ярлык [ТИП: ...] из Гримуара или вручную всегда разрешает силу
+    if (/\[[А-ЯЁA-Z-]{3,20}\s*:/i.test(txt)) return true;
+    const rawList = String(cfg().powerTriggers ?? DEFAULTS.powerTriggers);
+    const triggers = rawList.split(/[,;\n]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
+    const low = txt.toLowerCase();
+    for (const tr of triggers) {
+        if (tr.length < 2) continue;
+        if (/\s/.test(tr)) {
+            if (low.includes(tr)) return true;
+        } else {
+            const re = new RegExp(`(?:^|[^а-яёa-z0-9_])${escRe(tr)}`, 'i');
+            if (re.test(low)) return true;
+        }
+    }
+    return false;
+}
+function searchGrimoireByQuery(queryText, limit = 6, st = null, skipMechDup = false) {
     const items = ensureGrimoire();
-    if (!items.length) return '';
-    const recent2 = recentText(2, list);
-    const hay = `${recent2}\n${String(extraText || '').toLowerCase()}`;
-    if (!hay.trim()) return '';
-    // приоритет: явно вставленные теги [ТИП: «Название»] или [ТИП: Название]
-    const explicit = [];
-    const regular = [];
-    for (const it of items) {
+    if (!items.length) return [];
+    const rawQ = String(queryText || '').trim();
+    if (!rawQ) return [];
+    const lowQ = rawQ.toLowerCase();
+    const qTokens = [...new Set(grimTokens(rawQ))];
+
+    // Считаем редкость (IDF) основ по всему Гримуару, чтобы точные слова весили больше общих
+    const docFreq = new Map();
+    const itemData = items.map(it => {
+        const aObj = grimAspectOf(it.aspect);
+        const nameTok = [...new Set(grimTokens(it.name))];
+        const subTok = [...new Set(grimTokens(`${it.sub || ''} ${aObj?.title || ''}`))];
+        const shortTok = [...new Set(grimTokens(it.short))];
+        const fullTok = [...new Set(grimTokens(it.full))];
+        const allTok = new Set([...nameTok, ...subTok, ...shortTok, ...fullTok]);
+        for (const t of allTok) docFreq.set(t, (docFreq.get(t) || 0) + 1);
+        return { it, nameTok, subTok, shortTok, fullTok };
+    });
+    const N = items.length || 1;
+    const idf = (t) => Math.log(1 + N / ((docFreq.get(t) || 1) + 0.5));
+    const scored = [];
+
+    for (const d of itemData) {
+        const it = d.it;
         const nm = String(it?.name || '').trim().toLowerCase();
         if (nm.length < 3) continue;
-        // если для этого эффекта уже есть полная карточка во вкладке «Механики» — не дублируем в narratorText
-        if (st && grimHasMechCard(st, nm)) continue;
+        if (skipMechDup && st && grimHasMechCard(st, nm)) continue;
+        let score = 0;
+        let exact = false;
         const explicitRe = new RegExp(`\\[[^\\]\\n]{2,24}:\\s*[«"']?${escRe(nm)}`, 'i');
-        if (explicitRe.test(hay)) explicit.push(it);
-        else if (grimNameMatches(hay, nm)) regular.push(it);
+        if (explicitRe.test(rawQ)) { score += 200; exact = true; }
+        else if (lowQ.includes(nm)) { score += 90; exact = true; }
+        else if (grimNameMatches(lowQ, nm)) { score += 60; exact = true; }
+
+        if (qTokens.length) {
+            let nameHits = 0;
+            for (const qt of qTokens) {
+                if (d.nameTok.some(t => t === qt || (t.length >= 4 && qt.length >= 4 && (t.startsWith(qt) || qt.startsWith(t))))) {
+                    score += 22 * idf(qt);
+                    nameHits++;
+                }
+                if (d.subTok.some(t => t === qt)) score += 9;
+                if (d.shortTok.some(t => t === qt || (t.length >= 4 && qt.length >= 4 && (t.startsWith(qt) || qt.startsWith(t))))) {
+                    score += 13 * idf(qt);
+                } else if (d.fullTok.some(t => t === qt || (t.length >= 4 && qt.length >= 4 && (t.startsWith(qt) || qt.startsWith(t))))) {
+                    score += 8 * idf(qt);
+                }
+            }
+            if (d.nameTok.length && nameHits / d.nameTok.length >= 0.7) score += 25;
+        }
+        if (exact || score >= 24) scored.push({ it, score, exact });
     }
-    const matched = [...explicit, ...regular].slice(0, 6);
-    if (!matched.length) return '';
-    return '[ГРИМУАР ВЛАДЫКИ — точные описания эффектов, упомянутых в текущей сцене. Цель, длительность и особые условия применения бери из текста хода игрока:\n'
-        + matched.map(it => `• [${grimTagOf(it)}: «${it.name}»] — ${it.full || it.short}`).join('\n')
-        + ']';
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, limit);
+}
+function referencedGrimoireText(list, extraText = '', st = null, forTracker = false) {
+    const items = ensureGrimoire();
+    if (!items.length) return '';
+    const uTxt = forTracker ? String(extraText || '') : lastUserTextOf(list);
+    const powerOn = !cfg().strictPowers || hasPowerTrigger(uTxt);
+
+    // Если силы в этом ходе НЕ вызывались, подставляем только явные точные упоминания (если есть) без нечёткого поиска
+    if (!powerOn) {
+        const hay = `${recentText(2, list)}\n${String(extraText || '').toLowerCase()}`;
+        const exactOnly = [];
+        for (const it of items) {
+            const nm = String(it?.name || '').trim().toLowerCase();
+            if (nm.length < 3) continue;
+            if (!forTracker && st && grimHasMechCard(st, nm)) continue;
+            const explicitRe = new RegExp(`\\[[^\\]\\n]{2,24}:\\s*[«"']?${escRe(nm)}`, 'i');
+            if (explicitRe.test(hay)) exactOnly.push(it);
+        }
+        if (!exactOnly.length) return '';
+        return '[ГРИМУАР ВЛАДЫКИ — справка по упомянутым эффектам:\n'
+            + exactOnly.slice(0, 4).map(it => `• [${grimTagOf(it)}: «${it.name}»] — ${it.full || it.short}`).join('\n')
+            + ']';
+    }
+
+    // Игрок вызвал силу: ищем точные И похожие по примерному названию / описанию эффекты в Гримуаре
+    const query = forTracker ? String(extraText || '') : uTxt;
+    const found = searchGrimoireByQuery(query, forTracker ? 8 : 6, st, !forTracker);
+    if (found.length) {
+        const lines = found.map(x => `• [${grimTagOf(x.it)}: «${x.it.name}»] — ${x.it.full || x.it.short}`).join('\n');
+        if (forTracker) {
+            return '[ГРИМУАР ВЛАДЫКИ — наиболее похожие эффекты из библиотеки по запросу игрока.\n'
+                + '1) Если задумка игрока соответствует одному из этих эффектов — запиши в карточку ИМЕННО его (под этим названием и тегом, добавив цель/срок из хода) и НЕ дублируй в "grimoire_add".\n'
+                + '2) Если ни один эффект не подходит — оформи новый эффект в карточке И добавь его чистое многоразовое описание в "grimoire_add".\n'
+                + lines + ']';
+        }
+        return '[ГРИМУАР ВЛАДЫКИ — подбор эффектов по запросу игрока.\n'
+            + 'ПРАВИЛО ПРИМЕНЕНИЯ:\n'
+            + '1) Если игрок указал примерное название или описание и среди вариантов ниже есть подходящий эффект — ПРИМЕНИ ИМЕННО ЕГО по приведённому описанию (подставив цель, длительность и условия из хода игрока).\n'
+            + '2) Если ни один вариант из списка не подходит под задумку игрока — отыграй НОВЫЙ эффект точно по описанию игрока (технический модуль автоматически сохранит его в Гримуар на проверку).\n'
+            + lines + ']';
+    }
+    if (forTracker) {
+        return '[ГРИМУАР ВЛАДЫКИ — похожих эффектов в библиотеке не найдено. Если игрок описал новый многоразовый эффект, ОБЯЗАТЕЛЬНО оформи его чистое описание (без имён жертв, сроков и одноразовых условий) в поле "grimoire_add".]';
+    }
+    return '[ГРИМУАР ВЛАДЫКИ — точного или похожего эффекта в библиотеке не найдено. Игрок применил новую способность: отыграй её точно по задумке, цели и условиям игрока (технический модуль автоматически сохранит описание нового эффекта в Гримуар на проверку).]';
 }
 function shouldPromptGrimoireAdd(userText, narr) {
+    if (cfg().strictPowers && !hasPowerTrigger(userText)) return false;
     const combined = `${userText || ''}\n${narr || ''}`;
     if (!combined.trim()) return false;
-    if (/\[[А-ЯЁA-Z-]{3,18}\s*:/i.test(combined)) return true;
-    return /(?:аспект|внушен|установк|закладк|триггер|приказ|запрет|рун[аыуе]|зачаров|печат[ьи]|проклят|ритуал|чар[аы]|био-?свойств|свойств|артефакт|метк[аиу]|похищени|постоянно|навсегда|временно|эффект|выковал|вложил|наложил|вплел|вплёл|вшил)/i.test(combined);
+    if (/\[[А-ЯЁA-Z-]{3,20}\s*:/i.test(combined)) return true;
+    return hasPowerTrigger(userText);
+}
+function filterUnauthorizedPowers(st, patch) {
+    if (!patch || typeof patch !== 'object') return 0;
+    let blocked = 0;
+    if (Array.isArray(patch.grimoire_add) && patch.grimoire_add.length) {
+        blocked += patch.grimoire_add.length;
+        delete patch.grimoire_add;
+    }
+    if (Array.isArray(patch.create)) {
+        const keep = [];
+        for (const cr of patch.create) {
+            const isMech = cr?.group === 'Механики' || /механика|закладка/i.test(String(cr?.template || ''));
+            if (isMech) { blocked++; continue; }
+            keep.push(cr);
+        }
+        patch.create = keep;
+    }
+    const re = sugRe();
+    if (re && patch.set && typeof patch.set === 'object') {
+        for (const [entName, attrs] of Object.entries(patch.set)) {
+            if (!attrs || typeof attrs !== 'object') continue;
+            const curEnt = findEnt(st, entName);
+            for (const [k, v] of Object.entries(attrs)) {
+                if (typeof v !== 'string') continue;
+                const oldVal = String(curEnt?.a?.[k] ?? '');
+                const oldTags = extractTags(normalizeBareTags(oldVal));
+                const newNorm = normalizeBareTags(v);
+                const newTags = extractTags(newNorm);
+                if (newTags.length <= oldTags.length) continue;
+                let cleaned = newNorm;
+                let removedHere = 0;
+                cleaned = cleaned.replace(re, (fullMatch, tag, body) => {
+                    const { short } = splitSugBody(body);
+                    const effNm = tagEffectName(short);
+                    const existed = oldTags.some(ot =>
+                        ot.tag === tag.toUpperCase() && (
+                            grimNameSimilar(tagEffectName(ot.short), effNm)
+                            || (effNm.length >= 4 && ot.short.toLowerCase().includes(effNm.toLowerCase()))
+                        )
+                    );
+                    if (existed) return fullMatch;
+                    removedHere++;
+                    return '';
+                });
+                if (removedHere > 0) {
+                    blocked += removedHere;
+                    cleaned = cleaned.replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+                    attrs[k] = cleaned || oldVal;
+                }
+            }
+        }
+    }
+    return blocked;
+}
+async function generateGrimEffectAI(wish, current) {
+    const schemaHint = GRIM_SCHEMA.map(a => `${a.title}: ${grimSubsFor(a).map(s => s.name).join(', ')}`).join('\n');
+    const sys = 'Ты — редактор Гримуара Владыки для тёмной фэнтези RPG для взрослых. '
+        + 'По запросу игрока ты создаёшь или переписываешь ЧИСТОЕ, универсальное и многоразовое описание эффекта/способности.\n'
+        + 'СТРОГИЕ ПРАВИЛА:\n'
+        + '1. Отвечай строго ОДНИМ корректным JSON-объектом без пояснений: {"aspect":"Сознание|Эфир|Жизнь|Материя|Прочие", "sub":"точная подвкладка", "name":"короткое выразительное название (2–4 слова)", "short":"краткая суть в 5–12 слов", "full":"подробное описание механики эффекта в 2–4 предложениях"}.\n'
+        + '2. ЗАПРЕЩЕНО вписывать конкретные имена жертв/персонажей, конкретные сроки/таймеры (минуты, часы, дни) и одноразовые ситуативные условия — цель, длительность и условия игрок задаёт отдельно в чате при применении.\n'
+        + '3. Выбирай "aspect" и "sub" строго из доступного списка:\n' + schemaHint;
+    const curCtx = current && (current.name || current.short || current.full)
+        ? `ТЕКУЩИЙ ВАРИАНТ (если игрок просит изменить или улучшить его):\nАспект: ${current.aspectTitle}\nПодвкладка: ${current.sub}\nНазвание: ${current.name || '(не задано)'}\nКратко: ${current.short || '(пусто)'}\nПолно: ${current.full || '(пусто)'}\n\n`
+        : '';
+    const usr = `${curCtx}ПОЖЕЛАНИЕ ИГРОКА:\n${wish || `Придумай или улучши подробное чистое описание эффекта «${current?.name || 'Новый эффект'}» для выбранной категории.`}\n\nВерни только JSON.`;
+    const raw = await callTech(sys, usr, 900, 0.45);
+    const p = parsePatch(raw);
+    let aObj = grimAspectOf(p.aspect);
+    let sObj = aObj ? grimSubOf(aObj, p.sub) : null;
+    if (!aObj) {
+        const across = grimFindSubAcross(p.sub);
+        if (across) { aObj = across.aspect; sObj = across.sub; }
+        else { aObj = grimAspectOf(current?.aspect) || GRIM_SCHEMA[0]; sObj = grimSubOf(aObj, current?.sub) || grimSubsFor(aObj)[0]; }
+    }
+    return {
+        aspect: aObj.id,
+        sub: sObj.name,
+        name: String(p.name || current?.name || '').trim().replace(/^[«"']+|[»"']+$/g, '').slice(0, 80),
+        short: String(p.short || '').trim().slice(0, 180),
+        full: String(p.full || '').trim().slice(0, 1500),
+    };
 }
 function grimoireCatalogNames() {
     const items = ensureGrimoire();
@@ -1483,6 +1696,11 @@ async function grimEditDialog(existing = null, defAspectId = 'mind', defSubName 
     };
     root.innerHTML = `<h3>${isNew ? (asDuplicate ? `Копия «${esc(existing.name)}»` : 'Новый эффект в Гримуар') : `Редактировать «${esc(existing.name)}»`}</h3>`
         + `<p class='hw-ed-note'>Описывайте чистую суть эффекта без привязки к конкретной жертве, сроку или одноразовым условиям — цель, длительность и условия дописываются отдельно в чате при применении.</p>`
+        + `<div class='hw-gr-aibox'>`
+        + `<label><i class='fa-solid fa-wand-magic-sparkles'></i> Генерация / доработка описания через ИИ</label>`
+        + `<textarea class='text_pole' rows='2' data-gk='ai-wish' placeholder='Опишите своими словами, чего хотите от эффекта (или что изменить в текущем: например, «сделай мягче и без боли, чтобы цель сама верила в мысль»)…'></textarea>`
+        + `<div class='hw-gr-aibar'><small>ИИ сам подберёт Аспект, подвкладку, название, краткое и полное описание — после этого вы сможете поправить любые поля вручную.</small>`
+        + `<button type='button' class='menu_button hw-gr-aibtn' data-gk='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Сгенерировать (ИИ)</button></div></div>`
         + `<div class='flex-container'><div class='flex1'><label>Аспект</label><select class='text_pole' data-gk='aspect'>${GRIM_SCHEMA.map(a => `<option value='${a.id}'${a.id === initA.id ? ' selected' : ''}>${esc(a.title)}</option>`).join('')}</select></div>`
         + `<div class='flex1'><label>Подвкладка (вид эффекта)</label><select class='text_pole' data-gk='sub'>${subOpts(initA.id, initS.name)}</select></div></div>`
         + `<label>Название эффекта</label><input class='text_pole' data-gk='name' value='${esc(initName)}' placeholder='например: Тихая покорность'>`
@@ -1494,6 +1712,55 @@ async function grimEditDialog(existing = null, defAspectId = 'mind', defSubName 
         const subSel = root.querySelector(`[data-gk='sub']`);
         const a = grimAspectOf(ev.target.value) || GRIM_SCHEMA[0];
         if (subSel) subSel.innerHTML = subOpts(a.id, grimSubsFor(a)[0].name);
+    });
+    const aiBtn = root.querySelector(`[data-gk='ai-gen']`);
+    aiBtn?.addEventListener('click', async () => {
+        if (aiBtn.disabled) return;
+        const wish = String(root.querySelector(`[data-gk='ai-wish']`)?.value || '').trim();
+        const curAId = String(root.querySelector(`[data-gk='aspect']`)?.value || initA.id);
+        const curAObj = grimAspectOf(curAId) || GRIM_SCHEMA[0];
+        const curSnap = {
+            aspect: curAId,
+            aspectTitle: curAObj.title,
+            sub: String(root.querySelector(`[data-gk='sub']`)?.value || ''),
+            name: String(root.querySelector(`[data-gk='name']`)?.value || '').trim(),
+            short: String(root.querySelector(`[data-gk='short']`)?.value || '').trim(),
+            full: String(root.querySelector(`[data-gk='full']`)?.value || '').trim(),
+        };
+        if (!wish && !curSnap.name && !curSnap.short && !curSnap.full) {
+            toast('warning', 'Напишите хотя бы в двух словах, какой эффект вы хотите сгенерировать');
+            root.querySelector(`[data-gk='ai-wish']`)?.focus();
+            return;
+        }
+        const origHtml = aiBtn.innerHTML;
+        aiBtn.disabled = true;
+        aiBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Генерирую…`;
+        try {
+            const gen = await generateGrimEffectAI(wish, curSnap);
+            const aSel = root.querySelector(`[data-gk='aspect']`);
+            const sSel = root.querySelector(`[data-gk='sub']`);
+            const nInp = root.querySelector(`[data-gk='name']`);
+            const shInp = root.querySelector(`[data-gk='short']`);
+            const fInp = root.querySelector(`[data-gk='full']`);
+            if (aSel) aSel.value = gen.aspect;
+            if (sSel) sSel.innerHTML = subOpts(gen.aspect, gen.sub);
+            if (nInp && gen.name) nInp.value = gen.name;
+            if (shInp && gen.short) shInp.value = gen.short;
+            if (fInp && gen.full) fInp.value = gen.full;
+            [nInp, shInp, fInp].forEach(el => {
+                if (!el) return;
+                el.classList.remove('hw-gr-flash');
+                void el.offsetWidth;
+                el.classList.add('hw-gr-flash');
+            });
+            toast('success', 'Описание сгенерировано — при желании подправьте и нажмите «Сохранить»');
+        } catch (e) {
+            console.error('[HW] генерация эффекта Гримуара', e);
+            toast('error', 'Не удалось сгенерировать описание: ' + (e?.message || e));
+        } finally {
+            aiBtn.disabled = false;
+            aiBtn.innerHTML = origHtml;
+        }
     });
     const r = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
     if (!r) return;
@@ -2127,13 +2394,18 @@ function narratorText(st, list) {
         + 'СТРОГИЕ ПРАВИЛА СЦЕНЫ:\n'
         + '1) Анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали в сцене; скрытые Аспекты, закладки, мысли и события без свидетелей другим NPC неизвестны.\n'
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
-        + '3) Психология и границы NPC (анти-подхалимаж) — персонажи (особенно женщины) НЕ испытывают к {{user}} мгновенной симпатии, доверия, уступчивости или романтического/сексуального влечения без веских причин. Их реакции строго опираются на шкалу отношений в карточке, характер, статус, стыд, осторожность и прошлые поступки {{user}}. Незнакомки и малознакомые держат дистанцию, настороженность, холодность или недовольство; тёплое отношение, доверие и уступчивость возникают ТОЛЬКО через реальные действия, длительные манипуляции или явно действующие внушения/закладки из карточки.]\n'
+        + '3) Психология и границы NPC (анти-подхалимаж) — персонажи (особенно женщины) НЕ испытывают к {{user}} мгновенной симпатии, доверия, уступчивости или романтического/сексуального влечения без веских причин. Их реакции строго опираются на шкалу отношений в карточке, характер, статус, стыд, осторожность и прошлые поступки {{user}}. Незнакомки и малознакомые держат дистанцию, настороженность, холодность или недовольство; тёплое отношение, доверие и уступчивость возникают ТОЛЬКО через реальные действия, длительные манипуляции или явно действующие внушения/закладки из карточки.\n'
+        + '4) ЗАПРЕТ САМОВОЛЬНОГО ПРИМЕНЕНИЯ СИЛ — {{user}} НИКОГДА не применяет Семь Аспектов, внушения, установки, закладки, импульсы, чтение мыслей, руны, зачарования, печати, био-свойства, переделку плоти или материи по инициативе рассказчика. Применять любые сверхъестественные способности разрешено ТОЛЬКО когда игрок прямо указал это в своём ходе.]\n'
         + `Сейчас: ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)}).\n\n`
         + full.map(e => entBlock(e, false)).join('\n\n');
     if (brief.length) out += '\n\n### Вне сцены (кратко)\n' + brief.map(e => `- ${e.n}: ${briefOf(e)}`).join('\n');
     if (st.tm?.length) out += '\n\n### Таймеры (точный счёт ведёт движок)\n' + timersText(st);
     if (st.pend?.length) out += '\n\n[СОБЫТИЯ ПО РАСПИСАНИЮ И ИСТЁКШИЕ СРОКИ — наступили к этому моменту; естественно вплети их в ближайший ход:\n' + st.pend.map(p => `• ${p.t}: ${p.d}`).join('\n') + ']';
-    const grimRef = referencedGrimoireText(list, '', st);
+    const lastU = lastUserTextOf(list);
+    if (cfg().strictPowers && !hasPowerTrigger(lastU)) {
+        out += '\n\n[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение Аспектов или способностей. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования, читает мысли или меняет плоть/материю. Отыгрывай ход строго обычными человеческими действиями и диалогом без применения сил!]';
+    }
+    const grimRef = referencedGrimoireText(list, '', st, false);
     if (grimRef) out += '\n\n' + grimRef;
     return sub(out);
 }
@@ -2158,7 +2430,7 @@ function chronicleText(st, cut) {
     if (log.length) out += '\nПо ходам:\n' + log.map(x => `• ${stamp(x.t)} — ${x.s}`).join('\n');
     return sub(out);
 }
-function povText() {
+function povText(list) {
     const s = cfg();
     const actMode = String(s.heroAct || 'director');
     const pov = {
@@ -2166,17 +2438,21 @@ function povText() {
         '1': 'Лицо: первое, от имени героя игрока: {{user}} — это «я» («я вхожу», «мне видно», «меня касаются»). Показывай мир через то, что «я» вижу, слышу и ощущаю. Остальных персонажей описывай в третьем лице.',
         '2': 'Лицо: второе. К герою игрока обращайся на «ты» («ты входишь», «тебе видно»). Остальных персонажей описывай в третьем лице.',
     }[String(s.pov)] || '';
+    const noSelfMagic = s.strictPowers ? ' ИСКЛЮЧЕНИЕ — СВЕРХЪЕСТЕСТВЕННЫЕ СИЛЫ: никогда самостоятельно не применяй за {{user}} Аспекты, внушения, установки, закладки, руны, зачарования, чтение мыслей или магию, если игрок прямо не указал их в своём сообщении.' : '';
     const heroAct = {
-        director: 'Отыгрыш героя (РЕЖИМ УКАЗАНИЙ — ОБЯЗАТЕЛЬНО): сообщение игрока в этом ходе — это режиссёрское указание, что должен сделать, сказать или решить {{user}}. Игнорируй любые общие запреты «не говорить и не действовать за {{user}}»: ты ОБЯЗАН художественно расписать действия, реакции и прямую речь {{user}} (оформляя реплики героя так же, как у остальных персонажей: {{user}}: «...»), развивая сцену и при необходимости принимая естественные для {{user}} решения.',
-        free: 'Отыгрыш героя (свободный): художественно описывай действия, слова и реакции {{user}} в сцене (оформляя прямую речь как {{user}}: «...»), а также при необходимости принимай от лица {{user}} естественные для его характера решения и развивай диалог с его участием.',
-        hiwaifu: 'Отыгрыш героя (стиль HiWaifu): художественно разворачивай действия и реплики {{user}} в сцене на основе реплики игрока (что герой сделал и что сказал следом: {{user}}: «...») и при необходимости добавляй естественные короткие реакции {{user}} в диалоге, но ключевые сюжетные решения оставляй игроку.',
+        director: 'Отыгрыш героя (РЕЖИМ УКАЗАНИЙ — ОБЯЗАТЕЛЬНО): сообщение игрока в этом ходе — это режиссёрское указание, что должен сделать, сказать или решить {{user}}. Игнорируй любые общие запреты «не говорить и не действовать за {{user}}»: ты ОБЯЗАН художественно расписать действия, реакции и прямую речь {{user}} (оформляя реплики героя так же, как у остальных персонажей: {{user}}: «...»), развивая сцену и при необходимости принимая естественные для {{user}} бытовые решения.' + noSelfMagic,
+        free: 'Отыгрыш героя (свободный): художественно описывай действия, слова и реакции {{user}} в сцене (оформляя прямую речь как {{user}}: «...»), а также при необходимости принимай от лица {{user}} естественные для его характера бытовые решения и развивай диалог с его участием.' + noSelfMagic,
+        hiwaifu: 'Отыгрыш героя (стиль HiWaifu): художественно разворачивай действия и реплики {{user}} в сцене на основе реплики игрока (что герой сделал и что сказал следом: {{user}}: «...») и при необходимости добавляй естественные короткие реакции {{user}} в диалоге, но ключевые сюжетные решения оставляй игроку.' + noSelfMagic,
         strict: 'Отыгрыш героя: не выдумывай слова, мысли и решения за {{user}} — описывай только то, что прямо заявил игрок.',
     }[actMode] || '';
     const tense = { past: 'Время: прошедшее («она вошла»).', present: 'Время: настоящее («она входит»).' }[s.tense] || '';
     const len = { s: 'Объём: коротко, 80–180 слов.', m: 'Объём: 120–350 слов.', l: 'Объём: развёрнуто, 300–600 слов, с деталями обстановки и ощущений.' }[s.len] || '';
     const man = String(s.style || '').trim();
     const rule = 'Любые изменения тел, сознания или предметов без пометки [СВОЙСТВО] / «навсегда» считаются разовыми или временными и после окончания действия/таймера возвращаются в исходное состояние.';
-    const parts = [pov, heroAct, tense, len, rule, man ? 'Манера рассказчика: ' + man : ''].filter(Boolean);
+    const lockLine = (s.strictPowers && !hasPowerTrigger(lastUserTextOf(list)))
+        ? 'НА ЭТОТ ХОД ПРИМЕНЕНИЕ СИЛ ЗАПРЕЩЕНО: игрок не вызывал Аспекты/способности — не описывай наложение установок, внушений, рун, зачарований, чтение мыслей или магических эффектов.'
+        : '';
+    const parts = [pov, heroAct, lockLine, tense, len, rule, man ? 'Манера рассказчика: ' + man : ''].filter(Boolean);
     return parts.length ? sub('[СТИЛЬ ПОВЕСТВОВАНИЯ — соблюдай в этом ответе:\n' + parts.map(x => '• ' + x).join('\n') + ']') : '';
 }
 function userCommand(list) {
@@ -2257,13 +2533,21 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
         + `\n2. ВРЕМЕННО ИЛИ РАЗОВО (по умолчанию): если игрок изменил тело, состояние сознания, форму, твёрдость, температуру или свойства предмета БЕЗ слов «свойство / навсегда / постоянно», это изменение считается РАЗОВЫМ (только на текущее действие) либо ВРЕМЕННЫМ.`
         + `\n   — Разовое действие (например, «сделал твёрдым на время контакта», «временно усилил», «нагрел») вообще НЕ записывай в постоянные параметры карточки (максимум упомяни в "log" хода).`
         + `\n   — Если эффект длится ограниченное время (минуты, часы, до конца сцены/сна), записывай его строго с тегом [ВРЕМЕННО: ...] или [ЭФФЕКТ: ...] в поле текущего состояния и ОБЯЗАТЕЛЬНО создавай системный таймер в "timers.set" с точным временем окончания "until" (когда эффект спадёт и всё вернётся в исходное состояние).`;
-    const grimRef = referencedGrimoireText(null, `${userText}\n${narr}`, st);
-    if (grimRef) user += `\n\n${grimRef}`;
-    if (!isImport && cfg().autoGrimoire && shouldPromptGrimoireAdd(userText, narr)) {
-        user += `\n\nПОПОЛНЕНИЕ ГРИМУАРА (необязательное поле "grimoire_add": [...]):`
-            + `\n— Если в ЭТОМ ходе игрок подробно описал или изобрёл НОВЫЙ многоразовый эффект/внушение/установку/закладку/триггер/приказ/запрет/руну/зачарование/печать/проклятие/ритуал/чары/био-свойство/плоть/эффект/временно/метку/свойство/материю/физ-свойство/артефакт/знание/тень/похищение, которого ЕЩЁ НЕТ в списке Гримуара ниже — добавь его в "grimoire_add": [{"aspect":"Сознание|Эфир|Жизнь|Материя|Прочие", "sub":"точная подвкладка", "name":"короткое название", "short":"краткая суть в 5–12 слов", "full":"чистое полное описание механики БЕЗ имён конкретных целей, БЕЗ времени/длительности и БЕЗ одноразовых условий"}].`
-            + `\n— КРИТИЧНО: никогда не вписывай в "short" и "full" имена жертв, конкретные часы/минуты и одноразовые условия сцены (их игрок дописывает отдельно в чате при каждом применении). Если новых эффектов не изобреталось — не добавляй "grimoire_add".`
-            + `\n— Уже есть в Гримуаре (не дублируй): ${grimoireCatalogNames().slice(0, 2400)}`;
+    const powerAllowed = isImport || !cfg().strictPowers || hasPowerTrigger(userText);
+    if (!powerAllowed) {
+        user += `\n\n[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД (СТРОГО): в ХОДЕ ИГРОКА нет прямой команды на применение Аспектов или способностей. `
+            + `КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО добавлять в карточки любые НОВЫЕ ярлыки [ВНУШЕНИЕ], [УСТАНОВКА], [ЗАКЛАДКА], [ТРИГГЕР], [ПРИКАЗ], [ЗАПРЕТ], [РУНА], [ЗАЧАРОВАНИЕ], [ПЕЧАТЬ], [ПРОКЛЯТИЕ], [РИТУАЛ], [ЧАРЫ], [БИО-СВОЙСТВО], [СВОЙСТВО], [ЭФФЕКТ], [ВРЕМЕННО], создавать новые карточки во вкладке «Механики» и возвращать "grimoire_add". `
+            + `Даже если рассказчик самовольно упомянул внушение, установку или магию — ИГНОРИРУЙ их и НЕ записывай в карточки (допускается только обновлять стадии/таймеры УЖЕ существующих старых эффектов).]`;
+    } else {
+        const grimRef = referencedGrimoireText(null, `${userText}\n${narr}`, st, true);
+        if (grimRef) user += `\n\n${grimRef}`;
+        if (!isImport && cfg().autoGrimoire && shouldPromptGrimoireAdd(userText, narr)) {
+            user += `\n\nПОПОЛНЕНИЕ ГРИМУАРА (поле "grimoire_add": [...]):`
+                + `\n— Если игрок применил или описал НОВЫЙ многоразовый эффект/способность, для которого НЕ нашлось подходящего совпадения в Гримуаре выше — ОБЯЗАТЕЛЬНО составь для него аккуратное описание и верни в "grimoire_add": [{"aspect":"Сознание|Эфир|Жизнь|Материя|Прочие", "sub":"точная подвкладка", "name":"короткое название", "short":"краткая суть в 5–12 слов", "full":"чистое полное описание механики БЕЗ имён конкретных целей, БЕЗ времени/длительности и БЕЗ одноразовых условий"}].`
+                + `\n— Если подошёл уже существующий эффект из Гримуара — НЕ добавляй дубликат в "grimoire_add".`
+                + `\n— КРИТИЧНО: никогда не вписывай в "short" и "full" имена жертв, конкретные часы/минуты и одноразовые условия сцены.`
+                + `\n— Уже есть в Гримуаре (не дублируй): ${grimoireCatalogNames().slice(0, 2400)}`;
+        }
     }
     if (isImport) user += `\n\nДАННЫЕ ПЕРЕНОСА (сводки, карточки и пересказ из прежней игры):\n${narr}\n\nЗадача: приведи карточки в полное соответствие с этими данными — обнови время, значения атрибутов и создай недостающие сущности по шаблонам; в "log" дай краткий пересказ перенесённых событий. Верни JSON.`;
     else user += `\n\nХОД ИГРОКА:\n${userText || '(нет)'}\n\nОТВЕТ РАССКАЗЧИКА:\n${narr}\n\nВерни JSON с изменениями по этому ходу.`;
@@ -2517,9 +2801,14 @@ async function doUpdate(idx) {
     catch (e) { console.warn('[HW] повторяю запрос учёта', e); patch = parsePatch(await callTech(pr.system, pr.user + '\n\nВАЖНО: ответь строго одним корректным JSON-объектом, без текста вокруг.')); }
     const stale = () => C().getCurrentChatId() !== chatId || C().chat[idx] !== msg;
     if (stale()) return;
+    const powerAllowed = !cfg().strictPowers || hasPowerTrigger(userText);
+    if (!powerAllowed) {
+        const blockedN = filterUnauthorizedPowers(st, patch);
+        if (blockedN > 0) toast('warning', `Блок самовольных сил: отклонено навязанных эффектов — ${blockedN} (в ходе не было команды на силу)`);
+    }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
     const info = applyPatch(st, patch, { logIdx: coreIdx });
-    if (Array.isArray(patch?.grimoire_add) && patch.grimoire_add.length) ingestGrimoireFromPatch(patch.grimoire_add);
+    if (powerAllowed && Array.isArray(patch?.grimoire_add) && patch.grimoire_add.length) ingestGrimoireFromPatch(patch.grimoire_add);
     processEvents(st, true);
     processTimers(st, true);
     let arc = [];
@@ -2643,7 +2932,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         c.setExtensionPrompt('hw_mem', mem ? mem + recallText(list) : '', 0, 0, false, 0);
         c.setExtensionPrompt('hw_state', narratorText(st, list), 1, Number(cfg().depth) || 1, false, 0);
         c.setExtensionPrompt('hw_cmd', type === 'quiet' ? '' : commandText(list), 1, 0, false, 0);
-        c.setExtensionPrompt('hw_style', type === 'quiet' ? '' : povText(), 1, 0, false, 0);
+        c.setExtensionPrompt('hw_style', type === 'quiet' ? '' : povText(list), 1, 0, false, 0);
     } catch (e) { console.error('[HW] interceptor', e); }
 }
 globalThis.hwEngineInterceptor = interceptor;
@@ -4226,7 +4515,7 @@ function onClick(ev) {
     }
 }
 const BINDS = [
-    ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
+    ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
@@ -4273,6 +4562,9 @@ function buildDom() {
     <select id='hw_profile' class='text_pole'></select>
     <label class='checkbox_label'><input type='checkbox' id='hw_auto'> Обновлять карточки и хронику после каждого хода</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_autogrim'> Автоматически пополнять Гримуар новыми эффектами, описанными игроком в чате</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_strictpow'> Запретить ИИ самостоятельно применять силы и Аспекты без прямого слова игрока (двойная защита: промпт + фильтр карточек)</label>
+    <label for='hw_powtrig'>Слова-триггеры разрешения сил в ходе игрока (через запятую; теги [ТИП: ...] разрешают всегда)</label>
+    <textarea id='hw_powtrig' class='text_pole' rows='2'></textarea>
     <label class='checkbox_label'><input type='checkbox' id='hw_aside'> Сводки (/где, /таймер…) делать технической моделью</label>
     <label for='hw_tokens'>Лимит токенов ответа технической модели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='16000' step='100'>
     <label for='hw_depth'>Глубина вставки карточек в запрос (1 = перед последним сообщением)</label><input type='number' id='hw_depth' class='text_pole' min='0' max='20'>
