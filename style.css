@@ -1727,3 +1727,35 @@ body.hw-on.hw-notop #hw-tg-top:hover { opacity: 1; }
     body.hw-on.hw-notop #hw-tg-grim { top: 48px; }
     body.hw-on.hw-notop.hw-fs-btn-on #hw-tg-fs { top: 48px; }
 }
+
+/* ---- v17: кликабельные иконки и имена персонажей/героя в чате и HUD ---- */
+body.hw-on .custom-hw-ava,
+body.hw-on .custom-hw-name,
+body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar,
+body.hw-on #chat .mes[is_user="true"] .ch_name .name_text,
+body.hw-on .hw-hud-open {
+    cursor: pointer;
+}
+body.hw-on .custom-hw-ava,
+body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar {
+    transition: box-shadow .16s ease, transform .14s ease;
+}
+body.hw-on .custom-hw-ava:hover,
+body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar:hover {
+    box-shadow: 0 0 0 2px var(--hw-gold);
+    transform: scale(1.04);
+}
+body.hw-on .custom-hw-ava:active,
+body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar:active {
+    transform: scale(.96);
+}
+body.hw-on .custom-hw-name:hover,
+body.hw-on #chat .mes[is_user="true"] .ch_name .name_text:hover,
+body.hw-on .hw-hud-name.hw-hud-open:hover {
+    color: var(--hw-gold);
+}
+@keyframes hwCardFlash {
+    0% { box-shadow: 0 0 0 2px rgba(230, 185, 92, .95); }
+    100% { box-shadow: none; }
+}
+.hw-card-flash { animation: hwCardFlash 1.1s ease; }

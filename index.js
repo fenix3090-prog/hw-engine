@@ -178,7 +178,7 @@ function syncSayCache(st) {
         if (u) preloadAva(u);
         const full = e.n.toLowerCase();
         const first = firstWord(e.n).toLowerCase();
-        sayLookup.push({ full, first, isHero: !!e.p, url: u });
+        sayLookup.push({ name: e.n, full, first, isHero: !!e.p, url: u });
         const names = [...new Set([e.n, firstWord(e.n)].map(x => String(x || '').trim()).filter(Boolean))];
         if (!names.length) continue;
         if (e.p) {
@@ -3335,10 +3335,10 @@ function renderLeft(st) {
     const busy = generating ? 'рассказчик пишет…' : (updating ? 'обновляю карточки…' : (imgBusy > 0 ? 'рисую картинку…' : ''));
     const status = `<div class='hw-status${busy ? ' active' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}` : esc(lastError)}</div>`;
     const time = `<div class='hw-time'><i class='fa-regular fa-clock'></i> <b>${clock(st.time)}</b> ${esc(humanDate(st.time))} · День ${dayNo(st.time)}</div>`;
-    if (s.hudMin) return `<div class='hw-card hw-hud hw-mini'>${avatar(p, 'hw-av')}<div class='hw-hud-body'><div class='hw-hud-name'>${esc(p.n)}</div>${time}</div>${ctl}</div>${status}`;
+    if (s.hudMin) return `<div class='hw-card hw-hud hw-mini' data-ent='${esc(p.n)}'><span data-act='goto' title='Открыть характеристики героя' class='hw-hud-open'>${avatar(p, 'hw-av')}</span><div class='hw-hud-body'><div class='hw-hud-name hw-hud-open' data-act='goto' title='Открыть характеристики героя'>${esc(p.n)}</div>${time}</div>${ctl}</div>${status}`;
     const rows = attrList(p).filter(a => a.meta.hud && (!a.meta.hidden || s.showHidden)).map(a => `<div class='hw-row' title='${esc(sub(a.name + ': ' + a.value))}'><span class='hw-k'>${esc(hudKey(a.name))}</span><span class='hw-v'>${esc(sub(a.value))}</span></div>`).join('');
     const present = classifyChars(st, st.ents.filter(e => !e.p && e.g === 'Characters')).now.map(e => `<a data-act='goto' data-ent='${esc(e.n)}'>${esc(e.n)}</a>`);
-    return `<div class='hw-card hw-hud'>${avatar(p, 'hw-av hw-av-lg')}<div class='hw-hud-body'><div class='hw-hud-name'>${esc(p.n)}</div>${rows}${time}</div>${ctl}</div>`
+    return `<div class='hw-card hw-hud' data-ent='${esc(p.n)}'><span data-act='goto' title='Открыть характеристики героя' class='hw-hud-open'>${avatar(p, 'hw-av hw-av-lg')}</span><div class='hw-hud-body'><div class='hw-hud-name hw-hud-open' data-act='goto' title='Открыть характеристики героя'>${esc(p.n)}</div>${rows}${time}</div>${ctl}</div>`
         + (present.length ? `<div class='hw-chip'><span>В СЦЕНЕ</span> ${present.join(', ')}</div>` : '')
         + `<div class='hw-tools'>`
         + `<button data-act='update' title='Пересчитать карточки по последнему ходу'><i class='fa-solid fa-rotate'></i></button>`
@@ -3682,11 +3682,17 @@ function decorateSayFast(recheckAll = false) {
             const info = lookupSayEnt(raw);
             if (info?.isHero) el.classList.add('hw-say-hero');
             const av = el.querySelector('.custom-hw-ava');
-            if (av && info?.url && !avaCache.get(info.url)?.err) {
-                const bg = `url("${info.url}")`;
-                if (av.style.backgroundImage !== bg) av.style.backgroundImage = bg;
-                av.classList.add('hw-has-ava');
+            const nmEl = el.querySelector('.custom-hw-name');
+            const tip = info?.isHero ? 'Открыть характеристики героя' : `Открыть карточку: ${info?.name || raw}`;
+            if (av) {
+                av.setAttribute('title', tip);
+                if (info?.url && !avaCache.get(info.url)?.err) {
+                    const bg = `url("${info.url}")`;
+                    if (av.style.backgroundImage !== bg) av.style.backgroundImage = bg;
+                    av.classList.add('hw-has-ava');
+                }
             }
+            if (nmEl) nmEl.setAttribute('title', tip);
         });
     } finally {
         decorating = false;
@@ -4923,6 +4929,71 @@ function onCharMessage(id, type) {
         queueUpdate(() => doUpdate(id));
     } else refreshSoon();
 }
+function resolveChatEnt(st, rawName, preferHero = false) {
+    if (!st || !Array.isArray(st.ents) || !st.ents.length) return null;
+    const hero = st.ents.find(e => e.p) || null;
+    if (preferHero && hero) return hero;
+    const raw = String(rawName ?? '').trim();
+    if (!raw) return preferHero ? hero : null;
+    const clean = raw.replace(/\([^)]*\)/g, ' ').replace(/[:—–\-]+$/, '').replace(/\s+/g, ' ').trim();
+    const low = clean.toLowerCase();
+    // 1) Проверка на героя по имени персоны SillyTavern
+    const persona = String(C().name1 ?? '').trim().toLowerCase();
+    if (hero && persona && (low === persona || firstWord(low) === firstWord(persona))) return hero;
+    // 2) Точное совпадение или по первому слову
+    let ge = findEnt(st, clean) || findEnt(st, raw);
+    if (ge) return ge;
+    // 3) Кэш реплик и совпадение по основе слова (падежи/уменьшительные)
+    const cached = lookupSayEnt(clean) || lookupSayEnt(raw);
+    if (cached?.name) {
+        ge = st.ents.find(e => e.n === cached.name);
+        if (ge) return ge;
+    }
+    return st.ents.find(e => (e.g === 'Characters' || e.g === 'Спутники и творения') && (hasName(clean, e.n) || hasName(e.n, clean))) || null;
+}
+function openEntityCard(rawName, preferHero = false) {
+    if (!isActive()) return false;
+    const s = cfg();
+    const stNow = findState().state;
+    const ge = resolveChatEnt(stNow, rawName, preferHero);
+    if (!ge) {
+        const lbl = String(rawName ?? '').trim();
+        if (lbl) toast('info', `Карточка «${lbl}» не найдена`);
+        return false;
+    }
+    s.tab = ge.p ? 'player' : tabForGroup(ge.g);
+    if (s.tab === 'chars') {
+        const { old } = classifyChars(stNow, stNow.ents.filter(e => !e.p && e.g === 'Characters'));
+        if (old.some(e => e.n === ge.n)) oldCharsOpen = true;
+    }
+    if (narrow()) { openL = false; openGrim = false; }
+    s.rightMin = false;
+    openR = true;
+    if (!ge.p) openEnts.add(ge.n);
+    scrollActiveTab = true;
+    saveCfg();
+    refreshAll();
+    if (ge.p) {
+        const tb = document.querySelector('#hw-right .hw-tab-body');
+        if (tb) tb.scrollTop = 0;
+        const port = document.querySelector('#hw-right .hw-portrait');
+        if (port) {
+            port.classList.remove('hw-card-flash');
+            void port.offsetWidth;
+            port.classList.add('hw-card-flash');
+        }
+    } else {
+        const card = document.querySelector(`#hw-right .hw-ent[data-ent='${CSS.escape(ge.n)}']`);
+        if (card) {
+            card.scrollIntoView({ block: 'nearest' });
+            card.classList.remove('hw-card-flash');
+            void card.offsetWidth;
+            card.classList.add('hw-card-flash');
+        }
+    }
+    return true;
+}
+
 function onClick(ev) {
     const t = ev.target.closest('[data-act]');
     if (!t) return;
@@ -4988,18 +5059,7 @@ function onClick(ev) {
         case 'notop': toggleHideTopBar(); break;
         case 'hud-min': s.hudMin = !s.hudMin; saveCfg(); refreshAll(); break;
         case 'right-min': if (narrow()) openR = false; else s.rightMin = true; saveCfg(); applyLayout(); break;
-        case 'goto': {
-            const stNow = findState().state;
-            const ge = stNow.ents.find(e => e.n === entName);
-            s.tab = ge?.p ? 'player' : tabForGroup(ge?.g);
-            if (s.tab === 'chars') {
-                const { old } = classifyChars(stNow, stNow.ents.filter(e => !e.p && e.g === 'Characters'));
-                if (old.some(e => e.n === entName)) oldCharsOpen = true;
-            }
-            s.rightMin = false; openR = true; openEnts.add(entName); scrollActiveTab = true; saveCfg(); refreshAll();
-            document.querySelector(`#hw-right .hw-ent[data-ent='${CSS.escape(entName)}']`)?.scrollIntoView({ block: 'nearest' });
-            break;
-        }
+        case 'goto': openEntityCard(entName); break;
         case 'opt-toggle': s.optOpen = !s.optOpen; saveCfg(); renderOptions(); break;
         case 'opt': {
             const sg = ev.target.closest('.hw-sug');
@@ -5272,6 +5332,29 @@ function buildDom() {
             clearTimeout(t);
             t = setTimeout(decorateExtras, 80);
         }).observe(chatEl, { childList: true, subtree: true });
+        // Клик по иконке (или имени) персонажа/героя в ленте чата открывает его вкладку и карточку характеристик
+        chatEl.addEventListener('click', (ev) => {
+            if (!isActive()) return;
+            const sayHit = ev.target?.closest?.('.custom-hw-ava, .custom-hw-name');
+            if (sayHit) {
+                const sayBox = sayHit.closest('.custom-hw-say');
+                if (sayBox) {
+                    const rawName = sayBox.getAttribute('data-n') || sayBox.querySelector('.custom-hw-name')?.textContent || '';
+                    const isHeroSay = sayBox.classList.contains('hw-say-hero');
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    openEntityCard(rawName, isHeroSay);
+                    return;
+                }
+            }
+            const userAva = ev.target?.closest?.('.mes[is_user="true"] .mesAvatarWrapper, .mes[is_user="true"] .ch_name .name_text');
+            if (userAva && !ev.shiftKey) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                openEntityCard('', true);
+                return;
+            }
+        }, true);
         chatEl.addEventListener('click', (ev) => {
             const btn = ev.target.closest('.hw-scene-wrap [data-sact]');
             if (!btn) return;
