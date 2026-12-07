@@ -216,3 +216,25 @@ export function namesDelta(cur, want) {
     }
     return d;
 }
+
+
+export function makeLruCache(limit = 500) {
+    const map = new Map();
+    return {
+        get(k) {
+            if (!map.has(k)) return undefined;
+            const v = map.get(k);
+            map.delete(k);
+            map.set(k, v);
+            return v;
+        },
+        set(k, v) {
+            if (map.has(k)) map.delete(k);
+            map.set(k, v);
+            if (map.size > limit) map.delete(map.keys().next().value);
+            return v;
+        },
+        clear() { map.clear(); },
+        get size() { return map.size; },
+    };
+}
