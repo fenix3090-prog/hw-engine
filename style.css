@@ -182,7 +182,7 @@ body.hw-drag, body.hw-drag * { cursor: grabbing !important; user-select: none !i
 .hw-was { margin-top: 5px; color: var(--hw-dim); font-size: 11.5px; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
 .hw-attr-v.full + .hw-was { display: block; }
 .hw-attr-n span { color: var(--hw-gold); white-space: nowrap; }
-.hw-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #d8e85a; margin-left: 6px; vertical-align: middle; }
+.hw-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #4da6ff; box-shadow: 0 0 7px rgba(77, 166, 255, .75); margin-left: 6px; vertical-align: middle; }
 .hw-ent-img { border-radius: 12px; overflow: hidden; margin-bottom: 6px; }
 .hw-ent-img img { display: block; width: 100%; max-height: 340px; object-fit: cover; object-position: top; }
 .hw-loc { margin-top: 3px; font-weight: 400; font-size: 12px; color: var(--hw-dim); }
@@ -3990,3 +3990,259 @@ body.hw-on[data-hw-theme="oled"] {
     border: 1px solid rgba(255, 255, 255, .09);
     font-size: 12.5px;
 }
+
+
+/* ---- v19.2: Сворачиваемые эффекты, быстрое сворачивание правой панели, погода, кнопка карточки локации и настройка HUD ---- */
+.hw-fx-head { cursor: pointer; user-select: none; }
+.hw-fx-chev { font-size: 10px; opacity: .75; margin-right: 2px; color: var(--hw-fx-acc); }
+.hw-fx-card.folded .hw-fx-phase { cursor: pointer; margin-top: 2px; font-size: 11px; opacity: .88; }
+.hw-right-resize { width: 11px !important; cursor: pointer; }
+.hw-right-resize:hover { background: linear-gradient(90deg, rgba(230, 185, 92, .22), transparent); }
+.hw-right-edge-fold {
+    position: absolute;
+    left: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    z-index: 8;
+    width: 18px;
+    height: 54px;
+    border-radius: 9px;
+    border: 1px solid rgba(230, 185, 92, .45);
+    background: rgba(24, 22, 24, .92);
+    color: var(--hw-gold, #e6b95c);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 11px;
+    padding: 0;
+    opacity: .78;
+    transition: opacity .15s ease, background .15s ease, transform .15s ease;
+}
+.hw-right-edge-fold:hover { opacity: 1; background: rgba(230, 185, 92, .24); transform: translateY(-50%) scale(1.06); }
+@media (max-width: 1280px) { .hw-right-edge-fold { display: none !important; } }
+.hw-w-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 600;
+    background: rgba(92, 200, 255, .13);
+    border: 1px solid rgba(92, 200, 255, .36);
+    color: #b4e6ff;
+    cursor: pointer;
+}
+.hw-w-chip:hover { background: rgba(92, 200, 255, .24); color: #fff; }
+.hw-hud-loc { display: flex; align-items: center; gap: 5px; }
+.hw-hud-loc > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-loc-mkbtn {
+    flex: 0 0 auto;
+    border: 1px solid rgba(230, 185, 92, .52);
+    background: rgba(230, 185, 92, .16);
+    color: #fae1a2;
+    border-radius: 7px;
+    padding: 1px 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+}
+.hw-loc-mkbtn:hover { background: rgba(230, 185, 92, .3); color: #fff; }
+.hw-cur-locbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.hw-hud-cfgbtn { opacity: .72; }
+.hw-hud-cfgbtn:hover { opacity: 1; }
+.hw-hudcfg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; margin-top: 8px; }
+.hw-hudcfg-item { padding: 6px 8px; border-radius: 8px; background: rgba(255, 255, 255, .035); border: 1px solid rgba(255, 255, 255, .08); margin: 0 !important; gap: 7px; }
+.hw-hudcfg-item i { color: var(--hw-gold, #e6b95c); width: 14px; text-align: center; }
+.hw-ed-scnbar { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 8px; }
+.hw-ed-scnbar .menu_button { margin: 0; gap: 6px; }
+
+
+/* ---- v19.3: Визуальный календарь на месяц и Конструктор поэтажных планов ---- */
+.hw-cal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin: 6px 0 8px;
+}
+.hw-cal-head b { font-size: 15px; color: var(--hw-gold, #e6b95c); }
+.hw-cal-wds, .hw-cal-grid {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
+}
+.hw-cal-wds span {
+    text-align: center;
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--hw-dim, #9b968d);
+    padding-bottom: 4px;
+}
+.hw-cal-cell {
+    min-height: 44px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, .08);
+    background: rgba(255, 255, 255, .03);
+    color: #e6e0d5;
+    padding: 4px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    cursor: pointer;
+}
+.hw-cal-cell.empty { border-color: transparent; background: transparent; cursor: default; }
+.hw-cal-cell:hover:not(.empty) { border-color: var(--hw-gold, #e6b95c); }
+.hw-cal-cell.today { border-color: #4da6ff; background: rgba(77, 166, 255, .14); }
+.hw-cal-cell.sel { box-shadow: inset 0 0 0 1.5px var(--hw-gold, #e6b95c); background: rgba(230, 185, 92, .16); }
+.hw-cal-num { font-size: 12px; font-weight: 700; }
+.hw-cal-dots { display: flex; gap: 3px; flex-wrap: wrap; justify-content: center; }
+.hw-cal-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; }
+.hw-cal-dot.k-timer { background: #5cc8ff; }
+.hw-cal-dot.k-quest { background: #f2c94c; }
+.hw-cal-dot.k-project { background: #62d989; }
+.hw-cal-dot.k-world { background: #c58cff; }
+.hw-cal-leg {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--hw-dim, #9b968d);
+    margin: 8px 0;
+}
+.hw-cal-leg span { display: inline-flex; align-items: center; gap: 5px; }
+.hw-cal-day {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid rgba(255, 255, 255, .1);
+}
+.hw-cal-dayhd {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.hw-cal-ev {
+    padding: 6px 9px;
+    border-radius: 8px;
+    border-left: 3px solid #5cc8ff;
+    background: rgba(255, 255, 255, .04);
+    margin-bottom: 5px;
+    font-size: 12.5px;
+}
+.hw-cal-ev.k-quest { border-left-color: #f2c94c; }
+.hw-cal-ev.k-project { border-left-color: #62d989; }
+.hw-cal-ev.k-world { border-left-color: #c58cff; }
+.hw-cal-ev small { display: block; color: var(--hw-dim, #9b968d); margin-top: 2px; }
+
+.hw-fp-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0 8px;
+}
+.hw-fp-locsel { flex: 1 1 200px; margin: 0 !important; }
+.hw-fp-canvas { width: 100%; overflow-x: auto; margin: 6px 0; }
+.hw-fp-svg { width: 100%; height: auto; display: block; }
+.hw-fp-room:hover rect { stroke: #fff; fill: rgba(54, 48, 56, 0.96); }
+
+
+/* ---- v19.4: Статистика, Сейвы, Инспектор промпта и Авто-сводка «Ранее в истории» ---- */
+.hw-sv-btns { display: inline-flex; align-items: center; gap: 5px; }
+.hw-pi-ta {
+    width: 100%;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+    font-size: 11.5px !important;
+    line-height: 1.45 !important;
+    margin-top: 6px !important;
+}
+
+/* Дашборд статистики */
+.hw-st-kpis {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 7px;
+    margin: 6px 0 10px;
+}
+.hw-st-kpi {
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .09);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.hw-st-kpi b { font-size: 17px; color: var(--hw-gold, #e6b95c); font-variant-numeric: tabular-nums; }
+.hw-st-kpi span { font-size: 11px; color: var(--hw-dim, #9b968d); }
+.hw-st-bars { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+.hw-st-bar {
+    display: grid;
+    grid-template-columns: minmax(110px, 160px) 1fr 34px;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+}
+.hw-st-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #e2dcd0; }
+.hw-st-bar span i { color: var(--hw-gold, #e6b95c); width: 15px; }
+.hw-st-track {
+    height: 8px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .08);
+    overflow: hidden;
+}
+.hw-st-track i {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #d7a645, #f6dc96);
+    border-radius: 999px;
+}
+.hw-st-track.blue i {
+    background: linear-gradient(90deg, #3c8ce7, #68c5ff);
+}
+.hw-st-bar b { text-align: right; color: #f6dc96; font-variant-numeric: tabular-nums; }
+
+/* Авто-баннер «Ранее в истории» */
+.hw-recap-bar {
+    position: fixed;
+    top: calc(var(--topBarBlockSize, 45px) + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1020;
+    width: min(680px, 92vw);
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: rgba(22, 20, 24, .96);
+    border: 1px solid rgba(230, 185, 92, .55);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .6);
+    color: #ece6dc;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    transition: opacity .8s ease;
+}
+.hw-recap-bar.fade { opacity: 0; pointer-events: none; }
+.hw-rb-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.hw-rb-main b { color: var(--hw-gold, #e6b95c); }
+.hw-rb-main small { color: #b5afa4; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-rb-acts { flex: 0 0 auto; display: inline-flex; gap: 5px; }
+.hw-rb-acts button {
+    border: 1px solid rgba(230, 185, 92, .4);
+    background: rgba(230, 185, 92, .14);
+    color: #fae1a2;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.hw-rb-acts button:hover { background: rgba(230, 185, 92, .28); color: #fff; }
