@@ -2972,3 +2972,198 @@ body.hw-on #hw-map.open { display: flex; }
     border-color: rgba(230, 185, 92, .7);
     color: #fce29d;
 }
+
+
+/* ---- v18.5: Стили аномальных зон и тематических планов локаций ---- */
+.hw-mp-theme-pill {
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+    background: rgba(212, 128, 255, .14);
+    border: 1px solid rgba(212, 128, 255, .38);
+    color: #e4c2ff;
+}
+.hw-mp-badge.anomaly {
+    background: rgba(212, 128, 255, .18);
+    border-color: rgba(212, 128, 255, .55);
+    color: #eccfff;
+}
+@keyframes hwAnomAura {
+    0% { stroke-opacity: .7; stroke-width: 2; }
+    50% { stroke-opacity: .18; stroke-width: 5.5; }
+    100% { stroke-opacity: .7; stroke-width: 2; }
+}
+.hw-rg-anom-aura {
+    fill: rgba(212, 128, 255, .09);
+    stroke: #d480ff;
+    stroke-dasharray: 5 4;
+    animation: hwAnomAura 2.8s ease-in-out infinite;
+    pointer-events: none;
+}
+.hw-mp-svg-rg.theme-anomaly .hw-rg-fog ellipse {
+    fill: rgba(185, 110, 240, .12);
+    stroke: rgba(212, 128, 255, .32);
+}
+
+
+/* ---- v18.6: Тактический top-down план (дороги, реки, мосты, поля, деревья, геометрические постройки) ---- */
+.hw-td-citywall {
+    fill: rgba(230, 185, 92, .025);
+    stroke: rgba(185, 172, 148, .36);
+    stroke-width: 4.5;
+    stroke-linejoin: round;
+}
+.hw-td-field rect {
+    fill: rgba(112, 126, 74, .18);
+    stroke: rgba(154, 168, 108, .32);
+    stroke-width: 1;
+}
+.hw-td-field line {
+    stroke: rgba(170, 184, 124, .22);
+    stroke-width: 1;
+}
+.hw-td-river-bed {
+    fill: none;
+    stroke: rgba(45, 76, 98, .55);
+    stroke-width: 22;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-river {
+    fill: none;
+    stroke: rgba(82, 138, 178, .48);
+    stroke-width: 15;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-rift-glow {
+    fill: none;
+    stroke: rgba(196, 98, 255, .24);
+    stroke-width: 16;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-rift {
+    fill: none;
+    stroke: rgba(226, 145, 255, .62);
+    stroke-width: 3;
+    stroke-dasharray: 7 4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-road-curb.street {
+    fill: none;
+    stroke: rgba(88, 76, 60, .65);
+    stroke-width: 20;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-road-fill.street {
+    fill: none;
+    stroke: rgba(164, 148, 122, .34);
+    stroke-width: 15;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-road-curb.trail {
+    fill: none;
+    stroke: rgba(74, 66, 56, .5);
+    stroke-width: 13;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-road-fill.trail {
+    fill: none;
+    stroke: rgba(146, 134, 114, .26);
+    stroke-width: 9;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+.hw-td-road-curb.corridor {
+    fill: none;
+    stroke: rgba(145, 115, 115, .36);
+    stroke-width: 22;
+    stroke-linecap: square;
+    stroke-linejoin: miter;
+}
+.hw-td-road-fill.corridor {
+    fill: none;
+    stroke: rgba(58, 52, 56, .75);
+    stroke-width: 16;
+    stroke-linecap: square;
+    stroke-linejoin: miter;
+}
+.hw-td-plaza {
+    fill: rgba(164, 148, 122, .26);
+    stroke: rgba(185, 168, 140, .35);
+    stroke-width: 1.5;
+}
+.hw-td-bridge rect {
+    fill: #5a4938;
+    stroke: #c9b28e;
+    stroke-width: 1.4;
+}
+.hw-td-bridge line {
+    stroke: rgba(235, 218, 188, .48);
+    stroke-width: 1.1;
+}
+.hw-td-tree {
+    fill: rgba(78, 116, 72, .38);
+    stroke: rgba(114, 156, 102, .45);
+    stroke-width: 1.2;
+}
+.hw-td-link path {
+    stroke: rgba(230, 185, 92, .32);
+    stroke-width: 1.4;
+    stroke-dasharray: 4 4;
+}
+
+/* Геометрические постройки (фоновые и активные) */
+.hw-bld-sh {
+    fill: rgba(0, 0, 0, .48);
+    pointer-events: none;
+}
+.hw-bld.bg .hw-bld-body {
+    fill: rgba(78, 74, 70, .74);
+    stroke: rgba(205, 194, 176, .34);
+    stroke-width: 1.2;
+    transition: fill .14s ease, stroke .14s ease;
+}
+.hw-bld.bg .hw-bld-ridge {
+    stroke: rgba(225, 216, 200, .2);
+    stroke-width: 1;
+    fill: none;
+    pointer-events: none;
+}
+.hw-td-slot { cursor: pointer; }
+.hw-td-slot:hover .hw-bld.bg .hw-bld-body,
+.hw-td-slot.sel .hw-bld.bg .hw-bld-body {
+    fill: rgba(114, 98, 72, .88);
+    stroke: var(--hw-gold);
+    stroke-width: 2;
+}
+
+.hw-bld.active .hw-bld-body {
+    fill: rgba(88, 74, 54, .95);
+    stroke-width: 2.1;
+    transition: fill .14s ease, stroke-width .14s ease;
+}
+.hw-bld.active .hw-bld-ridge {
+    stroke: rgba(255, 240, 205, .28);
+    stroke-width: 1.2;
+    fill: none;
+    pointer-events: none;
+}
+.hw-rg-node.hw-td-active:hover .hw-bld.active .hw-bld-body,
+.hw-rg-node.hw-td-active.sel .hw-bld.active .hw-bld-body {
+    fill: rgba(116, 94, 62, .98);
+    stroke-width: 2.8;
+}
+.hw-td-nglyph {
+    font-size: 12px;
+    pointer-events: none;
+    paint-order: stroke;
+    stroke: #141311;
+    stroke-width: 2.5px;
+}
