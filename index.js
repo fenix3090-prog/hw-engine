@@ -1,4 +1,4 @@
-// HW Engine v18.10 — устойчивый парсер и автовосстановление JSON при генерации сложных шаблонов Гримуара, увеличенный лимит токенов.
+// HW Engine v18.12 — кнопка переноса в строку ввода для редактирования в каждом варианте ответа (+ все исправления v18.11).
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
 if (!globalThis._hwFetchPatched) {
@@ -136,7 +136,7 @@ const DEFAULTS = {
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
-    hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
+    hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -7887,6 +7887,7 @@ function renderLeft(st) {
         + (present.length ? `<div class='hw-chip'><span>В СЦЕНЕ</span> ${present.join(', ')}</div>` : '')
         + `<div class='hw-tools'>`
         + `<button data-act='update' title='Пересчитать карточки по последнему ходу'><i class='fa-solid fa-rotate'></i></button>`
+        + `<button data-act='sync' title='Синхронизировать всё: сверить ярлыки, эффекты, таймеры и часы без сдвига сюжета'><i class='fa-solid fa-check-double'></i></button>`
         + `<button data-act='nometa' title='Перегенерировать ответ без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i></button>`
         + `<button data-act='scene' title='Нарисовать текущую сцену с персонажами (картинка в ленту чата)'><i class='fa-solid fa-image'></i></button>`
         + `<button data-act='bg' title='Нарисовать фон чата: текущее место без персонажей'><i class='fa-solid fa-mountain-sun'></i></button>`
@@ -8001,23 +8002,34 @@ function extractCurrentPlaceClause(raw) {
     }
     return good.join('. ').replace(/\s+/g, ' ').trim();
 }
+function stripNonCurrentLocClauses(text) {
+    let s = String(text ?? '');
+    // Убираем упоминания прошлого расположения и происхождения («раньше лежал на 1 этаже», «поднят с 1-го этажа», «выкован в мастерской»)
+    s = s.replace(/(?:взят|перенес|унес|поднят|спущен|забран|снят|вынесен|выкован|создан|сделан|куплен|найден|добыт|привез|принес|украден)[а-яёa-z]*\s+(?:из|с|со|в|во|на)\s+(?:(?:1|2|перв[а-яё]*|втор[а-яё]*)(?:-(?:й|м|ом|го|му|е))?\s+этаж[а-яё]*|общ[а-яё]*\s+зал[а-яё]*|кухн[а-яё]*|столов[а-яё]*|чулан[а-яё]*|прихож[а-яё]*|спальн[а-яё]*|комнат[а-яё]*(?:\s+[а-яёa-z{}]+)?|сара[а-яё]*|склад[а-яё]*|мастерск[а-яё]*|подвал[а-яё]*|чердак[а-яё]*|купальн[а-яё]*|бан[еию]|двор[а-яё]*|деревн[а-яё]*|город[а-яё]*|рынк[а-яё]*)/gi, ' ');
+    s = s.replace(/(?:раньше|ранее|прежде|изначально|до\s+этого|бывш[а-яё]*)\s+(?:(?:лежал|стоял|находил|хранил|висел|был|принадлеж)[а-яё]*\s+)?[^.,;()\n—–]+/gi, ' ');
+    // Убираем функциональные ссылки («ключи от склада и подвала», «лестница на 1 этаж», «дверь в купальню»)
+    s = s.replace(/(?:ключ|отмычк|двер|замок|вход|лестниц|окн|проход)[а-яё]*\s+(?:от|в|во|на|к|из)\s+[^.,;()\n—–]+/gi, ' ');
+    s = s.replace(/(?:^|[^а-яёa-z0-9_])(?:от|для)\s+(?:склад[а-яё]*|подвал[а-яё]*|мастерск[а-яё]*|бан[ие]|сара[яе]|купальн[а-яё]*|чердак[а-яё]*|ворот[а-яё]*|калитк[а-яё]*|дом[а-яё]*|комнат[а-яё]*|1(?:-[ймгое]{1,2})?\s+этаж[а-яё]*|2(?:-[ймгое]{1,2})?\s+этаж[а-яё]*)/gi, ' ');
+    return s.replace(/\s+/g, ' ').trim();
+}
 function matchLocSectionInText(st, text) {
-    const low = String(text ?? '').toLowerCase();
+    const cleaned = stripNonCurrentLocClauses(text);
+    const low = cleaned.toLowerCase();
     if (!low.trim()) return null;
     const locs = (st?.ents || []).filter(e => e.g === 'Локации');
     const manor = locs.find(e => /усадьб|сильвер/i.test(e.n)) || locs[0] || null;
     const isManorEnt = (e) => !!e && (e === manor || /усадьб|сильвер/i.test(e.n));
 
     // Явный уход за пределы усадьбы («Вне усадьбы Сильверов, ушла через калитку по двору в сторону деревни»)
-    const leftManorRe = /(?:вне\s+(?:усадьб\w*|дома|поместь\w*)|за\s+пределами\s+(?:усадьб\w*|дома)|покинул\w*\s+(?:усадьб\w*|дом)|уш[ёе]л\w*\s+(?:из\s+усадьб\w*|из\s+дома|через\s+калитку|через\s+ворота|в\s+сторону|в\s+деревн\w*|в\s+город\w*)|выш[ёе]?л\w*\s+(?:из\s+усадьб\w*|из\s+дома|за\s+ворота|за\s+калитку)|в\s+сторону\s+(?:деревн\w*|город\w*|леса|тракт\w*)|на\s+пути\s+в|по\s+дороге\s+в)/i;
+    const leftManorRe = /(?:вне\s+(?:усадьб[а-яё]*|дома|поместь[а-яё]*)|за\s+пределами\s+(?:усадьб[а-яё]*|дома)|покинул[а-яё]*\s+(?:усадьб[а-яё]*|дом)|уш[ёе]л[а-яё]*\s+(?:из\s+усадьб[а-яё]*|из\s+дома|через\s+калитку|через\s+ворота|в\s+сторону|в\s+деревн[а-яё]*|в\s+город[а-яё]*)|выш[ёе]?л[а-яё]*\s+(?:из\s+усадьб[а-яё]*|из\s+дома|за\s+ворота|за\s+калитку)|в\s+сторону\s+(?:деревн[а-яё]*|город[а-яё]*|леса|тракт[а-яё]*)|на\s+пути\s+в|по\s+дороге\s+в)/i;
     const outsideManor = leftManorRe.test(low);
-    const transitYard = /(?:уш[ёе]л\w*|выш[ёе]?л\w*|прош[ёе]?л\w*|беж\w*|идёт|направля\w*)\s+(?:через|по)\s+(?:двор|калитк|ворот)/i.test(low);
+    const transitYard = /(?:уш[ёе]л|выш[ёе]?л|прош[ёе]?л|беж|идёт|направля)[а-яё]*\s+(?:через|по)\s+(?:двор|калитк|ворот)/i.test(low);
 
     // 1) Приоритет: конкретная комната подвала К1–К6 (только при позитивном нахождении, не после «не/без/о/из»)
     const cm = /(?:^|[^а-яёa-z0-9_])[кk]\s*([1-6])(?![0-9])/i.exec(low);
     if (cm && manor && !outsideManor) {
         const before = low.slice(Math.max(0, cm.index - 24), cm.index);
-        if (!/(?:не\s+зна\w*|не\s+был\w*|не\s+заход\w*|без|кроме|о\s+комнат\w*|об?\s+|про\s+|из\s+)\s*$/i.test(before)) {
+        if (!/(?:не\s+зна[а-яё]*|не\s+был[а-яё]*|не\s+заход[а-яё]*|без|кроме|о\s+комнат[а-яё]*|об?\s+|про\s+|из\s+)\s*$/i.test(before)) {
             const roomSub = `К${cm[1]}`;
             const key = `Подвал / ${roomSub}`;
             if (key in (manor.a || {})) {
@@ -8026,8 +8038,27 @@ function matchLocSectionInText(st, text) {
         }
     }
 
+    const lastHitPos = (rx) => {
+        let m, pos = -1;
+        const r = new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : rx.flags + 'g');
+        while ((m = r.exec(low)) !== null) pos = m.index;
+        return pos;
+    };
+    const heroEnt = (st?.ents || []).find(e => e.p);
+    const heroStems = [];
+    if (heroEnt?.n) { const hs = stem(heroEnt.n); if (hs && hs.length >= 3) heroStems.push(escRe(hs)); }
+    const pName = String(C().name1 ?? '').trim();
+    if (pName) { const ps = stem(pName); if (ps && ps.length >= 3 && !heroStems.includes(escRe(ps))) heroStems.push(escRe(ps)); }
+    const heroPat = heroStems.length ? `|${heroStems.join('|')}` : '';
+
+    // Явные указания этажа (любые падежи и форматы: «2 этаж», «2-й этаж», «на 2 этаже», «на 2-м этаже», «на втором этаже»)
+    const reF1Explicit = /(?:^|[^0-9])(?:1(?:-(?:й|м|ом|го|му|е))?|перв(?:ый|ом|ого|ому|ым|ой))\s+этаж[а-яё]*/i;
+    const reF2Explicit = /(?:^|[^0-9])(?:2(?:-(?:й|м|ом|го|му|е))?|втор(?:ой|ом|ого|ому|ым))\s+этаж[а-яё]*/i;
+    const reF1Room = /общ[а-яё]*\s+зал[а-яё]*|кухн[а-яё]*|столов[а-яё]*|прихож[а-яё]*|чулан[а-яё]*|(?:спальн[а-яё]*|комнат[а-яё]*)\s+(?:альберт|лили|родител)|внизу/i;
+    const reF2Room = new RegExp(`спальн[а-яё]*(?!\\s+(?:альберт|лили|родител))|комнат[а-яё]*\\s+(?:геро|роз|\\{\\{user\\}\\}|наш[а-яё]*|сво[а-яё]*|гостев[а-яё]*|пуст[а-яё]*${heroPat})|гостев[а-яё]*\\s+комнат[а-яё]*|наверху`, 'i');
+
     // 2) Совпадение по разделам всех открытых локаций
-    let best = null, bestScore = 0;
+    let best = null, bestScore = 0, bestPos = -1;
     for (const loc of locs) {
         if (outsideManor && isManorEnt(loc)) continue;
         const rawMention = hasName(low, loc.n) || (isManorEnt(loc) && /(?:в\s+доме|усадьб|сильвер|поместь)/i.test(low));
@@ -8040,35 +8071,57 @@ function matchLocSectionInText(st, text) {
             const tab = parts[0].trim();
             const subN = parts.slice(1).join(' / ').trim();
             if (/^облик\s+и\s+устав$/i.test(tab)) continue;
-            let score = 0;
+            let score = 0, pos = -1;
             const testTokens = [];
             if (subN) {
                 if (/^к[1-6]$/i.test(subN)) continue;
-                if (/1-?й\s+этаж/i.test(subN) && /(?:1-?й|перв\w*)\s+этаж|общ\w*\s+зал|кухн|столов|прихож|чулан/i.test(low)) score = 9;
-                else if (/2-?й\s+этаж/i.test(subN) && /(?:2-?й|втор\w*)\s+этаж|спальн\w*\s+(?:геро|роз|наверху)|наверху/i.test(low)) score = 9;
-                else if (/купальн/i.test(subN) && /купальн|бадь/i.test(low)) score = 10;
-                else if (/чердак/i.test(subN) && /чердак/i.test(low)) score = 10;
-                else if (/погреб/i.test(subN) && /погреб|вход\w*\s+в\s+подвал/i.test(low)) score = 8;
-                else if (/оград/i.test(subN) && !transitYard && /(?:во\s+двор\w*|на\s+двор\w*|\bдвор[еу]?\b|у\s+ворот|у\s+калитки)/i.test(low)) score = 7;
-                else if (/сарай|сад/i.test(subN) && /сара[йяею]|сад[уае]?\b|грядк|стойк[еу]/i.test(low)) score = 8;
-                else {
+                if (/1-?й\s+этаж/i.test(subN)) {
+                    const p1 = lastHitPos(reF1Explicit);
+                    const p2 = lastHitPos(reF1Room);
+                    if (p1 >= 0) { score = 12; pos = p1; }
+                    else if (p2 >= 0) { score = 9; pos = p2; }
+                } else if (/2-?й\s+этаж/i.test(subN)) {
+                    const p1 = lastHitPos(reF2Explicit);
+                    const p2 = lastHitPos(reF2Room);
+                    if (p1 >= 0) { score = 12; pos = p1; }
+                    else if (p2 >= 0) { score = 9; pos = p2; }
+                } else if (/купальн/i.test(subN)) {
+                    pos = lastHitPos(/купальн|бадь/i);
+                    if (pos >= 0) score = 10;
+                } else if (/чердак/i.test(subN)) {
+                    pos = lastHitPos(/чердак/i);
+                    if (pos >= 0) score = 10;
+                } else if (/погреб/i.test(subN)) {
+                    pos = lastHitPos(/погреб/i);
+                    if (pos >= 0) score = 9;
+                } else if (/оград/i.test(subN)) {
+                    if (!transitYard) {
+                        pos = lastHitPos(/(?:во\s+двор[а-яё]*|на\s+двор[а-яё]*|(?:^|[^а-яё])двор[еу]?(?![а-яё])|у\s+ворот|у\s+калитки)/i);
+                        if (pos >= 0) score = 7;
+                    }
+                } else if (/сарай|сад/i.test(subN)) {
+                    pos = lastHitPos(/сара[йяею]|(?:^|[^а-яё])сад[уае]?(?![а-яё])|грядк|стойк[еу]/i);
+                    if (pos >= 0) score = 9;
+                } else {
                     for (const w of subN.toLowerCase().match(/[а-яёa-z]{4,}/g) || []) testTokens.push(w);
-                    if (testTokens.length && testTokens.some(w => hasName(low, w))) score = 7;
+                    if (testTokens.length && testTokens.some(w => hasName(low, w))) { score = 7; pos = 0; }
                 }
             } else {
-                if (/мастерск/i.test(tab) && /мастерск/i.test(low)) score = 10;
-                else if (/склад/i.test(tab) && /склад/i.test(low)) score = 10;
-                else if (/бан[яиюе]/i.test(tab) && /\bбан[яиюе]\b|парн\w*/i.test(low)) score = 9;
-                else if (tab.length >= 4 && hasName(low, tab)) score = 6;
+                if (/мастерск/i.test(tab)) { pos = lastHitPos(/мастерск/i); if (pos >= 0) score = 10; }
+                else if (/склад/i.test(tab)) { pos = lastHitPos(/(?:^|[^а-яё])склад[еуа]?(?![а-яё])/i); if (pos >= 0) score = 10; }
+                else if (/бан[яиюе]/i.test(tab)) { pos = lastHitPos(/(?:^|[^а-яё])бан[яиюе](?![а-яё])|парн[а-яё]*/i); if (pos >= 0) score = 9; }
+                else if (tab.length >= 4 && hasName(low, tab)) { score = 6; pos = 0; }
             }
             if (score > 0 && locMention) score += 2;
-            if (score > bestScore) {
+            if (score > bestScore || (score === bestScore && score > 0 && pos > bestPos)) {
                 bestScore = score;
+                bestPos = pos;
                 best = { locEnt: loc, locName: loc.n, attrKey: k, tab, sub: subN, label: subN ? `${tab} · ${subN}` : tab, cellCode: '', isCell: false };
             }
         }
         if (locMention && bestScore < 4) {
             bestScore = 4;
+            bestPos = 0;
             best = { locEnt: loc, locName: loc.n, attrKey: '', tab: '', sub: '', label: loc.n, cellCode: '', isCell: false };
         }
     }
@@ -8080,8 +8133,8 @@ function extractShortPlacePhrase(raw) {
     const explicit = /(?:местоположение|локация|место|находится|сейчас\s+в|сейчас\s+на)\s*[:—–-]?\s*([^.;,\n]{3,42})/i.exec(clean);
     let out = explicit ? explicit[1].trim() : clean.split(/[.;\n]/)[0].trim();
     out = out.replace(/^(?:сейчас\s+|в\s+данный\s+момент\s+)/i, '').trim();
-    if (/^вне\s+усадьб\w*/i.test(out)) {
-        const destM = /(?:в\s+сторону\s+([а-яёa-z\s-]{3,24})|в\s+(деревн\w*|город\w*)|к\s+([а-яёa-z\s-]{3,24}))/i.exec(clean);
+    if (/^вне\s+усадьб[а-яё]*/i.test(out)) {
+        const destM = /(?:в\s+сторону\s+([а-яёa-z\s-]{3,24})|в\s+(деревн[а-яё]*|город[а-яё]*)|к\s+([а-яёa-z\s-]{3,24}))/i.exec(clean);
         const dest = (destM?.[1] || destM?.[2] || destM?.[3] || '').trim();
         out = dest ? `Вне усадьбы (${dest})` : 'Вне усадьбы';
     }
@@ -8184,53 +8237,162 @@ function getLocOccupants(st, locEnt, attrKey = null) {
 function stripItemProvenance(s) {
     // Убираем пояснения в скобках и указания происхождения/прошлых владельцев («подарок от X», «создано X», «снято с X», «для X»)
     let t = String(s ?? '').replace(/\([^()]*\)/g, ' ');
-    t = t.replace(/(?:подар\w*\s+от|создан\w*|сделан\w*|выкован\w*|зачарован\w*|снят\w*\s+с|забран\w*\s+у|бывш\w*|ранее\s+у|для)\s+[А-ЯЁA-Za-zа-яё{}]+(?:\s+[А-ЯЁA-Za-zа-яё{}]+)?/gi, ' ');
+    t = t.replace(/(?:подар[а-яё]*\s+от|создан[а-яё]*|сделан[а-яё]*|выкован[а-яё]*|зачарован[а-яё]*|снят[а-яё]*\s+с|забран[а-яё]*\s+у|бывш[а-яё]*|ранее\s+у|для)\s+[А-ЯЁA-Za-zа-яё{}]+(?:\s+[А-ЯЁA-Za-zа-яё{}]+)?/gi, ' ');
     return t.replace(/\s+/g, ' ').trim();
 }
-function isItemLeftInLocation(rawText) {
-    const low = String(rawText ?? '').toLowerCase();
+function isItemLeftInLocation(rawText, strict = false) {
+    const cleaned = stripNonCurrentLocClauses(rawText);
+    const low = cleaned.toLowerCase();
     if (!low) return false;
-    const placeRe = /(?:оставлен\w*|лежит|хранит\w*|лежат|убран\w*|висит|стоит|снят\w*|не\s+надет\w*|не\s+взят\w*|не\s+с\s+собой|находит\w*\s+(?:в|на)|на\s+столе|на\s+полке|на\s+тумб\w*|на\s+койке|на\s+лежанке|на\s+гвозде|на\s+чердак\w*|на\s+склад\w*|на\s+стойк\w*|на\s+стене|в\s+стойк\w*|в\s+сундук\w*|в\s+лар[еь]|в\s+шкаф\w*|в\s+чулан\w*|в\s+погреб\w*|в\s+комнат\w*|в\s+подвал\w*|в\s+мастерск\w*|в\s+спальн\w*|в\s+купальн\w*|в\s+бан[еи]|в\s+сара[ею]|в\s+дом[еу]|в\s+ящик\w*|в\s+обойм\w*|в\s+оружейн\w*|во\s+двор\w*|усадьба\s+сильверов\s*\/)/i;
-    if (placeRe.test(low)) return true;
-    // Если явно указано «У <Имя>» / «На <Имя>» (не предмет мебели/места) без указания места хранения — предмет на персонаже
-    if (/^(?:у|на)\s+(?:себя|себе|\{\{user\}\}|[а-яёa-z]{3,})\b/i.test(low)
-        && !/^(?:на\s+(?:столе|полке|полу|кровати|койке|тумб|алтар|склад|кухн|чердак|посту|улиц|гвозде|стойк)|у\s+(?:входа|двери|стены|окна|очага|печи|лежанки|стойк))\b/i.test(low)) {
-        return false;
+    const strongPlaceRe = /(?:оставлен[а-яё]*|лежит|лежат|хранит[а-яё]*|убран[а-яё]*|висит|висят|стоит|стоят|снят[а-яё]*|не\s+(?:на|о)дет[а-яё]*|не\s+взят[а-яё]*|не\s+с\s+собой|не\s+при\s+себе|спрятан[а-яё]*|положен[а-яё]*|сложен[а-яё]*|заперт[а-яё]*|забыт[а-яё]*|брошен[а-яё]*|находит[а-яё]*\s+(?:в|во|на)|в\s+другом\s+месте|на\s+(?:1|2|перв[а-яё]*|втор[а-яё]*)(?:-(?:й|м|ом|го|му|е))?\s+этаж[а-яё]*|на\s+стол[а-яё]*|на\s+полк[а-яё]*|на\s+тумб[а-яё]*|на\s+кроват[а-яё]*|на\s+койк[а-яё]*|на\s+лежанк[а-яё]*|на\s+гвозд[а-яё]*|на\s+вешалк[а-яё]*|на\s+крючк[а-яё]*|на\s+подоконник[а-яё]*|на\s+верстак[а-яё]*|на\s+алтар[а-яё]*|на\s+чердак[а-яё]*|на\s+склад[а-яё]*|на\s+стойк[а-яё]*|на\s+стен[а-яё]*|в\s+стойк[а-яё]*|в\s+сундук[а-яё]*|в\s+лар[еь]|в\s+шкаф[а-яё]*|в\s+шкатулк[а-яё]*|в\s+комод[а-яё]*|в\s+тумбочк[а-яё]*|в\s+гардероб[а-яё]*|в\s+корзин[а-яё]*|в\s+чулан[а-яё]*|в\s+кладов[а-яё]*|в\s+погреб[а-яё]*|в\s+ящик[а-яё]*|в\s+обойм[а-яё]*|в\s+оружейн[а-яё]*|в\s+углу|у\s+стен[а-яё]*|под\s+кроват[а-яё]*|под\s+подушк[а-яё]*|усадьба\s+сильверов\s*\/)/i;
+    if (strongPlaceRe.test(low)) return true;
+    if (strict) return false;
+    const roomRe = /(?:наверху|внизу|в\s+комнат[а-яё]*|в\s+подвал[а-яё]*|в\s+мастерск[а-яё]*|в\s+спальн[а-яё]*|в\s+купальн[а-яё]*|в\s+бан[еи]|в\s+сара[ею]|в\s+дом[еу]|в\s+общем\s+зале|на\s+кухн[а-яё]*|в\s+прихож[а-яё]*|во\s+двор[а-яё]*)/i;
+    return roomRe.test(low);
+}
+function findExplicitItemWearer(chars, rawText) {
+    const cleaned = stripNonCurrentLocClauses(rawText);
+    if (!cleaned) return null;
+    const pName = String(C().name1 ?? '').trim();
+    // Сначала проверяем НЕ-героев (если написано «Хозяин: герой, но надето на Розу», побеждает Роза), затем героя
+    const ordered = [...chars.filter(c => !c.p), ...chars.filter(c => c.p)];
+    const bodyPart = '(?:шее|руке|руках|пальце|пальцах|запясть[еи]|поясе|голове|теле|груди|талии|ноге|лодыжке|плече|ушах|ухе|соск[ае]х|кармане|сумке)';
+    for (const ch of ordered) {
+        const tokens = [];
+        if (ch.p) {
+            tokens.push('\\{\\{user\\}\\}', 'геро[йяюе]', 'владык[аиеу]', 'себе', 'себя');
+            if (pName) {
+                const stP = stem(pName);
+                if (stP) tokens.push(`${escRe(stP)}[а-яёa-z]*`);
+            }
+        }
+        const stw = stem(ch.n);
+        if (stw) tokens.push(`${escRe(stw)}[а-яёa-z]*`);
+        if (!tokens.length) continue;
+        const whoPat = `(?:${tokens.join('|')})(?![а-яёa-z0-9_])`;
+        const wearRe = new RegExp(
+            `(?:(?:на|о)дет[а-яё]*\\s+на|натянут[а-яё]*\\s+на|заст[ёе]гнут[а-яё]*\\s+на|закрепл[ёе]н[а-яё]*\\s+на|носит|сейчас\\s+(?:на|у)|передан[а-яё]*|отдан[а-яё]*|вруч[ёе]н[а-яё]*|на\\s+${bodyPart}\\s+у|в\\s+${bodyPart}\\s+у|при\\s+себе\\s+у)\\s+${whoPat}`
+            + `|(?:(?:на|о)дет[а-яё]*|заст[ёе]гнут[а-яё]*)\\s+на\\s+${bodyPart}\\s+${whoPat}`
+            + `|(?:^|[^а-яёa-z0-9_])у\\s+${whoPat}\\s+(?:на\\s+${bodyPart}|в\\s+${bodyPart}|при\\s+себе|с\\s+собой)`
+            + (!ch.p ? `|(?:[,;(—–]|(?:^|[^а-яё])но(?![а-яё]))\\s*(?:на|у)\\s+${whoPat}` : `|(?:^|[^а-яё])(?:на\\s+себе|при\\s+себе|с\\s+собой)(?![а-яё])`),
+            'i'
+        );
+        if (wearRe.test(cleaned)) return ch;
     }
-    return false;
+    return null;
+}
+function findItemInLocCards(st, itemEnt) {
+    const itemKeyWord = String(itemEnt?.n || '').replace(/\([^)]*\)/g, '').trim();
+    if (itemKeyWord.length < 4) return null;
+    const iLow = itemKeyWord.toLowerCase();
+    const iWords = iLow.split(/[\s—–\-,:]+/).filter(w => w.length >= 4).slice(0, 2);
+    const locs = (st?.ents || []).filter(e => e.g === 'Локации');
+    for (const loc of locs) {
+        for (const [k, v] of Object.entries(loc.a || {})) {
+            if (/^облик\s+и\s+устав$/i.test(k.trim())) continue;
+            const txt = String(v ?? '').toLowerCase();
+            if (!txt) continue;
+            if (txt.includes(iLow) || (iWords.length >= 2 && iWords.every(w => txt.includes(stem(w))))) {
+                const parts = k.split(/\s+\/\s+/);
+                const tab = parts[0].trim();
+                const subN = parts.slice(1).join(' / ').trim();
+                return { locEnt: loc, locName: loc.n, attrKey: k, tab, sub: subN, label: subN ? `${tab} · ${subN}` : tab, cellCode: '', isCell: false };
+            }
+        }
+    }
+    return null;
 }
 function getItemHolders(st, itemEnt) {
     if (!st || !itemEnt) return { chars: [], loc: null };
     const chars = (st.ents || []).filter(e => e.g === 'Characters');
-    const ownerFields = [
-        itemEnt.a?.['Владелец и место'],
-        itemEnt.a?.['Владелец'],
-        itemEnt.a?.['Носитель'],
-        itemEnt.a?.['Местоположение'],
-    ].filter(Boolean).join(' ').trim();
+    const ownerKeys = ['Владелец и место', 'Владелец', 'Носитель', 'Местоположение'];
+    const ownerFields = ownerKeys.map(k => itemEnt.a?.[k]).filter(Boolean).join(' ').trim();
+    const otherFields = Object.entries(itemEnt.a || {})
+        .filter(([k, v]) => !ownerKeys.includes(k) && v)
+        .map(([, v]) => String(v))
+        .join('\n').trim();
 
-    const cleanOwner = stripItemProvenance(ownerFields);
-    let loc = matchLocSectionInText(st, ownerFields || itemEnt.a?.['Описание и свойства'] || '');
+    const cleanOwner = stripItemProvenance(stripNonCurrentLocClauses(ownerFields));
+    const locFromOwner = ownerFields ? matchLocSectionInText(st, ownerFields) : null;
+    const locFromOther = otherFields ? matchLocSectionInText(st, otherFields) : null;
+    const locFromCards = findItemInLocCards(st, itemEnt);
 
-    // 1) Проверяем исходный ownerFields (вместе со скобками!) — если предмет лежит в сарае/на складе/в стойке/на столе, он не на персонаже
-    if (ownerFields && isItemLeftInLocation(ownerFields)) {
-        return { chars: [], loc };
+    // Если в описании («Описание и свойства» и др.) уточнено текущее место/этаж, а в поле владельца его нет или там старый этаж — берём актуальное
+    let loc = locFromOwner;
+    if (locFromOther && locFromOther.attrKey) {
+        if (!loc || !loc.attrKey) loc = locFromOther;
+        else if (loc.attrKey !== locFromOther.attrKey && /(?:сейчас|теперь|перенес|находит|лежит|хранит|стоит|висит|оставлен|убран|на\s+2|втор[а-яё]*\s+этаж|в\s+спальн)/i.test(otherFields)) {
+            loc = locFromOther;
+        }
+    }
+    if (!loc && locFromOther) loc = locFromOther;
+
+    // 1) Явный активный носитель («надето/одето на Розу», «носит Лили», «на шее у ...», «при себе у ...») имеет наивысший приоритет над формальным хозяином
+    const wearer = findExplicitItemWearer(chars, ownerFields) || findExplicitItemWearer(chars, otherFields);
+    if (wearer) {
+        return { chars: [wearer], loc: null };
+    }
+
+    // 2) Проверяем «Экипировка» / «Инвентарь» всех персонажей
+    const itemKeyWord = String(itemEnt.n || '').replace(/\([^)]*\)/g, '').trim();
+    const iLow = itemKeyWord.toLowerCase();
+    const iWords = iLow.split(/[\s—–\-,:]+/).filter(w => w.length >= 4).slice(0, 2);
+    const charEquipState = new Map();
+    let equipStoredLoc = null;
+    if (itemKeyWord.length >= 4) {
+        for (const ch of chars) {
+            const eqRaw = `${ch.a?.['Экипировка'] || ''}\n${ch.a?.['Инвентарь'] || ''}`;
+            for (const line of eqRaw.split(/[\n;]+/)) {
+                const ll = line.toLowerCase();
+                if (!ll.trim()) continue;
+                const matchesItem = ll.includes(iLow) || (iWords.length >= 2 && iWords.every(w => ll.includes(stem(w))));
+                if (!matchesItem) continue;
+                if (isItemLeftInLocation(ll, false) || /(?:^|[^а-яё])(?:без|нет)(?![а-яё])/i.test(ll)) {
+                    charEquipState.set(ch.n, 'stored');
+                    const lineLoc = matchLocSectionInText(st, ll);
+                    if (lineLoc) equipStoredLoc = lineLoc;
+                } else {
+                    charEquipState.set(ch.n, 'worn');
+                }
+                break;
+            }
+        }
+    }
+
+    // Если НЕ-герой явно носит предмет в своей «Экипировке» — показываем реального носителя (даже если хозяин по карточке — герой!)
+    const activeOtherWearer = chars.find(ch => !ch.p && charEquipState.get(ch.n) === 'worn');
+    if (activeOtherWearer) {
+        return { chars: [activeOtherWearer], loc: null };
+    }
+
+    // 3) Если в поле владельца ИЛИ в описании предмета указано, что вещь лежит/хранится/находится в помещении/шкафу/на этаже/в другом месте — она НЕ на герое
+    if ((ownerFields && isItemLeftInLocation(ownerFields, false)) || (otherFields && isItemLeftInLocation(otherFields, true))) {
+        const bestLoc = (loc && loc.attrKey) ? loc : (equipStoredLoc || locFromCards || loc);
+        return { chars: [], loc: bestLoc };
+    }
+
+    // 4) Если в поле владельца упоминается только формальное «хозяин/принадлежит», но карточка локации явно содержит этот предмет — показываем локацию
+    const formalOwnerOnly = /(?:хозяин|владелец|собственност|принадлеж)/i.test(ownerFields) && !/(?:у\s+себя|на\s+себе|при\s+себе|с\s+собой|носит|(?:на|о)дет)/i.test(ownerFields);
+    if (formalOwnerOnly && (loc || locFromCards)) {
+        const bestLoc = (loc && loc.attrKey) ? loc : (locFromCards || loc);
+        return { chars: [], loc: bestLoc };
     }
 
     const found = [];
     const seen = new Set();
     const pushChar = (ch) => { if (ch && !seen.has(ch.n)) { seen.add(ch.n); found.push(ch); } };
 
-    // 2) Ищем активного носителя в очищенном поле «Владелец и место»
+    // 5) Ищем носителя в очищенном поле «Владелец и место» (если он не убрал вещь на хранение в своём инвентаре)
     if (cleanOwner) {
         for (const ch of chars) {
+            if (charEquipState.get(ch.n) === 'stored') continue;
             if (hasCharMention(cleanOwner, ch) && !isNegatedMention(cleanOwner, ch.n)) pushChar(ch);
         }
         if (found.length > 1) {
             const direct = found.filter(ch => {
                 if (ch.p && /(?:^|[\s,;])(?:у\s+себя|на\s+себе|у\s+\{\{user\}\}|на\s+\{\{user\}\}|\{\{user\}\})/i.test(cleanOwner)) return true;
                 const stw = stem(ch.n);
-                return stw && new RegExp(`(?:^|[\\s,;])(?:у|на|носит|надет\\w*\\s+на)\\s+${escRe(stw)}|^${escRe(stw)}`, 'i').test(cleanOwner);
+                return stw && new RegExp(`(?:^|[\\s,;])(?:у|на|носит|(?:на|о)дет[а-яё]*\\s+на)\\s+${escRe(stw)}|^${escRe(stw)}`, 'i').test(cleanOwner);
             });
             if (direct.length) return { chars: [direct[0]], loc: null };
             return { chars: [found[0]], loc: null };
@@ -8238,33 +8400,18 @@ function getItemHolders(st, itemEnt) {
         if (found.length === 1) return { chars: found, loc: null };
     }
 
-    // 3) Если поле «Владелец и место» пустое или не содержит имени — проверяем «Экипировка» / «Инвентарь» персонажей
-    // Важно: если в строке указано место хранения («— в сарае, в стойке», «(на складе)», «снят»), предмет НЕ считается надетым!
+    // 6) Если поле владельца пустое или владелец убрал вещь — проверяем, есть ли активный носитель в «Экипировке»
     if (!cleanOwner || /^(?:неизвестно|нет|—|-)$/i.test(cleanOwner)) {
-        const itemKeyWord = String(itemEnt.n || '').replace(/\([^)]*\)/g, '').trim();
-        if (itemKeyWord.length >= 4) {
-            const iLow = itemKeyWord.toLowerCase();
-            const iWords = iLow.split(/[\s—–\-,:]+/).filter(w => w.length >= 4).slice(0, 2);
-            for (const ch of chars) {
-                if (seen.has(ch.n)) continue;
-                const eqRaw = `${ch.a?.['Экипировка'] || ''}\n${ch.a?.['Инвентарь'] || ''}`;
-                for (const line of eqRaw.split(/[\n;]+/)) {
-                    const ll = line.toLowerCase();
-                    if (!ll.trim()) continue;
-                    const matchesItem = ll.includes(iLow) || (iWords.length >= 2 && iWords.every(w => ll.includes(stem(w))));
-                    if (!matchesItem) continue;
-                    if (isItemLeftInLocation(ll) || /(?:без\b|нет\b)/i.test(ll)) {
-                        if (!loc) loc = matchLocSectionInText(st, ll);
-                        continue;
-                    }
-                    pushChar(ch);
-                    break;
-                }
-            }
+        for (const ch of chars) {
+            if (charEquipState.get(ch.n) === 'worn') { pushChar(ch); break; }
         }
     }
 
-    return { chars: found, loc: found.length ? null : loc };
+    if (!found.length) {
+        const bestLoc = (loc && loc.attrKey) ? loc : (equipStoredLoc || locFromCards || loc);
+        return { chars: [], loc: bestLoc };
+    }
+    return { chars: found, loc: null };
 }
 function renderWhoChips(list, compact = false) {
     if (!list || !list.length) return '';
@@ -8643,13 +8790,16 @@ function renderRight(st) {
 
     const worldOn = !['player', 'chars', 'items', 'timers', 'locs'].includes(s.tab);
     const dot = (on) => (on ? `<i class='hw-dot'></i>` : '');
-    return `<div class='hw-tabs'>`
+    const wideOn = !!s.rightWide || (Number.isFinite(Number(s.rightW)) && Number(s.rightW) > 0);
+    return `<div class='hw-right-resize' title='Потяните за левый край, чтобы изменить ширину панели (двойной клик — сброс)'></div>`
+        + `<div class='hw-tabs'>`
         + `<button data-act='tab' data-tab='player' class='${s.tab === 'player' ? 'on' : ''}'>Игрок${dot(st.chg?.[p.n])}</button>`
         + `<button data-act='tab' data-tab='chars' class='${s.tab === 'chars' ? 'on' : ''}'>Персонажи${dot(hasChg(chars))}</button>`
         + `<button data-act='tab' data-tab='items' class='${s.tab === 'items' ? 'on' : ''}'>Предметы${items.length ? ` (${items.length})` : ''}${dot(hasChg(items))}</button>`
         + `<button data-act='tab' data-tab='timers' class='${s.tab === 'timers' ? 'on' : ''}'>Таймеры${tmCount ? ` (${tmCount})` : ''}${dot(tmChg)}</button>`
         + `<button data-act='tab' data-tab='world' class='${worldOn ? 'on' : ''}'>Мир${dot(hasChg(others))}</button>`
         + `<button data-act='tab' data-tab='locs' class='${s.tab === 'locs' ? 'on' : ''}'>Локации${locs.length ? ` (${locs.length})` : ''}${dot(hasChg(locs))}</button>`
+        + `<button data-act='right-wide' class='hw-x hw-rwide-btn${wideOn ? ' on' : ''}' title='${wideOn ? 'Вернуть стандартную ширину панели' : 'Расширить правую панель для удобного чтения карточек'}'><i class='fa-solid ${wideOn ? 'fa-down-left-and-up-right-to-center' : 'fa-up-right-and-down-left-from-center'}'></i></button>`
         + `<button data-act='right-min' class='hw-x' title='Свернуть панель'><i class='fa-solid fa-angles-right'></i></button>`
         + `</div><div class='hw-tab-body'>${body}</div>`;
 }
@@ -8668,7 +8818,7 @@ function renderOptions() {
     const s = cfg();
     el.style.display = 'block';
     el.innerHTML = `<div class='hw-opt-head'><span>ВАРИАНТЫ (${opts.length})</span><button type='button' data-act='opt-toggle'>${s.optOpen ? `<i class='fa-solid fa-chevron-down'></i> Скрыть` : `<i class='fa-solid fa-chevron-up'></i> Показать`}</button></div>`
-        + (s.optOpen ? `<div class='hw-opt-list'>${opts.map((o, i) => `<div class='hw-opt' role='button' tabindex='0' data-act='opt' data-i='${i}' title='Клик — отправить, Shift+клик — вставить в поле ввода'><b>${i + 1}</b> <span class='hw-opt-txt'>${rich(sub(o), `opt|${i}`)}</span></div>`).join('')}</div>` : '');
+        + (s.optOpen ? `<div class='hw-opt-list'>${opts.map((o, i) => `<div class='hw-opt' role='button' tabindex='0' data-act='opt' data-i='${i}' title='Клик — отправить сразу; кнопка справа или Shift+клик — перенести в строку ввода для редактирования'><b>${i + 1}</b> <span class='hw-opt-txt'>${rich(sub(o), `opt|${i}`)}</span><button type='button' class='hw-opt-edit' data-act='opt-fill' data-i='${i}' title='Перенести в строку ввода для редактирования' aria-label='Перенести в строку ввода для редактирования'><i class='fa-solid fa-pen-to-square'></i></button></div>`).join('')}</div>` : '');
 }
 // 2.4: мысль, записанная как «*текст*» (курсив внутри кавычек), — тоже голубая; остальные варианты красит style.css
 const Q_EDGE = /^[\s«»"“”„'.,!?…—–-]*$/;
@@ -9165,6 +9315,14 @@ function applyLayout() {
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     if (!left || !right) return;
     document.body.classList.toggle('hw-rmin', !nw && !!s.rightMin);
+    const hasCustomRW = !nw && !s.rightMin && Number.isFinite(Number(s.rightW)) && Number(s.rightW) > 0;
+    const autoWide = !nw && !s.rightMin && (openEnts.size > 0 || s.tab === 'player');
+    document.body.classList.toggle('hw-rwide', !nw && !s.rightMin && (!!s.rightWide || autoWide || hasCustomRW));
+    if (hasCustomRW) {
+        right.style.width = clamp(Math.round(Number(s.rightW)), 310, Math.max(380, Math.round(window.innerWidth * 0.78))) + 'px';
+    } else {
+        right.style.width = '';
+    }
     left.classList.toggle('open', nw && openL);
     right.classList.toggle('open', nw && openR);
     left.classList.toggle('hw-min', !!s.hudMin);
@@ -9740,10 +9898,111 @@ async function memoryBooksRepairDialog() {
     await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
 }
 
-function helpDialog() {
+async function runScenarioCmdDialog(cmd) {
+    if (!cmd) return;
     const c = C();
-    const rows = S.slash_commands.map(x => `<tr><td><code>/${esc(x.name)}</code></td><td>${x.mode === 'aside' ? 'сводка' : 'сюжет'}</td><td>${esc(x.description)}</td></tr>`).join('');
-    c.callGenericPopup(`<div class='hw-aside'><h3>Команды игры</h3><p>Вводятся в поле сообщения, например <code>/осмотр Лили</code>. «Сюжет» — действие в истории; «сводка» — справка во всплывающем окне, время не идёт.</p><table>${rows}</table><p><code>/фото</code> — нарисовать текущую сцену; <code>/хроника</code> — долгая память игры; <code>/hw-update</code> — пересчитать карточки по последнему ходу; <code>/hw-portraits</code> — портреты всем персонажам без картинки; <code>/hw-state</code> — состояние (JSON); <code>/hw-import</code> — умный импорт.</p></div>`, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
+    const st = findState().state;
+    const chars = (st.ents || []).filter(e => e.g === 'Characters' && !e.p);
+    const { now, recent } = classifyChars(st, chars);
+    const locs = (st.ents || []).filter(e => e.g === 'Локации');
+    const chips = [...now, ...recent, ...locs].slice(0, 12).map(e => firstWord(e.n));
+    const uniqueChips = [...new Set(chips)];
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3>/${esc(cmd.name)} <small class='hw-cmd-mode ${cmd.mode === 'aside' ? 'aside' : 'story'}'>${cmd.mode === 'aside' ? 'сводка' : 'сюжет'}</small></h3>`
+        + `<p class='hw-ed-note'>${esc(cmd.description || '')}</p>`
+        + (uniqueChips.length ? `<label>Быстрый выбор цели (необязательно)</label><div class='hw-gr-chips'>${uniqueChips.map(nm => `<button type='button' class='hw-gr-chip' data-ctgt='${esc(nm)}'>${esc(nm)}</button>`).join('')}</div>` : '')
+        + `<label>Цель или уточнение (можно оставить пустым)</label>`
+        + `<input class='text_pole' data-carg='1' placeholder='например: Лили или оставьте пустым'>`;
+
+    root.addEventListener('click', (ev) => {
+        const ch = ev.target.closest('[data-ctgt]');
+        if (!ch) return;
+        const inp = root.querySelector(`[data-carg='1']`);
+        if (!inp) return;
+        const already = ch.classList.contains('on');
+        root.querySelectorAll('[data-ctgt]').forEach(x => x.classList.remove('on'));
+        if (already) inp.value = '';
+        else { ch.classList.add('on'); inp.value = ch.dataset.ctgt; }
+        inp.focus();
+    });
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Выполнить', cancelButton: 'Отмена' });
+    if (!ok) return;
+    const arg = String(root.querySelector(`[data-carg='1']`)?.value || '').trim();
+    if (cmd.mode === 'aside') await runAside(cmd, arg);
+    else await runStory(cmd, arg);
+}
+async function helpDialog() {
+    const c = C();
+    const utilCmds = [
+        { name: 'фото', desc: 'Нарисовать текущую сцену с персонажами' },
+        { name: 'фон', desc: 'Нарисовать фон чата (текущее место без персонажей)' },
+        { name: 'хроника', desc: 'Открыть хронику — долгую память игры' },
+        { name: 'гримуар', desc: 'Открыть или закрыть Гримуар Владыки' },
+        { name: 'антимета', desc: 'Перегенерировать последний ответ без метагейминга' },
+        { name: 'hw-sync', desc: 'Синхронизировать все ярлыки, эффекты, таймеры и часы' },
+        { name: 'hw-update', desc: 'Пересчитать карточки по последнему ходу' },
+        { name: 'hw-portraits', desc: 'Нарисовать портреты всем персонажам без картинки' },
+        { name: 'hw-state', desc: 'Показать или править состояние мира (JSON)' },
+        { name: 'hw-import', desc: 'Умный импорт данных из другой игры' },
+        { name: 'hw-mb-fix', desc: 'Диагностика и ремонт Memory Books' },
+    ];
+    const rows = (S.slash_commands || []).map(x =>
+        `<tr>`
+        + `<td class='hw-cmd-cell'><button type='button' class='hw-cmd-btn' data-hcmd='scn' data-name='${esc(x.name)}' title='Клик — выполнить /${esc(x.name)}; Shift+клик — вставить в поле ввода'>/${esc(x.name)}</button>`
+        + `<button type='button' class='hw-cmd-fill' data-hcmd='fill' data-name='${esc(x.name)}' title='Вставить /${esc(x.name)} в поле ввода'><i class='fa-regular fa-keyboard'></i></button></td>`
+        + `<td><span class='hw-cmd-mode ${x.mode === 'aside' ? 'aside' : 'story'}'>${x.mode === 'aside' ? 'сводка' : 'сюжет'}</span></td>`
+        + `<td>${esc(x.description)}</td></tr>`
+    ).join('');
+    const utilHtml = utilCmds.map(u =>
+        `<div class='hw-cmd-urow'>`
+        + `<button type='button' class='hw-cmd-btn util' data-hcmd='util' data-name='${esc(u.name)}' title='Клик — выполнить /${esc(u.name)}; Shift+клик — вставить в поле ввода'>/${esc(u.name)}</button>`
+        + `<button type='button' class='hw-cmd-fill' data-hcmd='fill' data-name='${esc(u.name)}' title='Вставить /${esc(u.name)} в поле ввода'><i class='fa-regular fa-keyboard'></i></button>`
+        + `<span>${esc(u.desc)}</span></div>`
+    ).join('');
+
+    const root = document.createElement('div');
+    root.className = 'hw-aside hw-cmd-dlg';
+    root.innerHTML = `<h3>Команды игры</h3>`
+        + `<p class='hw-cmd-hint'>Нажмите на любую команду, чтобы выполнить её. <b>Shift+клик</b> или значок <i class='fa-regular fa-keyboard'></i> — вставить команду в поле ввода. «Сюжет» — действие в истории; «сводка» — справка во всплывающем окне, время не идёт.</p>`
+        + `<table>${rows}</table>`
+        + `<h4>Служебные команды движка</h4>`
+        + `<div class='hw-cmd-ulist'>${utilHtml}</div>`;
+
+    let picked = null;
+    root.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-hcmd]');
+        if (!b) return;
+        picked = { kind: ev.shiftKey ? 'fill' : b.dataset.hcmd, name: b.dataset.name };
+        root.closest('dialog')?.querySelector('.popup-button-ok, .popup-button-cancel')?.click();
+    });
+
+    await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
+    if (!picked) return;
+    if (picked.kind === 'fill') {
+        sendText(`/${picked.name} `, true);
+        return;
+    }
+    if (picked.kind === 'scn') {
+        const cmd = (S.slash_commands || []).find(x => x.name === picked.name);
+        if (cmd) await runScenarioCmdDialog(cmd);
+        return;
+    }
+    switch (picked.name) {
+        case 'фото': queueImg(() => sceneImage()); break;
+        case 'фон': queueImg(() => placeImage(false, true)); break;
+        case 'хроника': memoryDialog(); break;
+        case 'гримуар': openGrim = !openGrim; if (openGrim) renderGrim(); applyLayout(); break;
+        case 'антимета': regenNoMeta(false); break;
+        case 'hw-sync': queueUpdate(syncAllNow); break;
+        case 'hw-update': updateLast(); break;
+        case 'hw-portraits': portraitsForAll(); break;
+        case 'hw-state': stateJson(); break;
+        case 'hw-import': importDialog(); break;
+        case 'hw-mb-fix': memoryBooksRepairDialog(); break;
+        default: sendText(`/${picked.name} `, true); break;
+    }
 }
 function memoryDialog() {
     const c = C(), st = findState().state;
@@ -10225,7 +10484,11 @@ async function sendText(text, onlyFill) {
     ta.value = text;
     ta.dispatchEvent(new Event('input', { bubbles: true }));
     if (!onlyFill) document.getElementById('send_but')?.click();
-    else ta.focus();
+    else {
+        ta.focus();
+        try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) { /* noop */ }
+        ta.scrollTop = ta.scrollHeight;
+    }
 }
 function openSettings() {
     const drawer = document.getElementById('hw_settings');
@@ -10483,12 +10746,19 @@ function onClick(ev) {
         case 'fullscreen': toggleFullscreen(); break;
         case 'notop': toggleHideTopBar(); break;
         case 'hud-min': s.hudMin = !s.hudMin; saveCfg(); refreshAll(); break;
+        case 'right-wide': if (s.rightWide || (Number.isFinite(Number(s.rightW)) && Number(s.rightW) > 0)) { s.rightWide = false; s.rightW = null; } else { s.rightWide = true; } saveCfg(); refreshAll(); break;
         case 'right-min': if (narrow()) openR = false; else s.rightMin = true; saveCfg(); applyLayout(); break;
         case 'goto': ev.stopPropagation(); openEntityCard(entName); break;
         case 'goto-loc': ev.stopPropagation(); openLocationSection(t.dataset.loc, t.dataset.ltab || '', t.dataset.lsub || ''); break;
         case 'item-cat': s.itemCat = t.dataset.icat || 'all'; saveCfg(); refreshAll(); break;
         case 'item-clr': itemSearch = ''; refreshAll(); break;
         case 'opt-toggle': s.optOpen = !s.optOpen; saveCfg(); renderOptions(); break;
+        case 'opt-fill': {
+            ev.stopPropagation();
+            const o = parseOptions()[Number(t.dataset.i)];
+            if (o) sendText(sub(o), true);
+            break;
+        }
         case 'opt': {
             const sg = ev.target.closest('.hw-sug');
             if (sg) { openSugModal(sg); break; }
@@ -10665,6 +10935,40 @@ function buildDom() {
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     left.addEventListener('click', onClick);
     right.addEventListener('click', onClick);
+    right.addEventListener('dblclick', (ev) => {
+        if (ev.target.closest('.hw-right-resize')) {
+            cfg().rightW = null;
+            cfg().rightWide = false;
+            saveCfg();
+            refreshAll();
+        }
+    });
+    right.addEventListener('pointerdown', (ev) => {
+        if (!ev.target.closest('.hw-right-resize') || narrow()) return;
+        ev.preventDefault();
+        const startX = ev.clientX;
+        const startW = right.getBoundingClientRect().width;
+        let moved = false;
+        const move = (e) => {
+            moved = true;
+            const maxW = Math.max(380, Math.round(window.innerWidth * 0.78));
+            cfg().rightW = clamp(Math.round(startW + (startX - e.clientX)), 310, maxW);
+            applyLayout();
+        };
+        const up = () => {
+            document.removeEventListener('pointermove', move);
+            document.removeEventListener('pointerup', up);
+            document.removeEventListener('mousemove', move);
+            document.removeEventListener('mouseup', up);
+            document.body.classList.remove('hw-drag');
+            if (moved) saveCfg();
+        };
+        document.addEventListener('pointermove', move);
+        document.addEventListener('pointerup', up);
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+        document.body.classList.add('hw-drag');
+    });
     right.addEventListener('input', (ev) => {
         if (ev.target?.dataset?.iact === 'search') {
             itemSearch = String(ev.target.value || '');
@@ -11024,6 +11328,6 @@ jQuery(async () => {
         syncMobileUi();
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v18.10 готов:', S.title);
+        console.log('[HW] HW Engine v18.12 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
