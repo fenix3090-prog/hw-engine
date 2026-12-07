@@ -1,4 +1,4 @@
-// HW Engine v18.7 — единая тактическая top-down SVG-карта (Королевство, Усадьба, все этажи и подвал, плотные кварталы городов и деревень).
+// HW Engine v18.9 — плавное перетаскивание карты мышью и двойной клик без сброса DOM, точное определение локаций вне усадьбы и предметов на хранении.
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
 if (!globalThis._hwFetchPatched) {
@@ -136,7 +136,7 @@ const DEFAULTS = {
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
-    hudPos: null, tgPos: null, grimPos: null, mapPos: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
+    hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -2251,16 +2251,86 @@ function processTimers(st, fire) {
 }
 
 
-// ---------- v18.6: Тактическая top-down SVG-карта (сетка, дороги, реки/мосты, геометрические постройки, Усадьба, Королевство и туман войны) ----------
+// ---------- v18.8: Тактическая top-down SVG-карта (зум/панорамирование, увеличение окна, расширяемое Королевство, Усадьба и поселения) ----------
 let openMap = false;
 let mapStack = [{ id: 'kingdom', title: 'Королевство' }];
 let mapSubTab = 'house1'; // для Усадьбы: 'yard' | 'house1' | 'house2' | 'basement'
-let mapSel = null;        // { levelId, sub, kind: 'node'|'fog'|'room'|'slot', id }
+let mapSel = null;        // { levelId, sub, kind: 'node'|'fog'|'room'|'slot'|'spot', id, x?, y? }
 let mapDragMoved = false;
 let mapShowGrid = true;
+let mapExpanded = false;
+let lastMapTap = { kind: '', id: '', ts: 0 };
+const mapViews = new Map(); // levelKey -> { zoom, cx, cy }
 
 const MAP_VB_W = 640;
 const MAP_VB_H = 420;
+
+function currentMapViewKey() {
+    const cur = mapStack[mapStack.length - 1] || { id: 'kingdom' };
+    return cur.id === 'manor' ? `manor:${mapSubTab}` : cur.id;
+}
+function getMapView(key = currentMapViewKey()) {
+    let v = mapViews.get(key);
+    if (!v) {
+        v = { zoom: 1, cx: MAP_VB_W / 2, cy: MAP_VB_H / 2 };
+        mapViews.set(key, v);
+    }
+    return v;
+}
+function getMapViewBox(key = currentMapViewKey()) {
+    const v = getMapView(key);
+    const z = clamp(Number(v.zoom) || 1, 0.45, 3.5);
+    v.zoom = z;
+    const w = Math.round((MAP_VB_W / z) * 10) / 10;
+    const h = Math.round((MAP_VB_H / z) * 10) / 10;
+    const x = Math.round((v.cx - w / 2) * 10) / 10;
+    const y = Math.round((v.cy - h / 2) * 10) / 10;
+    return { x, y, w, h, zoom: z };
+}
+function setMapZoom(nextZoom, pivotSvgX = null, pivotSvgY = null) {
+    const key = currentMapViewKey();
+    const v = getMapView(key);
+    const oldZ = clamp(Number(v.zoom) || 1, 0.45, 3.5);
+    const newZ = clamp(Math.round(nextZoom * 100) / 100, 0.45, 3.5);
+    if (pivotSvgX !== null && pivotSvgY !== null && Math.abs(newZ - oldZ) > 1e-4) {
+        const ratio = oldZ / newZ;
+        v.cx = pivotSvgX + (v.cx - pivotSvgX) * ratio;
+        v.cy = pivotSvgY + (v.cy - pivotSvgY) * ratio;
+    }
+    v.zoom = newZ;
+    const isKd = key === 'kingdom';
+    const limX = isKd ? 3600 : 340;
+    const limY = isKd ? 2800 : 240;
+    v.cx = clamp(v.cx, MAP_VB_W / 2 - limX, MAP_VB_W / 2 + limX);
+    v.cy = clamp(v.cy, MAP_VB_H / 2 - limY, MAP_VB_H / 2 + limY);
+    applyMapViewLive();
+}
+function applyMapViewLive() {
+    const mapEl = document.getElementById('hw-map');
+    if (!mapEl) return;
+    const key = currentMapViewKey();
+    const vb = getMapViewBox(key);
+    const svg = mapEl.querySelector('svg.hw-mp-svg');
+    if (svg) {
+        svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+        const pad = 160;
+        svg.querySelectorAll('.hw-vb-cover').forEach(r => {
+            r.setAttribute('x', String(Math.floor(vb.x - pad)));
+            r.setAttribute('y', String(Math.floor(vb.y - pad)));
+            r.setAttribute('width', String(Math.ceil(vb.w + pad * 2)));
+            r.setAttribute('height', String(Math.ceil(vb.h + pad * 2)));
+        });
+        const comp = svg.querySelector('.hw-mp-compass');
+        if (comp) {
+            const invZ = Math.round((1 / vb.zoom) * 1000) / 1000;
+            const cx = Math.round(vb.x + vb.w - 28 * invZ);
+            const cy = Math.round(vb.y + 28 * invZ);
+            comp.setAttribute('transform', `translate(${cx}, ${cy}) scale(${invZ})`);
+        }
+    }
+    const lbl = mapEl.querySelector('[data-mact="zoom-reset"]');
+    if (lbl) lbl.textContent = `${Math.round(vb.zoom * 100)}%`;
+}
 
 const MAP_DIR_VEC = {
     N: [0, -1], NE: [0.75, -0.75], E: [1, 0], SE: [0.75, 0.75],
@@ -2895,6 +2965,31 @@ function pruneClearedFog(lvl) {
     lvl.fog = lvl.fog.filter(f => !lvl.nodes.some(n => Math.hypot((n.x - f.x) / Math.max(45, f.rx * 0.85), (n.y - f.y) / Math.max(36, f.ry * 0.9)) < 1.0));
 }
 
+// Автогенерация новых секторов тумана войны за пределами стартового листа при выходе за границы Королевства
+function ensureFrontierFog(lvl, newNode) {
+    if (!lvl || !newNode) return;
+    lvl.fog = Array.isArray(lvl.fog) ? lvl.fog : [];
+    const outOfBase = newNode.x < 68 || newNode.x > MAP_VB_W - 68 || newNode.y < 60 || newNode.y > MAP_VB_H - 60;
+    if (!outOfBase && lvl.fog.length >= 2) return;
+    const dir = compassDirBetween(320, 210, newNode.x, newNode.y);
+    const [dx, dy] = MAP_DIR_VEC[dir] || [1, 0];
+    const fx = Math.round(newNode.x + dx * 135);
+    const fy = Math.round(newNode.y + dy * 115);
+    const tooCloseNode = (lvl.nodes || []).some(n => Math.hypot(n.x - fx, n.y - fy) < 95);
+    const tooCloseFog = lvl.fog.some(f => Math.hypot(f.x - fx, f.y - fy) < 115);
+    if (!tooCloseNode && !tooCloseFog && lvl.fog.length < 14) {
+        lvl.fog.push({
+            id: 'fog_ext_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5),
+            label: `Дальние земли (${MAP_DIR_RU[dir] || dir})`,
+            dir,
+            x: fx,
+            y: fy,
+            rx: 88,
+            ry: 44,
+        });
+    }
+}
+
 function ensureMapLevel(st, levelId, title = '', locKind = '') {
     st.map = (st.map && typeof st.map === 'object') ? st.map : { v: 2, levels: {}, pins: {} };
     st.map.levels = (st.map.levels && typeof st.map.levels === 'object') ? st.map.levels : {};
@@ -2928,15 +3023,18 @@ function ensureMapLevel(st, levelId, title = '', locKind = '') {
     return st.map.levels[levelId] || st.map.levels.kingdom;
 }
 
-function findFreeMapSpot(lvl, anchorX, anchorY, dirCode) {
+function findFreeMapSpot(lvl, anchorX, anchorY, dirCode, unbounded = false) {
     const [dx, dy] = MAP_DIR_VEC[String(dirCode || 'E').toUpperCase()] || [1, 0];
-    const baseDist = 118;
+    const baseDist = unbounded ? 128 : 118;
     const isFree = (cx, cy) => {
-        if (cx < 58 || cx > MAP_VB_W - 58 || cy < 52 || cy > MAP_VB_H - 52) return false;
-        return !(lvl.nodes || []).some(n => Math.hypot(n.x - cx, n.y - cy) < 72);
+        if (!unbounded && (cx < 58 || cx > MAP_VB_W - 58 || cy < 52 || cy > MAP_VB_H - 52)) return false;
+        if (unbounded && (cx < -3200 || cx > 3800 || cy < -2400 || cy > 2800)) return false;
+        return !(lvl.nodes || []).some(n => Math.hypot(n.x - cx, n.y - cy) < 76);
     };
     const angles = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, 1.6, -1.6, 2.2, -2.2, 3.14];
-    const dists = [baseDist, baseDist * 1.35, baseDist * 0.82, baseDist * 1.7];
+    const dists = unbounded
+        ? [baseDist, baseDist * 1.4, baseDist * 1.85, baseDist * 2.3, baseDist * 2.8, baseDist * 3.4]
+        : [baseDist, baseDist * 1.35, baseDist * 0.82, baseDist * 1.7];
     const baseAng = Math.atan2(dy, dx);
     for (const d of dists) {
         for (const da of angles) {
@@ -2945,12 +3043,15 @@ function findFreeMapSpot(lvl, anchorX, anchorY, dirCode) {
             if (isFree(cx, cy)) return { x: cx, y: cy };
         }
     }
-    for (let y = 76; y <= MAP_VB_H - 64; y += 68) {
-        for (let x = 80; x <= MAP_VB_W - 80; x += 82) {
-            if (isFree(x, y)) return { x, y };
+    if (!unbounded) {
+        for (let y = 76; y <= MAP_VB_H - 64; y += 68) {
+            for (let x = 80; x <= MAP_VB_W - 80; x += 82) {
+                if (isFree(x, y)) return { x, y };
+            }
         }
+        return { x: clamp(Math.round(anchorX + dx * 90), 64, MAP_VB_W - 64), y: clamp(Math.round(anchorY + dy * 80), 56, MAP_VB_H - 56) };
     }
-    return { x: clamp(Math.round(anchorX + dx * 90), 64, MAP_VB_W - 64), y: clamp(Math.round(anchorY + dy * 80), 56, MAP_VB_H - 56) };
+    return { x: Math.round(anchorX + dx * 150), y: Math.round(anchorY + dy * 130) };
 }
 
 function compassDirBetween(ax, ay, bx, by) {
@@ -2991,7 +3092,7 @@ function syncMapFromState(st) {
         let kNode = kd.nodes.find(n => n.name.toLowerCase() === loc.n.toLowerCase() || (n.locEntity && n.locEntity.toLowerCase() === loc.n.toLowerCase()));
         if (!kNode) {
             const dCode = freeDirs[dirCursor++ % freeDirs.length];
-            const pos = findFreeMapSpot(kd, manorNode ? manorNode.x : 320, manorNode ? manorNode.y : 210, dCode);
+            const pos = findFreeMapSpot(kd, manorNode ? manorNode.x : 320, manorNode ? manorNode.y : 210, dCode, true);
             const k = inferMapKind('', `${loc.n} ${briefOf(loc)}`);
             const drillable = isDrillableKind(k, loc.n) || Object.keys(loc.a || {}).length >= 2;
             kNode = {
@@ -3007,6 +3108,7 @@ function syncMapFromState(st) {
             kd.nodes.push(kNode);
             if (manorNode) addEdgeUnique(kd, manorNode.id, kNode.id, ['anomaly', 'dungeon', 'wild'].includes(k) ? 'path' : 'road', '');
             pruneClearedFog(kd);
+            ensureFrontierFog(kd, kNode);
         } else if (!kNode.locEntity) {
             kNode.locEntity = loc.n;
         }
@@ -3080,16 +3182,19 @@ function applyMapPatch(st, mp) {
         }
         const nearNode = findNode(lvl, item.near) || lvl.nodes[0] || { id: '', x: 320, y: 210 };
         const k = inferMapKind(item.kind, cleanName);
-        const explicitXY = Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) && Number(item.x) > 15 && Number(item.y) > 15;
+        const isKd = lvlId === 'kingdom';
+        const explicitXY = Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) && (isKd || (Number(item.x) > 15 && Number(item.y) > 15));
         let slot = null;
         let pos = null;
         if (explicitXY) {
-            pos = { x: clamp(Math.round(Number(item.x)), 58, MAP_VB_W - 58), y: clamp(Math.round(Number(item.y)), 52, MAP_VB_H - 52) };
+            pos = isKd
+                ? { x: Math.round(Number(item.x)), y: Math.round(Number(item.y)) }
+                : { x: clamp(Math.round(Number(item.x)), 58, MAP_VB_W - 58), y: clamp(Math.round(Number(item.y)), 52, MAP_VB_H - 52) };
         } else if (lvlId.startsWith('loc:')) {
             slot = claimBestSlotForNode(lvl, nearNode.x, nearNode.y, item.dir || 'E', k);
-            pos = slot ? { x: slot.x, y: slot.y } : findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E');
+            pos = slot ? { x: slot.x, y: slot.y } : findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E', false);
         } else {
-            pos = findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E');
+            pos = findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E', isKd);
         }
         const canDrill = lvlId === 'kingdom' && isDrillableKind(k, cleanName);
         const nid = 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
@@ -3109,6 +3214,7 @@ function applyMapPatch(st, mp) {
             : profileForMapKind(lvl.kind).edgeRoad;
         if (nearNode?.id) addEdgeUnique(lvl, nearNode.id, nid, item.road || defRoad, item.travel || '');
         pruneClearedFog(lvl);
+        if (isKd) ensureFrontierFog(lvl, lvl.nodes[lvl.nodes.length - 1]);
     }
 
     for (const ed of Array.isArray(mp.connect) ? mp.connect : []) {
@@ -3440,8 +3546,8 @@ async function aiRevealMapSpot(levelId, targetX, targetY, dirCode, fogLabel = ''
             const nid = 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
             newId = nid;
             let chosenSlotId = slotId || '';
-            let finalX = clamp(Math.round(targetX), 58, MAP_VB_W - 58);
-            let finalY = clamp(Math.round(targetY), 52, MAP_VB_H - 52);
+            let finalX = isKingdom ? Math.round(targetX) : clamp(Math.round(targetX), 58, MAP_VB_W - 58);
+            let finalY = isKingdom ? Math.round(targetY) : clamp(Math.round(targetY), 52, MAP_VB_H - 52);
             if (!isKingdom && !chosenSlotId) {
                 const autoSlot = claimBestSlotForNode(targetLvl, near?.x || 165, near?.y || 222, dirCode, k);
                 if (autoSlot) { chosenSlotId = autoSlot.id; finalX = autoSlot.x; finalY = autoSlot.y; }
@@ -3461,6 +3567,7 @@ async function aiRevealMapSpot(levelId, targetX, targetY, dirCode, fogLabel = ''
             const defRoad = isKingdom ? (['anomaly', 'dungeon', 'wild'].includes(k) ? 'path' : 'road') : prof.edgeRoad;
             if (near) addEdgeUnique(targetLvl, near.id, nid, p.road || defRoad, p.travel || '');
             pruneClearedFog(targetLvl);
+            if (isKingdom) ensureFrontierFog(targetLvl, targetLvl.nodes[targetLvl.nodes.length - 1]);
         });
         mapSel = { levelId, sub: '', kind: 'node', id: newId };
         renderMapModal();
@@ -3574,8 +3681,8 @@ async function editMapNodeDialog(levelId, existingId = '', defaultX = 320, defau
         } else {
             savedId = 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
             let chosenSlotId = slotId || '';
-            let finalX = clamp(Math.round(defaultX), 58, MAP_VB_W - 58);
-            let finalY = clamp(Math.round(defaultY), 52, MAP_VB_H - 52);
+            let finalX = isKingdom ? Math.round(defaultX) : clamp(Math.round(defaultX), 58, MAP_VB_W - 58);
+            let finalY = isKingdom ? Math.round(defaultY) : clamp(Math.round(defaultY), 52, MAP_VB_H - 52);
             if (!isKingdom && !chosenSlotId) {
                 const dirCode = compassDirBetween(320, 210, finalX, finalY);
                 const autoSlot = claimBestSlotForNode(targetLvl, 320, 210, dirCode, kind);
@@ -3593,6 +3700,7 @@ async function editMapNodeDialog(levelId, existingId = '', defaultX = 320, defau
             const defRoad = isKingdom ? (['anomaly', 'dungeon', 'wild'].includes(kind) ? 'path' : 'road') : profileForMapKind(targetLvl.kind).edgeRoad;
             if (nearId) addEdgeUnique(targetLvl, nearId, savedId, defRoad, travel);
             pruneClearedFog(targetLvl);
+            if (isKingdom) ensureFrontierFog(targetLvl, targetLvl.nodes[targetLvl.nodes.length - 1]);
             if (makeCard && !findEnt(st, name)) {
                 const ent = createEnt(st, name, 'Новая локация', 'Локации');
                 ent.a['Общее'] = desc || `Локация «${name}».`;
@@ -3828,16 +3936,21 @@ function renderManorSvg(st, subKey, occMap) {
         `<line x1='${d.x1}' y1='${d.y1}' x2='${d.x2}' y2='${d.y2}' class='hw-bp-door' pointer-events='none'/>`
     ).join('');
 
-    return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-bp'>`
+    const vb = getMapViewBox(`manor:${subKey}`);
+    const invZ = Math.round((1 / vb.zoom) * 1000) / 1000;
+    const compX = Math.round(vb.x + vb.w - 28 * invZ);
+    const compY = Math.round(vb.y + 28 * invZ);
+    const cov = `x='${Math.floor(vb.x - 160)}' y='${Math.floor(vb.y - 160)}' width='${Math.ceil(vb.w + 320)}' height='${Math.ceil(vb.h + 320)}'`;
+    return `<svg viewBox='${vb.x} ${vb.y} ${vb.w} ${vb.h}' class='hw-mp-svg hw-mp-svg-bp'>`
         + `<defs>`
         + `<radialGradient id='hwBpBg' cx='50%' cy='50%' r='68%'><stop offset='0%' stop-color='${bgCols[0]}'/><stop offset='100%' stop-color='${bgCols[1]}'/></radialGradient>`
         + `<pattern id='hwBpGrid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='rgba(255,255,255,0.055)' stroke-width='1'/></pattern>`
         + `</defs>`
-        + `<rect width='100%' height='100%' fill='url(#hwBpBg)'/>`
+        + `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpBg)'/>`
         + wallsSvg + yardTerrainSvg + pathsSvg
-        + (mapShowGrid ? `<rect width='100%' height='100%' fill='url(#hwBpGrid)' pointer-events='none'/>` : '')
+        + (mapShowGrid ? `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpGrid)' pointer-events='none'/>` : '')
         + roomsSvg + propsSvg + doorsSvg
-        + `<g class='hw-mp-compass' transform='translate(604, 34)'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
+        + `<g class='hw-mp-compass' transform='translate(${compX}, ${compY}) scale(${invZ})'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
         + `</svg>`;
 }
 
@@ -4052,24 +4165,29 @@ function renderTopDownLocationSvg(st, levelId, lvl, occMap) {
         : (isDungeon ? ['#1d191c', '#100e10']
         : ['#24231e', '#141311']);
 
-    return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-rg hw-mp-svg-td theme-${esc(theme)}' data-lvl='${esc(levelId)}'>`
+    const vb = getMapViewBox(levelId);
+    const invZ = Math.round((1 / vb.zoom) * 1000) / 1000;
+    const compX = Math.round(vb.x + vb.w - 28 * invZ);
+    const compY = Math.round(vb.y + 28 * invZ);
+    const cov = `x='${Math.floor(vb.x - 160)}' y='${Math.floor(vb.y - 160)}' width='${Math.ceil(vb.w + 320)}' height='${Math.ceil(vb.h + 320)}'`;
+    return `<svg viewBox='${vb.x} ${vb.y} ${vb.w} ${vb.h}' class='hw-mp-svg hw-mp-svg-rg hw-mp-svg-td theme-${esc(theme)}' data-lvl='${esc(levelId)}'>`
         + `<defs>`
         + `<radialGradient id='hwTdBg' cx='50%' cy='50%' r='68%'><stop offset='0%' stop-color='${bgCols[0]}'/><stop offset='100%' stop-color='${bgCols[1]}'/></radialGradient>`
         + `<pattern id='hwTdGrid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='rgba(255,255,255,0.055)' stroke-width='1'/></pattern>`
         + `</defs>`
-        + `<rect width='100%' height='100%' fill='url(#hwTdBg)'/>`
+        + `<rect class='hw-vb-cover' ${cov} fill='url(#hwTdBg)'/>`
         + layerTerrain
-        + (mapShowGrid ? `<rect width='100%' height='100%' fill='url(#hwTdGrid)' pointer-events='none'/>` : '')
+        + (mapShowGrid ? `<rect class='hw-vb-cover' ${cov} fill='url(#hwTdGrid)' pointer-events='none'/>` : '')
         + edgesSvg + bgSlotsSvg + fogSvg + nodesSvg
-        + `<g class='hw-mp-compass' transform='translate(604, 34)'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
+        + `<g class='hw-mp-compass' transform='translate(${compX}, ${compY}) scale(${invZ})'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
         + `</svg>`;
 }
 
 function renderRegionSvg(st, levelId, lvl, occMap) {
     if (levelId !== 'kingdom') return renderTopDownLocationSvg(st, levelId, lvl, occMap);
 
-    // Река Королевства + поля + лесные массивы
-    const riverPts = [[-10, 286], [115, 264], [215, 294], [345, 318], [465, 304], [650, 276]];
+    // Река Королевства (продолжается далеко на запад и восток за пределы стартового листа) + поля + лесные массивы
+    const riverPts = [[-1400, 310], [-700, 272], [-180, 296], [-10, 286], [115, 264], [215, 294], [345, 318], [465, 304], [650, 276], [920, 298], [1350, 268], [2040, 292]];
     const riverD = 'M ' + riverPts.map(p => `${p[0]} ${p[1]}`).join(' L ');
 
     const kdFields = [
@@ -4164,61 +4282,31 @@ function renderRegionSvg(st, levelId, lvl, occMap) {
             + `</g>`;
     }).join('');
 
-    return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-rg hw-mp-svg-td theme-region' data-lvl='kingdom'>`
+    const spotSvg = (mapSel && mapSel.levelId === 'kingdom' && mapSel.kind === 'spot')
+        ? `<g class='hw-kd-spot' pointer-events='none' transform='translate(${mapSel.x},${mapSel.y})'><circle r='18' fill='rgba(230,185,92,0.14)' stroke='#e6b95c' stroke-width='1.8' stroke-dasharray='4 3'/><line x1='-7' y1='0' x2='7' y2='0' stroke='#e6b95c' stroke-width='1.5'/><line x1='0' y1='-7' x2='0' y2='7' stroke='#e6b95c' stroke-width='1.5'/></g>`
+        : '';
+    const vb = getMapViewBox('kingdom');
+    const invZ = Math.round((1 / vb.zoom) * 1000) / 1000;
+    const compX = Math.round(vb.x + vb.w - 28 * invZ);
+    const compY = Math.round(vb.y + 28 * invZ);
+    const cov = `x='${Math.floor(vb.x - 160)}' y='${Math.floor(vb.y - 160)}' width='${Math.ceil(vb.w + 320)}' height='${Math.ceil(vb.h + 320)}'`;
+    return `<svg viewBox='${vb.x} ${vb.y} ${vb.w} ${vb.h}' class='hw-mp-svg hw-mp-svg-rg hw-mp-svg-td theme-region' data-lvl='kingdom'>`
         + `<defs>`
         + `<radialGradient id='hwMapBg' cx='50%' cy='50%' r='68%'><stop offset='0%' stop-color='#24231e'/><stop offset='100%' stop-color='#141311'/></radialGradient>`
         + `<pattern id='hwKdGrid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='rgba(255,255,255,0.05)' stroke-width='1'/></pattern>`
         + `</defs>`
-        + `<rect width='100%' height='100%' fill='url(#hwMapBg)'/>`
+        + `<rect class='hw-vb-cover' ${cov} fill='url(#hwMapBg)'/>`
         + terrainSvg
-        + (mapShowGrid ? `<rect width='100%' height='100%' fill='url(#hwKdGrid)' pointer-events='none'/>` : '')
-        + edgesSvg + bridgesSvg + fogSvg + nodesSvg
-        + `<g class='hw-mp-compass' transform='translate(604, 34)'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
+        + (mapShowGrid ? `<rect class='hw-vb-cover' ${cov} fill='url(#hwKdGrid)' pointer-events='none'/>` : '')
+        + edgesSvg + bridgesSvg + fogSvg + spotSvg + nodesSvg
+        + `<g class='hw-mp-compass' transform='translate(${compX}, ${compY}) scale(${invZ})'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
         + `</svg>`;
 }
 
-function renderMapModal() {
-    const el = document.getElementById('hw-map');
-    if (!el) return;
-    if (!isActive() || !openMap) { el.classList.remove('open'); el.innerHTML = ''; return; }
-    const st = findState().state;
-    ensureMapLevel(st, 'kingdom');
-    syncMapFromState(st);
+function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
+    let sideHtml = `<div class='hw-ed-note'>Нажмите на любую постройку, комнату, узел или облако тумана войны на плане.<br><br><small>• <b>Зажатая ЛКМ / палец</b> по фону — сдвиг карты; колёсико — масштаб.<br>• <b>Двойной клик</b> по поселению, аномалии или лестнице открывает внутренний план.<br>• <b>Клик по аватару</b> персонажа открывает его карточку.</small></div>`;
 
-    const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
-    const isManor = cur.id === 'manor';
-    const isLoc = cur.id.startsWith('loc:');
-
-    const crumbsHtml = mapStack.map((cr, idx) =>
-        (idx > 0 ? `<i class='fa-solid fa-chevron-right hw-mp-sep'></i>` : '')
-        + `<button type='button' class='hw-mp-crumb${idx === mapStack.length - 1 ? ' on' : ''}' data-mact='crumb' data-idx='${idx}'>${esc(cr.title)}</button>`
-    ).join('');
-
-    const curLvlObj = (!isManor) ? ensureMapLevel(st, cur.id, cur.title, cur.kind || '') : null;
-    const curProf = isLoc && curLvlObj ? profileForMapKind(curLvlObj.kind) : null;
-    const gridBtnHtml = `<button type='button' class='${mapShowGrid ? 'on' : ''}' data-mact='toggle-grid' title='Показать или скрыть тактическую сетку'><i class='fa-solid fa-border-all'></i> Сетка</button>`;
-
-    const subBarHtml = isManor
-        ? `<div class='hw-mp-subbar'>`
-            + [['yard', 'Двор и постройки'], ['house1', 'Дом · 1-й этаж'], ['house2', 'Дом · 2-й этаж / Чердак'], ['basement', 'Подвал · К1–К6']].map(([k, lbl]) =>
-                `<button type='button' class='${mapSubTab === k ? 'on' : ''}' data-mact='msub' data-sub='${k}'>${esc(lbl)}</button>`
-            ).join('')
-            + gridBtnHtml
-            + `</div>`
-        : `<div class='hw-mp-subbar'>`
-            + `<button type='button' data-mact='add-node'><i class='fa-solid fa-plus'></i> Добавить точку</button>`
-            + (isLoc ? `<button type='button' data-mact='ai-fill-loc'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить план (ИИ)</button>` : '')
-            + gridBtnHtml
-            + (curProf ? `<span class='hw-mp-theme-pill'>${esc(curProf.label)}</span>` : '')
-            + `</div>`;
-
-    let svgHtml = '';
-    let sideHtml = `<div class='hw-ed-note'>Нажмите на любую постройку, комнату, узел или облако тумана войны на плане.<br><br><small>• <b>Серые прямоугольники</b> вдоль улиц — фоновые постройки: нажмите на любую, чтобы открыть её вручную или через ИИ.<br>• <b>Двойной клик</b> по поселению, аномалии или лестнице открывает внутренний план.<br>• <b>Клик по аватару</b> персонажа открывает его карточку.</small></div>`;
-
-    if (isManor) {
-        const bp = buildManorBlueprint(st, mapSubTab);
-        const occMap = resolveCharsByNode(st, 'manor', mapSubTab, bp.rooms);
-        svgHtml = renderManorSvg(st, mapSubTab, occMap);
+    if (isManor && bp) {
         if (mapSel && mapSel.levelId === 'manor' && mapSel.sub === mapSubTab) {
             const rm = bp.rooms.find(r => r.id === mapSel.id);
             if (rm) {
@@ -4243,10 +4331,8 @@ function renderMapModal() {
                     + `</div>`;
             }
         }
-    } else {
+    } else if (curLvlObj) {
         const lvl = curLvlObj;
-        const occMap = resolveCharsByNode(st, cur.id, '', lvl.nodes || []);
-        svgHtml = renderRegionSvg(st, cur.id, lvl, occMap);
         if (mapSel && mapSel.levelId === cur.id) {
             if (mapSel.kind === 'slot') {
                 const sl = (lvl.plan?.slots || []).find(x => x.id === mapSel.id);
@@ -4261,6 +4347,15 @@ function renderMapModal() {
                         + `<button type='button' data-mact='ai-slot' data-sid='${esc(sl.id)}'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать через ИИ</button>`
                         + `</div>`;
                 }
+            } else if (mapSel.kind === 'spot') {
+                const dirCode = compassDirBetween(320, 210, mapSel.x, mapSel.y);
+                sideHtml = `<h4>Неизведанная точка</h4>`
+                    + `<span class='hw-mp-badge fog'>Направление: ${esc(MAP_DIR_RU[dirCode] || dirCode)} (${mapSel.x}, ${mapSel.y})</span>`
+                    + `<div class='hw-mp-desc'>Свободный участок земли за пределами открытых поселений. Можно открыть здесь новую область вручную или поручить ИИ придумать, что находится в этом направлении.</div>`
+                    + `<div class='hw-mp-acts'>`
+                    + `<button type='button' class='go' data-mact='add-node-at' data-x='${mapSel.x}' data-y='${mapSel.y}'><i class='fa-solid fa-plus'></i> Открыть вручную</button>`
+                    + `<button type='button' data-mact='ai-spot' data-x='${mapSel.x}' data-y='${mapSel.y}'><i class='fa-solid fa-wand-magic-sparkles'></i> Развеять через ИИ</button>`
+                    + `</div>`;
             } else if (mapSel.kind === 'fog') {
                 const f = (lvl.fog || []).find(x => x.id === mapSel.id);
                 if (f) {
@@ -4300,17 +4395,120 @@ function renderMapModal() {
             }
         }
     }
+    return sideHtml;
+}
 
-    el.className = 'hw-panel open';
+// Точечное обновление выделения и боковой панели без пересоздания SVG (сохраняет нативный dblclick и исключает мерцание)
+function updateMapSelectionUi() {
+    const el = document.getElementById('hw-map');
+    if (!el || !el.classList.contains('open')) return;
+    const svg = el.querySelector('svg.hw-mp-svg');
+    const side = el.querySelector('.hw-mp-side');
+    if (!svg || !side) { renderMapModal(); return; }
+
+    svg.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
+    if (mapSel) {
+        if (mapSel.kind === 'room') svg.querySelector(`.hw-bp-room[data-rid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
+        else if (mapSel.kind === 'node') svg.querySelector(`.hw-rg-node[data-nid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
+        else if (mapSel.kind === 'fog') svg.querySelector(`.hw-rg-fog[data-fid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
+        else if (mapSel.kind === 'slot') svg.querySelector(`.hw-td-slot[data-sid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
+    }
+
+    const st = findState().state;
+    const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
+    const isManor = cur.id === 'manor';
+    if (isManor) {
+        const bp = buildManorBlueprint(st, mapSubTab);
+        const occMap = resolveCharsByNode(st, 'manor', mapSubTab, bp.rooms);
+        side.innerHTML = buildMapSideHtml(st, cur, true, null, occMap, bp);
+    } else {
+        const lvl = ensureMapLevel(st, cur.id, cur.title, cur.kind || '');
+        const occMap = resolveCharsByNode(st, cur.id, '', lvl.nodes || []);
+        if (cur.id === 'kingdom') {
+            svg.querySelectorAll('.hw-kd-spot').forEach(x => x.remove());
+            if (mapSel && mapSel.levelId === 'kingdom' && mapSel.kind === 'spot') {
+                const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+                g.setAttribute('class', 'hw-kd-spot');
+                g.setAttribute('pointer-events', 'none');
+                g.setAttribute('transform', `translate(${mapSel.x},${mapSel.y})`);
+                g.innerHTML = `<circle r='18' fill='rgba(230,185,92,0.14)' stroke='#e6b95c' stroke-width='1.8' stroke-dasharray='4 3'/><line x1='-7' y1='0' x2='7' y2='0' stroke='#e6b95c' stroke-width='1.5'/><line x1='0' y1='-7' x2='0' y2='7' stroke='#e6b95c' stroke-width='1.5'/>`;
+                const firstNode = svg.querySelector('.hw-rg-node');
+                if (firstNode) svg.insertBefore(g, firstNode); else svg.appendChild(g);
+            }
+        }
+        side.innerHTML = buildMapSideHtml(st, cur, false, lvl, occMap, null);
+    }
+}
+
+function renderMapModal() {
+    const el = document.getElementById('hw-map');
+    if (!el) return;
+    if (!isActive() || !openMap) { el.classList.remove('open'); el.innerHTML = ''; return; }
+    const st = findState().state;
+    ensureMapLevel(st, 'kingdom');
+    syncMapFromState(st);
+
+    const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
+    const isManor = cur.id === 'manor';
+    const isLoc = cur.id.startsWith('loc:');
+
+    const crumbsHtml = mapStack.map((cr, idx) =>
+        (idx > 0 ? `<i class='fa-solid fa-chevron-right hw-mp-sep'></i>` : '')
+        + `<button type='button' class='hw-mp-crumb${idx === mapStack.length - 1 ? ' on' : ''}' data-mact='crumb' data-idx='${idx}'>${esc(cr.title)}</button>`
+    ).join('');
+
+    const curLvlObj = (!isManor) ? ensureMapLevel(st, cur.id, cur.title, cur.kind || '') : null;
+    const curProf = isLoc && curLvlObj ? profileForMapKind(curLvlObj.kind) : null;
+    const curZoomPct = Math.round(getMapView(currentMapViewKey()).zoom * 100);
+    const zoomHtml = `<span class='hw-mp-zoom'>`
+        + `<button type='button' data-mact='zoom-out' title='Отдалить карту (колёсико мыши вниз)'><i class='fa-solid fa-magnifying-glass-minus'></i></button>`
+        + `<button type='button' class='hw-mp-zpct' data-mact='zoom-reset' title='Сбросить масштаб на 100% и центрировать карту'>${curZoomPct}%</button>`
+        + `<button type='button' data-mact='zoom-in' title='Приблизить карту (колёсико мыши вверх)'><i class='fa-solid fa-magnifying-glass-plus'></i></button>`
+        + `</span>`;
+    const gridBtnHtml = `<button type='button' class='${mapShowGrid ? 'on' : ''}' data-mact='toggle-grid' title='Показать или скрыть тактическую сетку'><i class='fa-solid fa-border-all'></i> Сетка</button>` + zoomHtml;
+
+    const subBarHtml = isManor
+        ? `<div class='hw-mp-subbar'>`
+            + [['yard', 'Двор и постройки'], ['house1', 'Дом · 1-й этаж'], ['house2', 'Дом · 2-й этаж / Чердак'], ['basement', 'Подвал · К1–К6']].map(([k, lbl]) =>
+                `<button type='button' class='${mapSubTab === k ? 'on' : ''}' data-mact='msub' data-sub='${k}'>${esc(lbl)}</button>`
+            ).join('')
+            + gridBtnHtml
+            + `</div>`
+        : `<div class='hw-mp-subbar'>`
+            + `<button type='button' data-mact='add-node'><i class='fa-solid fa-plus'></i> Добавить точку</button>`
+            + (isLoc ? `<button type='button' data-mact='ai-fill-loc'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить план (ИИ)</button>` : '')
+            + gridBtnHtml
+            + (curProf ? `<span class='hw-mp-theme-pill'>${esc(curProf.label)}</span>` : '')
+            + `</div>`;
+
+    let svgHtml = '';
+    let sideHtml = '';
+    if (isManor) {
+        const bp = buildManorBlueprint(st, mapSubTab);
+        const occMap = resolveCharsByNode(st, 'manor', mapSubTab, bp.rooms);
+        svgHtml = renderManorSvg(st, mapSubTab, occMap);
+        sideHtml = buildMapSideHtml(st, cur, true, null, occMap, bp);
+    } else {
+        const lvl = curLvlObj;
+        const occMap = resolveCharsByNode(st, cur.id, '', lvl.nodes || []);
+        svgHtml = renderRegionSvg(st, cur.id, lvl, occMap);
+        sideHtml = buildMapSideHtml(st, cur, false, lvl, occMap, null);
+    }
+
+    el.className = 'hw-panel open' + (mapExpanded ? ' expanded' : '');
     el.innerHTML = `<div class='hw-mp-head'>`
-        + `<div class='hw-mp-crumbs hw-mp-drag' title='Потяните за шапку, чтобы переместить окно карты (двойной клик — вернуть на место)'><i class='fa-solid fa-map-location-dot' style='color:var(--hw-gold);margin-right:4px'></i>${crumbsHtml}</div>`
-        + `<div class='hw-gr-hbtns'><button type='button' data-mact='close' title='Закрыть карту'><i class='fa-solid fa-xmark'></i></button></div>`
+        + `<div class='hw-mp-crumbs hw-mp-drag' title='Потяните за шапку, чтобы переместить окно карты (двойной клик — вернуть обычный размер и позицию)'><i class='fa-solid fa-map-location-dot' style='color:var(--hw-gold);margin-right:4px'></i>${crumbsHtml}</div>`
+        + `<div class='hw-gr-hbtns'>`
+        + `<button type='button' data-mact='toggle-expand' title='${mapExpanded ? 'Вернуть обычный размер окна' : 'Развернуть окно карты на весь экран'}'><i class='fa-solid ${mapExpanded ? 'fa-compress' : 'fa-expand'}'></i></button>`
+        + `<button type='button' data-mact='close' title='Закрыть карту'><i class='fa-solid fa-xmark'></i></button>`
+        + `</div>`
         + `</div>`
         + subBarHtml
         + `<div class='hw-mp-body'>`
-        + `<div class='hw-mp-board-wrap'>${svgHtml}</div>`
+        + `<div class='hw-mp-board-wrap' title='Колёсико мыши или щипок — масштаб; зажатая кнопка мыши — сдвиг карты'>${svgHtml}</div>`
         + `<div class='hw-mp-side'>${sideHtml}</div>`
-        + `</div>`;
+        + `</div>`
+        + `<div class='hw-mp-resize' title='Потяните, чтобы изменить размер окна карты'></div>`;
 }
 
 function onMapClick(ev) {
@@ -4331,6 +4529,21 @@ function onMapClick(ev) {
         case 'close':
             openMap = false;
             applyLayout();
+            break;
+        case 'toggle-expand':
+            mapExpanded = !mapExpanded;
+            applyLayout();
+            renderMapModal();
+            break;
+        case 'zoom-in':
+            setMapZoom(getMapView().zoom * 1.28);
+            break;
+        case 'zoom-out':
+            setMapZoom(getMapView().zoom / 1.28);
+            break;
+        case 'zoom-reset':
+            mapViews.set(currentMapViewKey(), { zoom: 1, cx: MAP_VB_W / 2, cy: MAP_VB_H / 2 });
+            applyMapViewLive();
             break;
         case 'toggle-grid':
             mapShowGrid = !mapShowGrid;
@@ -4358,21 +4571,47 @@ function onMapClick(ev) {
             if (entName) openEntityCard(entName);
             break;
         }
-        case 'pick-room':
-            mapSel = { levelId: 'manor', sub: mapSubTab, kind: 'room', id: btn.dataset.rid };
-            renderMapModal();
+        case 'pick-room': {
+            const rid = btn.dataset.rid;
+            const jump = btn.dataset.jump || '';
+            const now = Date.now();
+            if (jump && lastMapTap.kind === 'room' && lastMapTap.id === rid && (now - lastMapTap.ts) < 480) {
+                lastMapTap = { kind: '', id: '', ts: 0 };
+                mapSubTab = jump;
+                mapSel = null;
+                renderMapModal();
+                break;
+            }
+            lastMapTap = { kind: 'room', id: rid, ts: now };
+            mapSel = { levelId: 'manor', sub: mapSubTab, kind: 'room', id: rid };
+            updateMapSelectionUi();
             break;
+        }
         case 'pick-slot':
+            lastMapTap = { kind: 'slot', id: btn.dataset.sid, ts: Date.now() };
             mapSel = { levelId: cur.id, sub: '', kind: 'slot', id: btn.dataset.sid };
-            renderMapModal();
+            updateMapSelectionUi();
             break;
-        case 'pick-node':
-            mapSel = { levelId: cur.id, sub: '', kind: 'node', id: btn.dataset.nid };
-            renderMapModal();
+        case 'pick-node': {
+            const nid = btn.dataset.nid;
+            const dId = btn.dataset.drill || '';
+            const now = Date.now();
+            if (dId && lastMapTap.kind === 'node' && lastMapTap.id === nid && (now - lastMapTap.ts) < 480) {
+                lastMapTap = { kind: '', id: '', ts: 0 };
+                mapStack.push({ id: dId, title: btn.dataset.drilltitle || dId, kind: btn.dataset.drillkind || '' });
+                mapSel = null;
+                renderMapModal();
+                break;
+            }
+            lastMapTap = { kind: 'node', id: nid, ts: now };
+            mapSel = { levelId: cur.id, sub: '', kind: 'node', id: nid };
+            updateMapSelectionUi();
             break;
+        }
         case 'pick-fog':
+            lastMapTap = { kind: 'fog', id: btn.dataset.fid, ts: Date.now() };
             mapSel = { levelId: cur.id, sub: '', kind: 'fog', id: btn.dataset.fid };
-            renderMapModal();
+            updateMapSelectionUi();
             break;
         case 'drill': {
             const dId = btn.dataset.drill, dTitle = btn.dataset.drilltitle || dId, dKind = btn.dataset.drillkind || '';
@@ -4423,6 +4662,13 @@ function onMapClick(ev) {
         case 'edit-node':
             editMapNodeDialog(cur.id, btn.dataset.nid || '');
             break;
+        case 'ai-spot': {
+            const sx = Number(btn.dataset.x) || 320;
+            const sy = Number(btn.dataset.y) || 210;
+            const dirCode = compassDirBetween(320, 210, sx, sy);
+            aiRevealMapSpot(cur.id, sx, sy, dirCode, `Дальние земли (${MAP_DIR_RU[dirCode] || dirCode})`);
+            break;
+        }
         case 'ai-fog': {
             const st = findState().state;
             const lvl = ensureMapLevel(st, cur.id, cur.title, cur.kind || '');
@@ -4450,23 +4696,33 @@ function onMapClick(ev) {
     }
 }
 
+function clientToMapSvg(svg, clientX, clientY) {
+    const rect = svg.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const vb = getMapViewBox();
+    return {
+        x: Math.round(vb.x + ((clientX - rect.left) / rect.width) * vb.w),
+        y: Math.round(vb.y + ((clientY - rect.top) / rect.height) * vb.h),
+    };
+}
+
 function startMapNodeDrag(ev, nodeEl) {
     const svg = nodeEl.closest('svg.hw-mp-svg-rg');
     if (!svg) return;
     const lvlId = svg.dataset.lvl;
     const nid = nodeEl.dataset.nid;
     if (!lvlId || !nid) return;
+    const isKd = lvlId === 'kingdom';
     const sx = ev.clientX, sy = ev.clientY;
     let moved = false;
     let lastX = null, lastY = null;
 
     const toSvgPt = (clientX, clientY) => {
-        const rect = svg.getBoundingClientRect();
-        if (!rect.width || !rect.height) return null;
-        return {
-            x: clamp(Math.round(((clientX - rect.left) / rect.width) * MAP_VB_W), 48, MAP_VB_W - 48),
-            y: clamp(Math.round(((clientY - rect.top) / rect.height) * MAP_VB_H), 44, MAP_VB_H - 44),
-        };
+        const pt = clientToMapSvg(svg, clientX, clientY);
+        if (!pt) return null;
+        return isKd
+            ? { x: clamp(pt.x, -3200, 3800), y: clamp(pt.y, -2400, 2800) }
+            : { x: clamp(pt.x, 48, MAP_VB_W - 48), y: clamp(pt.y, 44, MAP_VB_H - 44) };
     };
 
     const move = (e) => {
@@ -4497,6 +4753,7 @@ function startMapNodeDrag(ev, nodeEl) {
                         if (sl && Math.hypot(sl.x - lastX, sl.y - lastY) > 22) node.slotId = '';
                     }
                     pruneClearedFog(lvl);
+                    if (isKd) ensureFrontierFog(lvl, node);
                 }
             }).then(() => { setTimeout(() => { mapDragMoved = false; }, 30); });
         }
@@ -4506,8 +4763,92 @@ function startMapNodeDrag(ev, nodeEl) {
     document.body.classList.add('hw-drag');
 }
 
+function startMapPan(ev, boardEl) {
+    const svg = boardEl.querySelector('svg.hw-mp-svg');
+    if (!svg) return;
+    if (ev.cancelable) ev.preventDefault();
+    const key = currentMapViewKey();
+    const isKd = key === 'kingdom';
+    const startView = { ...getMapView(key) };
+    const sx = ev.clientX, sy = ev.clientY;
+    let moved = false;
+
+    const move = (e) => {
+        if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) < 4) return;
+        moved = true;
+        mapDragMoved = true;
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const vb = getMapViewBox(key);
+        const dxSvg = ((e.clientX - sx) / rect.width) * vb.w;
+        const dySvg = ((e.clientY - sy) / rect.height) * vb.h;
+        const v = getMapView(key);
+        const limX = isKd ? 3600 : 340;
+        const limY = isKd ? 2800 : 240;
+        v.cx = clamp(startView.cx - dxSvg, MAP_VB_W / 2 - limX, MAP_VB_W / 2 + limX);
+        v.cy = clamp(startView.cy - dySvg, MAP_VB_H / 2 - limY, MAP_VB_H / 2 + limY);
+        applyMapViewLive();
+    };
+    const cleanup = () => {
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        document.removeEventListener('pointercancel', up);
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        document.body.classList.remove('hw-drag');
+    };
+    const up = (e) => {
+        cleanup();
+        if (moved) {
+            setTimeout(() => { mapDragMoved = false; }, 30);
+        } else if (isKd && !e.target.closest('[data-mact]') && !e.target.closest('.hw-mp-compass')) {
+            const pt = clientToMapSvg(svg, e.clientX, e.clientY);
+            if (pt) {
+                mapSel = { levelId: 'kingdom', sub: '', kind: 'spot', id: 'spot', x: pt.x, y: pt.y };
+                updateMapSelectionUi();
+            }
+        }
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up);
+    document.body.classList.add('hw-drag');
+}
+
+function startMapResize(ev) {
+    if (narrow() || mapExpanded) return;
+    const el = document.getElementById('hw-map');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const sx = ev.clientX, sy = ev.clientY;
+    const sw = r.width, sh = r.height;
+    let moved = false;
+    const move = (e) => {
+        moved = true;
+        const maxW = Math.max(520, window.innerWidth - r.left - 8);
+        const maxH = Math.max(380, window.innerHeight - r.top - 8);
+        const nw = clamp(Math.round(sw + (e.clientX - sx)), 520, maxW);
+        const nh = clamp(Math.round(sh + (e.clientY - sy)), 380, maxH);
+        cfg().mapSize = { w: nw, h: nh };
+        applyLayout();
+    };
+    const up = () => {
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        document.body.classList.remove('hw-drag');
+        if (moved) saveCfg();
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.body.classList.add('hw-drag');
+    ev.preventDefault();
+    ev.stopPropagation();
+}
+
 function startMapDrag(ev) {
-    if (narrow()) return;
+    if (narrow() || mapExpanded) return;
     if (ev.target.closest('button')) return;
     const el = document.getElementById('hw-map');
     if (!el) return;
@@ -7579,10 +7920,16 @@ function matchLocSectionInText(st, text) {
     if (!low.trim()) return null;
     const locs = (st?.ents || []).filter(e => e.g === 'Локации');
     const manor = locs.find(e => /усадьб|сильвер/i.test(e.n)) || locs[0] || null;
+    const isManorEnt = (e) => !!e && (e === manor || /усадьб|сильвер/i.test(e.n));
+
+    // Явный уход за пределы усадьбы («Вне усадьбы Сильверов, ушла через калитку по двору в сторону деревни»)
+    const leftManorRe = /(?:вне\s+(?:усадьб\w*|дома|поместь\w*)|за\s+пределами\s+(?:усадьб\w*|дома)|покинул\w*\s+(?:усадьб\w*|дом)|уш[ёе]л\w*\s+(?:из\s+усадьб\w*|из\s+дома|через\s+калитку|через\s+ворота|в\s+сторону|в\s+деревн\w*|в\s+город\w*)|выш[ёе]?л\w*\s+(?:из\s+усадьб\w*|из\s+дома|за\s+ворота|за\s+калитку)|в\s+сторону\s+(?:деревн\w*|город\w*|леса|тракт\w*)|на\s+пути\s+в|по\s+дороге\s+в)/i;
+    const outsideManor = leftManorRe.test(low);
+    const transitYard = /(?:уш[ёе]л\w*|выш[ёе]?л\w*|прош[ёе]?л\w*|беж\w*|идёт|направля\w*)\s+(?:через|по)\s+(?:двор|калитк|ворот)/i.test(low);
 
     // 1) Приоритет: конкретная комната подвала К1–К6 (только при позитивном нахождении, не после «не/без/о/из»)
     const cm = /(?:^|[^а-яёa-z0-9_])[кk]\s*([1-6])(?![0-9])/i.exec(low);
-    if (cm && manor) {
+    if (cm && manor && !outsideManor) {
         const before = low.slice(Math.max(0, cm.index - 24), cm.index);
         if (!/(?:не\s+зна\w*|не\s+был\w*|не\s+заход\w*|без|кроме|о\s+комнат\w*|об?\s+|про\s+|из\s+)\s*$/i.test(before)) {
             const roomSub = `К${cm[1]}`;
@@ -7593,10 +7940,15 @@ function matchLocSectionInText(st, text) {
         }
     }
 
-    // 2) Совпадение по разделам всех локаций
+    // 2) Совпадение по разделам всех открытых локаций
     let best = null, bestScore = 0;
     for (const loc of locs) {
-        const locMention = hasName(low, loc.n) || (/усадьб|сильвер/i.test(loc.n) && /(?:в\s+доме|усадьб|сильвер|поместь)/i.test(low));
+        if (outsideManor && isManorEnt(loc)) continue;
+        const rawMention = hasName(low, loc.n) || (isManorEnt(loc) && /(?:в\s+доме|усадьб|сильвер|поместь)/i.test(low));
+        const stwLoc = stem(loc.n);
+        const awayFromLoc = stwLoc && new RegExp(`(?:вне|из|от|мимо|в\\s+сторону|на\\s+пути\\s+в|по\\s+дороге\\s+в)\\s+[^.,;\\n]{0,22}${escRe(stwLoc)}`, 'i').test(low);
+        const locMention = rawMention && !awayFromLoc && !isNegatedMention(low, loc.n);
+
         for (const k of Object.keys(loc.a || {})) {
             const parts = k.split(/\s+\/\s+/);
             const tab = parts[0].trim();
@@ -7611,8 +7963,8 @@ function matchLocSectionInText(st, text) {
                 else if (/купальн/i.test(subN) && /купальн|бадь/i.test(low)) score = 10;
                 else if (/чердак/i.test(subN) && /чердак/i.test(low)) score = 10;
                 else if (/погреб/i.test(subN) && /погреб|вход\w*\s+в\s+подвал/i.test(low)) score = 8;
-                else if (/оград/i.test(subN) && /(?:во\s+двор\w*|на\s+двор\w*|по\s+двору|\bдвор[еу]?\b|у\s+ворот|у\s+калитки)/i.test(low)) score = 7;
-                else if (/сарай|сад/i.test(subN) && /сара[йяею]|сад[уае]?\b|грядк/i.test(low)) score = 8;
+                else if (/оград/i.test(subN) && !transitYard && /(?:во\s+двор\w*|на\s+двор\w*|\bдвор[еу]?\b|у\s+ворот|у\s+калитки)/i.test(low)) score = 7;
+                else if (/сарай|сад/i.test(subN) && /сара[йяею]|сад[уае]?\b|грядк|стойк[еу]/i.test(low)) score = 8;
                 else {
                     for (const w of subN.toLowerCase().match(/[а-яёa-z]{4,}/g) || []) testTokens.push(w);
                     if (testTokens.length && testTokens.some(w => hasName(low, w))) score = 7;
@@ -7642,7 +7994,12 @@ function extractShortPlacePhrase(raw) {
     const explicit = /(?:местоположение|локация|место|находится|сейчас\s+в|сейчас\s+на)\s*[:—–-]?\s*([^.;,\n]{3,42})/i.exec(clean);
     let out = explicit ? explicit[1].trim() : clean.split(/[.;\n]/)[0].trim();
     out = out.replace(/^(?:сейчас\s+|в\s+данный\s+момент\s+)/i, '').trim();
-    if (out.length > 34) out = out.slice(0, 33).replace(/\s+\S*$/, '').trimEnd() + '…';
+    if (/^вне\s+усадьб\w*/i.test(out)) {
+        const destM = /(?:в\s+сторону\s+([а-яёa-z\s-]{3,24})|в\s+(деревн\w*|город\w*)|к\s+([а-яёa-z\s-]{3,24}))/i.exec(clean);
+        const dest = (destM?.[1] || destM?.[2] || destM?.[3] || '').trim();
+        out = dest ? `Вне усадьбы (${dest})` : 'Вне усадьбы';
+    }
+    if (out.length > 36) out = out.slice(0, 35).replace(/\s+\S*$/, '').trimEnd() + '…';
     return out;
 }
 function getCharLocationInfo(st, charEnt) {
@@ -7688,10 +8045,10 @@ function getCharLocationInfo(st, charEnt) {
         };
     }
 
-    // 3) Компактный текст из текущей фразы «Состояние и место» / st.loc
+    // 3) Локация не открыта во вкладке «Локации» — возвращаем некликабельный статус без привязки к Усадьбе
     const fallback = (isHereNow && st.loc) ? st.loc : extractShortPlacePhrase(rawPlace);
     if (!fallback && !isCaptive) return null;
-    return { locName: '', attrKey: '', tab: '', sub: '', label: fallback || 'В заточении', cellCode: '', isCaptive };
+    return { locName: '', attrKey: '', tab: '', sub: '', label: fallback || 'Локация ещё не открыта', cellCode: '', isCaptive, unopened: true };
 }
 function getLocOccupants(st, locEnt, attrKey = null) {
     if (!st || !locEnt) return [];
@@ -7744,15 +8101,17 @@ function stripItemProvenance(s) {
     t = t.replace(/(?:подар\w*\s+от|создан\w*|сделан\w*|выкован\w*|зачарован\w*|снят\w*\s+с|забран\w*\s+у|бывш\w*|ранее\s+у|для)\s+[А-ЯЁA-Za-zа-яё{}]+(?:\s+[А-ЯЁA-Za-zа-яё{}]+)?/gi, ' ');
     return t.replace(/\s+/g, ' ').trim();
 }
-function isItemLeftInLocation(ownerClean) {
-    const low = String(ownerClean ?? '').toLowerCase();
+function isItemLeftInLocation(rawText) {
+    const low = String(rawText ?? '').toLowerCase();
     if (!low) return false;
-    // Если явно указано «У <Имя>» / «На <Имя>» (не предмет мебели/места) — значит предмет на персонаже
+    const placeRe = /(?:оставлен\w*|лежит|хранит\w*|лежат|убран\w*|висит|стоит|снят\w*|не\s+надет\w*|не\s+взят\w*|не\s+с\s+собой|находит\w*\s+(?:в|на)|на\s+столе|на\s+полке|на\s+тумб\w*|на\s+койке|на\s+лежанке|на\s+гвозде|на\s+чердак\w*|на\s+склад\w*|на\s+стойк\w*|на\s+стене|в\s+стойк\w*|в\s+сундук\w*|в\s+лар[еь]|в\s+шкаф\w*|в\s+чулан\w*|в\s+погреб\w*|в\s+комнат\w*|в\s+подвал\w*|в\s+мастерск\w*|в\s+спальн\w*|в\s+купальн\w*|в\s+бан[еи]|в\s+сара[ею]|в\s+дом[еу]|в\s+ящик\w*|в\s+обойм\w*|в\s+оружейн\w*|во\s+двор\w*|усадьба\s+сильверов\s*\/)/i;
+    if (placeRe.test(low)) return true;
+    // Если явно указано «У <Имя>» / «На <Имя>» (не предмет мебели/места) без указания места хранения — предмет на персонаже
     if (/^(?:у|на)\s+(?:себя|себе|\{\{user\}\}|[а-яёa-z]{3,})\b/i.test(low)
-        && !/^(?:на\s+(?:столе|полке|полу|кровати|койке|тумб|алтар|склад|кухн|чердак|посту|улиц|гвозде)|у\s+(?:входа|двери|стены|окна|очага|печи|лежанки))\b/i.test(low)) {
+        && !/^(?:на\s+(?:столе|полке|полу|кровати|койке|тумб|алтар|склад|кухн|чердак|посту|улиц|гвозде|стойк)|у\s+(?:входа|двери|стены|окна|очага|печи|лежанки|стойк))\b/i.test(low)) {
         return false;
     }
-    return /(?:оставлен\w*|лежит|хранит\w*|лежат|находит\w*\s+(?:в|на)|на\s+столе|на\s+полке|на\s+тумб\w*|на\s+койке|на\s+лежанке|на\s+гвозде|в\s+сундуке|в\s+ларе|в\s+шкафу|в\s+чулане|в\s+погребе|в\s+комнате|в\s+подвале|на\s+складе|в\s+мастерской|в\s+спальне|в\s+купальне|в\s+бане|в\s+доме|во\s+дворе|усадьба\s+сильверов\s*\/)/i.test(low);
+    return false;
 }
 function getItemHolders(st, itemEnt) {
     if (!st || !itemEnt) return { chars: [], loc: null };
@@ -7765,10 +8124,10 @@ function getItemHolders(st, itemEnt) {
     ].filter(Boolean).join(' ').trim();
 
     const cleanOwner = stripItemProvenance(ownerFields);
-    const loc = matchLocSectionInText(st, ownerFields || itemEnt.a?.['Описание и свойства'] || '');
+    let loc = matchLocSectionInText(st, ownerFields || itemEnt.a?.['Описание и свойства'] || '');
 
-    // 1) Если предмет явно оставлен в комнате / на столе / на складе / в локации — не приписываем его персонажам
-    if (cleanOwner && isItemLeftInLocation(cleanOwner)) {
+    // 1) Проверяем исходный ownerFields (вместе со скобками!) — если предмет лежит в сарае/на складе/в стойке/на столе, он не на персонаже
+    if (ownerFields && isItemLeftInLocation(ownerFields)) {
         return { chars: [], loc };
     }
 
@@ -7776,12 +8135,11 @@ function getItemHolders(st, itemEnt) {
     const seen = new Set();
     const pushChar = (ch) => { if (ch && !seen.has(ch.n)) { seen.add(ch.n); found.push(ch); } };
 
-    // 2) Ищем активного носителя в очищенном поле «Владелец и место» (без скобок и «подарок от / создано»)
+    // 2) Ищем активного носителя в очищенном поле «Владелец и место»
     if (cleanOwner) {
         for (const ch of chars) {
             if (hasCharMention(cleanOwner, ch) && !isNegatedMention(cleanOwner, ch.n)) pushChar(ch);
         }
-        // Если в поле владельца несколько имён, оставляем то, перед которым стоит «у / на / носит / в руках / в начале строки»
         if (found.length > 1) {
             const direct = found.filter(ch => {
                 if (ch.p && /(?:^|[\s,;])(?:у\s+себя|на\s+себе|у\s+\{\{user\}\}|на\s+\{\{user\}\}|\{\{user\}\})/i.test(cleanOwner)) return true;
@@ -7794,7 +8152,8 @@ function getItemHolders(st, itemEnt) {
         if (found.length === 1) return { chars: found, loc: null };
     }
 
-    // 3) Если поле «Владелец и место» пустое или не содержит имени — проверяем «Экипировка» / «Инвентарь» персонажей (игнорируя «снят / оставлен / без»)
+    // 3) Если поле «Владелец и место» пустое или не содержит имени — проверяем «Экипировка» / «Инвентарь» персонажей
+    // Важно: если в строке указано место хранения («— в сарае, в стойке», «(на складе)», «снят»), предмет НЕ считается надетым!
     if (!cleanOwner || /^(?:неизвестно|нет|—|-)$/i.test(cleanOwner)) {
         const itemKeyWord = String(itemEnt.n || '').replace(/\([^)]*\)/g, '').trim();
         if (itemKeyWord.length >= 4) {
@@ -7805,11 +8164,15 @@ function getItemHolders(st, itemEnt) {
                 const eqRaw = `${ch.a?.['Экипировка'] || ''}\n${ch.a?.['Инвентарь'] || ''}`;
                 for (const line of eqRaw.split(/[\n;]+/)) {
                     const ll = line.toLowerCase();
-                    if (!ll.trim() || /(?:снят|оставлен|лежит\s+в|без\b|нет\b)/i.test(ll)) continue;
-                    if (ll.includes(iLow) || (iWords.length >= 2 && iWords.every(w => ll.includes(stem(w))))) {
-                        pushChar(ch);
-                        break;
+                    if (!ll.trim()) continue;
+                    const matchesItem = ll.includes(iLow) || (iWords.length >= 2 && iWords.every(w => ll.includes(stem(w))));
+                    if (!matchesItem) continue;
+                    if (isItemLeftInLocation(ll) || /(?:без\b|нет\b)/i.test(ll)) {
+                        if (!loc) loc = matchLocSectionInText(st, ll);
+                        continue;
                     }
+                    pushChar(ch);
+                    break;
                 }
             }
         }
@@ -7837,9 +8200,12 @@ function renderWhoChips(list, compact = false) {
 function renderCharPlaceBadges(st, charEnt, compact = false) {
     const info = getCharLocationInfo(st, charEnt);
     if (!info) return '';
-    const hasLink = !!info.locName;
+    const locEnt = info.locName
+        ? (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === info.locName.toLowerCase())
+        : null;
+    const hasLink = !!locEnt;
     const linkAttrs = hasLink
-        ? ` data-act='goto-loc' data-loc='${esc(info.locName)}' data-ltab='${esc(info.tab)}' data-lsub='${esc(info.sub)}'`
+        ? ` data-act='goto-loc' data-loc='${esc(locEnt.n)}' data-ltab='${esc(info.tab)}' data-lsub='${esc(info.sub)}'`
         : '';
     let html = '';
     if (info.isCaptive) {
@@ -7849,9 +8215,12 @@ function renderCharPlaceBadges(st, charEnt, compact = false) {
             + `<i class='fa-solid fa-lock'></i> ${esc(capLabel)}</span>`;
     }
     if (info.label && (!info.isCaptive || !info.cellCode)) {
-        const locTip = hasLink ? `Местоположение: ${info.locName} (${info.label}) — клик, чтобы открыть локацию` : `Местоположение: ${info.label}`;
-        html += `<span class='hw-char-badge hw-char-loc${hasLink ? ' clickable' : ''}${compact ? ' compact' : ''}'${linkAttrs} title='${esc(locTip)}'>`
-            + `<i class='fa-solid fa-location-dot'></i> ${esc(info.label)}</span>`;
+        const locTip = hasLink
+            ? `Местоположение: ${locEnt.n} (${info.label}) — клик, чтобы открыть локацию`
+            : `Локация ещё не открыта: ${info.label}`;
+        const unopenedNote = !hasLink ? (compact ? ' · не откр.' : ' (локация ещё не открыта)') : '';
+        html += `<span class='hw-char-badge hw-char-loc${hasLink ? ' clickable' : ' unopened'}${compact ? ' compact' : ''}'${linkAttrs} title='${esc(locTip)}'>`
+            + `<i class='fa-solid fa-location-dot'></i> ${esc(info.label)}${unopenedNote}</span>`;
     }
     return html ? `<div class='hw-char-badges${compact ? ' compact' : ''}'>${html}</div>` : '';
 }
@@ -8742,16 +9111,36 @@ function applyLayout() {
     const mapModal = document.getElementById('hw-map');
     if (mapModal) {
         mapModal.classList.toggle('open', openMap && isActive());
+        mapModal.classList.toggle('expanded', mapExpanded && openMap && isActive());
         const mp = s.mapPos;
-        if (mp && !nw && Number.isFinite(mp.x) && Number.isFinite(mp.y)) {
-            const mw = mapModal.offsetWidth || 780;
-            mapModal.style.left = clamp(mp.x, 8, Math.max(8, window.innerWidth - Math.min(mw, window.innerWidth) - 8)) + 'px';
-            mapModal.style.top = clamp(mp.y, 8, Math.max(8, window.innerHeight - 90)) + 'px';
-            mapModal.style.transform = 'none';
-        } else {
+        const ms = s.mapSize;
+        if (mapExpanded) {
             mapModal.style.left = '';
             mapModal.style.top = '';
+            mapModal.style.width = '';
+            mapModal.style.height = '';
+            mapModal.style.maxHeight = '';
             mapModal.style.transform = '';
+        } else {
+            if (ms && !nw && Number.isFinite(ms.w) && Number.isFinite(ms.h)) {
+                mapModal.style.width = clamp(ms.w, 520, Math.max(520, window.innerWidth - 16)) + 'px';
+                mapModal.style.height = clamp(ms.h, 380, Math.max(380, window.innerHeight - 20)) + 'px';
+                mapModal.style.maxHeight = 'none';
+            } else {
+                mapModal.style.width = '';
+                mapModal.style.height = '';
+                mapModal.style.maxHeight = '';
+            }
+            if (mp && !nw && Number.isFinite(mp.x) && Number.isFinite(mp.y)) {
+                const mw = mapModal.offsetWidth || 780;
+                mapModal.style.left = clamp(mp.x, 8, Math.max(8, window.innerWidth - Math.min(mw, window.innerWidth) - 8)) + 'px';
+                mapModal.style.top = clamp(mp.y, 8, Math.max(8, window.innerHeight - 90)) + 'px';
+                mapModal.style.transform = 'none';
+            } else {
+                mapModal.style.left = '';
+                mapModal.style.top = '';
+                mapModal.style.transform = '';
+            }
         }
     }
     const grim = document.getElementById('hw-grim');
@@ -10311,9 +10700,31 @@ function buildDom() {
     }
     const mapEl = document.getElementById('hw-map');
     if (mapEl) {
+        const activePointers = new Map();
+        let pinchStartDist = 0;
+        let pinchStartZoom = 1;
+
         mapEl.addEventListener('click', onMapClick);
+        mapEl.addEventListener('wheel', (ev) => {
+            const board = ev.target.closest('.hw-mp-board-wrap');
+            if (!board) return;
+            ev.preventDefault();
+            const svg = board.querySelector('svg.hw-mp-svg');
+            const pt = svg ? clientToMapSvg(svg, ev.clientX, ev.clientY) : null;
+            const factor = ev.deltaY < 0 ? 1.18 : (1 / 1.18);
+            setMapZoom(getMapView().zoom * factor, pt ? pt.x : null, pt ? pt.y : null);
+        }, { passive: false });
+
         mapEl.addEventListener('dblclick', (ev) => {
-            if (ev.target.closest('.hw-mp-drag')) { cfg().mapPos = null; saveCfg(); applyLayout(); return; }
+            if (ev.target.closest('.hw-mp-drag')) {
+                cfg().mapPos = null;
+                cfg().mapSize = null;
+                mapExpanded = false;
+                saveCfg();
+                applyLayout();
+                renderMapModal();
+                return;
+            }
             const node = ev.target.closest('.hw-rg-node[data-drill]');
             if (node && node.dataset.drill) {
                 mapStack.push({ id: node.dataset.drill, title: node.dataset.drilltitle || node.dataset.drill, kind: node.dataset.drillkind || '' });
@@ -10328,11 +10739,51 @@ function buildDom() {
                 renderMapModal();
             }
         });
+
         mapEl.addEventListener('pointerdown', (ev) => {
+            if (ev.pointerType === 'mouse' && ev.button !== 0 && ev.button !== 1) return;
+            if (ev.target.closest('.hw-mp-resize')) { startMapResize(ev); return; }
             if (ev.target.closest('.hw-mp-drag')) { startMapDrag(ev); return; }
+            const board = ev.target.closest('.hw-mp-board-wrap');
+            if (board) {
+                if (ev.pointerType === 'mouse') activePointers.clear();
+                activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+                if (activePointers.size === 2) {
+                    const [p1, p2] = [...activePointers.values()];
+                    pinchStartDist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+                    pinchStartZoom = getMapView().zoom;
+                    mapDragMoved = true;
+                    return;
+                }
+                if (ev.cancelable) ev.preventDefault();
+            }
             const nodeEl = ev.target.closest('.hw-rg-node[data-nid]');
-            if (nodeEl && !ev.target.closest('.hw-svg-tok')) startMapNodeDrag(ev, nodeEl);
+            if (nodeEl && !ev.target.closest('.hw-svg-tok')) {
+                startMapNodeDrag(ev, nodeEl);
+                return;
+            }
+            if (board && activePointers.size === 1) {
+                startMapPan(ev, board);
+            }
         });
+        mapEl.addEventListener('dragstart', (ev) => {
+            if (ev.target.closest('.hw-mp-board-wrap')) ev.preventDefault();
+        });
+
+        const clearPtr = (ev) => { activePointers.delete(ev.pointerId); };
+        mapEl.addEventListener('pointermove', (ev) => {
+            if (!activePointers.has(ev.pointerId)) return;
+            activePointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+            if (activePointers.size === 2 && pinchStartDist > 0) {
+                const [p1, p2] = [...activePointers.values()];
+                const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+                if (dist > 5) {
+                    setMapZoom(pinchStartZoom * (dist / pinchStartDist));
+                }
+            }
+        });
+        mapEl.addEventListener('pointerup', clearPtr);
+        mapEl.addEventListener('pointercancel', clearPtr);
     }
     document.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape') {
@@ -10487,6 +10938,6 @@ jQuery(async () => {
         syncMobileUi();
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v18.7 готов:', S.title);
+        console.log('[HW] HW Engine v18.9 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

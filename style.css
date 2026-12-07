@@ -3294,3 +3294,98 @@ body.hw-on #hw-map.open { display: flex; }
     stroke: rgba(210, 195, 190, .42);
     stroke-width: 1.2;
 }
+
+
+/* ---- v18.8: Разворачивание и изменение размера окна карты, кнопки масштаба и панорамирование ---- */
+body.hw-on #hw-map.expanded {
+    left: 10px !important;
+    right: 10px !important;
+    top: calc(var(--topBarBlockSize, 45px) + 8px) !important;
+    bottom: 10px !important;
+    width: auto !important;
+    height: auto !important;
+    max-height: none !important;
+    transform: none !important;
+    border-radius: 14px;
+}
+body.hw-on #hw-map.expanded .hw-mp-body {
+    grid-template-columns: minmax(0, 2.4fr) minmax(260px, 1fr);
+}
+@media (max-width: 768px) {
+    body.hw-on #hw-map.expanded {
+        left: 4px !important;
+        right: 4px !important;
+        top: calc(var(--topBarBlockSize, 45px) + 4px) !important;
+        bottom: 4px !important;
+        height: auto !important;
+    }
+    body.hw-on #hw-map.expanded .hw-mp-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: minmax(280px, 1.55fr) minmax(135px, 1fr);
+    }
+}
+
+.hw-mp-resize {
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    z-index: 5;
+    opacity: .55;
+    background: linear-gradient(135deg, transparent 45%, rgba(230, 185, 92, .75) 50%, transparent 55%, transparent 72%, rgba(230, 185, 92, .75) 77%, transparent 82%);
+}
+.hw-mp-resize:hover { opacity: 1; }
+#hw-map.expanded .hw-mp-resize { display: none; }
+@media (max-width: 1280px) {
+    .hw-mp-resize { display: none; }
+}
+
+.hw-mp-zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    background: rgba(0, 0, 0, .28);
+    border: 1px solid rgba(255, 255, 255, .1);
+    border-radius: 8px;
+    padding: 1px 2px;
+}
+.hw-mp-zoom button {
+    border: 0 !important;
+    background: transparent !important;
+    padding: 3px 7px !important;
+    font-size: 11px !important;
+    border-radius: 6px !important;
+}
+.hw-mp-zoom button:hover {
+    background: rgba(230, 185, 92, .16) !important;
+    color: var(--hw-gold) !important;
+}
+.hw-mp-zpct {
+    min-width: 42px;
+    justify-content: center;
+    font-variant-numeric: tabular-nums;
+    font-weight: 700 !important;
+    color: #e6dfd2 !important;
+}
+
+.hw-mp-board-wrap {
+    overflow: hidden;
+    cursor: grab;
+}
+.hw-mp-board-wrap:active {
+    cursor: grabbing;
+}
+
+
+/* ---- v18.9: Неоткрытые локации у персонажей ---- */
+.hw-char-loc.unopened {
+    background: rgba(155, 150, 141, .12);
+    border: 1px dashed rgba(185, 180, 170, .38);
+    color: #bfb9ae;
+    cursor: default;
+}
+.hw-char-loc.unopened i {
+    color: #9b968d;
+}
