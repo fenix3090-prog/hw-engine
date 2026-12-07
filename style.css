@@ -3389,6 +3389,8 @@ body.hw-on #hw-map.expanded .hw-mp-body {
 .hw-char-loc.unopened i {
     color: #9b968d;
 }
+
+
 /* Авторасширение правой панели при открытой карточке + точная подгонка всех полей под ширину окна */
 body.hw-on #hw-right {
     transition: width .18s ease;

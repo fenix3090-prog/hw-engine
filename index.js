@@ -9155,7 +9155,7 @@ function applyLayout() {
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     if (!left || !right) return;
     document.body.classList.toggle('hw-rmin', !nw && !!s.rightMin);
-	const autoWide = !nw && !s.rightMin && (openEnts.size > 0 || s.tab === 'player');
+    const autoWide = !nw && !s.rightMin && (openEnts.size > 0 || s.tab === 'player');
     document.body.classList.toggle('hw-rwide', autoWide);
     left.classList.toggle('open', nw && openL);
     right.classList.toggle('open', nw && openR);
