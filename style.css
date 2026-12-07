@@ -3760,3 +3760,233 @@ body.hw-on.hw-rwide #hw-right {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
+
+
+/* ---- v19.1: Темы оформления, Режиссёрская заметка, Матрица NPC, Задания с чекбоксами, История портретов, Дороги ---- */
+body.hw-on[data-hw-theme="graphite"] {
+    --hw-gold: #8ab4f8;
+    --hw-panel: rgba(24, 27, 32, .94);
+    --hw-card: rgba(38, 42, 49, .88);
+    --hw-line: rgba(200, 214, 235, .11);
+    --hw-dim: #9aa5b5;
+}
+body.hw-on[data-hw-theme="amethyst"] {
+    --hw-gold: #d09eff;
+    --hw-panel: rgba(25, 20, 34, .94);
+    --hw-card: rgba(42, 34, 56, .88);
+    --hw-line: rgba(215, 185, 255, .13);
+    --hw-dim: #aca0be;
+}
+body.hw-on[data-hw-theme="oled"] {
+    --hw-gold: #f0c260;
+    --hw-panel: rgba(6, 6, 8, .97);
+    --hw-card: rgba(16, 16, 20, .94);
+    --hw-line: rgba(255, 255, 255, .12);
+    --hw-dim: #8f9099;
+}
+
+/* Кнопка повтора в статусе HUD при ошибке */
+.hw-status.err { color: #ff9c9c; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.hw-retry-btn {
+    border: 1px solid rgba(255, 130, 130, .55);
+    background: rgba(220, 62, 62, .2);
+    color: #ffd8d8;
+    border-radius: 7px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 700;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.hw-retry-btn:hover { background: rgba(220, 62, 62, .38); color: #fff; }
+
+/* Режиссёрская заметка над строкой ввода */
+.hw-dir-banner {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 9px;
+    margin-bottom: 5px;
+    border-radius: 10px;
+    background: rgba(230, 185, 92, .14);
+    border: 1px solid rgba(230, 185, 92, .52);
+    color: #f6e2ad;
+    font-size: 12px;
+    cursor: pointer;
+}
+.hw-dir-banner:hover { background: rgba(230, 185, 92, .22); }
+.hw-dir-banner i { color: var(--hw-gold); flex: 0 0 auto; }
+.hw-dir-banner b { flex: 0 0 auto; color: #fff; }
+.hw-dir-banner span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hw-opt-hbtns { display: inline-flex; align-items: center; gap: 6px; }
+.hw-opt-dirbtn { color: var(--hw-dim) !important; }
+.hw-opt-dirbtn.on, .hw-opt-dirbtn:hover { color: var(--hw-gold) !important; }
+
+/* Структурированный трекер заданий (Quests) */
+.hw-q-headrow { margin: 2px 0 2px; }
+.hw-q-box {
+    margin: 2px 0 8px;
+    padding: 7px 8px;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, .035);
+    border: 1px solid rgba(230, 185, 92, .28);
+}
+.hw-q-box.q-done { border-color: rgba(98, 217, 137, .45); background: rgba(98, 217, 137, .06); }
+.hw-q-box.q-failed { border-color: rgba(235, 95, 95, .45); background: rgba(235, 95, 95, .06); }
+.hw-q-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 6px; }
+.hw-q-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10.5px;
+    font-weight: 700;
+}
+.hw-q-badge.q-active { background: rgba(230, 185, 92, .18); color: #f8de9a; border: 1px solid rgba(230, 185, 92, .5); }
+.hw-q-badge.q-done { background: rgba(98, 217, 137, .18); color: #b7f6cb; border: 1px solid rgba(98, 217, 137, .5); }
+.hw-q-badge.q-failed { background: rgba(235, 95, 95, .2); color: #ffb8b8; border: 1px solid rgba(235, 95, 95, .55); }
+.hw-q-sel {
+    margin-left: auto;
+    height: 23px;
+    border-radius: 6px;
+    border: 1px solid var(--hw-line);
+    background: rgba(0, 0, 0, .35);
+    color: #e9e6df;
+    font-size: 11px;
+    padding: 0 5px;
+}
+.hw-q-sel option { background: #1a181c; color: #e9e6df; }
+.hw-q-due { flex: 1 0 100%; font-size: 11px; color: #a8e2ff; }
+.hw-q-steps { display: flex; flex-direction: column; gap: 4px; margin: 4px 0 6px; }
+.hw-q-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 7px;
+    padding: 4px 6px;
+    border-radius: 7px;
+    background: rgba(0, 0, 0, .24);
+    font-size: 12px;
+    cursor: pointer;
+    line-height: 1.35;
+}
+.hw-q-step:hover { background: rgba(230, 185, 92, .12); }
+.hw-q-step i { margin-top: 2px; color: var(--hw-gold); flex: 0 0 auto; }
+.hw-q-step.done { opacity: .68; text-decoration: line-through; }
+.hw-q-step.done i { color: #62d989; }
+.hw-q-acts { display: flex; gap: 5px; flex-wrap: wrap; }
+.hw-q-acts button {
+    height: 23px;
+    padding: 0 8px;
+    border-radius: 7px;
+    border: 1px solid var(--hw-line);
+    background: rgba(0, 0, 0, .28);
+    color: #dfd8cc;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+.hw-q-acts button:hover { border-color: var(--hw-gold); color: var(--hw-gold); }
+
+/* Матрица отношений и знаний NPC */
+.hw-mx-dlg h3 small { font-size: 11px; color: var(--hw-dim); font-weight: 500; }
+.hw-mx-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 6px 0 10px;
+}
+.hw-mx-bar button {
+    border: 1px solid rgba(255, 255, 255, .14);
+    background: rgba(255, 255, 255, .04);
+    color: #cfc8bc;
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.hw-mx-bar button.on {
+    background: rgba(230, 185, 92, .22);
+    border-color: var(--hw-gold, #e6b95c);
+    color: #fce29d;
+}
+.hw-mx-q { flex: 1 1 180px; margin: 0 !important; }
+.hw-mx-grid { display: flex; flex-direction: column; gap: 8px; max-height: 60vh; overflow-y: auto; padding-right: 2px; }
+.hw-mx-card {
+    background: rgba(255, 255, 255, .035);
+    border: 1px solid rgba(255, 255, 255, .1);
+    border-radius: 11px;
+    padding: 9px 10px;
+}
+.hw-mx-hd { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-bottom: 7px; }
+.hw-mx-nm { font-size: 13.5px; color: #f6f1e7; }
+.hw-mx-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.hw-mx-tag {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .07);
+    color: #d6cfc2;
+}
+.hw-mx-tag.scene { background: rgba(98, 217, 137, .18); color: #b7f6cb; }
+.hw-mx-tag.cap { background: rgba(235, 82, 82, .22); color: #ffc2c2; }
+.hw-mx-tag.loc { background: rgba(92, 200, 255, .14); color: #b4e6ff; }
+.hw-mx-btns { margin-left: auto; display: inline-flex; gap: 5px; }
+.hw-mx-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+@media (max-width: 768px) { .hw-mx-cols { grid-template-columns: 1fr; } }
+.hw-mx-col {
+    background: rgba(0, 0, 0, .25);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 12px;
+    line-height: 1.4;
+}
+.hw-mx-col.full { grid-column: 1 / -1; }
+.hw-mx-col b { display: block; font-size: 10.5px; color: var(--hw-gold, #e6b95c); text-transform: uppercase; letter-spacing: .04em; margin-bottom: 3px; }
+.hw-mx-col div { white-space: pre-wrap; color: #e2dcd0; overflow-wrap: anywhere; }
+
+/* Галерея истории портретов */
+.hw-imgh-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+    gap: 8px;
+    margin-top: 8px;
+}
+.hw-imgh-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    padding: 6px;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, .14);
+    background: rgba(255, 255, 255, .04);
+    color: #ece6dc;
+    cursor: pointer;
+    font-size: 11.5px;
+}
+.hw-imgh-card:hover { border-color: var(--hw-gold, #e6b95c); background: rgba(230, 185, 92, .12); }
+.hw-imgh-card.cur { border-color: #62d989; cursor: default; }
+.hw-imgh-card img { width: 100%; aspect-ratio: 1 / 1.1; object-fit: cover; object-position: top; border-radius: 7px; display: block; }
+
+/* Список дорог в редакторе карты */
+.hw-edge-list { display: flex; flex-direction: column; gap: 5px; max-height: 36vh; overflow-y: auto; }
+.hw-edge-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .09);
+    font-size: 12.5px;
+}
