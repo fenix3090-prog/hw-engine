@@ -1,4 +1,4 @@
-// HW Engine v18.6 — тактическая top-down SVG-карта в стиле настольных RPG (сетка, дороги, реки, мосты, кварталы из геометрических построек и синхронизация с ИИ).
+// HW Engine v18.7 — единая тактическая top-down SVG-карта (Королевство, Усадьба, все этажи и подвал, плотные кварталы городов и деревень).
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
 if (!globalThis._hwFetchPatched) {
@@ -2500,6 +2500,66 @@ function segIntersectPt(ax, ay, bx, by, cx, cy, dx, dy) {
     return null;
 }
 
+function populatePlanSlots(plan, rng, isCity, isSettlement, isDungeon, isCamp) {
+    plan.slots = Array.isArray(plan.slots) ? plan.slots : [];
+    const shapes = isDungeon ? ['rect', 'square', 'oct'] : (isCamp ? ['square', 'oct', 'rect'] : ['rect', 'rect', 'square', 'lshape', 'oct']);
+    const targetSlots = isCity ? 44 : (isSettlement ? 34 : (isDungeon ? 18 : 16));
+    if (plan.slots.length >= targetSlots) return;
+
+    const minDistPoly = (x, y, polyList) => {
+        let best = { d: 1e9, ang: 0 };
+        for (const poly of polyList || []) {
+            for (let i = 0; i < poly.length - 1; i++) {
+                const res = ptSegDistAndAngle(x, y, poly[i][0], poly[i][1], poly[i + 1][0], poly[i + 1][1]);
+                if (res.d < best.d) best = res;
+            }
+        }
+        return best;
+    };
+
+    const plaza = plan.plaza || null;
+    const roads = plan.roads || [];
+    const river = plan.river || [];
+    const fields = plan.fields || [];
+    let nextNum = plan.slots.length + 1;
+
+    for (let attempt = 0; attempt < 1900 && plan.slots.length < targetSlots; attempt++) {
+        const x = Math.round(46 + rng() * (MAP_VB_W - 92));
+        const y = Math.round(44 + rng() * (MAP_VB_H - 88));
+        const sh = shapes[Math.floor(rng() * shapes.length)];
+        let w = 30, h = 20;
+        if (sh === 'square') { w = h = Math.round((isDungeon ? 32 : 20) + rng() * 9); }
+        else if (sh === 'oct') { w = h = Math.round((isDungeon ? 32 : 22) + rng() * 7); }
+        else if (sh === 'lshape') { w = Math.round(30 + rng() * 11); h = Math.round(24 + rng() * 9); }
+        else { w = Math.round((isDungeon ? 38 : 26) + rng() * 14); h = Math.round((isDungeon ? 26 : 16) + rng() * 7); }
+        const rad = Math.hypot(w, h) * 0.5;
+
+        if (plaza && Math.hypot(x - plaza.x, y - plaza.y) < plaza.r + rad + 5) continue;
+        if (Math.hypot(x - 165, y - 222) < 32 + rad) continue;
+        const rd = minDistPoly(x, y, roads);
+        if (isDungeon) {
+            if (rd.d > 42 + rad) continue;
+        } else {
+            if (rd.d < 10 + rad || rd.d > 38 + rad) continue;
+        }
+        if (river.length && minDistPoly(x, y, [river]).d < 15 + rad) continue;
+        if (fields.some(f => Math.abs(x - f.x) < f.w * 0.54 + rad && Math.abs(y - f.y) < f.h * 0.54 + rad)) continue;
+        if (plan.slots.some(s => Math.hypot(x - s.x, y - s.y) < (rad + s.rad + 3))) continue;
+
+        let rot = isDungeon ? 0 : Math.round(rd.ang);
+        if (!isDungeon && rng() > 0.5) rot += 90;
+        const id = `slot_${nextNum++}`;
+        if (plan.slots.some(s => s.id === id)) continue;
+        plan.slots.push({
+            id,
+            x, y, w, h, rad: Math.round(rad),
+            shape: sh,
+            rot,
+            large: (w * h) >= 760,
+        });
+    }
+}
+
 function buildTopDownPlan(locName, locKind) {
     const k = inferMapKind(locKind, locName);
     const rng = mapMakeRng(mapHashStr(`${k}:${locName}`));
@@ -2522,7 +2582,7 @@ function buildTopDownPlan(locName, locKind) {
         const hasRiver = (rng() > 0.36) && !isCity;
         const cx = Math.round(310 + (rng() - 0.5) * 38);
         const cy = Math.round(210 + (rng() - 0.5) * 26);
-        const plazaR = isCity ? 46 : 38;
+        const plazaR = isCity ? 44 : 36;
         plaza = { x: cx, y: cy, r: plazaR, kind: hasRiver ? 'well' : (isCity ? 'fountain' : 'grove') };
 
         const yL = Math.round(196 + (rng() - 0.5) * 34);
@@ -2533,6 +2593,9 @@ function buildTopDownPlan(locName, locKind) {
         roads.push([[xT, 14], [cx - 10, 114], [cx, cy], [cx + 12, 306], [xB, 406]]);
         roads.push([[165, 216], [176, 104], [316, 94], [464, 108], [475, 202]]);
         roads.push([[165, 216], [180, 322], [326, 332], [470, 316], [475, 202]]);
+        // Боковые переулки для плотной жилой застройки
+        roads.push([[176, 104], [92, 92], [76, 175]]);
+        roads.push([[470, 316], [552, 324], [568, 250]]);
         if (isCity) {
             roads.push([[94, 78], [546, 78], [566, 210], [546, 342], [94, 342], [74, 210], [94, 78]]);
             wallPoly = '72,42 568,42 608,210 568,378 72,378 32,210';
@@ -2553,7 +2616,6 @@ function buildTopDownPlan(locName, locKind) {
             }
         }
     } else if (isDungeon) {
-        // Тактические коридоры и прямоугольные залы подземелья / башни / храма
         roads.push([[85, 215], [220, 215], [320, 215], [455, 215], [555, 215]]);
         roads.push([[220, 215], [220, 105], [430, 105]]);
         roads.push([[320, 215], [320, 320], [500, 320]]);
@@ -2565,7 +2627,6 @@ function buildTopDownPlan(locName, locKind) {
         roads.push([[cx, cy], [260, 110], [410, 110], [cx, cy]]);
         roads.push([[cx, cy], [255, 315], [420, 315], [cx, cy]]);
     } else {
-        // Дикие земли / аномальная зона: извилистые тропы + разлом/ручей
         roads.push([[40, 230], [165, 225], [305, 195], [455, 215], [595, 190]]);
         roads.push([[305, 195], [270, 95], [385, 70]]);
         roads.push([[305, 195], [345, 315], [475, 345]]);
@@ -2587,60 +2648,27 @@ function buildTopDownPlan(locName, locKind) {
         return best;
     };
 
-    // Геометрические постройки / залы вдоль дорог и троп
-    const shapes = isDungeon ? ['rect', 'square', 'oct'] : (isCamp ? ['square', 'oct', 'rect'] : ['rect', 'rect', 'square', 'lshape', 'oct']);
-    const targetSlots = isCity ? 26 : (isSettlement ? 20 : (isDungeon ? 14 : 12));
-    for (let attempt = 0; attempt < 950 && slots.length < targetSlots; attempt++) {
-        const x = Math.round(54 + rng() * (MAP_VB_W - 108));
-        const y = Math.round(50 + rng() * (MAP_VB_H - 100));
-        const sh = shapes[Math.floor(rng() * shapes.length)];
-        let w = 32, h = 22;
-        if (sh === 'square') { w = h = Math.round((isDungeon ? 34 : 22) + rng() * 10); }
-        else if (sh === 'oct') { w = h = Math.round((isDungeon ? 34 : 24) + rng() * 8); }
-        else if (sh === 'lshape') { w = Math.round(34 + rng() * 12); h = Math.round(28 + rng() * 10); }
-        else { w = Math.round((isDungeon ? 42 : 28) + rng() * 16); h = Math.round((isDungeon ? 28 : 18) + rng() * 8); }
-        const rad = Math.hypot(w, h) * 0.5;
+    const plan = { k, isCity, isDungeon, isAnomaly, roads, river, bridges, plaza, wallPoly, fields, trees, slots };
+    populatePlanSlots(plan, rng, isCity, isSettlement, isDungeon, isCamp);
 
-        if (plaza && Math.hypot(x - plaza.x, y - plaza.y) < plaza.r + rad + 6) continue;
-        if (Math.hypot(x - 165, y - 222) < 34 + rad) continue;
-        const rd = minDistPoly(x, y, roads);
-        if (isDungeon) {
-            if (rd.d > 38 + rad) continue;
-        } else {
-            if (rd.d < 11 + rad || rd.d > 29 + rad) continue;
-        }
-        if (river.length && minDistPoly(x, y, [river]).d < 16 + rad) continue;
-        if (slots.some(s => Math.hypot(x - s.x, y - s.y) < (rad + s.rad + 6))) continue;
-
-        let rot = isDungeon ? 0 : Math.round(rd.ang);
-        if (!isDungeon && rng() > 0.5) rot += 90;
-        slots.push({
-            id: `slot_${slots.length + 1}`,
-            x, y, w, h, rad: Math.round(rad),
-            shape: sh,
-            rot,
-            large: (w * h) >= 820,
-        });
-    }
-
-    // Участки полей/огородов на окраинах (для деревень и диких земель)
+    // Участки полей/огородов на окраинах
     if (!isDungeon && !isCity) {
         for (let attempt = 0; attempt < 180 && fields.length < 4; attempt++) {
             const fx = Math.round(62 + rng() * (MAP_VB_W - 124));
             const fy = Math.round(56 + rng() * (MAP_VB_H - 112));
-            const fw = Math.round(48 + rng() * 26);
-            const fh = Math.round(32 + rng() * 18);
+            const fw = Math.round(46 + rng() * 24);
+            const fh = Math.round(30 + rng() * 16);
             const fr = Math.hypot(fw, fh) * 0.5;
             if (plaza && Math.hypot(fx - plaza.x, fy - plaza.y) < plaza.r + fr + 14) continue;
-            if (minDistPoly(fx, fy, roads).d < 16 + fr) continue;
-            if (river.length && minDistPoly(fx, fy, [river]).d < 16 + fr) continue;
-            if (slots.some(s => Math.hypot(fx - s.x, fy - s.y) < (fr + s.rad + 10))) continue;
-            if (fields.some(f => Math.hypot(fx - f.x, fy - f.y) < (fr + 45))) continue;
+            if (minDistPoly(fx, fy, roads).d < 15 + fr) continue;
+            if (river.length && minDistPoly(fx, fy, [river]).d < 15 + fr) continue;
+            if (slots.some(s => Math.hypot(fx - s.x, fy - s.y) < (fr + s.rad + 8))) continue;
+            if (fields.some(f => Math.hypot(fx - f.x, fy - f.y) < (fr + 42))) continue;
             fields.push({ x: fx, y: fy, w: fw, h: fh, rot: Math.round((rng() - 0.5) * 16) });
         }
     }
 
-    // Деревья / кусты / кристаллы (простые кружки)
+    // Деревья / кусты
     if (!isDungeon) {
         const treeTarget = isSettlement ? 18 : 26;
         for (let attempt = 0; attempt < 320 && trees.length < treeTarget; attempt++) {
@@ -2648,7 +2676,7 @@ function buildTopDownPlan(locName, locKind) {
             const ty = Math.round(32 + rng() * (MAP_VB_H - 64));
             const tr = Math.round(6 + rng() * 5);
             if (plaza && Math.hypot(tx - plaza.x, ty - plaza.y) < plaza.r + tr + 4) continue;
-            if (minDistPoly(tx, ty, roads).d < 13 + tr) continue;
+            if (minDistPoly(tx, ty, roads).d < 12 + tr) continue;
             if (river.length && minDistPoly(tx, ty, [river]).d < 14 + tr) continue;
             if (slots.some(s => Math.hypot(tx - s.x, ty - s.y) < (tr + s.rad + 4))) continue;
             if (fields.some(f => Math.abs(tx - f.x) < f.w * 0.55 + tr && Math.abs(ty - f.y) < f.h * 0.55 + tr)) continue;
@@ -2657,13 +2685,25 @@ function buildTopDownPlan(locName, locKind) {
         }
     }
 
-    return { k, isCity, isDungeon, isAnomaly, roads, river, bridges, plaza, wallPoly, fields, trees, slots };
+    return plan;
 }
 
 function ensureLevelPlan(lvl, levelId) {
     if (!lvl || levelId === 'kingdom' || levelId === 'manor') return null;
-    if (lvl.plan && Array.isArray(lvl.plan.slots) && Array.isArray(lvl.plan.roads)) return lvl.plan;
-    lvl.plan = buildTopDownPlan(lvl.title || levelId.slice(4), lvl.kind || '');
+    if (!lvl.plan || !Array.isArray(lvl.plan.slots) || !Array.isArray(lvl.plan.roads)) {
+        lvl.plan = buildTopDownPlan(lvl.title || levelId.slice(4), lvl.kind || '');
+        return lvl.plan;
+    }
+    const k = inferMapKind(lvl.kind, lvl.title || levelId.slice(4));
+    const isCity = k === 'city';
+    const isSettlement = k === 'settlement' || isCity;
+    const isDungeon = k === 'dungeon' || k === 'tower' || k === 'temple';
+    const isCamp = k === 'camp' || k === 'guard';
+    const wantMin = isCity ? 38 : (isSettlement ? 30 : (isDungeon ? 16 : 14));
+    if (lvl.plan.slots.length < wantMin) {
+        const rng = mapMakeRng(mapHashStr(`topup:${k}:${lvl.title || levelId}`));
+        populatePlanSlots(lvl.plan, rng, isCity, isSettlement, isDungeon, isCamp);
+    }
     return lvl.plan;
 }
 
@@ -3085,32 +3125,41 @@ function applyMapPatch(st, mp) {
     }
 }
 
-// Архитектурные SVG-чертежи Усадьбы Сильверов (4 плана: двор, 1-й этаж, 2-й этаж, подвал К1–К6)
+// Тактические top-down SVG-чертежи Усадьбы Сильверов (4 плана: двор, 1-й этаж, 2-й этаж, подвал К1–К6)
 function buildManorBlueprint(st, subKey) {
     const manor = getManorEnt(st);
     const valOf = (k) => String(manor?.a?.[k] || '').trim();
     if (subKey === 'yard') {
         return {
             title: 'Двор и постройки',
+            isYard: true,
             walls: [
-                { x: 24, y: 24, w: 592, h: 372, cls: 'outer-wall' },
+                { x: 26, y: 26, w: 588, h: 368, cls: 'outer-wall' },
             ],
             paths: [
-                'M 320 388 L 320 265',
-                'M 320 295 L 505 295 L 505 215',
-                'M 320 295 L 135 295 L 135 235',
-                'M 320 135 L 320 82',
-                'M 210 175 L 135 120',
-                'M 430 175 L 505 110',
+                'M 320 420 L 320 274',
+                'M 320 302 L 516 302 L 516 245',
+                'M 320 302 L 125 302 L 125 250',
+                'M 320 142 L 320 110',
+                'M 222 185 L 125 140',
+                'M 418 185 L 516 140',
+            ],
+            fields: [
+                { x: 96, y: 266, w: 72, h: 42 },
+            ],
+            trees: [
+                { x: 168, y: 256, r: 10 }, { x: 184, y: 274, r: 8 },
+                { x: 12, y: 65, r: 11 }, { x: 628, y: 80, r: 10 },
+                { x: 14, y: 340, r: 10 }, { x: 626, y: 350, r: 11 },
             ],
             rooms: [
-                { id: 'y_bath', name: 'Баня', x: 52, y: 48, w: 145, h: 92, attrKey: 'Баня', desc: valOf('Баня'), glyph: '♨' },
-                { id: 'y_cellar', name: 'Спуск в подвал', x: 245, y: 44, w: 150, h: 66, jumpSub: 'basement', attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '▼', portal: true },
-                { id: 'y_storage', name: 'Склад', x: 445, y: 48, w: 145, h: 92, attrKey: 'Склад', desc: valOf('Склад'), glyph: '▣' },
-                { id: 'y_garden', name: 'Сарай и сад', x: 52, y: 185, w: 145, h: 122, attrKey: 'Двор / Сарай и сад', desc: valOf('Двор / Сарай и сад'), glyph: '🌿' },
-                { id: 'y_house', name: 'Жилой дом (1–2 эт.)', x: 222, y: 142, w: 196, h: 132, jumpSub: 'house1', attrKey: 'Облик и устав', desc: valOf('Облик и устав') || 'Двухэтажный каменный жилой дом семьи Сильверов.', glyph: '⌂', portal: true, isHouse: true },
-                { id: 'y_workshop', name: 'Мастерская', x: 445, y: 185, w: 145, h: 122, attrKey: 'Мастерская', desc: valOf('Мастерская'), glyph: '⚒' },
-                { id: 'y_gate', name: 'Ограда и ворота', x: 205, y: 332, w: 230, h: 54, attrKey: 'Двор / Ограда и территория', desc: valOf('Двор / Ограда и территория'), glyph: '⛩' },
+                { id: 'y_bath', name: 'Баня', x: 50, y: 46, w: 148, h: 92, attrKey: 'Баня', desc: valOf('Баня'), glyph: '♨', roof: 'h' },
+                { id: 'y_cellar', name: 'Спуск в подвал', x: 244, y: 44, w: 152, h: 66, jumpSub: 'basement', attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '▼', portal: true, stairs: 'down' },
+                { id: 'y_storage', name: 'Склад', x: 442, y: 46, w: 148, h: 92, attrKey: 'Склад', desc: valOf('Склад'), glyph: '▣', roof: 'h' },
+                { id: 'y_garden', name: 'Сарай и сад', x: 50, y: 178, w: 148, h: 128, attrKey: 'Двор / Сарай и сад', desc: valOf('Двор / Сарай и сад'), glyph: '🌿', roof: 'shed' },
+                { id: 'y_house', name: 'Жилой дом (1–2 эт.)', x: 218, y: 142, w: 204, h: 132, jumpSub: 'house1', attrKey: 'Облик и устав', desc: valOf('Облик и устав') || 'Двухэтажный каменный жилой дом семьи Сильверов.', glyph: '⌂', portal: true, isHouse: true, roof: 'h' },
+                { id: 'y_workshop', name: 'Мастерская', x: 442, y: 178, w: 148, h: 128, attrKey: 'Мастерская', desc: valOf('Мастерская'), glyph: '⚒', roof: 'v' },
+                { id: 'y_gate', name: 'Ограда и ворота', x: 202, y: 334, w: 236, h: 52, attrKey: 'Двор / Ограда и территория', desc: valOf('Двор / Ограда и территория'), glyph: '⛩', isGate: true },
             ],
         };
     }
@@ -3124,6 +3173,16 @@ function buildManorBlueprint(st, subKey) {
                 { x1: 410, y1: 112, x2: 410, y2: 142 },
                 { x1: 410, y1: 248, x2: 410, y2: 278 },
                 { x1: 300, y1: 122, x2: 340, y2: 122 },
+            ],
+            props: [
+                { kind: 'bed2', x: 64, y: 58, w: 46, h: 36 },
+                { kind: 'desk', x: 176, y: 56, w: 40, h: 20 },
+                { kind: 'bed1', x: 528, y: 58, w: 44, h: 26 },
+                { kind: 'bed1', x: 64, y: 326, w: 44, h: 26 },
+                { kind: 'bed1', x: 528, y: 326, w: 44, h: 26 },
+                { kind: 'crate', x: 246, y: 54, w: 24, h: 18 },
+                { kind: 'crate', x: 368, y: 54, w: 24, h: 18 },
+                { kind: 'stairs', x: 288, y: 336, w: 64, h: 32 },
             ],
             rooms: [
                 { id: 'h2_hero', name: 'Комната {{user}} и Розы', x: 54, y: 46, w: 176, h: 158, attrKey: 'Дом / 2-й этаж', desc: valOf('Дом / 2-й этаж'), glyph: '🛏' },
@@ -3149,6 +3208,13 @@ function buildManorBlueprint(st, subKey) {
                 { x1: 368, y1: 254, x2: 408, y2: 254 },
                 { x1: 514, y1: 254, x2: 554, y2: 254 },
             ],
+            props: [
+                { kind: 'barrel', x: 64, y: 120, r: 10 }, { kind: 'barrel', x: 88, y: 120, r: 10 },
+                { kind: 'crate', x: 54, y: 145, w: 38, h: 22 },
+                { kind: 'stairs', x: 66, y: 342, w: 62, h: 30 },
+                { kind: 'cell', x: 176, y: 48 }, { kind: 'cell', x: 322, y: 48 }, { kind: 'cell', x: 468, y: 48 },
+                { kind: 'cell', x: 176, y: 262 }, { kind: 'cell', x: 322, y: 262 }, { kind: 'cell', x: 468, y: 262 },
+            ],
             rooms: [
                 { id: 'b_entry', name: 'Погреб и вход', x: 38, y: 40, w: 118, h: 256, attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '🗝' },
                 { id: 'b_up', name: 'Наверх во двор', x: 38, y: 304, w: 118, h: 76, jumpSub: 'yard', desc: 'Каменная лестница наружу во двор за окованной дверью.', glyph: '▲', portal: true },
@@ -3170,6 +3236,14 @@ function buildManorBlueprint(st, subKey) {
             { x1: 422, y1: 112, x2: 422, y2: 148 },
             { x1: 270, y1: 266, x2: 310, y2: 266 },
             { x1: 295, y1: 374, x2: 345, y2: 374 },
+        ],
+        props: [
+            { kind: 'bed2', x: 58, y: 58, w: 48, h: 38 },
+            { kind: 'hearth', x: 292, y: 50, w: 58, h: 18 },
+            { kind: 'table', x: 280, y: 126, w: 82, h: 34 },
+            { kind: 'tub', x: 509, y: 148, r: 34 },
+            { kind: 'crate', x: 58, y: 296, w: 36, h: 22 },
+            { kind: 'stairs', x: 476, y: 332, w: 66, h: 32 },
         ],
         rooms: [
             { id: 'h1_parents', name: 'Спальня Альберта и Лили', x: 48, y: 46, w: 168, h: 170, attrKey: 'Дом / 1-й этаж', desc: 'Супружеская спальня Альберта и Лили на 1-м этаже.', glyph: '🛏' },
@@ -3606,12 +3680,91 @@ function renderBuildingFootprintSvg(x, y, w, h, rot, shape, cls, strokeCol = '')
     return `<g class='${cls}' transform='translate(${x},${y}) rotate(${rot || 0})'>${body}</g>`;
 }
 
+// Отрисовка архитектурных деталей (мебель, очаг, бадья, лестницы, койки) на top-down планах помещений Усадьбы
+function renderManorPropsSvg(props) {
+    if (!Array.isArray(props) || !props.length) return '';
+    return `<g class='hw-bp-props' pointer-events='none'>` + props.map(p => {
+        switch (p.kind) {
+            case 'bed2':
+                return `<g class='hw-prop-bed' transform='translate(${p.x},${p.y})'>`
+                    + `<rect width='${p.w}' height='${p.h}' rx='3'/>`
+                    + `<rect x='3' y='3' width='${Math.round(p.w / 2) - 5}' height='10' rx='2' class='hw-prop-pillow'/>`
+                    + `<rect x='${Math.round(p.w / 2) + 2}' y='3' width='${Math.round(p.w / 2) - 5}' height='10' rx='2' class='hw-prop-pillow'/>`
+                    + `<line x1='2' y1='17' x2='${p.w - 2}' y2='17'/></g>`;
+            case 'bed1':
+                return `<g class='hw-prop-bed' transform='translate(${p.x},${p.y})'>`
+                    + `<rect width='${p.w}' height='${p.h}' rx='3'/>`
+                    + `<rect x='3' y='4' width='11' height='${p.h - 8}' rx='2' class='hw-prop-pillow'/>`
+                    + `<line x1='17' y1='2' x2='17' y2='${p.h - 2}'/></g>`;
+            case 'desk':
+            case 'table':
+                return `<rect x='${p.x}' y='${p.y}' width='${p.w}' height='${p.h}' rx='2' class='hw-prop-wood'/>`;
+            case 'crate':
+                return `<g class='hw-prop-wood' transform='translate(${p.x},${p.y})'>`
+                    + `<rect width='${p.w}' height='${p.h}' rx='2'/>`
+                    + `<line x1='0' y1='0' x2='${p.w}' y2='${p.h}'/></g>`;
+            case 'hearth':
+                return `<g class='hw-prop-hearth' transform='translate(${p.x},${p.y})'>`
+                    + `<rect width='${p.w}' height='${p.h}' rx='3'/>`
+                    + `<ellipse cx='${Math.round(p.w / 2)}' cy='${Math.round(p.h / 2)}' rx='${Math.round(p.w * 0.28)}' ry='4' class='hw-prop-fire'/></g>`;
+            case 'tub':
+                return `<g class='hw-prop-tub' transform='translate(${p.x},${p.y})'>`
+                    + `<circle r='${p.r}'/>`
+                    + `<circle r='${p.r - 5}' class='hw-prop-water'/></g>`;
+            case 'barrel':
+                return `<circle cx='${p.x}' cy='${p.y}' r='${p.r}' class='hw-prop-wood'/>`;
+            case 'stairs': {
+                let rungs = '';
+                for (let sx = 6; sx < p.w - 4; sx += 7) {
+                    rungs += `<line x1='${sx}' y1='2' x2='${sx}' y2='${p.h - 2}'/>`;
+                }
+                return `<g class='hw-prop-stairs' transform='translate(${p.x},${p.y})'>`
+                    + `<rect width='${p.w}' height='${p.h}' rx='2'/>${rungs}</g>`;
+            }
+            case 'cell':
+                return `<g class='hw-prop-cell' transform='translate(${p.x},${p.y})'>`
+                    + `<rect x='0' y='0' width='34' height='16' rx='2'/>`
+                    + `<rect x='92' y='0' width='22' height='14' rx='2'/>`
+                    + `<circle cx='116' cy='96' r='3'/></g>`;
+            default:
+                return '';
+        }
+    }).join('') + `</g>`;
+}
+
 function renderManorSvg(st, subKey, occMap) {
     const bp = buildManorBlueprint(st, subKey);
-    const wallsSvg = (bp.walls || []).map(w =>
-        `<rect x='${w.x}' y='${w.y}' width='${w.w}' height='${w.h}' rx='10' class='hw-bp-wall ${w.cls || ''}'/>`
+    const isYard = !!bp.isYard;
+    const isBasement = subKey === 'basement';
+    const bgCols = isBasement ? ['#1d181c', '#0f0c10'] : ['#24231e', '#141311'];
+
+    let yardTerrainSvg = '';
+    if (isYard) {
+        for (const f of bp.fields || []) {
+            const hw = Math.round(f.w / 2), hh = Math.round(f.h / 2);
+            let furrows = '';
+            for (let fy = -hh + 5; fy < hh - 3; fy += 5) furrows += `<line x1='${-hw + 3}' y1='${fy}' x2='${hw - 3}' y2='${fy}'/>`;
+            yardTerrainSvg += `<g class='hw-td-field' transform='translate(${f.x},${f.y})'><rect x='${-hw}' y='${-hh}' width='${f.w}' height='${f.h}' rx='3'/>${furrows}</g>`;
+        }
+        for (const t of bp.trees || []) {
+            yardTerrainSvg += `<circle cx='${t.x}' cy='${t.y}' r='${t.r}' class='hw-td-tree'/>`;
+        }
+    }
+
+    const wallsSvg = (bp.walls || []).map(w => {
+        let wallDeco = `<rect x='${w.x}' y='${w.y}' width='${w.w}' height='${w.h}' rx='8' class='hw-bp-wall ${w.cls || ''}'/>`;
+        // Каменные контрфорсы / башенки по углам и стенам усадьбы
+        const pts = [[w.x, w.y], [w.x + w.w, w.y], [w.x, w.y + w.h], [w.x + w.w, w.y + w.h], [Math.round(w.x + w.w / 2), w.y], [w.x, Math.round(w.y + w.h / 2)], [w.x + w.w, Math.round(w.y + w.h / 2)]];
+        wallDeco += pts.map(([px, py]) => `<rect x='${px - 5}' y='${py - 5}' width='10' height='10' rx='2' class='hw-bp-buttress' pointer-events='none'/>`).join('');
+        return wallDeco;
+    }).join('');
+
+    const pathsSvg = (bp.paths || []).map(d =>
+        `<path d='${d}' class='hw-td-road-curb trail' pointer-events='none'/><path d='${d}' class='hw-td-road-fill trail' pointer-events='none'/>`
     ).join('');
-    const pathsSvg = (bp.paths || []).map(d => `<path d='${d}' class='hw-bp-path'/>`).join('');
+
+    const propsSvg = renderManorPropsSvg(bp.props);
+
     const roomsSvg = bp.rooms.map(rm => {
         const occ = occMap.get(rm.id) || [];
         const isSel = mapSel && mapSel.levelId === 'manor' && mapSel.sub === subKey && mapSel.id === rm.id;
@@ -3623,6 +3776,7 @@ function renderManorSvg(st, subKey, occMap) {
         const runeCnt = rm.desc ? extractTags(normalizeBareTags(rm.desc)).length : 0;
         const cls = [
             'hw-bp-room',
+            isYard ? 'yard-bld' : 'floor-rm',
             isSel ? 'sel' : '',
             rm.portal ? 'portal' : '',
             rm.cellCode ? 'cell' : '',
@@ -3631,29 +3785,129 @@ function renderManorSvg(st, subKey, occMap) {
             cell?.temp?.level ? `t-${cell.temp.level}` : '',
         ].filter(Boolean).join(' ');
         const cx = Math.round(rm.x + rm.w / 2);
+        const cy = Math.round(rm.y + rm.h / 2);
         const titleTxt = sub(rm.name);
         const subLine = rm.cellCode
             ? (cell ? `${cell.temp.current.split('(')[0].trim()}${runeCnt ? ` · ✦${runeCnt}` : ''}` : (runeCnt ? `✦ ${runeCnt} чар` : 'Пуста'))
             : (rm.portal ? 'двойной клик ➔' : (runeCnt ? `✦ ${runeCnt} чар` : ''));
+
+        let archDeco = '';
+        if (isYard) {
+            archDeco += `<rect x='${rm.x + 3}' y='${rm.y + 4}' width='${rm.w}' height='${rm.h}' rx='4' class='hw-bld-sh' pointer-events='none'/>`;
+        }
+        let bodyRect = `<rect x='${rm.x}' y='${rm.y}' width='${rm.w}' height='${rm.h}' rx='${isYard ? 4 : 6}'/>`;
+        if (isYard) {
+            if (rm.roof === 'h') {
+                archDeco += `<line x1='${rm.x + 12}' y1='${cy}' x2='${rm.x + rm.w - 12}' y2='${cy}' class='hw-bp-ridge' pointer-events='none'/>`;
+            } else if (rm.roof === 'v') {
+                archDeco += `<line x1='${cx}' y1='${rm.y + 12}' x2='${cx}' y2='${rm.y + rm.h - 12}' class='hw-bp-ridge' pointer-events='none'/>`;
+            } else if (rm.roof === 'shed') {
+                archDeco += `<rect x='${rm.x + 8}' y='${rm.y + 8}' width='${rm.w - 16}' height='${Math.round(rm.h * 0.44)}' rx='2' class='hw-bp-shed' pointer-events='none'/>`
+                    + `<line x1='${rm.x + 14}' y1='${rm.y + 8 + Math.round(rm.h * 0.22)}' x2='${rm.x + rm.w - 14}' y2='${rm.y + 8 + Math.round(rm.h * 0.22)}' class='hw-bp-ridge' pointer-events='none'/>`;
+            } else if (rm.stairs === 'down') {
+                for (let sx = rm.x + 28; sx <= rm.x + rm.w - 28; sx += 8) {
+                    archDeco += `<line x1='${sx}' y1='${rm.y + 10}' x2='${sx}' y2='${rm.y + rm.h - 10}' class='hw-bp-ridge' pointer-events='none'/>`;
+                }
+            } else if (rm.isGate) {
+                archDeco += `<rect x='${rm.x - 6}' y='${rm.y + 8}' width='14' height='${rm.h - 16}' rx='2' class='hw-bp-buttress' pointer-events='none'/>`
+                    + `<rect x='${rm.x + rm.w - 8}' y='${rm.y + 8}' width='14' height='${rm.h - 16}' rx='2' class='hw-bp-buttress' pointer-events='none'/>`;
+            }
+        }
+
         return `<g class='${cls}' data-mact='pick-room' data-rid='${esc(rm.id)}' data-jump='${esc(rm.jumpSub || '')}'>`
-            + `<rect x='${rm.x}' y='${rm.y}' width='${rm.w}' height='${rm.h}' rx='8'/>`
+            + (isYard ? archDeco + bodyRect : bodyRect + archDeco)
             + (rm.glyph ? `<text x='${rm.x + 10}' y='${rm.y + 18}' class='hw-bp-glyph'>${esc(rm.glyph)}</text>` : '')
             + (isCrit ? `<circle cx='${rm.x + rm.w - 11}' cy='${rm.y + 11}' r='4.5' fill='#ff5e5e'><title>Критическое состояние узника!</title></circle>` : '')
-            + `<text x='${cx}' y='${rm.y + (rm.h > 88 ? 30 : 24)}' text-anchor='middle' class='hw-bp-rname'>${esc(titleTxt.length > 22 ? titleTxt.slice(0, 21) + '…' : titleTxt)}</text>`
-            + (subLine ? `<text x='${cx}' y='${rm.y + (rm.h > 88 ? 45 : 39)}' text-anchor='middle' class='hw-bp-rsub'>${esc(subLine)}</text>` : '')
+            + `<text x='${cx}' y='${rm.y + (rm.h > 88 ? 29 : 23)}' text-anchor='middle' class='hw-bp-rname'>${esc(titleTxt.length > 22 ? titleTxt.slice(0, 21) + '…' : titleTxt)}</text>`
+            + (subLine ? `<text x='${cx}' y='${rm.y + (rm.h > 88 ? 44 : 38)}' text-anchor='middle' class='hw-bp-rsub'>${esc(subLine)}</text>` : '')
             + renderSvgTokenStrip(occ, cx, rm.y + rm.h - 20)
             + `</g>`;
     }).join('');
+
     const doorsSvg = (bp.doors || []).map(d =>
-        `<line x1='${d.x1}' y1='${d.y1}' x2='${d.x2}' y2='${d.y2}' class='hw-bp-door'/>`
+        `<line x1='${d.x1}' y1='${d.y1}' x2='${d.x2}' y2='${d.y2}' class='hw-bp-door' pointer-events='none'/>`
     ).join('');
 
     return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-bp'>`
-        + `<defs><pattern id='hwBpGrid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='rgba(255,255,255,0.045)' stroke-width='1'/></pattern></defs>`
-        + (mapShowGrid ? `<rect width='100%' height='100%' fill='url(#hwBpGrid)'/>` : '')
-        + wallsSvg + pathsSvg + roomsSvg + doorsSvg
+        + `<defs>`
+        + `<radialGradient id='hwBpBg' cx='50%' cy='50%' r='68%'><stop offset='0%' stop-color='${bgCols[0]}'/><stop offset='100%' stop-color='${bgCols[1]}'/></radialGradient>`
+        + `<pattern id='hwBpGrid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='rgba(255,255,255,0.055)' stroke-width='1'/></pattern>`
+        + `</defs>`
+        + `<rect width='100%' height='100%' fill='url(#hwBpBg)'/>`
+        + wallsSvg + yardTerrainSvg + pathsSvg
+        + (mapShowGrid ? `<rect width='100%' height='100%' fill='url(#hwBpGrid)' pointer-events='none'/>` : '')
+        + roomsSvg + propsSvg + doorsSvg
         + `<g class='hw-mp-compass' transform='translate(604, 34)'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
         + `</svg>`;
+}
+
+// Геометрический top-down силуэт объекта на карте Королевства
+function renderKingdomLandmarkSvg(n, isSel, col) {
+    const k = String(n.kind || 'place');
+    const stCol = isSel ? '#f6d578' : col;
+    const stAttr = ` style='stroke:${stCol}'`;
+    if (k === 'manor') {
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + `<rect x='-22' y='-17' width='48' height='38' rx='3' class='hw-bld-sh'/>`
+            + `<rect x='-24' y='-19' width='48' height='38' rx='3' class='hw-kd-wall'${stAttr}/>`
+            + `<rect x='-13' y='-8' width='26' height='16' rx='2' class='hw-bld-body'${stAttr}/>`
+            + `<line x1='-9' y1='0' x2='9' y2='0' class='hw-bld-ridge'/>`
+            + `<rect x='-19' y='-15' width='10' height='7' rx='1' class='hw-bld-body'${stAttr}/>`
+            + `<rect x='9' y='-15' width='10' height='7' rx='1' class='hw-bld-body'${stAttr}/>`
+            + `</g>`;
+    }
+    if (k === 'city') {
+        const pts = '-16,-22 16,-22 25,0 16,22 -16,22 -25,0';
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + `<polygon points='${pts}' class='hw-bld-sh' transform='translate(2,3)'/>`
+            + `<polygon points='${pts}' class='hw-kd-wall'${stAttr}/>`
+            + `<rect x='-13' y='-12' width='11' height='9' rx='1' class='hw-bld-body'${stAttr}/>`
+            + `<rect x='2' y='-12' width='11' height='9' rx='1' class='hw-bld-body'${stAttr}/>`
+            + `<rect x='-12' y='2' width='10' height='9' rx='1' class='hw-bld-body'${stAttr}/>`
+            + `<rect x='2' y='2' width='11' height='9' rx='1' class='hw-bld-body'${stAttr}/>`
+            + `</g>`;
+    }
+    if (k === 'settlement') {
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + `<rect x='-18' y='-13' width='14' height='10' rx='1.5' class='hw-bld-body'${stAttr} transform='rotate(-8 -11 -8)'/>`
+            + `<rect x='3' y='-14' width='15' height='10' rx='1.5' class='hw-bld-body'${stAttr} transform='rotate(10 10 -9)'/>`
+            + `<rect x='-17' y='3' width='13' height='10' rx='1.5' class='hw-bld-body'${stAttr} transform='rotate(6 -10 8)'/>`
+            + `<rect x='2' y='3' width='16' height='11' rx='1.5' class='hw-bld-body'${stAttr} transform='rotate(-6 10 8)'/>`
+            + `<rect x='-6' y='-5' width='12' height='10' rx='1.5' class='hw-bld-body'${stAttr}/>`
+            + `</g>`;
+    }
+    if (k === 'anomaly' || k === 'hazard') {
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + renderBuildingFootprintSvg(0, 0, 32, 32, 22, 'oct', 'hw-bld active', stCol)
+            + `<path d='M -14 -8 L -4 2 L -8 8 L 8 14 M 12 -11 L 3 -2' fill='none' stroke='${stCol}' stroke-width='1.5'/>`
+            + `</g>`;
+    }
+    if (k === 'dungeon') {
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + renderBuildingFootprintSvg(0, 0, 34, 26, -12, 'lshape', 'hw-bld active', stCol)
+            + `<rect x='3' y='2' width='11' height='10' rx='1.5' class='hw-bld-body'${stAttr}/>`
+            + `</g>`;
+    }
+    if (k === 'tower') {
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + renderBuildingFootprintSvg(0, 0, 28, 28, 0, 'oct', 'hw-bld active', stCol)
+            + `</g>`;
+    }
+    if (k === 'camp' || k === 'guard') {
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + `<rect x='-15' y='-11' width='12' height='10' rx='1.5' class='hw-bld-body'${stAttr}/>`
+            + `<rect x='3' y='-11' width='12' height='10' rx='1.5' class='hw-bld-body'${stAttr}/>`
+            + `<rect x='-6' y='3' width='12' height='10' rx='1.5' class='hw-bld-body'${stAttr}/>`
+            + `</g>`;
+    }
+    if (k === 'wild' || k === 'mountain') {
+        return `<g class='hw-kd-mark' transform='translate(${n.x},${n.y})'>`
+            + `<circle cx='-8' cy='-5' r='11' class='hw-kd-forest'${stAttr}/>`
+            + `<circle cx='9' cy='-4' r='10' class='hw-kd-forest'${stAttr}/>`
+            + `<circle cx='0' cy='7' r='11' class='hw-kd-forest'${stAttr}/>`
+            + `</g>`;
+    }
+    return renderBuildingFootprintSvg(n.x, n.y, 26, 22, 0, k === 'road' ? 'oct' : 'square', 'hw-bld active', stCol);
 }
 
 // Тактический top-down рендер для локаций (деревни, города, подземелья, башни, лагеря, аномалии, леса)
@@ -3813,25 +4067,63 @@ function renderTopDownLocationSvg(st, levelId, lvl, occMap) {
 
 function renderRegionSvg(st, levelId, lvl, occMap) {
     if (levelId !== 'kingdom') return renderTopDownLocationSvg(st, levelId, lvl, occMap);
-    const decoSvg = `<g class='hw-rg-deco' pointer-events='none'>`
-        + `<path d='M -10 285 Q 115 245, 205 295 T 430 330 T 660 280' fill='none' stroke='rgba(82,154,214,0.22)' stroke-width='16' stroke-linecap='round'/>`
-        + `<path d='M -10 285 Q 115 245, 205 295 T 430 330 T 660 280' fill='none' stroke='rgba(125,196,255,0.26)' stroke-width='3' stroke-dasharray='8 6'/>`
-        + `<ellipse cx='145' cy='135' rx='95' ry='55' fill='rgba(70,135,88,0.13)'/>`
-        + `<ellipse cx='505' cy='210' rx='72' ry='48' fill='rgba(230,185,92,0.05)'/>`
+
+    // Река Королевства + поля + лесные массивы
+    const riverPts = [[-10, 286], [115, 264], [215, 294], [345, 318], [465, 304], [650, 276]];
+    const riverD = 'M ' + riverPts.map(p => `${p[0]} ${p[1]}`).join(' L ');
+
+    const kdFields = [
+        { x: 445, y: 156, w: 54, h: 32, rot: -6 },
+        { x: 548, y: 246, w: 50, h: 30, rot: 8 },
+        { x: 224, y: 256, w: 46, h: 28, rot: 4 },
+    ];
+    let fieldsSvg = '';
+    for (const f of kdFields) {
+        const hw = Math.round(f.w / 2), hh = Math.round(f.h / 2);
+        let furrows = '';
+        for (let fy = -hh + 5; fy < hh - 3; fy += 5) furrows += `<line x1='${-hw + 3}' y1='${fy}' x2='${hw - 3}' y2='${fy}'/>`;
+        fieldsSvg += `<g class='hw-td-field' transform='translate(${f.x},${f.y}) rotate(${f.rot})'><rect x='${-hw}' y='${-hh}' width='${f.w}' height='${f.h}' rx='3'/>${furrows}</g>`;
+    }
+
+    const kdTrees = [
+        { x: 112, y: 108, r: 12 }, { x: 134, y: 98, r: 10 }, { x: 186, y: 116, r: 11 },
+        { x: 118, y: 168, r: 10 }, { x: 192, y: 164, r: 9 }, { x: 74, y: 174, r: 11 },
+        { x: 64, y: 252, r: 10 }, { x: 422, y: 112, r: 9 }, { x: 442, y: 256, r: 9 },
+    ];
+    const treesSvg = kdTrees.map(t => `<circle cx='${t.x}' cy='${t.y}' r='${t.r}' class='hw-td-tree'/>`).join('');
+
+    const terrainSvg = `<g class='hw-td-terrain' pointer-events='none'>`
+        + fieldsSvg
+        + `<path d='${riverD}' class='hw-td-river-bed'/><path d='${riverD}' class='hw-td-river'/>`
+        + treesSvg
         + `</g>`;
 
+    // Двухконтурные дороги и тропы по всем связям Королевства + автоматические мосты через реку
     const nodeById = new Map((lvl.nodes || []).map(n => [n.id, n]));
+    const bridges = [];
     const edgesSvg = (lvl.edges || []).map(ed => {
         const a = nodeById.get(ed.from), b = nodeById.get(ed.to);
         if (!a || !b) return '';
         const mx = Math.round((a.x + b.x) / 2);
-        const my = Math.round((a.y + b.y) / 2 - 14);
-        const rCls = ed.road === 'secret' ? 'secret' : (ed.road === 'road' ? 'road' : 'path');
-        return `<g class='hw-rg-edge ${rCls}'>`
-            + `<path d='M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}' fill='none'/>`
-            + (ed.travel ? `<text x='${mx}' y='${my - 3}' text-anchor='middle' class='hw-rg-elbl'>${esc(ed.travel)}</text>` : '')
+        const my = Math.round((a.y + b.y) / 2 - 10);
+        const rCls = ed.road === 'secret' ? 'trail' : (ed.road === 'road' ? 'street' : 'trail');
+        for (let j = 0; j < riverPts.length - 1; j++) {
+            const hit = segIntersectPt(a.x, a.y, b.x, b.y, riverPts[j][0], riverPts[j][1], riverPts[j + 1][0], riverPts[j + 1][1]);
+            if (hit && !bridges.some(br => Math.hypot(br.x - hit.x, br.y - hit.y) < 30)) bridges.push(hit);
+        }
+        return `<g class='hw-kd-edge'>`
+            + `<path d='M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}' class='hw-td-road-curb ${rCls}' fill='none'/>`
+            + `<path d='M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}' class='hw-td-road-fill ${rCls}' fill='none'/>`
+            + (ed.travel ? `<text x='${mx}' y='${my - 4}' text-anchor='middle' class='hw-rg-elbl'>${esc(ed.travel)}</text>` : '')
             + `</g>`;
     }).join('');
+
+    const bridgesSvg = bridges.map(br =>
+        `<g class='hw-td-bridge' pointer-events='none' transform='translate(${br.x},${br.y}) rotate(${br.ang || 0})'>`
+        + `<rect x='-13' y='-11' width='26' height='22' rx='2'/>`
+        + `<line x1='-8' y1='-11' x2='-8' y2='11'/><line x1='0' y1='-11' x2='0' y2='11'/><line x1='8' y1='-11' x2='8' y2='11'/>`
+        + `</g>`
+    ).join('');
 
     const fogSvg = (lvl.fog || []).map(f => {
         const isSel = mapSel && mapSel.levelId === levelId && mapSel.kind === 'fog' && mapSel.id === f.id;
@@ -3849,9 +4141,10 @@ function renderRegionSvg(st, levelId, lvl, occMap) {
         const occ = occMap.get(n.id) || [];
         const hasHero = occ.some(o => o.ent.p);
         const isSel = mapSel && mapSel.levelId === levelId && mapSel.kind === 'node' && mapSel.id === n.id;
-        const r = ['manor', 'city', 'anomaly'].includes(n.kind) ? 21 : (n.drillId ? 19 : 16);
+        const r = ['manor', 'city', 'anomaly'].includes(n.kind) ? 23 : (n.drillId ? 20 : 16);
         const cls = [
             'hw-rg-node',
+            'hw-td-active',
             `st-${n.status || 'known'}`,
             `kind-${n.kind || 'place'}`,
             n.drillId ? 'has-drill' : '',
@@ -3859,27 +4152,27 @@ function renderRegionSvg(st, levelId, lvl, occMap) {
             isSel ? 'sel' : '',
         ].filter(Boolean).join(' ');
         const lbl = sub(n.name);
-        const pillW = Math.max(66, Math.min(152, lbl.length * 6.8 + 18));
+        const pillW = Math.max(66, Math.min(154, lbl.length * 6.8 + 18));
         return `<g class='${cls}' data-mact='pick-node' data-nid='${esc(n.id)}' data-drill='${esc(n.drillId || '')}' data-drilltitle='${esc(n.name)}' data-drillkind='${esc(n.kind || '')}'>`
-            + (n.kind === 'anomaly' || n.kind === 'hazard' ? `<circle cx='${n.x}' cy='${n.y}' r='${r + 6}' class='hw-rg-anom-aura'/>` : '')
-            + (hasHero ? `<circle cx='${n.x}' cy='${n.y}' r='${r + 7}' class='hw-rg-pulse'/>` : '')
-            + (n.drillId ? `<circle cx='${n.x}' cy='${n.y}' r='${r + 3.5}' fill='none' stroke='${g.col}' stroke-opacity='0.45' stroke-dasharray='4 3'/>` : '')
-            + `<circle cx='${n.x}' cy='${n.y}' r='${r}' class='hw-rg-ncir' stroke='${g.col}'/>`
-            + `<text x='${n.x}' y='${n.y + 5}' text-anchor='middle' class='hw-rg-nglyph' fill='${g.col}'>${esc(g.sym)}</text>`
-            + `<rect x='${Math.round(n.x - pillW / 2)}' y='${n.y + r + 5}' width='${Math.round(pillW)}' height='18' rx='6' class='hw-rg-npill'/>`
-            + `<text x='${n.x}' y='${n.y + r + 17}' text-anchor='middle' class='hw-rg-nname'>${esc(lbl.length > 20 ? lbl.slice(0, 19) + '…' : lbl)}</text>`
+            + (n.kind === 'anomaly' || n.kind === 'hazard' ? `<circle cx='${n.x}' cy='${n.y}' r='${r + 7}' class='hw-rg-anom-aura'/>` : '')
+            + (hasHero ? `<circle cx='${n.x}' cy='${n.y}' r='${r + 8}' class='hw-rg-pulse'/>` : '')
+            + renderKingdomLandmarkSvg(n, isSel, g.col)
+            + `<text x='${n.x}' y='${n.y + 4}' text-anchor='middle' class='hw-td-nglyph' fill='${g.col}'>${esc(g.sym)}</text>`
+            + `<rect x='${Math.round(n.x - pillW / 2)}' y='${n.y + r + 4}' width='${Math.round(pillW)}' height='18' rx='5' class='hw-rg-npill'/>`
+            + `<text x='${n.x}' y='${n.y + r + 16}' text-anchor='middle' class='hw-rg-nname'>${esc(lbl.length > 20 ? lbl.slice(0, 19) + '…' : lbl)}</text>`
             + renderSvgTokenStrip(occ, n.x, n.y - r - 11)
             + `</g>`;
     }).join('');
 
-    return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-rg theme-region' data-lvl='kingdom'>`
+    return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-rg hw-mp-svg-td theme-region' data-lvl='kingdom'>`
         + `<defs>`
-        + `<radialGradient id='hwMapBg' cx='50%' cy='48%' r='65%'><stop offset='0%' stop-color='#27221d'/><stop offset='100%' stop-color='#121115'/></radialGradient>`
-        + `<pattern id='hwKdGrid' width='24' height='24' patternUnits='userSpaceOnUse'><path d='M 24 0 L 0 0 0 24' fill='none' stroke='rgba(255,255,255,0.035)' stroke-width='1'/></pattern>`
+        + `<radialGradient id='hwMapBg' cx='50%' cy='50%' r='68%'><stop offset='0%' stop-color='#24231e'/><stop offset='100%' stop-color='#141311'/></radialGradient>`
+        + `<pattern id='hwKdGrid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='rgba(255,255,255,0.05)' stroke-width='1'/></pattern>`
         + `</defs>`
         + `<rect width='100%' height='100%' fill='url(#hwMapBg)'/>`
+        + terrainSvg
         + (mapShowGrid ? `<rect width='100%' height='100%' fill='url(#hwKdGrid)' pointer-events='none'/>` : '')
-        + decoSvg + edgesSvg + fogSvg + nodesSvg
+        + edgesSvg + bridgesSvg + fogSvg + nodesSvg
         + `<g class='hw-mp-compass' transform='translate(604, 34)'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
         + `</svg>`;
 }
@@ -10194,6 +10487,6 @@ jQuery(async () => {
         syncMobileUi();
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v18.6 готов:', S.title);
+        console.log('[HW] HW Engine v18.7 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

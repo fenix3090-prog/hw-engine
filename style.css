@@ -3167,3 +3167,130 @@ body.hw-on #hw-map.open { display: flex; }
     stroke: #141311;
     stroke-width: 2.5px;
 }
+
+
+/* ---- v18.7: Top-down оформление для Королевства, Усадьбы и помещений Усадьбы ---- */
+.hw-kd-wall {
+    fill: rgba(54, 48, 42, .85);
+    stroke-width: 2.2;
+    transition: fill .14s ease, stroke-width .14s ease;
+}
+.hw-kd-forest {
+    fill: rgba(74, 118, 68, .55);
+    stroke-width: 1.8;
+}
+.hw-rg-node.hw-td-active:hover .hw-kd-wall,
+.hw-rg-node.hw-td-active.sel .hw-kd-wall {
+    fill: rgba(82, 70, 52, .95);
+    stroke-width: 2.8;
+}
+.hw-rg-node.st-rumored .hw-kd-wall,
+.hw-rg-node.st-rumored .hw-kd-forest,
+.hw-rg-node.st-rumored .hw-bld-body {
+    stroke-dasharray: 4 3;
+    fill-opacity: .72;
+}
+
+/* Усадьба: каменные контрфорсы, коньки крыш, сарай, мебель и предметы интерьера */
+.hw-bp-buttress {
+    fill: #5c5349;
+    stroke: rgba(230, 185, 92, .55);
+    stroke-width: 1.2;
+}
+.hw-bp-room.yard-bld rect {
+    fill: rgba(84, 72, 56, .92);
+    stroke: rgba(230, 185, 92, .46);
+    stroke-width: 1.8;
+}
+.hw-bp-room.yard-bld:hover rect,
+.hw-bp-room.yard-bld.sel rect {
+    fill: rgba(110, 92, 64, .96);
+    stroke: var(--hw-gold);
+    stroke-width: 2.4;
+}
+.hw-bp-room.floor-rm rect {
+    fill: rgba(46, 43, 46, .74);
+    stroke: rgba(215, 202, 182, .24);
+    stroke-width: 1.6;
+}
+.hw-bp-room.floor-rm:hover rect {
+    fill: rgba(62, 56, 52, .86);
+    stroke: rgba(230, 185, 92, .72);
+}
+.hw-bp-room.floor-rm.sel rect {
+    fill: rgba(74, 62, 42, .92);
+    stroke: var(--hw-gold);
+    stroke-width: 2.4;
+}
+.hw-bp-ridge {
+    stroke: rgba(255, 238, 198, .28);
+    stroke-width: 1.3;
+    fill: none;
+}
+.hw-bp-shed {
+    fill: rgba(64, 56, 46, .88);
+    stroke: rgba(230, 185, 92, .35);
+    stroke-width: 1.2;
+}
+
+/* Мебель и детали помещений (не блокируют клики) */
+.hw-prop-bed rect {
+    fill: rgba(118, 72, 78, .35);
+    stroke: rgba(220, 175, 175, .36);
+    stroke-width: 1.1;
+}
+.hw-prop-bed .hw-prop-pillow {
+    fill: rgba(235, 228, 215, .32);
+    stroke: none;
+}
+.hw-prop-bed line {
+    stroke: rgba(220, 175, 175, .28);
+    stroke-width: 1;
+}
+.hw-prop-wood,
+.hw-prop-wood rect {
+    fill: rgba(132, 98, 62, .34);
+    stroke: rgba(205, 172, 128, .34);
+    stroke-width: 1.1;
+}
+.hw-prop-wood line {
+    stroke: rgba(205, 172, 128, .25);
+    stroke-width: 1;
+}
+.hw-prop-hearth rect {
+    fill: rgba(82, 76, 78, .55);
+    stroke: rgba(185, 178, 180, .4);
+    stroke-width: 1.2;
+}
+.hw-prop-hearth .hw-prop-fire {
+    fill: rgba(242, 134, 64, .5);
+    stroke: none;
+}
+.hw-prop-tub circle {
+    fill: rgba(124, 92, 60, .45);
+    stroke: rgba(214, 178, 132, .45);
+    stroke-width: 1.4;
+}
+.hw-prop-tub .hw-prop-water {
+    fill: rgba(74, 144, 188, .36);
+    stroke: none;
+}
+.hw-prop-stairs rect {
+    fill: rgba(70, 64, 58, .45);
+    stroke: rgba(205, 192, 172, .36);
+    stroke-width: 1.1;
+}
+.hw-prop-stairs line {
+    stroke: rgba(225, 212, 188, .34);
+    stroke-width: 1.1;
+}
+.hw-prop-cell rect {
+    fill: rgba(92, 82, 76, .34);
+    stroke: rgba(190, 170, 165, .32);
+    stroke-width: 1;
+}
+.hw-prop-cell circle {
+    fill: none;
+    stroke: rgba(210, 195, 190, .42);
+    stroke-width: 1.2;
+}
