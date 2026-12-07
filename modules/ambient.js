@@ -63,3 +63,17 @@ export function stopAllAudio() {
     musicEl.pause();
     ambientEl.pause();
 }
+
+
+export function resolveAutoAmbientUrl(st, rules, fallbackUrl) {
+    const list = Array.isArray(rules) ? rules : [];
+    const wId = String(st?.weather?.id || '').toLowerCase();
+    const loc = String(st?.loc || '').toLowerCase();
+    for (const r of list) {
+        const key = String(r?.key || '').trim().toLowerCase();
+        const url = String(r?.url || '').trim();
+        if (!key || !url) continue;
+        if (key === wId || (loc && loc.includes(key))) return url;
+    }
+    return String(fallbackUrl || '').trim();
+}
