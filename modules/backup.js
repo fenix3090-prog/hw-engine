@@ -9,7 +9,7 @@ export function buildProfileBackup(settingsObj) {
     delete copy.nanoKey;
     return {
         format: BACKUP_FORMAT,
-        version: '19.4',
+        version: '20.0',
         exportedAt: new Date().toISOString(),
         omittedNanoKey: hasKey,
         settings: copy,

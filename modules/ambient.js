@@ -1,4 +1,4 @@
-// HW Engine v19.2 — Двухслойный звук: музыка по настроению + эмбиент погоды/локации + пользовательские треки
+// HW Engine v20.0 — Двухслойный звук: музыка по настроению + эмбиент + автопауза при сворачивании вкладки
 import { clamp } from './utils.js';
 
 const musicEl = new Audio();
@@ -7,8 +7,27 @@ musicEl.loop = true;
 const ambientEl = new Audio();
 ambientEl.loop = true;
 
-export function syncAudioEngine({ active, musicOn, volume, ambientOn, ambientVol, mood, customTracks, scenarioMusic, ambientUrl }) {
-    if (!active) {
+let _lastOpts = null;
+let _visBound = false;
+
+function bindVisibilityAutoPause() {
+    if (_visBound || typeof document === 'undefined') return;
+    _visBound = true;
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) {
+            musicEl.pause();
+            ambientEl.pause();
+        } else if (_lastOpts && _lastOpts.active) {
+            syncAudioEngine(_lastOpts);
+        }
+    });
+}
+
+export function syncAudioEngine(opts) {
+    bindVisibilityAutoPause();
+    _lastOpts = opts;
+    const { active, musicOn, volume, ambientOn, ambientVol, mood, customTracks, scenarioMusic, ambientUrl } = opts || {};
+    if (!active || (typeof document !== 'undefined' && document.hidden)) {
         musicEl.pause();
         ambientEl.pause();
         return;
@@ -40,6 +59,7 @@ export function syncAudioEngine({ active, musicOn, volume, ambientOn, ambientVol
 }
 
 export function stopAllAudio() {
+    _lastOpts = null;
     musicEl.pause();
     ambientEl.pause();
 }
