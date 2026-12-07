@@ -8256,6 +8256,23 @@ function getItemHolders(st, itemEnt) {
     }
     return { chars: found, loc: found.length ? null : loc };
 }
+function renderWhoChips(list, compact = false) {
+    if (!list || !list.length) return '';
+    return list.map(item => {
+        const ent = item.ent || item;
+        const cap = !!item.isCaptive;
+        const where = item.where ? ` — ${item.where}` : '';
+        const nm = firstWord(ent.n);
+        const u = imgOf(ent);
+        const letter = esc((nm[0] || '?').toUpperCase());
+        const tip = `${ent.n}${cap ? ' (в заточении)' : ''}${where} — клик, чтобы открыть профиль`;
+        return `<span class='hw-who-chip${cap ? ' hw-who-cap' : ''}${compact ? ' compact' : ''}' data-act='goto' data-ent='${esc(ent.n)}' title='${esc(tip)}'>`
+            + `<span class='hw-mini-av'>${u ? `<img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : `<b>${letter}</b>`}</span>`
+            + `${cap ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}`
+            + `<span class='hw-who-nm'>${esc(nm)}</span>`
+            + `</span>`;
+    }).join('');
+}
 function renderCharPlaceBadges(st, charEnt, compact = false) {
     const info = getCharLocationInfo(st, charEnt);
     if (!info) return '';
@@ -10508,7 +10525,7 @@ function buildDom() {
     $('#form_sheld').prepend(`<div id='hw-options'></div>`);
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-    <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+    <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine — Право Владыки</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
     <div class='inline-drawer-content'>
     <label class='checkbox_label'><input type='checkbox' id='hw_enabled'> Включить движок</label>
     <label for='hw_force'>В текущем чате</label>
