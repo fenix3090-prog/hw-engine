@@ -1,4 +1,4 @@
-// HW Engine v18.1 — движок карточек, времени, памяти, условного Гримуара (ветки/фазы/варианты), подвала, команд и вариантов.
+// HW Engine v18.3 — интерактивная многоуровневая карта с туманом войны, точная привязка локаций/предметов и условный Гримуар.
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
 if (!globalThis._hwFetchPatched) {
@@ -136,7 +136,7 @@ const DEFAULTS = {
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 1800,
-    hudPos: null, tgPos: null, grimPos: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
+    hudPos: null, tgPos: null, grimPos: null, mapPos: null, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -332,6 +332,122 @@ function findGrimByExactTitle(rawTitle) {
         || items.find(it => grimNameSimilar(it?.name, clean))
         || null;
 }
+function splitTopLevelCommas(s) {
+    const parts = [];
+    let cur = '', depth = 0;
+    for (const ch of String(s ?? '')) {
+        if ('([{«'.includes(ch)) { depth++; cur += ch; }
+        else if (')]}»'.includes(ch)) { if (depth > 0) depth--; cur += ch; }
+        else if (ch === ',' && depth === 0) {
+            if (cur.trim()) parts.push(cur.trim());
+            cur = '';
+        } else {
+            cur += ch;
+        }
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return parts;
+}
+function extractBalancedParen(s, openIdx) {
+    if (openIdx >= s.length || s[openIdx] !== '(') return null;
+    let depth = 0;
+    for (let i = openIdx; i < s.length; i++) {
+        if (s[i] === '(') depth++;
+        else if (s[i] === ')') {
+            depth--;
+            if (depth === 0) return { desc: s.slice(openIdx + 1, i).trim(), nextPos: i + 1 };
+        }
+    }
+    return null;
+}
+function mapRussianEffectKind(word) {
+    const w = String(word ?? '').trim().toLowerCase();
+    if (/^рун[аыеуой]\w*$/.test(w)) return 'РУНА';
+    if (/^печат[ьию]\w*$/.test(w)) return 'ПЕЧАТЬ';
+    if (/^зачарован\w*$/.test(w)) return 'ЗАЧАРОВАНИЕ';
+    if (/^(?:чар[аыу]?\w*|иллюзи[яиюей]\w*)$/.test(w)) return 'ЧАРЫ';
+    if (/^проклят\w*$/.test(w)) return 'ПРОКЛЯТИЕ';
+    if (/^ритуал\w*$/.test(w)) return 'РИТУАЛ';
+    if (/^био-свойств\w*$/.test(w)) return 'БИО-СВОЙСТВО';
+    if (/^физ-свойств\w*$/.test(w)) return 'ФИЗ-СВОЙСТВО';
+    if (/^свойств\w*$/.test(w)) return 'СВОЙСТВО';
+    if (/^артефакт\w*$/.test(w)) return 'АРТЕФАКТ';
+    if (/^внушен\w*$/.test(w)) return 'ВНУШЕНИЕ';
+    if (/^установк\w*$/.test(w)) return 'УСТАНОВКА';
+    if (/^закладк\w*$/.test(w)) return 'ЗАКЛАДКА';
+    if (/^триггер\w*$/.test(w)) return 'ТРИГГЕР';
+    if (/^приказ\w*$/.test(w)) return 'ПРИКАЗ';
+    if (/^запрет\w*$/.test(w)) return 'ЗАПРЕТ';
+    if (/^метк\w*$/.test(w)) return 'МЕТКА';
+    return w.toUpperCase();
+}
+function normalizeNaturalEffectsSegment(seg) {
+    const cap1 = (x) => { const t = String(x || '').trim(); return t ? (t[0].toUpperCase() + t.slice(1)) : t; };
+    let s = String(seg ?? '');
+
+    // 1) Множественный перечень: «вечные руны: Жара (ровное тепло...), Света (...), Обновления воздуха (...)»
+    s = s.replace(
+        /((?:вечн\w+\s+|скрыт\w+\s+|защитн\w+\s+|особы[хе]\s+)?)(руны|печати|зачарования|чары|свойства)\s*:\s*([^.;\n]+)/gi,
+        (full, prefix, kind, rest) => {
+            if (/\[/.test(rest)) return full;
+            const items = splitTopLevelCommas(rest);
+            if (items.length < 2) return full;
+            const tag = mapRussianEffectKind(kind);
+            const conv = items.map(it => {
+                const pm = /^([^(]+?)\s*\((.+)\)\s*$/.exec(it);
+                if (pm) {
+                    const nm = cap1(pm[1].replace(/^[«"']+|[»"']+$/g, ''));
+                    return `[${tag}: ${nm} — ${pm[2].trim()}]`;
+                }
+                const nm = cap1(it.replace(/^[«"']+|[»"']+$/g, ''));
+                return `[${tag}: ${nm}]`;
+            });
+            return `${prefix || ''}${kind}: ${conv.join(', ')}`;
+        }
+    );
+
+    // 2) Внутристрочное «иллюзия: ...» / «зачарование: ...» / «печать: ...»
+    s = s.replace(
+        /(^|(?<=[—–\-:;]\s)|(?<=,\s))(иллюзия|зачарование|проклятие|ритуал|печать|руна|чары)\s*:\s*([^.;\n\[\]]{6,280})/gi,
+        (full, lead, kind, body) => {
+            const clean = body.trim();
+            if (!clean || /\[/.test(clean) || /^(?:нет|отсутствуют|обычн|без\s)/i.test(clean)) return full;
+            const tag = mapRussianEffectKind(kind);
+            return `${lead}[${tag}: ${cap1(kind)} — ${clean}]`;
+        }
+    );
+
+    // 3) Склоняемые формы с названием: «руна Уничтожения (отходы...)», «на руне Создания воды (...)», «руной Создания еды (...)», «руны крепости ограды (...)», «печать сокрытия ауры (...)»
+    const rxInf = /(?<![А-ЯЁа-яёA-Za-z0-9_\[])(руна|руны|руне|руной|руну|рунах|печати|печать|печатью|зачарование|зачарования|зачарованием|проклятие|проклятием|ритуал|ритуалом|иллюзия|иллюзией)\s+([А-ЯЁ][а-яёA-Za-z0-9-]+(?:\s+[а-яёa-z0-9-]{2,20}){0,2}|[а-яёa-z]{3,20}(?:\s+[а-яёa-z]{2,20}){1,2})(?=\s*[\(\.,;:—–\)\]\n]|$)/g;
+    let out = '', pos = 0;
+    while (pos < s.length) {
+        rxInf.lastIndex = pos;
+        const m = rxInf.exec(s);
+        if (!m) { out += s.slice(pos); break; }
+        const kindWord = m[1];
+        const rawName = m[2].trim();
+        const isTitle = rawName[0] === rawName[0].toUpperCase() && rawName[0] !== rawName[0].toLowerCase();
+        const afterIdx = m.index + m[0].length;
+        const ws = (/^\s*/.exec(s.slice(afterIdx)) || [''])[0];
+        const paren = extractBalancedParen(s, afterIdx + ws.length);
+        if ((!isTitle && !paren) || /^(?:в|на|под|над|у|от|для|без|из|с|со|к|по|и|или|котор\w*|также|уже|ещё|еще)\b/i.test(rawName)) {
+            out += s.slice(pos, afterIdx);
+            pos = afterIdx;
+            continue;
+        }
+        const tag = mapRussianEffectKind(kindWord);
+        const niceName = cap1(rawName);
+        out += s.slice(pos, m.index);
+        if (paren) {
+            out += `[${tag}: ${niceName} — ${paren.desc}]`;
+            pos = paren.nextPos;
+        } else {
+            out += `[${tag}: ${niceName}]`;
+            pos = afterIdx;
+        }
+    }
+    return out;
+}
 function normalizeBareTags(text) {
     const tags = allKnownSugTags().sort((a, b) => b.length - a.length).map(escRe);
     const knownUpper = new Set(allKnownSugTags().map(t => t.toUpperCase()));
@@ -340,7 +456,7 @@ function normalizeBareTags(text) {
     const bareNameLineRe = /^([ \t]*(?:(?:[-•—*]|\d+[.)])\s*)?)(?:\*\*)?([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z0-9\s«»"'()-]{2,55}?)(?:\*\*)?\s*(?::|[—–])\s*(?:\*\*)?\s*(.+)$/;
     const bracketedRe = /\[([^\[\]\n:]{2,58}?)\s*(?::|[—–])\s*([^\[\]\n]+)\]/g;
     const bareBracketGrimRe = /\[([^\[\]\n:|]{3,52})\]/g;
-    const inlineQuotedEffectRe = /(?:^|(?<=[\s;,(.]))(руна|зачарование|печать|проклятие|ритуал|чары|свойство|физ-свойство|био-свойство|артефакт|метка|внушение|установка|закладка|триггер|приказ|запрет)\s+[«"]([^»"\n\[\]]{2,55})[»"](?:\s*(?:—|–|-|:)\s*([^;\n\[\]]{3,180}))?/gi;
+    const inlineQuotedEffectRe = /(?:^|(?<=[\s;,(.]))(руна|руны|руне|руной|зачарование|зачарования|печать|печати|проклятие|ритуал|чары|свойство|свойства|физ-свойство|био-свойство|артефакт|метка|внушение|установка|закладка|триггер|приказ|запрет)\s+[«"]([^»"\n\[\]]{2,55})[»"](?:\s*(?:—|–|-|:)\s*([^;\n\[\]]{3,180}))?/gi;
     const inlineSemiTagRe = tags.length ? new RegExp(`(^|;\\s+)(?:\\*\\*)?(${tags.join('|')})(?:\\*\\*)?\\s*:\\s*([^;\\n\\[\\]]{3,220})`, 'gi') : null;
 
     const wrapOutsideBrackets = (line, fn) => {
@@ -388,11 +504,11 @@ function normalizeBareTags(text) {
             }
         }
 
-        // 3) Внутри абзацев (частый случай в предметах и локациях): «Руна «Односторонняя тишина» — ...» и «Свойство: ...; Зачарование: ...»
+        // 3) Внутри абзацев (в т.ч. без кавычек и в падежах)
         out = wrapOutsideBrackets(out, (seg) => {
             let s = seg.replace(inlineQuotedEffectRe, (_full, kind, title, desc) => {
                 const hit = findGrimByExactTitle(title);
-                const tag = hit ? grimTagOf(hit) : kind.toUpperCase();
+                const tag = hit ? grimTagOf(hit) : mapRussianEffectKind(kind);
                 const d = (desc || '').replace(/[.;,\s]+$/, '').trim() || hit?.short || '';
                 const f = hit?.full && hit.full !== d ? ` || ${hit.full}` : '';
                 return `[${tag}: ${title.trim()}${d ? ' — ' + d : ''}${f}]`;
@@ -405,7 +521,7 @@ function normalizeBareTags(text) {
                     return `${pre}[${kind.toUpperCase()}: ${clean}]`;
                 });
             }
-            return s;
+            return normalizeNaturalEffectsSegment(s);
         });
 
         return out;
@@ -811,6 +927,7 @@ function retitle(st, a, b) {
             if (Array.isArray(c?.occupants)) c.occupants = c.occupants.map(x => (x === a ? b : x));
         }
     }
+    if (st.map?.pins && a in st.map.pins) { st.map.pins[b] = st.map.pins[a]; delete st.map.pins[a]; }
 }
 // замена имён в уже идущей игре: сообщения, снимки карточек, хроника, архив, картинки
 async function renameInChat(map, title) {
@@ -2133,92 +2250,722 @@ function processTimers(st, fire) {
     processActiveFx(st, fire);
 }
 
+
+// ---------- v18.3: Многоуровневая карта с проваливанием в локации, туманом войны и фишками персонажей ----------
+let openMap = false;
+let mapStack = [{ id: 'kingdom', title: 'Королевство' }];
+let mapSubTab = 'house1'; // для Усадьбы: 'yard' | 'house1' | 'house2' | 'basement'
+let mapSelCell = null;    // { levelId, sub, x, y }
+
+const MAP_DIR_OFFSETS = {
+    N: [0, -1], NE: [1, -1], E: [1, 0], SE: [1, 1],
+    S: [0, 1], SW: [-1, 1], W: [-1, 0], NW: [-1, -1],
+};
+const MAP_DIR_NAMES = {
+    N: 'Север', NE: 'Северо-восток', E: 'Восток', SE: 'Юго-восток',
+    S: 'Юг', SW: 'Юго-запад', W: 'Запад', NW: 'Северо-запад',
+};
+const MAP_ICON_CHOICES = [
+    ['fa-location-dot', 'Точка'],
+    ['fa-village', 'Деревня / Поселение'],
+    ['fa-city', 'Город / Крепость'],
+    ['fa-house', 'Дом / Постройка'],
+    ['fa-store', 'Лавка / Рынок'],
+    ['fa-beer-mug-empty', 'Таверна / Постоялый двор'],
+    ['fa-shield-halved', 'Пост стражи / Казарма'],
+    ['fa-place-of-worship', 'Храм / Святилище'],
+    ['fa-trees', 'Лес / Роща'],
+    ['fa-mountain', 'Горы / Пещера'],
+    ['fa-road', 'Тракт / Дорога'],
+    ['fa-dungeon', 'Подземелье / Руины'],
+];
+
+function defaultKingdomMap() {
+    const cols = 7, rows = 5;
+    const cells = {};
+    const put = (x, y, obj) => { cells[`${x},${y}`] = { status: 'known', icon: 'fa-location-dot', ...obj }; };
+    put(3, 2, {
+        id: 'node_manor',
+        name: 'Усадьба Сильверов',
+        kind: 'manor',
+        icon: 'fa-house-chimney',
+        drillId: 'manor',
+        locEntity: 'Усадьба Сильверов',
+        desc: 'Укреплённая каменная усадьба на отшибе за пустырём. Глухой каменный забор, двор, жилой дом в 2 этажа и тайный подвал.',
+    });
+    put(4, 2, {
+        id: 'node_wasteland',
+        name: 'Пустырь и дорога',
+        kind: 'road',
+        icon: 'fa-road',
+        desc: 'Заросший пустырь и просёлочная колея, соединяющая усадьбу с ближайшей деревней.',
+    });
+    put(5, 2, {
+        id: 'node_village',
+        name: 'Ближняя деревня',
+        kind: 'settlement',
+        icon: 'fa-village',
+        drillId: 'loc:Ближняя деревня',
+        locEntity: 'Ближняя деревня',
+        desc: 'Местное поселение с площадью, лавками, трактиром и постом стражи.',
+    });
+    put(2, 1, {
+        id: 'node_forest',
+        name: 'Старый лес',
+        kind: 'wild',
+        icon: 'fa-trees',
+        status: 'rumored',
+        desc: 'Густой лес к северо-западу от усадьбы. Под туманом войны могут скрываться поляны, руины и логова.',
+    });
+    return { cols, rows, cells };
+}
+
+function buildManorSubGrid(st, subKey) {
+    const manor = getManorEnt(st);
+    const valOf = (k) => String(manor?.a?.[k] || '').trim();
+    if (subKey === 'yard') {
+        return {
+            cols: 3, rows: 2,
+            cells: {
+                '0,0': { name: 'Ограда и ворота', icon: 'fa-archway', attrKey: 'Двор / Ограда и территория', desc: valOf('Двор / Ограда и территория') },
+                '1,0': { name: 'Склад', icon: 'fa-warehouse', attrKey: 'Склад', desc: valOf('Склад') },
+                '2,0': { name: 'Мастерская', icon: 'fa-hammer', attrKey: 'Мастерская', desc: valOf('Мастерская') },
+                '0,1': { name: 'Сарай и сад', icon: 'fa-seedling', attrKey: 'Двор / Сарай и сад', desc: valOf('Двор / Сарай и сад') },
+                '1,1': { name: 'Жилой дом (вход)', icon: 'fa-house', jumpSub: 'house1', desc: 'Переход на план 1-го этажа жилого дома.' },
+                '2,1': { name: 'Баня и спуск в подвал', icon: 'fa-dungeon', jumpSub: 'basement', desc: valOf('Баня') },
+            },
+        };
+    }
+    if (subKey === 'house2') {
+        return {
+            cols: 3, rows: 2,
+            cells: {
+                '0,0': { name: 'Комната {{user}} и Розы', icon: 'fa-bed', attrKey: 'Дом / 2-й этаж', desc: valOf('Дом / 2-й этаж') },
+                '1,0': { name: 'Коридор 2-го этажа', icon: 'fa-door-open', attrKey: 'Дом / 2-й этаж', desc: 'Общий коридор верхнего этажа.' },
+                '2,0': { name: 'Гостевая комната 1', icon: 'fa-door-closed', attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.' },
+                '0,1': { name: 'Гостевая комната 2', icon: 'fa-door-closed', attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.' },
+                '1,1': { name: 'Лестница вниз / Чердак', icon: 'fa-stairs', attrKey: 'Дом / Чердак', desc: valOf('Дом / Чердак') },
+                '2,1': { name: 'Гостевая комната 3', icon: 'fa-door-closed', attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.' },
+            },
+        };
+    }
+    if (subKey === 'basement') {
+        return {
+            cols: 4, rows: 2,
+            cells: {
+                '0,0': { name: 'Погреб и вход', icon: 'fa-stairs', attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход') },
+                '1,0': { name: 'Комната К1', icon: 'fa-lock', attrKey: 'Подвал / К1', cellCode: 'К1', desc: valOf('Подвал / К1') },
+                '2,0': { name: 'Комната К2', icon: 'fa-lock', attrKey: 'Подвал / К2', cellCode: 'К2', desc: valOf('Подвал / К2') },
+                '3,0': { name: 'Комната К3', icon: 'fa-lock', attrKey: 'Подвал / К3', cellCode: 'К3', desc: valOf('Подвал / К3') },
+                '0,1': { name: 'Коридор подвала', icon: 'fa-dungeon', attrKey: 'Подвал / Общее и коридор', desc: valOf('Подвал / Общее и коридор') || 'Глухой подземный коридор с каменными панелями управления.' },
+                '1,1': { name: 'Комната К4', icon: 'fa-lock', attrKey: 'Подвал / К4', cellCode: 'К4', desc: valOf('Подвал / К4') },
+                '2,1': { name: 'Комната К5', icon: 'fa-lock', attrKey: 'Подвал / К5', cellCode: 'К5', desc: valOf('Подвал / К5') },
+                '3,1': { name: 'Комната К6', icon: 'fa-lock', attrKey: 'Подвал / К6', cellCode: 'К6', desc: valOf('Подвал / К6') },
+            },
+        };
+    }
+    return {
+        cols: 3, rows: 2,
+        cells: {
+            '0,0': { name: 'Прихожая и чулан', icon: 'fa-key', attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж') },
+            '1,0': { name: 'Общий зал и кухня', icon: 'fa-fire-burner', attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж') },
+            '2,0': { name: 'Купальня', icon: 'fa-hot-tub-person', attrKey: 'Дом / Купальня', desc: valOf('Дом / Купальня') },
+            '0,1': { name: 'Спальня Альберта и Лили', icon: 'fa-bed', attrKey: 'Дом / 1-й этаж', desc: 'Комната Альберта и Лили на 1-м этаже.' },
+            '1,1': { name: 'Лестница на 2-й этаж', icon: 'fa-stairs', jumpSub: 'house2', desc: 'Подъём на 2-й этаж и чердак.' },
+            '2,1': { name: 'Выход во двор', icon: 'fa-door-open', jumpSub: 'yard', desc: 'Выход на территорию двора усадьбы.' },
+        },
+    };
+}
+
+function ensureMapLevel(st, levelId, title = '') {
+    st.map = (st.map && typeof st.map === 'object') ? st.map : { levels: {}, pins: {} };
+    st.map.levels = (st.map.levels && typeof st.map.levels === 'object') ? st.map.levels : {};
+    st.map.pins = (st.map.pins && typeof st.map.pins === 'object') ? st.map.pins : {};
+    if (!st.map.levels.kingdom) st.map.levels.kingdom = defaultKingdomMap();
+
+    if (levelId && levelId.startsWith('loc:') && !st.map.levels[levelId]) {
+        const locName = levelId.slice(4);
+        const cols = 5, rows = 4;
+        const cells = {
+            '2,2': {
+                id: 'entry_point',
+                name: 'Въезд / Околица',
+                kind: 'entry',
+                icon: 'fa-signs-post',
+                status: 'known',
+                desc: `Точка прибытия в «${locName}». Вокруг лежит туман войны — новые улицы и постройки проявятся при посещении или через ИИ.`,
+            },
+        };
+        const locEnt = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === locName.toLowerCase());
+        const freeSlots = [[2, 1], [3, 2], [1, 2], [2, 3], [3, 1], [1, 1], [3, 3], [1, 3]];
+        let si = 0;
+        for (const [k, v] of Object.entries(locEnt?.a || {})) {
+            if (si >= freeSlots.length) break;
+            const [fx, fy] = freeSlots[si++];
+            cells[`${fx},${fy}`] = {
+                id: `sec_${si}`,
+                name: k.replace(/\s+\/\s+/g, ' · '),
+                kind: 'building',
+                icon: 'fa-house',
+                status: 'known',
+                attrKey: k,
+                locEntity: locEnt.n,
+                desc: String(v || '').trim(),
+            };
+        }
+        st.map.levels[levelId] = { title: title || locName, cols, rows, cells };
+    }
+    return st.map.levels[levelId] || st.map.levels.kingdom;
+}
+
+function findFreeFogNeighbor(lvl, fromX, fromY, dirCode) {
+    const [dx, dy] = MAP_DIR_OFFSETS[String(dirCode || 'E').toUpperCase()] || [1, 0];
+    for (let step = 1; step <= Math.max(lvl.cols, lvl.rows); step++) {
+        const nx = clamp(fromX + dx * step, 0, lvl.cols - 1);
+        const ny = clamp(fromY + dy * step, 0, lvl.rows - 1);
+        const c = lvl.cells[`${nx},${ny}`];
+        if (!c || c.status === 'fog') return { x: nx, y: ny };
+    }
+    for (let y = 0; y < lvl.rows; y++) {
+        for (let x = 0; x < lvl.cols; x++) {
+            const c = lvl.cells[`${x},${y}`];
+            if (!c || c.status === 'fog') return { x, y };
+        }
+    }
+    return { x: 0, y: 0 };
+}
+
+function applyMapPatch(st, mp) {
+    if (!mp || typeof mp !== 'object') return;
+    ensureMapLevel(st, 'kingdom');
+    for (const item of Array.isArray(mp.add) ? mp.add : []) {
+        if (!item?.name) continue;
+        const lvlId = item.level || 'kingdom';
+        const lvl = ensureMapLevel(st, lvlId, item.levelTitle);
+        const existingKey = Object.keys(lvl.cells).find(k => lvl.cells[k]?.name?.toLowerCase() === String(item.name).trim().toLowerCase());
+        if (existingKey) {
+            lvl.cells[existingKey].status = item.status === 'rumored' ? 'rumored' : 'known';
+            if (item.desc) lvl.cells[existingKey].desc = String(item.desc).slice(0, 500);
+            continue;
+        }
+        let anchor = { x: Math.floor(lvl.cols / 2), y: Math.floor(lvl.rows / 2) };
+        if (item.near) {
+            const nearKey = Object.keys(lvl.cells).find(k => lvl.cells[k]?.name?.toLowerCase().includes(String(item.near).toLowerCase()));
+            if (nearKey) {
+                const [ax, ay] = nearKey.split(',').map(Number);
+                anchor = { x: ax, y: ay };
+            }
+        }
+        const pos = Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y))
+            ? { x: clamp(Number(item.x), 0, lvl.cols - 1), y: clamp(Number(item.y), 0, lvl.rows - 1) }
+            : findFreeFogNeighbor(lvl, anchor.x, anchor.y, item.dir || 'E');
+        const cleanName = String(item.name).trim().slice(0, 60);
+        const canDrill = lvlId === 'kingdom' && /деревн|город|крепост|посел|лагер|замок|усадьб|руин|храм|подземел/i.test(`${item.kind || ''} ${cleanName}`);
+        lvl.cells[`${pos.x},${pos.y}`] = {
+            id: 'mn_' + Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 4),
+            name: cleanName,
+            kind: String(item.kind || 'place'),
+            icon: String(item.icon || (canDrill ? 'fa-village' : 'fa-location-dot')),
+            status: item.status === 'rumored' ? 'rumored' : 'known',
+            drillId: canDrill ? `loc:${cleanName}` : '',
+            locEntity: cleanName,
+            desc: String(item.desc || '').trim().slice(0, 500),
+        };
+    }
+    for (const mv of Array.isArray(mp.move) ? mp.move : []) {
+        if (!mv?.char || !mv?.to) continue;
+        const ent = findEnt(st, mv.char);
+        if (ent) st.map.pins[ent.n] = String(mv.to).trim();
+    }
+}
+
+function charsInMapNode(st, levelId, cellObj) {
+    const chars = (st.ents || []).filter(e => e.g === 'Characters');
+    const out = [];
+    for (const ch of chars) {
+        const pin = st.map?.pins?.[ch.n];
+        const info = getCharLocationInfo(st, ch);
+        let hit = false;
+        if (pin && cellObj.name && pin.toLowerCase() === cellObj.name.toLowerCase()) hit = true;
+        else if (levelId === 'manor') {
+            if (cellObj.attrKey && info?.attrKey === cellObj.attrKey) hit = true;
+            else if (cellObj.jumpSub === 'house1' && info?.tab === 'Дом' && info?.sub === '1-й этаж') hit = true;
+            else if (cellObj.jumpSub === 'house2' && info?.tab === 'Дом' && info?.sub === '2-й этаж') hit = true;
+            else if (cellObj.jumpSub === 'basement' && info?.tab === 'Подвал') hit = true;
+        } else if (levelId === 'kingdom') {
+            if (cellObj.drillId === 'manor' && info?.locName && /усадьб|сильвер/i.test(info.locName)) hit = true;
+            else if (cellObj.name && info?.label && info.label.toLowerCase().includes(cellObj.name.toLowerCase())) hit = true;
+        } else if (levelId.startsWith('loc:')) {
+            const parentLoc = levelId.slice(4).toLowerCase();
+            if (info?.label && info.label.toLowerCase().includes(parentLoc) && info.label.toLowerCase().includes(cellObj.name.toLowerCase())) hit = true;
+        }
+        if (hit) out.push({ ent: ch, isCaptive: !!info?.isCaptive });
+    }
+    return out;
+}
+
+function relativeDirFromCenter(cols, rows, x, y) {
+    const cx = Math.floor(cols / 2), cy = Math.floor(rows / 2);
+    const dx = Math.sign(x - cx), dy = Math.sign(y - cy);
+    for (const [code, [ox, oy]] of Object.entries(MAP_DIR_OFFSETS)) {
+        if (ox === dx && oy === dy) return code;
+    }
+    return 'E';
+}
+
+function mapPromptForNarrator(st) {
+    if (!st?.map?.levels) return '';
+    const kd = st.map.levels.kingdom;
+    if (!kd) return '';
+    const knownNodes = Object.entries(kd.cells || {})
+        .filter(([, c]) => c && c.status !== 'fog')
+        .map(([xy, c]) => `${c.name} [${xy}${c.status === 'rumored' ? ', слухи' : ''}]`);
+    const lines = [
+        `[КАРТА МИРА И ЛОКАЛЬНЫЙ РАДАР (опирайся на геометрию и расстояния; пустые клетки под туманом войны можно свободно заселять новыми местами):`,
+        `• Текущая позиция героя: ${st.loc || 'Усадьба Сильверов'}`,
+        `• Открытые точки Королевства: ${knownNodes.join('; ') || 'только Усадьба Сильверов'}`,
+    ];
+    const activeLocKey = Object.keys(st.map.levels).find(k => k.startsWith('loc:') && st.loc && st.loc.toLowerCase().includes(k.slice(4).toLowerCase()));
+    if (activeLocKey) {
+        const subLvl = st.map.levels[activeLocKey];
+        const subPts = Object.entries(subLvl.cells || {}).filter(([, c]) => c && c.status !== 'fog').map(([xy, c]) => `${c.name} [${xy}]`);
+        lines.push(`• План локации «${subLvl.title}»: ${subPts.join('; ')} (остальные сектора в тумане войны)`);
+    }
+    lines.push(']');
+    return lines.join('\n');
+}
+
+function mapPromptForTracker(st) {
+    ensureMapLevel(st, 'kingdom');
+    return `\n\nКАРТА МИРА И ТУМАН ВОЙНЫ (поле JSON "map"):`
+        + `\nЕсли персонажи открыли новую деревню, здание, дорогу или тайник, прояви клетку в тумане войны:`
+        + `\n  "map": {"add": [{"level": "kingdom" или "loc:Название деревни", "name": "Название", "near": "Соседняя точка", "dir": "N|NE|E|SE|S|SW|W|NW", "kind": "settlement|building|road|wild", "desc": "Кратко"}], "move": [{"char": "Имя", "to": "Название узла"}]}`;
+}
+
+async function editMapNodeDialog(levelId, x, y, useAI = false) {
+    const c = C();
+    const st0 = clone(findState().state);
+    const lvl = ensureMapLevel(st0, levelId);
+    const xy = `${x},${y}`;
+    const cur = lvl.cells?.[xy] || { name: '', icon: 'fa-location-dot', status: 'known', drillId: '', desc: '' };
+    const dirCode = relativeDirFromCenter(lvl.cols, lvl.rows, x, y);
+    const dirTitle = MAP_DIR_NAMES[dirCode] || dirCode;
+
+    if (useAI) {
+        toast('info', `Генерирую локацию (${dirTitle}) через ИИ…`);
+        try {
+            const knownNeighbors = Object.entries(lvl.cells || {})
+                .filter(([, n]) => n && n.status !== 'fog')
+                .map(([kxy, n]) => `${n.name} [${kxy}]: ${n.desc || ''}`)
+                .join('\n');
+            const sys = 'Ты — картограф тёмной фэнтези RPG. Придумай интересную локацию/постройку для пустой клетки карты в указанном направлении.\n'
+                + 'Отвечай строго ОДНИМ JSON-объектом:\n'
+                + '{"name":"Короткое название (2–4 слова)","icon":"fa-village|fa-house|fa-store|fa-beer-mug-empty|fa-shield-halved|fa-place-of-worship|fa-trees|fa-mountain|fa-road|fa-dungeon","status":"known","isSettlement":true|false,"desc":"Атмосферное описание в 2–3 предложениях без спойлеров сюжета"}';
+            const usr = `Уровень карты: ${lvl.title || 'Королевство'} (${levelId}).\nНаправление от центра: ${dirTitle} (координаты [${xy}]).\n`
+                + `Уже известные соседние точки:\n${knownNeighbors || 'Усадьба Сильверов'}\n`
+                + `Текущее место героя: ${st0.loc || 'Усадьба Сильверов'}.\nВерни только JSON.`;
+            const raw = await callTech(sys, usr, 600, 0.5);
+            const p = parsePatch(raw);
+            const cleanName = String(p.name || '').trim().slice(0, 60);
+            if (!cleanName) throw new Error('пустое название');
+            const canDrill = levelId === 'kingdom' && (!!p.isSettlement || /деревн|город|крепост|посел|лагер|замок|руин|храм|подземел/i.test(cleanName));
+            await mutate(st => {
+                const targetLvl = ensureMapLevel(st, levelId);
+                targetLvl.cells[xy] = {
+                    id: cur.id || ('mn_' + Date.now().toString(36).slice(-5)),
+                    name: cleanName,
+                    kind: canDrill ? 'settlement' : 'place',
+                    icon: String(p.icon || (canDrill ? 'fa-village' : 'fa-location-dot')),
+                    status: 'known',
+                    drillId: canDrill ? `loc:${cleanName}` : '',
+                    locEntity: cleanName,
+                    desc: String(p.desc || '').trim().slice(0, 500),
+                };
+            });
+            renderMapModal();
+            toast('success', `Открыта новая точка: «${cleanName}»`);
+        } catch (e) {
+            toast('error', 'Не удалось сгенерировать точку: ' + (e?.message || e));
+        }
+        return;
+    }
+
+    const isKingdom = levelId === 'kingdom';
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3><i class='fa-solid fa-map-pin'></i> Узел карты [${xy}] (${esc(dirTitle)})</h3>`
+        + `<label>Название места / постройки</label><input class='text_pole' data-mf='name' value='${esc(cur.name || '')}' placeholder='например: Деревня Ольховка или Лавка алхимика'>`
+        + `<div class='flex-container'><div class='flex1'><label>Статус на карте</label><select class='text_pole' data-mf='status'>`
+        + `<option value='known'${cur.status !== 'rumored' ? ' selected' : ''}>Открыто (известно)</option>`
+        + `<option value='rumored'${cur.status === 'rumored' ? ' selected' : ''}>Слухи / контур</option>`
+        + `</select></div>`
+        + `<div class='flex1'><label>Иконка</label><select class='text_pole' data-mf='icon'>`
+        + MAP_ICON_CHOICES.map(([ic, lbl]) => `<option value='${ic}'${ic === (cur.icon || 'fa-location-dot') ? ' selected' : ''}>${esc(lbl)}</option>`).join('')
+        + `</select></div></div>`
+        + (isKingdom ? `<label class='checkbox_label'><input type='checkbox' data-mf='drill'${cur.drillId ? ' checked' : ''}> Это поселение / крупная локация (можно кликнуть и открыть её внутреннюю карту)</label>` : '')
+        + `<label>Описание места</label><textarea class='text_pole' rows='3' data-mf='desc' placeholder='Что здесь находится, кто живёт, особенности и слухи'>${esc(cur.desc || '')}</textarea>`;
+
+    root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
+    if (!ok) return;
+    const name = String(root.querySelector(`[data-mf='name']`)?.value || '').trim().slice(0, 60);
+    if (!name) { toast('warning', 'Название точки не может быть пустым'); return; }
+    const status = String(root.querySelector(`[data-mf='status']`)?.value || 'known');
+    const icon = String(root.querySelector(`[data-mf='icon']`)?.value || 'fa-location-dot');
+    const desc = String(root.querySelector(`[data-mf='desc']`)?.value || '').trim().slice(0, 500);
+    const drill = isKingdom && !!root.querySelector(`[data-mf='drill']`)?.checked;
+
+    await mutate(st => {
+        const targetLvl = ensureMapLevel(st, levelId);
+        targetLvl.cells[xy] = {
+            id: cur.id || ('mn_' + Date.now().toString(36).slice(-5)),
+            name,
+            kind: drill ? 'settlement' : 'place',
+            icon,
+            status,
+            drillId: drill ? (cur.drillId || `loc:${name}`) : '',
+            locEntity: name,
+            desc,
+        };
+    });
+    renderMapModal();
+    toast('success', `Точка «${name}» сохранена на карте`);
+}
+
+async function pinCharToMapNodeDialog(nodeName) {
+    const c = C();
+    const st = findState().state;
+    const chars = (st.ents || []).filter(e => e.g === 'Characters');
+    if (!chars.length) return;
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3>Поставить фишку персонажа в «${esc(nodeName)}»</h3>`
+        + `<label>Выберите персонажа</label><select class='text_pole' data-pf='char'>`
+        + chars.map(ch => `<option value='${esc(ch.n)}'>${esc(ch.n)}</option>`).join('')
+        + `</select>`
+        + `<label class='checkbox_label'><input type='checkbox' data-pf='sync-loc' checked> Также обновить локацию сцены (если выбран герой)</label>`;
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: false, okButton: 'Поставить', cancelButton: 'Отмена' });
+    if (!ok) return;
+    const charName = String(root.querySelector(`[data-pf='char']`)?.value || '');
+    const syncHero = !!root.querySelector(`[data-pf='sync-loc']`)?.checked;
+    await mutate(st2 => {
+        ensureMapLevel(st2, 'kingdom');
+        st2.map.pins[charName] = nodeName;
+        const ent = findEnt(st2, charName);
+        if (ent?.p && syncHero) st2.loc = nodeName;
+    });
+    renderMapModal();
+    toast('success', `Фишка «${firstWord(charName)}» поставлена в «${nodeName}»`);
+}
+
+function renderMapModal() {
+    const el = document.getElementById('hw-map');
+    if (!el) return;
+    if (!isActive() || !openMap) { el.classList.remove('open'); el.innerHTML = ''; return; }
+    const st = findState().state;
+    ensureMapLevel(st, 'kingdom');
+    const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
+    const isManor = cur.id === 'manor';
+    const gridData = isManor ? buildManorSubGrid(st, mapSubTab) : ensureMapLevel(st, cur.id, cur.title);
+
+    const crumbsHtml = mapStack.map((cr, idx) =>
+        (idx > 0 ? `<i class='fa-solid fa-chevron-right hw-mp-sep'></i>` : '')
+        + `<button type='button' class='hw-mp-crumb${idx === mapStack.length - 1 ? ' on' : ''}' data-mact='crumb' data-idx='${idx}'>${esc(cr.title)}</button>`
+    ).join('');
+
+    const manorTabsHtml = isManor
+        ? `<div class='hw-mp-subbar'>`
+            + [['yard', 'Двор и постройки'], ['house1', 'Дом · 1-й этаж'], ['house2', 'Дом · 2-й этаж / Чердак'], ['basement', 'Подвал · К1–К6']].map(([k, lbl]) =>
+                `<button type='button' class='${mapSubTab === k ? 'on' : ''}' data-mact='msub' data-sub='${k}'>${esc(lbl)}</button>`
+            ).join('')
+            + `</div>`
+        : '';
+
+    let cellsHtml = '';
+    for (let y = 0; y < gridData.rows; y++) {
+        for (let x = 0; x < gridData.cols; x++) {
+            const xy = `${x},${y}`;
+            const c = gridData.cells?.[xy];
+            const isSel = mapSelCell && mapSelCell.levelId === cur.id && mapSelCell.sub === (isManor ? mapSubTab : '') && mapSelCell.x === x && mapSelCell.y === y;
+            if (!c || c.status === 'fog') {
+                cellsHtml += `<div class='hw-mp-cell st-fog${isSel ? ' sel' : ''}' data-mact='pick' data-x='${x}' data-y='${y}'>`
+                    + `<i class='fa-solid fa-cloud'></i><span>Туман войны</span></div>`;
+                continue;
+            }
+            const occ = charsInMapNode(st, cur.id, c);
+            const toks = occ.map(o => {
+                const u = imgOf(o.ent);
+                const letter = esc((firstWord(o.ent.n)[0] || '?').toUpperCase());
+                return `<span class='hw-mp-tok${o.isCaptive ? ' cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}' title='${esc(o.ent.n)}'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : letter}</span>`;
+            }).join('');
+            const cellInfo = c.cellCode && st.cells?.[c.cellCode] ? cellMetrics(st, st.cells[c.cellCode]) : null;
+            const subHint = cellInfo
+                ? `${occ.length ? `Узников: ${occ.length}` : 'Пуста'} · ${st.cells[c.cellCode].temp.current.split('(')[0].trim()}`
+                : (c.status === 'rumored' ? 'Слухи / контур' : (c.desc ? sub(c.desc).slice(0, 48) : ''));
+            cellsHtml += `<div class='hw-mp-cell st-${c.status || 'known'}${c.drillId ? ' has-drill' : ''}${isSel ? ' sel' : ''}' data-mact='pick' data-x='${x}' data-y='${y}' data-drill='${esc(c.drillId || '')}' data-drilltitle='${esc(c.name || '')}'>`
+                + `<div><div class='hw-mp-ctitle'><i class='fa-solid ${esc(c.icon || 'fa-location-dot')}'></i>${esc(sub(c.name))}</div>`
+                + (subHint ? `<div class='hw-mp-csub'>${esc(subHint)}</div>` : '')
+                + `</div>`
+                + (toks ? `<div class='hw-mp-tokens'>${toks}</div>` : '')
+                + `</div>`;
+        }
+    }
+
+    let sideHtml = `<div class='hw-ed-note'>Нажмите на любую клетку или постройку на карте, чтобы посмотреть обитателей, провалиться в локацию или развеять туман войны.</div>`;
+    if (mapSelCell && mapSelCell.levelId === cur.id) {
+        const xy = `${mapSelCell.x},${mapSelCell.y}`;
+        const sc = gridData.cells?.[xy];
+        if (!sc || sc.status === 'fog') {
+            sideHtml = `<h4>Туман войны [${xy}]</h4>`
+                + `<span class='hw-mp-badge fog'>Неразведанная область</span>`
+                + `<div class='hw-mp-desc'>Эта зона ещё не открыта. Рассказчик может сам разместить здесь новое место по ходу сюжета, либо вы можете задать его вручную или через ИИ.</div>`
+                + `<div class='hw-mp-acts'>`
+                + `<button type='button' class='go' data-mact='edit-node' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}'><i class='fa-solid fa-plus'></i> Открыть точку вручную</button>`
+                + `<button type='button' data-mact='ai-fill' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать через ИИ</button>`
+                + `</div>`;
+        } else {
+            const occ = charsInMapNode(st, cur.id, sc);
+            const occChips = occ.length ? `<div class='hw-who-strip'><span class='hw-who-lbl'>Здесь:</span>${renderWhoChips(occ, false)}</div>` : '';
+            sideHtml = `<h4>${esc(sub(sc.name))}</h4>`
+                + `<span class='hw-mp-badge ${sc.status || 'known'}'>${sc.status === 'rumored' ? 'Слухи' : 'Открыто'}</span>`
+                + occChips
+                + `<div class='hw-mp-desc'>${rich(sub(sc.desc || 'Описание пока не добавлено.'), `map|${cur.id}|${xy}`)}</div>`
+                + `<div class='hw-mp-acts'>`
+                + (sc.drillId ? `<button type='button' class='go' data-mact='drill' data-drill='${esc(sc.drillId)}' data-drilltitle='${esc(sc.name)}'><i class='fa-solid fa-right-to-bracket'></i> Открыть карту локации</button>` : '')
+                + (sc.jumpSub ? `<button type='button' class='go' data-mact='msub' data-sub='${esc(sc.jumpSub)}'><i class='fa-solid fa-stairs'></i> Перейти в раздел</button>` : '')
+                + (sc.attrKey ? `<button type='button' data-mact='open-card' data-loc='${esc(sc.locEntity || 'Усадьба Сильверов')}' data-attr='${esc(sc.attrKey)}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
+                + `<button type='button' data-mact='pin-char' data-nodename='${esc(sc.name)}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
+                + (!isManor ? `<button type='button' data-mact='edit-node' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}'><i class='fa-solid fa-pen'></i> Изменить</button>` : '')
+                + (!isManor && sc.id !== 'node_manor' ? `<button type='button' data-mact='fog-node' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}' title='Скрыть обратно в туман войны'><i class='fa-solid fa-cloud'></i></button>` : '')
+                + `</div>`;
+        }
+    }
+
+    el.className = 'hw-panel open';
+    el.innerHTML = `<div class='hw-mp-head'>`
+        + `<div class='hw-mp-crumbs hw-mp-drag' title='Потяните за шапку, чтобы переместить окно карты (двойной клик — вернуть на место)'><i class='fa-solid fa-map-location-dot' style='color:var(--hw-gold);margin-right:4px'></i>${crumbsHtml}</div>`
+        + `<div class='hw-gr-hbtns'><button type='button' data-mact='close' title='Закрыть карту'><i class='fa-solid fa-xmark'></i></button></div>`
+        + `</div>`
+        + manorTabsHtml
+        + `<div class='hw-mp-body'>`
+        + `<div class='hw-mp-board-wrap'><div class='hw-mp-grid' style='grid-template-columns:repeat(${gridData.cols},minmax(0,1fr))'>${cellsHtml}</div></div>`
+        + `<div class='hw-mp-side'>${sideHtml}</div>`
+        + `</div>`;
+}
+
+function onMapClick(ev) {
+    const btn = ev.target.closest('[data-mact]');
+    if (!btn) return;
+    const act = btn.dataset.mact;
+    const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
+    switch (act) {
+        case 'close':
+            openMap = false;
+            applyLayout();
+            break;
+        case 'crumb': {
+            const idx = Number(btn.dataset.idx);
+            if (Number.isFinite(idx) && idx >= 0) {
+                mapStack = mapStack.slice(0, idx + 1);
+                mapSelCell = null;
+                renderMapModal();
+            }
+            break;
+        }
+        case 'msub':
+            mapSubTab = btn.dataset.sub || 'house1';
+            mapSelCell = null;
+            renderMapModal();
+            break;
+        case 'char': {
+            ev.stopPropagation();
+            const entName = btn.dataset.ent;
+            openMap = false;
+            applyLayout();
+            if (entName) openEntityCard(entName);
+            break;
+        }
+        case 'pick': {
+            const x = Number(btn.dataset.x), y = Number(btn.dataset.y);
+            mapSelCell = { levelId: cur.id, sub: cur.id === 'manor' ? mapSubTab : '', x, y };
+            renderMapModal();
+            break;
+        }
+        case 'drill': {
+            const dId = btn.dataset.drill, dTitle = btn.dataset.drilltitle || dId;
+            if (dId) {
+                mapStack.push({ id: dId, title: dTitle });
+                mapSelCell = null;
+                renderMapModal();
+            }
+            break;
+        }
+        case 'open-card': {
+            const loc = btn.dataset.loc || 'Усадьба Сильверов';
+            const attr = btn.dataset.attr || '';
+            const parts = attr.split(/\s+\/\s+/);
+            openMap = false;
+            applyLayout();
+            openLocationSection(loc, parts[0] || '', parts.slice(1).join(' / ') || '');
+            break;
+        }
+        case 'pin-char':
+            pinCharToMapNodeDialog(btn.dataset.nodename || '');
+            break;
+        case 'edit-node':
+            editMapNodeDialog(cur.id, Number(btn.dataset.x), Number(btn.dataset.y), false);
+            break;
+        case 'ai-fill':
+            editMapNodeDialog(cur.id, Number(btn.dataset.x), Number(btn.dataset.y), true);
+            break;
+        case 'fog-node': {
+            const x = Number(btn.dataset.x), y = Number(btn.dataset.y);
+            C().callGenericPopup('Скрыть эту точку обратно в туман войны?', C().POPUP_TYPE.CONFIRM).then(ok => {
+                if (!ok) return;
+                mutate(st => {
+                    const lvl = ensureMapLevel(st, cur.id);
+                    delete lvl.cells[`${x},${y}`];
+                }).then(() => renderMapModal());
+            });
+            break;
+        }
+        default: break;
+    }
+}
+
+function startMapDrag(ev) {
+    if (narrow()) return;
+    if (ev.target.closest('button')) return;
+    const el = document.getElementById('hw-map');
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+    let moved = false;
+    const move = (e) => {
+        moved = true;
+        cfg().mapPos = { x: Math.round(e.clientX - dx), y: Math.round(e.clientY - dy) };
+        applyLayout();
+    };
+    const up = () => {
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        document.body.classList.remove('hw-drag');
+        if (moved) saveCfg();
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.body.classList.add('hw-drag');
+    ev.preventDefault();
+}
+
 // ---------- состояние ----------
 
 // ---------- v18 (Этап 2): бережное разделение «Подвал / Комнаты К1–К6» на К1–К6 без потери рун/печатей/изменений ----------
 const DEFAULT_CELL_TEXT = (n) => `Глухая железная комната К${n} без окон: деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пуста.`;
+function splitSentencesBalanced(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return [];
+    const out = [];
+    let cur = '', pDepth = 0, bDepth = 0;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === '(') pDepth++;
+        else if (ch === ')' && pDepth > 0) pDepth--;
+        else if (ch === '[') bDepth++;
+        else if (ch === ']' && bDepth > 0) bDepth--;
+        cur += ch;
+        if (pDepth === 0 && bDepth === 0 && (ch === '.' || ch === '!' || ch === '?' || ch === '\n')) {
+            const next = s[i + 1] || '';
+            if (!next || /\s/.test(next)) {
+                if (cur.trim()) out.push(cur.trim());
+                cur = '';
+            }
+        }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+}
 function migrateManorRooms(manor) {
     if (!manor || !manor.a || typeof manor.a !== 'object') return;
     const keys = Object.keys(manor.a);
     const oldKey = keys.find(k => /^подвал\s*\/\s*(?:комнат\w*\s*)?[кk]\s*1\s*[–—\-]\s*[кk]?\s*6$/i.test(k.trim()));
+    const sharedKey = keys.find(k => /^подвал\s*\/\s*общее\s+и\s+коридор$/i.test(k.trim()));
     const hasAllCells = [1, 2, 3, 4, 5, 6].every(n => `Подвал / К${n}` in manor.a);
-    if (!oldKey && hasAllCells) return;
+
+    // Определяем, нужно ли перенести общее описание комнат из oldKey или sharedKey в К1–К6
+    const sourceKey = oldKey || sharedKey;
+    const sourceRaw = sourceKey ? String(manor.a[sourceKey] ?? '').trim() : '';
+    const sourceHasRoomSpecs = /(?:в\s+кажд\w+|все\s+(?:шесть|6)\s+двер|вечн\w+\s+рун)/i.test(sourceRaw);
+    const cellsNeedSync = sourceHasRoomSpecs && [1, 2, 3, 4, 5, 6].some(n => {
+        const v = String(manor.a[`Подвал / К${n}`] ?? '');
+        return !v || /деревянная\s+койка,\s*стол,\s*вбитые\s+в\s+кладку/i.test(v) || !/\[РУНА:/i.test(v);
+    });
+
+    if (!oldKey && hasAllCells && !cellsNeedSync) return;
 
     const perRoom = { 1: [], 2: [], 3: [], 4: [], 5: [], 6: [] };
-    const sharedTags = [];
-    const leftover = [];
+    const sharedRoomSentences = [];
+    const corridorSentences = [];
 
-    if (oldKey) {
-        const raw = String(manor.a[oldKey] ?? '').trim();
-        const isStockOnly = /^коридор\s+за\s+погребом\s+на\s+6\s+глухих\s+железных\s+комнат[\s\S]*сейчас\s+пусты\.?$/i.test(raw);
-        if (raw && !isStockOnly) {
-            const chunks = raw.split(/\n+/).flatMap(line => {
-                const l = line.trim();
-                if (!l) return [];
-                const out = [];
-                let depth = 0, start = 0;
-                for (let i = 0; i < l.length; i++) {
-                    if (l[i] === '[') depth++;
-                    else if (l[i] === ']' && depth > 0) depth--;
-                    else if (depth === 0 && l[i] === ';' && /^\s*(?:комнат[аеуы]?\s*)?[кk][1-6]\b/i.test(l.slice(i + 1))) {
-                        out.push(l.slice(start, i).trim());
-                        start = i + 1;
-                    }
-                }
-                const tail = l.slice(start).trim();
-                if (tail) out.push(tail);
-                return out;
-            });
-
-            for (const ch of chunks) {
-                const hasAllRange = /[кk]\s*1\s*[–—\-]\s*[кk]?\s*6|все(?:х|м)?\s+(?:6|шест\w*)?\s*комнат|кажд(?:ая|ой|ую)\s+комнат/i.test(ch);
-                const strippedRange = ch.replace(/[кk]\s*1\s*[–—\-]\s*[кk]?\s*6/gi, '');
+    if (sourceRaw) {
+        const isStockOnly = /^коридор\s+за\s+погребом\s+на\s+6\s+глухих\s+железных\s+комнат[\s\S]*сейчас\s+пусты\.?$/i.test(sourceRaw);
+        if (!isStockOnly) {
+            const sents = splitSentencesBalanced(sourceRaw);
+            for (const sent of sents) {
+                const isCorridor = /^коридор\s+за\s+погребом/i.test(sent);
+                const hasAllRange = /[кk]\s*1\s*[–—\-]\s*[кk]?\s*6|все(?:х|м)?\s+(?:6|шест\w*)?\s*(?:комнат|двер)|кажд(?:ая|ой|ую|ом|ым)\s+(?:комнат|двер)/i.test(sent);
+                const strippedRange = sent.replace(/[кk]\s*1\s*[–—\-]\s*[кk]?\s*6/gi, '');
                 const nums = new Set();
                 let m;
                 const reSingle = /(?:^|[^а-яёa-z0-9_])[кk]\s*([1-6])(?![0-9])/gi;
                 while ((m = reSingle.exec(strippedRange)) !== null) nums.add(Number(m[1]));
 
-                if (nums.size > 0 && !hasAllRange) {
-                    for (const n of nums) perRoom[n].push(ch);
-                } else if (hasAllRange) {
-                    const normCh = normalizeBareTags(ch);
-                    const tagsInCh = normCh.match(/\[[^\[\]\n]+\]/g) || [];
-                    if (tagsInCh.length) sharedTags.push(...tagsInCh);
-                    if (!/^коридор\s+за\s+погребом\s+на\s+6\s+глухих/i.test(ch)) leftover.push(ch);
+                if (isCorridor) {
+                    corridorSentences.push(sent);
+                } else if (nums.size > 0 && !hasAllRange) {
+                    for (const n of nums) perRoom[n].push(normalizeBareTags(sent));
                 } else {
-                    leftover.push(ch);
+                    // Внутреннее устройство и руны комнат (лежат в «Подвал · Комнаты К1–К6») относятся к каждой из комнат К1–К6
+                    sharedRoomSentences.push(normalizeBareTags(sent));
                 }
             }
         }
     }
 
+    const sharedBlock = sharedRoomSentences.join(' ').trim();
     const nextA = {};
     let insertedCells = false;
     const emitCells = () => {
         if (insertedCells) return;
         insertedCells = true;
-        if (leftover.length && !('Подвал / Общее и коридор' in manor.a)) {
-            nextA['Подвал / Общее и коридор'] = leftover.join('\n');
+        if (corridorSentences.length) {
+            nextA['Подвал / Общее и коридор'] = normalizeBareTags(corridorSentences.join(' '));
         }
         for (let n = 1; n <= 6; n++) {
             const k = `Подвал / К${n}`;
-            let val = (k in manor.a && String(manor.a[k] ?? '').trim()) ? String(manor.a[k]) : '';
-            if (!val) {
-                const parts = [...perRoom[n]];
-                for (const tg of sharedTags) {
-                    if (!parts.some(p => p.includes(tg))) parts.push(tg);
-                }
-                val = parts.length ? parts.join('\n') : DEFAULT_CELL_TEXT(n);
+            let val = (k in manor.a && String(manor.a[k] ?? '').trim()) ? String(manor.a[k]).trim() : '';
+            const isStockCell = !val || /^глухая\s+железная\s+комната\s+к[1-6]\s+без\s+окон:\s*деревянная\s+койка/i.test(val);
+            const hasCaptiveNote = !isStockCell && !/^[^.\n]*сейчас\s+пуста\.?$/i.test(val);
+
+            if (isStockCell) {
+                const statusTail = /сейчас\s+пуста/i.test(val) || !val ? 'Сейчас пуста.' : '';
+                const parts = [sharedBlock, ...perRoom[n], statusTail].filter(Boolean);
+                val = parts.length ? parts.join(' ') : DEFAULT_CELL_TEXT(n);
             } else {
-                for (const p of perRoom[n]) if (!val.includes(p.slice(0, 32))) val += '\n' + p;
-                for (const tg of sharedTags) if (!val.includes(tg)) val += '\n' + tg;
+                val = normalizeBareTags(val);
+                if (sharedBlock && !val.includes(sharedBlock.slice(0, 36))) {
+                    val = hasCaptiveNote ? `${val}\n${sharedBlock}` : `${sharedBlock} ${val}`;
+                }
+                for (const p of perRoom[n]) {
+                    if (!val.includes(p.slice(0, 32))) val += `\n${p}`;
+                }
             }
-            nextA[k] = val;
+            nextA[k] = val.trim();
         }
     };
 
     for (const [k, v] of Object.entries(manor.a)) {
-        if (k === oldKey) {
+        if (k === oldKey || k === sharedKey) {
             emitCells();
             continue;
         }
@@ -2232,7 +2979,6 @@ function migrateManorRooms(manor) {
     emitCells();
     manor.a = nextA;
 }
-
 function norm(st) {
     st.log = Array.isArray(st.log) ? st.log : [];
     st.sum = Array.isArray(st.sum) ? st.sum : [];
@@ -2276,7 +3022,15 @@ function norm(st) {
             manor.a = nextA;
         }
         migrateManorRooms(manor);
+        for (const ent of st.ents) {
+            if ((ent.g === 'Локации' || ent.g === 'Предметы') && ent.a && typeof ent.a === 'object') {
+                for (const [ak, av] of Object.entries(ent.a)) {
+                    if (typeof av === 'string' && av.trim()) ent.a[ak] = normalizeBareTags(av);
+                }
+            }
+        }
         syncCellsFromState(st);
+        ensureMapLevel(st, 'kingdom');
         const mw = st.ents.find(e => /^мир\s*\/\s*время$/i.test(e.n));
         if (mw && mw.a) {
             for (const k of Object.keys(mw.a)) {
@@ -4134,6 +4888,8 @@ function narratorText(st, list) {
     if (fxBlock) out += '\n\n' + fxBlock;
     const cellBlock = cellsPromptForNarrator(st);
     if (cellBlock) out += '\n\n' + cellBlock;
+    const mapBlock = mapPromptForNarrator(st);
+    if (mapBlock) out += '\n\n' + mapBlock;
     if (st.tm?.length) out += '\n\n### Таймеры (точный счёт ведёт движок)\n' + timersText(st);
     if (st.pend?.length) out += '\n\n[СОБЫТИЯ ПО РАСПИСАНИЮ И ИСТЁКШИЕ СРОКИ — наступили к этому моменту; естественно вплети их в ближайший ход:\n' + st.pend.map(p => `• ${p.t}: ${p.d}`).join('\n') + ']';
     const lastU = lastUserTextOf(list);
@@ -4244,6 +5000,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
     if (ledger) user += `\n\nАКТИВНЫЕ ЯРЛЫКИ В КАРТОЧКАХ (для сверки):\n${ledger}`;
     user += activeFxPromptForTracker(st);
     user += cellsPromptForTracker(st);
+    user += mapPromptForTracker(st);
 
     user += `\n\n=== 4. ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
         + `\nФормат ключей: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "grimoire_add":[...], "log":"1–2 предложения итога хода"}. Пустые разделы не включай.`
@@ -4415,6 +5172,9 @@ function applyPatch(st, p, opt = {}) {
     syncCellsFromState(st);
     if (p.cells && typeof p.cells === 'object') {
         applyCellsPatch(st, p.cells);
+    }
+    if (p.map && typeof p.map === 'object') {
+        applyMapPatch(st, p.map);
     }
     const lg = typeof p.log === 'string' ? p.log.trim() : '';
     if (lg && opt.logIdx !== undefined) st.log.push({ t: st.time, s: lg.slice(0, 700), i: opt.logIdx });
@@ -5008,6 +5768,7 @@ function renderLeft(st) {
         + `<button data-act='nometa' title='Перегенерировать ответ без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i></button>`
         + `<button data-act='scene' title='Нарисовать текущую сцену с персонажами (картинка в ленту чата)'><i class='fa-solid fa-image'></i></button>`
         + `<button data-act='bg' title='Нарисовать фон чата: текущее место без персонажей'><i class='fa-solid fa-mountain-sun'></i></button>`
+        + `<button data-act='map' title='Карта королевства, деревень, усадьбы и подвала'><i class='fa-solid fa-map-location-dot'></i></button>`
         + `<button data-act='memory' title='Хроника — долгая память игры'><i class='fa-solid fa-book-open'></i></button>`
         + `<button data-act='music' title='Музыка по настроению сцены' class='${s.music ? 'on' : ''}'><i class='fa-solid fa-music'></i></button>`
         + `<button data-act='fullscreen' title='Полный экран (удобно на телефоне)' class='${isFullscreenNow() ? 'on' : ''}'><i class='fa-solid fa-${isFullscreenNow() ? 'compress' : 'expand'}'></i></button>`
@@ -5099,8 +5860,24 @@ function hasCharMention(text, charEnt) {
 function isNegatedMention(text, name) {
     const stw = stem(name);
     if (!stw || !text) return false;
-    const re = new RegExp(`(?:без|нет|кроме|не\\s+присутствует|ушёл\\s+от|ушла\\s+от)\\s+[^.,;\\n]{0,20}${escRe(stw)}`, 'i');
+    const re = new RegExp(`(?:без|нет|кроме|не\\s+присутствует|не\\s+знает|ушёл\\s+от|ушла\\s+от|вышл\\w*\\s+из|освобожд\\w*)\\s+[^.,;\\n]{0,28}${escRe(stw)}`, 'i');
     return re.test(text);
+}
+function extractCurrentPlaceClause(raw) {
+    // Убираем ярлыки [...] и пояснения в скобках (...), кроме номеров этажей и комнат К1–К6
+    let s = String(raw ?? '').replace(/\[[^\[\]\n]*\]/g, ' ');
+    s = s.replace(/\(([^()]*)\)/g, (_m, inner) => (/(?:этаж|[кk]\s*[1-6]\b|кухн|спальн|купальн|подвал|мастерск|склад|двор)/i.test(inner) ? ` ${inner} ` : ' '));
+    const clauses = s.split(/[;\n]+|(?<=[.!?])\s+/).map(x => x.trim()).filter(Boolean);
+    const skipRe = /^(?:не\s+знает|не\s+была|не\s+был|не\s+заход|не\s+выход|не\s+покид|кроме|без\b|ночью\b|обычно\b|раньше\b|ранее\b|позже\b|потом\b|ожидает|ждёт|спит\s+по\s+ночам)/i;
+    const good = [];
+    for (const cl of clauses) {
+        if (skipRe.test(cl)) continue;
+        // Убираем хвосты после «но», «не зная», «не выходя»
+        const cutNeg = cl.split(/,\s*(?:не\s+(?:зная|выходя|покидая|заходя)|но\s+не|кроме|без\s+)/i)[0].trim();
+        if (cutNeg) good.push(cutNeg);
+        if (good.length >= 2) break;
+    }
+    return good.join('. ').replace(/\s+/g, ' ').trim();
 }
 function matchLocSectionInText(st, text) {
     const low = String(text ?? '').toLowerCase();
@@ -5108,13 +5885,16 @@ function matchLocSectionInText(st, text) {
     const locs = (st?.ents || []).filter(e => e.g === 'Локации');
     const manor = locs.find(e => /усадьб|сильвер/i.test(e.n)) || locs[0] || null;
 
-    // 1) Приоритет: конкретная комната подвала К1–К6
+    // 1) Приоритет: конкретная комната подвала К1–К6 (только при позитивном нахождении, не после «не/без/о/из»)
     const cm = /(?:^|[^а-яёa-z0-9_])[кk]\s*([1-6])(?![0-9])/i.exec(low);
     if (cm && manor) {
-        const roomSub = `К${cm[1]}`;
-        const key = `Подвал / ${roomSub}`;
-        if (key in (manor.a || {})) {
-            return { locEnt: manor, locName: manor.n, attrKey: key, tab: 'Подвал', sub: roomSub, label: `Подвал · ${roomSub}`, cellCode: roomSub, isCell: true };
+        const before = low.slice(Math.max(0, cm.index - 24), cm.index);
+        if (!/(?:не\s+зна\w*|не\s+был\w*|не\s+заход\w*|без|кроме|о\s+комнат\w*|об?\s+|про\s+|из\s+)\s*$/i.test(before)) {
+            const roomSub = `К${cm[1]}`;
+            const key = `Подвал / ${roomSub}`;
+            if (key in (manor.a || {})) {
+                return { locEnt: manor, locName: manor.n, attrKey: key, tab: 'Подвал', sub: roomSub, label: `Подвал · ${roomSub}`, cellCode: roomSub, isCell: true };
+            }
         }
     }
 
@@ -5136,7 +5916,7 @@ function matchLocSectionInText(st, text) {
                 else if (/купальн/i.test(subN) && /купальн|бадь/i.test(low)) score = 10;
                 else if (/чердак/i.test(subN) && /чердак/i.test(low)) score = 10;
                 else if (/погреб/i.test(subN) && /погреб|вход\w*\s+в\s+подвал/i.test(low)) score = 8;
-                else if (/оград/i.test(subN) && /(?:во\s+двор|двор\b|ворот|калитк|забор)/i.test(low)) score = 7;
+                else if (/оград/i.test(subN) && /(?:во\s+двор\w*|на\s+двор\w*|по\s+двору|\bдвор[еу]?\b|у\s+ворот|у\s+калитки)/i.test(low)) score = 7;
                 else if (/сарай|сад/i.test(subN) && /сара[йяею]|сад[уае]?\b|грядк/i.test(low)) score = 8;
                 else {
                     for (const w of subN.toLowerCase().match(/[а-яёa-z]{4,}/g) || []) testTokens.push(w);
@@ -5162,10 +5942,10 @@ function matchLocSectionInText(st, text) {
     return best;
 }
 function extractShortPlacePhrase(raw) {
-    const s = String(raw ?? '').replace(/\[[^\[\]\n]*\]/g, '').replace(/\s+/g, ' ').trim();
-    if (!s) return '';
-    const explicit = /(?:местоположение|локация|место|находится|сейчас\s+в|сейчас\s+на)\s*[:—–-]?\s*([^.;,\n]{3,42})/i.exec(s);
-    let out = explicit ? explicit[1].trim() : s.split(/[.;\n]/)[0].trim();
+    const clean = extractCurrentPlaceClause(raw);
+    if (!clean) return '';
+    const explicit = /(?:местоположение|локация|место|находится|сейчас\s+в|сейчас\s+на)\s*[:—–-]?\s*([^.;,\n]{3,42})/i.exec(clean);
+    let out = explicit ? explicit[1].trim() : clean.split(/[.;\n]/)[0].trim();
     out = out.replace(/^(?:сейчас\s+|в\s+данный\s+момент\s+)/i, '').trim();
     if (out.length > 34) out = out.slice(0, 33).replace(/\s+\S*$/, '').trimEnd() + '…';
     return out;
@@ -5173,10 +5953,10 @@ function extractShortPlacePhrase(raw) {
 function getCharLocationInfo(st, charEnt) {
     if (!st || !charEnt) return null;
     const rawPlace = String(charEnt.a?.['Состояние и место'] || charEnt.a?.['Местоположение'] || charEnt.a?.['Локация'] || '').trim();
-    const fullCharText = charEnt.p ? `${st.loc || ''} ${rawPlace}`.trim() : rawPlace;
+    const placeClause = extractCurrentPlaceClause(rawPlace);
     const captiveRe = /заперт|заточ|прикован|в\s+плен|узник|узниц|в\s+оковах|на\s+цепи|в\s+камер/i;
 
-    // 1) Проверяем комнаты подвала К1–К6 в карточках локаций
+    // 1) Проверяем комнаты подвала К1–К6 в карточках локаций (кроме самого героя и пустых комнат)
     const locs = (st.ents || []).filter(e => e.g === 'Локации');
     for (const loc of locs) {
         for (const [k, v] of Object.entries(loc.a || {})) {
@@ -5194,10 +5974,12 @@ function getCharLocationInfo(st, charEnt) {
         }
     }
 
-    // 2) Парсим собственное поле «Состояние и место» (и st.loc для героя / присутствующих)
-    const matched = matchLocSectionInText(st, fullCharText)
-        || ((charEnt.p || (Array.isArray(st.here) && st.here.includes(charEnt.n))) && st.loc ? matchLocSectionInText(st, st.loc) : null);
-    const isCaptive = !charEnt.p && (Boolean(matched?.isCell) || captiveRe.test(rawPlace));
+    // 2) Если персонаж сейчас в сцене (st.here) или это сам герой — сначала проверяем актуальное st.loc
+    const isHereNow = charEnt.p || (Array.isArray(st.here) && st.here.includes(charEnt.n));
+    const sceneMatch = (isHereNow && st.loc) ? matchLocSectionInText(st, st.loc) : null;
+    const cardMatch = placeClause ? matchLocSectionInText(st, placeClause) : null;
+    const matched = sceneMatch || cardMatch;
+    const isCaptive = !charEnt.p && (Boolean(matched?.isCell) || captiveRe.test(placeClause));
 
     if (matched) {
         return {
@@ -5211,8 +5993,8 @@ function getCharLocationInfo(st, charEnt) {
         };
     }
 
-    // 3) Компактный текст из «Состояние и место» / st.loc
-    const fallback = (charEnt.p && st.loc) ? st.loc : (extractShortPlacePhrase(rawPlace) || ((Array.isArray(st.here) && st.here.includes(charEnt.n) && st.loc) ? st.loc : ''));
+    // 3) Компактный текст из текущей фразы «Состояние и место» / st.loc
+    const fallback = (isHereNow && st.loc) ? st.loc : extractShortPlacePhrase(rawPlace);
     if (!fallback && !isCaptive) return null;
     return { locName: '', attrKey: '', tab: '', sub: '', label: fallback || 'В заточении', cellCode: '', isCaptive };
 }
@@ -5227,8 +6009,11 @@ function getLocOccupants(st, locEnt, attrKey = null) {
         out.push({ ent, isCaptive: !!isCaptive, where: where || '' });
     };
 
+    // 1) Основной источник истины — актуальное местоположение каждого персонажа
+    const charInfos = new Map();
     for (const ch of chars) {
         const info = getCharLocationInfo(st, ch);
+        charInfos.set(ch.n, info);
         if (!info || info.locName !== locEnt.n) continue;
         if (attrKey) {
             if (info.attrKey === attrKey) push(ch, info.isCaptive, info.label);
@@ -5237,25 +6022,42 @@ function getLocOccupants(st, locEnt, attrKey = null) {
         }
     }
 
+    // 2) Резервный поиск по тексту комнаты — ТОЛЬКО для комнат подвала К1–К6 (узники) или персонажей, у которых вообще нет своего местоположения
     const keysToScan = attrKey ? [attrKey] : Object.keys(locEnt.a || {});
     for (const k of keysToScan) {
         const txt = String(locEnt.a?.[k] ?? '');
         if (!txt || /^облик\s+и\s+устав$/i.test(k)) continue;
         const isCell = /^подвал\s*\/\s*[кk][1-6]$/i.test(k.trim());
+        if (isCell && /^[^.\n]*сейчас\s+пуст/i.test(txt)) continue;
         const parts = k.split(/\s+\/\s+/);
         const lbl = parts.length > 1 ? `${parts[0].trim()} · ${parts.slice(1).join(' / ').trim()}` : k;
         for (const ch of chars) {
             if (seen.has(ch.n)) continue;
-            if (ch.p && isCell) continue;
-            if (!ch.p && hasName(txt, ch.n) && !isNegatedMention(txt, ch.n)) {
-                const info = getCharLocationInfo(st, ch);
-                if (!info || !info.attrKey || info.attrKey === k) {
-                    push(ch, isCell || info?.isCaptive, lbl);
-                }
+            if (ch.p) continue;
+            const info = charInfos.get(ch.n);
+            if (!isCell && info && (info.locName || info.label)) continue;
+            if (hasName(txt, ch.n) && !isNegatedMention(txt, ch.n)) {
+                push(ch, isCell || info?.isCaptive, lbl);
             }
         }
     }
     return out;
+}
+function stripItemProvenance(s) {
+    // Убираем пояснения в скобках и указания происхождения/прошлых владельцев («подарок от X», «создано X», «снято с X», «для X»)
+    let t = String(s ?? '').replace(/\([^()]*\)/g, ' ');
+    t = t.replace(/(?:подар\w*\s+от|создан\w*|сделан\w*|выкован\w*|зачарован\w*|снят\w*\s+с|забран\w*\s+у|бывш\w*|ранее\s+у|для)\s+[А-ЯЁA-Za-zа-яё{}]+(?:\s+[А-ЯЁA-Za-zа-яё{}]+)?/gi, ' ');
+    return t.replace(/\s+/g, ' ').trim();
+}
+function isItemLeftInLocation(ownerClean) {
+    const low = String(ownerClean ?? '').toLowerCase();
+    if (!low) return false;
+    // Если явно указано «У <Имя>» / «На <Имя>» (не предмет мебели/места) — значит предмет на персонаже
+    if (/^(?:у|на)\s+(?:себя|себе|\{\{user\}\}|[а-яёa-z]{3,})\b/i.test(low)
+        && !/^(?:на\s+(?:столе|полке|полу|кровати|койке|тумб|алтар|склад|кухн|чердак|посту|улиц|гвозде)|у\s+(?:входа|двери|стены|окна|очага|печи|лежанки))\b/i.test(low)) {
+        return false;
+    }
+    return /(?:оставлен\w*|лежит|хранит\w*|лежат|находит\w*\s+(?:в|на)|на\s+столе|на\s+полке|на\s+тумб\w*|на\s+койке|на\s+лежанке|на\s+гвозде|в\s+сундуке|в\s+ларе|в\s+шкафу|в\s+чулане|в\s+погребе|в\s+комнате|в\s+подвале|на\s+складе|в\s+мастерской|в\s+спальне|в\s+купальне|в\s+бане|в\s+доме|во\s+дворе|усадьба\s+сильверов\s*\/)/i.test(low);
 }
 function getItemHolders(st, itemEnt) {
     if (!st || !itemEnt) return { chars: [], loc: null };
@@ -5265,35 +6067,60 @@ function getItemHolders(st, itemEnt) {
         itemEnt.a?.['Владелец'],
         itemEnt.a?.['Носитель'],
         itemEnt.a?.['Местоположение'],
-    ].filter(Boolean).join(' ');
-    const fallbackText = `${itemEnt.n} ${ownerFields}`;
+    ].filter(Boolean).join(' ').trim();
+
+    const cleanOwner = stripItemProvenance(ownerFields);
+    const loc = matchLocSectionInText(st, ownerFields || itemEnt.a?.['Описание и свойства'] || '');
+
+    // 1) Если предмет явно оставлен в комнате / на столе / на складе / в локации — не приписываем его персонажам
+    if (cleanOwner && isItemLeftInLocation(cleanOwner)) {
+        return { chars: [], loc };
+    }
+
     const found = [];
     const seen = new Set();
     const pushChar = (ch) => { if (ch && !seen.has(ch.n)) { seen.add(ch.n); found.push(ch); } };
 
-    for (const ch of chars) {
-        if (hasCharMention(ownerFields, ch) && !isNegatedMention(ownerFields, ch.n)) pushChar(ch);
-    }
-    const itemKeyWord = String(itemEnt.n || '').replace(/\([^)]*\)/g, '').trim();
-    if (itemKeyWord.length >= 4) {
-        const iLow = itemKeyWord.toLowerCase();
-        const iWords = iLow.split(/[\s—–\-,:]+/).filter(w => w.length >= 4).slice(0, 2);
+    // 2) Ищем активного носителя в очищенном поле «Владелец и место» (без скобок и «подарок от / создано»)
+    if (cleanOwner) {
         for (const ch of chars) {
-            if (seen.has(ch.n)) continue;
-            const eq = `${ch.a?.['Экипировка'] || ''} ${ch.a?.['Инвентарь'] || ''}`.toLowerCase();
-            if (!eq.trim()) continue;
-            if (eq.includes(iLow) || (iWords.length >= 2 && iWords.every(w => eq.includes(stem(w))))) {
-                pushChar(ch);
+            if (hasCharMention(cleanOwner, ch) && !isNegatedMention(cleanOwner, ch.n)) pushChar(ch);
+        }
+        // Если в поле владельца несколько имён, оставляем то, перед которым стоит «у / на / носит / в руках / в начале строки»
+        if (found.length > 1) {
+            const direct = found.filter(ch => {
+                if (ch.p && /(?:^|[\s,;])(?:у\s+себя|на\s+себе|у\s+\{\{user\}\}|на\s+\{\{user\}\}|\{\{user\}\})/i.test(cleanOwner)) return true;
+                const stw = stem(ch.n);
+                return stw && new RegExp(`(?:^|[\\s,;])(?:у|на|носит|надет\\w*\\s+на)\\s+${escRe(stw)}|^${escRe(stw)}`, 'i').test(cleanOwner);
+            });
+            if (direct.length) return { chars: [direct[0]], loc: null };
+            return { chars: [found[0]], loc: null };
+        }
+        if (found.length === 1) return { chars: found, loc: null };
+    }
+
+    // 3) Если поле «Владелец и место» пустое или не содержит имени — проверяем «Экипировка» / «Инвентарь» персонажей (игнорируя «снят / оставлен / без»)
+    if (!cleanOwner || /^(?:неизвестно|нет|—|-)$/i.test(cleanOwner)) {
+        const itemKeyWord = String(itemEnt.n || '').replace(/\([^)]*\)/g, '').trim();
+        if (itemKeyWord.length >= 4) {
+            const iLow = itemKeyWord.toLowerCase();
+            const iWords = iLow.split(/[\s—–\-,:]+/).filter(w => w.length >= 4).slice(0, 2);
+            for (const ch of chars) {
+                if (seen.has(ch.n)) continue;
+                const eqRaw = `${ch.a?.['Экипировка'] || ''}\n${ch.a?.['Инвентарь'] || ''}`;
+                for (const line of eqRaw.split(/[\n;]+/)) {
+                    const ll = line.toLowerCase();
+                    if (!ll.trim() || /(?:снят|оставлен|лежит\s+в|без\b|нет\b)/i.test(ll)) continue;
+                    if (ll.includes(iLow) || (iWords.length >= 2 && iWords.every(w => ll.includes(stem(w))))) {
+                        pushChar(ch);
+                        break;
+                    }
+                }
             }
         }
     }
-    if (!found.length) {
-        for (const ch of chars) {
-            if (!ch.p && hasName(fallbackText, ch.n) && !isNegatedMention(fallbackText, ch.n)) pushChar(ch);
-        }
-    }
-    const loc = matchLocSectionInText(st, ownerFields || itemEnt.a?.['Описание и свойства'] || '');
-    return { chars: found, loc };
+
+    return { chars: found, loc: found.length ? null : loc };
 }
 function renderWhoChips(list, compact = false) {
     if (!list || !list.length) return '';
@@ -6217,6 +7044,21 @@ function applyLayout() {
     }
     const gBtn = document.getElementById('hw-tg-grim');
     if (gBtn) gBtn.classList.toggle('on', openGrim);
+    const mapModal = document.getElementById('hw-map');
+    if (mapModal) {
+        mapModal.classList.toggle('open', openMap && isActive());
+        const mp = s.mapPos;
+        if (mp && !nw && Number.isFinite(mp.x) && Number.isFinite(mp.y)) {
+            const mw = mapModal.offsetWidth || 720;
+            mapModal.style.left = clamp(mp.x, 8, Math.max(8, window.innerWidth - Math.min(mw, window.innerWidth) - 8)) + 'px';
+            mapModal.style.top = clamp(mp.y, 8, Math.max(8, window.innerHeight - 90)) + 'px';
+            mapModal.style.transform = 'none';
+        } else {
+            mapModal.style.left = '';
+            mapModal.style.top = '';
+            mapModal.style.transform = '';
+        }
+    }
     const grim = document.getElementById('hw-grim');
     if (grim) {
         grim.classList.toggle('open', openGrim && isActive());
@@ -6242,7 +7084,7 @@ function refreshAll() {
     const on = isActive();
     document.body.classList.toggle('hw-on', on);
     applyBg();
-    if (!on) { openGrim = false; document.getElementById('hw-grim')?.classList.remove('open'); syncMobileUi(); audio.pause(); renderOptions(); return; }
+    if (!on) { openGrim = false; openMap = false; document.getElementById('hw-grim')?.classList.remove('open'); document.getElementById('hw-map')?.classList.remove('open'); syncMobileUi(); audio.pause(); renderOptions(); return; }
     const st = findState().state;
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     if (!left || !right) return;
@@ -6271,6 +7113,7 @@ function refreshAll() {
     renderOptions();
     decorateBubbles();
     updateGrimBadge();
+    if (openMap) renderMapModal();
     applyMusic(st);
 }
 
@@ -7462,6 +8305,7 @@ function onClick(ev) {
         case 'sync': queueUpdate(syncAllNow); break;
         case 'scene': queueImg(() => sceneImage()); break;
         case 'bg': queueImg(() => placeImage(false, true)); break;
+        case 'map': openMap = !openMap; if (openMap && narrow()) { openL = false; openR = false; openGrim = false; } renderMapModal(); applyLayout(); break;
         case 'memory': memoryDialog(); break;
         case 'settings': openSettings(); break;
         case 'help': helpDialog(); break;
@@ -7510,7 +8354,7 @@ function syncSettingsUi() {
     renderNames();
 }
 function buildDom() {
-    $('body').append(`<div id='hw-bg'></div><div id='hw-left' class='hw-panel'></div><div id='hw-right' class='hw-panel'></div><div id='hw-grim' class='hw-panel'></div>`
+    $('body').append(`<div id='hw-bg'></div><div id='hw-left' class='hw-panel'></div><div id='hw-right' class='hw-panel'></div><div id='hw-grim' class='hw-panel'></div><div id='hw-map' class='hw-panel'></div>`
         + `<div id='hw-tg-left' class='hw-tg' title='Игрок (HUD)'><i class='fa-solid fa-user'></i></div>`
         + `<div id='hw-tg-grim' class='hw-tg hw-tg-grim' title='Гримуар Владыки (потяните, чтобы переместить)'><i class='fa-solid fa-book-bookmark'></i><span>Гримуар</span></div>`
         + `<div id='hw-tg-fs' class='hw-tg hw-tg-fs' title='Полный экран'><i class='fa-solid fa-expand'></i></div>`
@@ -7770,7 +8614,26 @@ function buildDom() {
         grimEl.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.hw-gr-drag')) startGrimDrag(ev); });
         grimEl.addEventListener('dblclick', (ev) => { if (ev.target.closest('.hw-gr-drag')) { cfg().grimPos = null; saveCfg(); applyLayout(); } });
     }
-    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && openGrim) { openGrim = false; applyLayout(); } });
+    const mapEl = document.getElementById('hw-map');
+    if (mapEl) {
+        mapEl.addEventListener('click', onMapClick);
+        mapEl.addEventListener('dblclick', (ev) => {
+            if (ev.target.closest('.hw-mp-drag')) { cfg().mapPos = null; saveCfg(); applyLayout(); return; }
+            const cell = ev.target.closest('.hw-mp-cell[data-drill]');
+            if (cell && cell.dataset.drill) {
+                mapStack.push({ id: cell.dataset.drill, title: cell.dataset.drilltitle || cell.dataset.drill });
+                mapSelCell = null;
+                renderMapModal();
+            }
+        });
+        mapEl.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.hw-mp-drag')) startMapDrag(ev); });
+    }
+    document.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Escape') {
+            if (openMap) { openMap = false; applyLayout(); }
+            else if (openGrim) { openGrim = false; applyLayout(); }
+        }
+    });
     window.addEventListener('resize', applyLayout);
     const chatEl = document.getElementById('chat');
     if (chatEl) {
@@ -7842,7 +8705,7 @@ function buildDom() {
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSelCell = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -7918,6 +8781,6 @@ jQuery(async () => {
         syncMobileUi();
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v18.1 готов:', S.title);
+        console.log('[HW] HW Engine v18.3 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
