@@ -1,0 +1,218 @@
+// HW Engine v19.0 — pure utilities, structuredClone, cached Cyrillic regexes, Russian declension
+export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+export const unesc = (s) => String(s ?? '').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const escRe = (t) => String(t).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+export function clone(o) {
+    if (o === null || typeof o !== 'object') return o;
+    if (typeof structuredClone === 'function') {
+        try { return structuredClone(o); } catch (_) { /* fallback below */ }
+    }
+    return JSON.parse(JSON.stringify(o));
+}
+
+export const firstWord = (n) => String(n).trim().split(/[\s—–\-\/]+/)[0] || String(n);
+
+export function stem(n) {
+    const w = firstWord(n).toLowerCase();
+    return (w.length >= 4 && 'аяоеёуюыиьй'.includes(w[w.length - 1])) ? w.slice(0, -1) : w;
+}
+
+const _hasNameReCache = new Map();
+export function hasName(text, name) {
+    const st = stem(name);
+    if (!st || !text) return false;
+    let re = _hasNameReCache.get(st);
+    if (!re) {
+        if (_hasNameReCache.size > 500) _hasNameReCache.clear();
+        re = new RegExp(`(?:^|[^а-яёa-z0-9_])${escRe(st)}`, 'i');
+        _hasNameReCache.set(st, re);
+    }
+    return re.test(text);
+}
+
+const _negMentionReCache = new Map();
+export function isNegatedMention(text, name) {
+    const stw = stem(name);
+    if (!stw || !text) return false;
+    let re = _negMentionReCache.get(stw);
+    if (!re) {
+        if (_negMentionReCache.size > 500) _negMentionReCache.clear();
+        re = new RegExp(`(?:без|нет|кроме|не\\s+присутствует|не\\s+знает|ушёл\\s+от|ушла\\s+от|вышл[а-яё]*\\s+из|освобожд[а-яё]*)\\s+[^.,;\\n]{0,28}${escRe(stw)}`, 'i');
+        _negMentionReCache.set(stw, re);
+    }
+    return re.test(text);
+}
+
+export function ruStem(word) {
+    const base = String(word || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]/g, '');
+    if (base.length <= 3) return base;
+    let w = base.replace(/(?:остью|ением|анием|овать|евать|ивать|ывать|аться|яться|иться|ться|ость|ение|ание|ами|ями|ого|его|ому|ему|ыми|ими|тся)$/, '');
+    if (w === base) {
+        const v2 = base.replace(/(?:ать|ять|ить|еть|ешь|ишь)$/, '');
+        if (v2.length >= 4 && v2 !== base) w = v2;
+        else w = base.replace(/(?:ый|ий|ой|ая|яя|ое|ее|ые|ие|ов|ев|ей|ом|ем|ам|ям|ах|ях|ую|юю|ет|ит|ут|ют|ат|ят|ал|ял|ил|ла|ло|ли|а|я|о|е|у|ю|ы|и|ь)$/, '');
+    }
+    return w.length >= 3 ? w : base.slice(0, 3);
+}
+
+export function clampSentences(text, maxSent = 4, maxChars = 420) {
+    const clean = String(text ?? '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    const parts = clean.match(/[^.!?…]+[.!?…]+(?:\s+|$)|[^.!?…]+$/g) || [clean];
+    let out = parts.slice(0, maxSent).join('').trim();
+    if (out.length > maxChars) out = out.slice(0, maxChars).replace(/\s+\S*$/, '').trimEnd() + '…';
+    else if (parts.length > maxSent && !out.endsWith('…')) out += '…';
+    return out;
+}
+
+export function splitSugBody(body) {
+    const raw = String(body ?? '');
+    const sep = raw.indexOf('||');
+    if (sep >= 0) {
+        const s = raw.slice(0, sep).replace(/^[:\s]+/, '').trim();
+        const f = raw.slice(sep + 2).replace(/^[:\s]+/, '').trim();
+        return { short: s || clampSentences(f, 4, 480), full: f || s };
+    }
+    const clean = raw.replace(/^[:\s]+/, '').trim();
+    return { short: clean.length > 520 ? clampSentences(clean, 4, 480) : clean, full: clean };
+}
+
+export function splitTopLevelCommas(s) {
+    const parts = [];
+    let cur = '', depth = 0;
+    for (const ch of String(s ?? '')) {
+        if ('([{«'.includes(ch)) { depth++; cur += ch; }
+        else if (')]}»'.includes(ch)) { if (depth > 0) depth--; cur += ch; }
+        else if (ch === ',' && depth === 0) {
+            if (cur.trim()) parts.push(cur.trim());
+            cur = '';
+        } else {
+            cur += ch;
+        }
+    }
+    if (cur.trim()) parts.push(cur.trim());
+    return parts;
+}
+
+export function extractBalancedParen(s, openIdx) {
+    if (openIdx >= s.length || s[openIdx] !== '(') return null;
+    let depth = 0;
+    for (let i = openIdx; i < s.length; i++) {
+        if (s[i] === '(') depth++;
+        else if (s[i] === ')') {
+            depth--;
+            if (depth === 0) return { desc: s.slice(openIdx + 1, i).trim(), nextPos: i + 1 };
+        }
+    }
+    return null;
+}
+
+export function splitSentencesBalanced(raw) {
+    const s = String(raw ?? '').trim();
+    if (!s) return [];
+    const out = [];
+    let cur = '', pDepth = 0, bDepth = 0;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s[i];
+        if (ch === '(') pDepth++;
+        else if (ch === ')' && pDepth > 0) pDepth--;
+        else if (ch === '[') bDepth++;
+        else if (ch === ']' && bDepth > 0) bDepth--;
+        cur += ch;
+        if (pDepth === 0 && bDepth === 0 && (ch === '.' || ch === '!' || ch === '?' || ch === '\n')) {
+            const next = s[i + 1] || '';
+            if (!next || /\s/.test(next)) {
+                if (cur.trim()) out.push(cur.trim());
+                cur = '';
+            }
+        }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+}
+
+export function estimateTokens(text) {
+    const s = String(text ?? '');
+    if (!s) return 0;
+    const cyr = (s.match(/[а-яёА-ЯЁ]/g) || []).length;
+    const other = s.length - cyr;
+    return Math.ceil(cyr / 3.1 + other / 4.0);
+}
+
+const NMC = 'А-Яа-яЁёA-Za-z0-9_';
+const NM_A = String.fromCharCode(0xE000), NM_B = String.fromCharCode(0xE001);
+
+export function nameType(w) {
+    const l = String(w).slice(-1).toLowerCase();
+    if (l === 'а') return { t: 'a', stem: w.slice(0, -1) };
+    if (l === 'я') return { t: 'ya', stem: w.slice(0, -1) };
+    if (l === 'й') return { t: 'j', stem: w.slice(0, -1) };
+    if (l === 'ь') return { t: 'soft', stem: w.slice(0, -1) };
+    if ('бвгджзклмнпрстфхцчшщ'.includes(l)) return { t: 'm', stem: w };
+    return { t: 'x', stem: w };
+}
+
+export function nameEnds(t, st) {
+    const l = st.slice(-1).toLowerCase();
+    switch (t) {
+        case 'm': return ['', 'а', 'у', 'а', 'ом', 'е'];
+        case 'j': return ['й', 'я', 'ю', 'я', 'ем', l === 'и' ? 'и' : 'е'];
+        case 'soft': return ['ь', 'я', 'ю', 'я', 'ем', 'е'];
+        case 'a': return ['а', 'гкхжчшщ'.includes(l) ? 'и' : 'ы', 'е', 'у', 'ой', 'е'];
+        case 'ya': return ['я', 'и', l === 'и' ? 'и' : 'е', 'ю', 'ей', l === 'и' ? 'и' : 'е'];
+        default: return [''];
+    }
+}
+
+const oneWord = (w) => /^[А-Яа-яЁё]{2,}$/.test(w);
+
+export function nameForm(name, ci, male) {
+    if (!ci || !oneWord(name)) return name;
+    const { t, stem: st } = nameType(name);
+    if (t === 'x' || (!male && t !== 'a' && t !== 'ya')) return name;
+    return st + nameEnds(t, st)[ci];
+}
+
+export function compileNames(map) {
+    const rules = [];
+    for (const [from, to] of Object.entries(map || {}).sort((a, b) => b[0].length - a[0].length)) {
+        const a = String(from).trim(), b = String(to ?? '').trim();
+        if (!a || !b || a === b) continue;
+        let st = a, ends = [''], male = false;
+        if (oneWord(a)) { const n = nameType(a); st = n.stem; ends = nameEnds(n.t, n.stem); male = ['m', 'j', 'soft'].includes(n.t); }
+        const idx = {};
+        ends.forEach((e, i) => { if (!(e in idx)) idx[e] = i; });
+        const alts = Object.keys(idx).sort((x, y) => y.length - x.length).join('|');
+        rules.push({ re: new RegExp(`(?<![${NMC}])${escRe(st)}(${alts})(?![${NMC}])`, 'g'), fn: (_m, e) => nameForm(b, idx[e] || 0, male) });
+    }
+    return rules;
+}
+
+export function rnWith(rules, text) {
+    if (!rules || !rules.length || typeof text !== 'string' || !text || /^(https?:|data:|[/])[^ ]*$/.test(text)) return text;
+    const out = [];
+    let t = text;
+    for (const r of rules) t = t.replace(r.re, (...a) => { out.push(r.fn(...a)); return NM_A + (out.length - 1) + NM_B; });
+    return out.length ? t.replace(new RegExp(NM_A + '([0-9]+)' + NM_B, 'g'), (_m, i) => out[Number(i)]) : t;
+}
+
+export function deepRn(o, rules, keys) {
+    if (!rules || !rules.length) return o;
+    if (typeof o === 'string') return rnWith(rules, o);
+    if (Array.isArray(o)) return o.map(x => deepRn(x, rules, keys));
+    if (o && typeof o === 'object') return Object.fromEntries(Object.entries(o).map(([k, v]) => [keys ? rnWith(rules, k) : k, deepRn(v, rules, keys)]));
+    return o;
+}
+
+export const invertNames = (m) => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [v, k]));
+
+export function namesDelta(cur, want) {
+    const d = {};
+    for (const k of new Set([...Object.keys(cur || {}), ...Object.keys(want || {})])) {
+        const a = cur?.[k] || k, b = want?.[k] || k;
+        if (a !== b) d[a] = b;
+    }
+    return d;
+}
