@@ -1,4 +1,4 @@
-// HW Engine v18.3 — интерактивная многоуровневая карта с туманом войны, точная привязка локаций/предметов и условный Гримуар.
+// HW Engine v18.4 — схематическая SVG-карта (чертежи Усадьбы/подвала, карта Королевства и деревень с туманом войны и синхронизацией ИИ).
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
 if (!globalThis._hwFetchPatched) {
@@ -2251,227 +2251,417 @@ function processTimers(st, fire) {
 }
 
 
-// ---------- v18.3: Многоуровневая карта с проваливанием в локации, туманом войны и фишками персонажей ----------
+// ---------- v18.4: Схематическая SVG-карта (чертежи Усадьбы/подвала, карта Королевства и деревень, туман войны, синхронизация ИИ) ----------
 let openMap = false;
 let mapStack = [{ id: 'kingdom', title: 'Королевство' }];
 let mapSubTab = 'house1'; // для Усадьбы: 'yard' | 'house1' | 'house2' | 'basement'
-let mapSelCell = null;    // { levelId, sub, x, y }
+let mapSel = null;        // { levelId, sub, kind: 'node'|'fog'|'room', id }
+let mapDragMoved = false;
 
-const MAP_DIR_OFFSETS = {
-    N: [0, -1], NE: [1, -1], E: [1, 0], SE: [1, 1],
-    S: [0, 1], SW: [-1, 1], W: [-1, 0], NW: [-1, -1],
+const MAP_VB_W = 640;
+const MAP_VB_H = 420;
+
+const MAP_DIR_VEC = {
+    N: [0, -1], NE: [0.75, -0.75], E: [1, 0], SE: [0.75, 0.75],
+    S: [0, 1], SW: [-0.75, 0.75], W: [-1, 0], NW: [-0.75, -0.75],
 };
-const MAP_DIR_NAMES = {
+const MAP_DIR_RU = {
     N: 'Север', NE: 'Северо-восток', E: 'Восток', SE: 'Юго-восток',
     S: 'Юг', SW: 'Юго-запад', W: 'Запад', NW: 'Северо-запад',
 };
-const MAP_ICON_CHOICES = [
-    ['fa-location-dot', 'Точка'],
-    ['fa-village', 'Деревня / Поселение'],
-    ['fa-city', 'Город / Крепость'],
-    ['fa-house', 'Дом / Постройка'],
-    ['fa-store', 'Лавка / Рынок'],
-    ['fa-beer-mug-empty', 'Таверна / Постоялый двор'],
-    ['fa-shield-halved', 'Пост стражи / Казарма'],
-    ['fa-place-of-worship', 'Храм / Святилище'],
-    ['fa-trees', 'Лес / Роща'],
-    ['fa-mountain', 'Горы / Пещера'],
-    ['fa-road', 'Тракт / Дорога'],
-    ['fa-dungeon', 'Подземелье / Руины'],
-];
+const MAP_GLYPHS = {
+    manor: { sym: '⌂', label: 'Усадьба / Поместье', col: '#e6b95c' },
+    settlement: { sym: '🏘', label: 'Деревня / Поселение', col: '#e6b95c' },
+    city: { sym: '🏰', label: 'Город / Крепость', col: '#f2c94c' },
+    building: { sym: '🏠', label: 'Дом / Постройка', col: '#d8cfc0' },
+    shop: { sym: '⚖', label: 'Лавка / Рынок', col: '#62d989' },
+    tavern: { sym: '🍺', label: 'Таверна / Трактир', col: '#f2a65a' },
+    guard: { sym: '🛡', label: 'Пост стражи / Казарма', col: '#7cc8ff' },
+    temple: { sym: '✦', label: 'Храм / Святилище', col: '#c69cff' },
+    wild: { sym: '🌲', label: 'Лес / Дикие земли', col: '#62d989' },
+    mountain: { sym: '▲', label: 'Горы / Пещера', col: '#a8b0bd' },
+    road: { sym: '❖', label: 'Тракт / Развилка', col: '#c8b48e' },
+    dungeon: { sym: '☠', label: 'Руины / Подземелье', col: '#ff7b7b' },
+    entry: { sym: '⚑', label: 'Въезд / Околица', col: '#5cc8ff' },
+    place: { sym: '●', label: 'Особое место', col: '#d8cfc0' },
+};
 
-function defaultKingdomMap() {
-    const cols = 7, rows = 5;
-    const cells = {};
-    const put = (x, y, obj) => { cells[`${x},${y}`] = { status: 'known', icon: 'fa-location-dot', ...obj }; };
-    put(3, 2, {
-        id: 'node_manor',
-        name: 'Усадьба Сильверов',
-        kind: 'manor',
-        icon: 'fa-house-chimney',
-        drillId: 'manor',
-        locEntity: 'Усадьба Сильверов',
-        desc: 'Укреплённая каменная усадьба на отшибе за пустырём. Глухой каменный забор, двор, жилой дом в 2 этажа и тайный подвал.',
-    });
-    put(4, 2, {
-        id: 'node_wasteland',
-        name: 'Пустырь и дорога',
-        kind: 'road',
-        icon: 'fa-road',
-        desc: 'Заросший пустырь и просёлочная колея, соединяющая усадьбу с ближайшей деревней.',
-    });
-    put(5, 2, {
-        id: 'node_village',
-        name: 'Ближняя деревня',
-        kind: 'settlement',
-        icon: 'fa-village',
-        drillId: 'loc:Ближняя деревня',
-        locEntity: 'Ближняя деревня',
-        desc: 'Местное поселение с площадью, лавками, трактиром и постом стражи.',
-    });
-    put(2, 1, {
-        id: 'node_forest',
-        name: 'Старый лес',
-        kind: 'wild',
-        icon: 'fa-trees',
-        status: 'rumored',
-        desc: 'Густой лес к северо-западу от усадьбы. Под туманом войны могут скрываться поляны, руины и логова.',
-    });
-    return { cols, rows, cells };
+function inferMapKind(kind, name) {
+    const raw = String(kind || '').trim().toLowerCase();
+    if (raw && MAP_GLYPHS[raw]) return raw;
+    const h = `${raw} ${String(name || '')}`.toLowerCase();
+    if (/усадьб|поместь/.test(h)) return 'manor';
+    if (/город|столиц|крепост|замок|цитадел/.test(h)) return 'city';
+    if (/деревн|село|посел|хутор|слобод/.test(h)) return 'settlement';
+    if (/таверн|трактир|постоял|харчевн/.test(h)) return 'tavern';
+    if (/лавк|рынок|кузн|торгов|алхим|мастерск/.test(h)) return 'shop';
+    if (/страж|пост|казарм|застав|гарнизон/.test(h)) return 'guard';
+    if (/храм|церков|святилищ|часовн|алтар/.test(h)) return 'temple';
+    if (/руин|подземел|склеп|логово|пещер/.test(h)) return 'dungeon';
+    if (/лес|рощ|чащ|болот|пущ/.test(h)) return 'wild';
+    if (/гор|холм|скал|перевал/.test(h)) return 'mountain';
+    if (/дорог|тракт|пустыр|мост|перекрёст|перекрест|троп/.test(h)) return 'road';
+    if (/въезд|околиц|ворот|площад/.test(h)) return 'entry';
+    if (/дом|изб|сарай|амбар|конюшн|баня|склад/.test(h)) return 'building';
+    return 'place';
 }
 
-function buildManorSubGrid(st, subKey) {
-    const manor = getManorEnt(st);
-    const valOf = (k) => String(manor?.a?.[k] || '').trim();
-    if (subKey === 'yard') {
-        return {
-            cols: 3, rows: 2,
-            cells: {
-                '0,0': { name: 'Ограда и ворота', icon: 'fa-archway', attrKey: 'Двор / Ограда и территория', desc: valOf('Двор / Ограда и территория') },
-                '1,0': { name: 'Склад', icon: 'fa-warehouse', attrKey: 'Склад', desc: valOf('Склад') },
-                '2,0': { name: 'Мастерская', icon: 'fa-hammer', attrKey: 'Мастерская', desc: valOf('Мастерская') },
-                '0,1': { name: 'Сарай и сад', icon: 'fa-seedling', attrKey: 'Двор / Сарай и сад', desc: valOf('Двор / Сарай и сад') },
-                '1,1': { name: 'Жилой дом (вход)', icon: 'fa-house', jumpSub: 'house1', desc: 'Переход на план 1-го этажа жилого дома.' },
-                '2,1': { name: 'Баня и спуск в подвал', icon: 'fa-dungeon', jumpSub: 'basement', desc: valOf('Баня') },
-            },
-        };
-    }
-    if (subKey === 'house2') {
-        return {
-            cols: 3, rows: 2,
-            cells: {
-                '0,0': { name: 'Комната {{user}} и Розы', icon: 'fa-bed', attrKey: 'Дом / 2-й этаж', desc: valOf('Дом / 2-й этаж') },
-                '1,0': { name: 'Коридор 2-го этажа', icon: 'fa-door-open', attrKey: 'Дом / 2-й этаж', desc: 'Общий коридор верхнего этажа.' },
-                '2,0': { name: 'Гостевая комната 1', icon: 'fa-door-closed', attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.' },
-                '0,1': { name: 'Гостевая комната 2', icon: 'fa-door-closed', attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.' },
-                '1,1': { name: 'Лестница вниз / Чердак', icon: 'fa-stairs', attrKey: 'Дом / Чердак', desc: valOf('Дом / Чердак') },
-                '2,1': { name: 'Гостевая комната 3', icon: 'fa-door-closed', attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.' },
-            },
-        };
-    }
-    if (subKey === 'basement') {
-        return {
-            cols: 4, rows: 2,
-            cells: {
-                '0,0': { name: 'Погреб и вход', icon: 'fa-stairs', attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход') },
-                '1,0': { name: 'Комната К1', icon: 'fa-lock', attrKey: 'Подвал / К1', cellCode: 'К1', desc: valOf('Подвал / К1') },
-                '2,0': { name: 'Комната К2', icon: 'fa-lock', attrKey: 'Подвал / К2', cellCode: 'К2', desc: valOf('Подвал / К2') },
-                '3,0': { name: 'Комната К3', icon: 'fa-lock', attrKey: 'Подвал / К3', cellCode: 'К3', desc: valOf('Подвал / К3') },
-                '0,1': { name: 'Коридор подвала', icon: 'fa-dungeon', attrKey: 'Подвал / Общее и коридор', desc: valOf('Подвал / Общее и коридор') || 'Глухой подземный коридор с каменными панелями управления.' },
-                '1,1': { name: 'Комната К4', icon: 'fa-lock', attrKey: 'Подвал / К4', cellCode: 'К4', desc: valOf('Подвал / К4') },
-                '2,1': { name: 'Комната К5', icon: 'fa-lock', attrKey: 'Подвал / К5', cellCode: 'К5', desc: valOf('Подвал / К5') },
-                '3,1': { name: 'Комната К6', icon: 'fa-lock', attrKey: 'Подвал / К6', cellCode: 'К6', desc: valOf('Подвал / К6') },
-            },
-        };
-    }
+function isDrillableKind(kind, name) {
+    if (['manor', 'settlement', 'city', 'dungeon', 'temple'].includes(kind)) return true;
+    return /деревн|город|крепост|посел|лагер|замок|усадьб|руин|храм|подземел|слобод|хутор/i.test(String(name || ''));
+}
+
+function defaultKingdomSchematic() {
     return {
-        cols: 3, rows: 2,
-        cells: {
-            '0,0': { name: 'Прихожая и чулан', icon: 'fa-key', attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж') },
-            '1,0': { name: 'Общий зал и кухня', icon: 'fa-fire-burner', attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж') },
-            '2,0': { name: 'Купальня', icon: 'fa-hot-tub-person', attrKey: 'Дом / Купальня', desc: valOf('Дом / Купальня') },
-            '0,1': { name: 'Спальня Альберта и Лили', icon: 'fa-bed', attrKey: 'Дом / 1-й этаж', desc: 'Комната Альберта и Лили на 1-м этаже.' },
-            '1,1': { name: 'Лестница на 2-й этаж', icon: 'fa-stairs', jumpSub: 'house2', desc: 'Подъём на 2-й этаж и чердак.' },
-            '2,1': { name: 'Выход во двор', icon: 'fa-door-open', jumpSub: 'yard', desc: 'Выход на территорию двора усадьбы.' },
-        },
+        v: 2,
+        title: 'Королевство',
+        theme: 'region',
+        nodes: [
+            {
+                id: 'node_manor',
+                name: 'Усадьба Сильверов',
+                kind: 'manor',
+                x: 270, y: 225,
+                status: 'known',
+                drillId: 'manor',
+                locEntity: 'Усадьба Сильверов',
+                desc: 'Укреплённая каменная усадьба на отшибе за пустырём. Глухой каменный забор, двор, жилой дом в 2 этажа и тайный подвал.',
+            },
+            {
+                id: 'node_wasteland',
+                name: 'Пустырь и дорога',
+                kind: 'road',
+                x: 375, y: 215,
+                status: 'known',
+                drillId: '',
+                locEntity: '',
+                desc: 'Заросший пустырь и просёлочная колея, соединяющая усадьбу с ближайшей деревней.',
+            },
+            {
+                id: 'node_village',
+                name: 'Ближняя деревня',
+                kind: 'settlement',
+                x: 490, y: 205,
+                status: 'known',
+                drillId: 'loc:Ближняя деревня',
+                locEntity: 'Ближняя деревня',
+                desc: 'Местное поселение с площадью, лавками, трактиром и постом стражи.',
+            },
+            {
+                id: 'node_forest',
+                name: 'Старый лес',
+                kind: 'wild',
+                x: 155, y: 140,
+                status: 'rumored',
+                drillId: '',
+                locEntity: '',
+                desc: 'Густой лес к северо-западу от усадьбы. В глубине могут скрываться поляны, руины и логова.',
+            },
+        ],
+        edges: [
+            { from: 'node_manor', to: 'node_wasteland', road: 'path', travel: '5 мин' },
+            { from: 'node_wasteland', to: 'node_village', road: 'road', travel: '10 мин' },
+            { from: 'node_manor', to: 'node_forest', road: 'path', travel: '20 мин' },
+        ],
+        fog: [
+            { id: 'fog_n', label: 'Северный тракт', dir: 'N', x: 350, y: 72, rx: 95, ry: 42 },
+            { id: 'fog_ne', label: 'Северо-восточные земли', dir: 'NE', x: 545, y: 88, rx: 82, ry: 44 },
+            { id: 'fog_e', label: 'Дальний тракт', dir: 'E', x: 575, y: 315, rx: 72, ry: 48 },
+            { id: 'fog_s', label: 'Южные холмы', dir: 'S', x: 335, y: 356, rx: 105, ry: 42 },
+            { id: 'fog_sw', label: 'Заречье и пустоши', dir: 'SW', x: 120, y: 332, rx: 86, ry: 46 },
+            { id: 'fog_w', label: 'Глухая чаща', dir: 'W', x: 82, y: 215, rx: 66, ry: 48 },
+        ],
     };
 }
 
+function defaultSettlementSchematic(locName, locEnt = null) {
+    const nodes = [
+        {
+            id: 'entry_point',
+            name: 'Въезд / Околица',
+            kind: 'entry',
+            x: 165, y: 225,
+            status: 'known',
+            drillId: '',
+            locEntity: locName,
+            desc: `Точка прибытия в «${locName}». Вокруг лежит туман войны — новые улицы, лавки и дома проявятся при исследовании или через ИИ.`,
+        },
+    ];
+    const edges = [];
+    const presets = [
+        [320, 210], [450, 155], [455, 275], [315, 115],
+        [320, 315], [210, 125], [215, 325], [535, 215],
+    ];
+    let idx = 0;
+    for (const [k, v] of Object.entries(locEnt?.a || {})) {
+        if (/^(?:облик\s+и\s+устав|общее|описание)$/i.test(k.trim())) continue;
+        if (idx >= presets.length) break;
+        const [px, py] = presets[idx++];
+        const clean = k.replace(/\s+\/\s+/g, ' · ').trim();
+        const nid = `sec_${idx}`;
+        nodes.push({
+            id: nid,
+            name: clean,
+            kind: inferMapKind('', clean),
+            x: px, y: py,
+            status: 'known',
+            drillId: '',
+            attrKey: k,
+            locEntity: locEnt.n,
+            desc: String(v || '').trim(),
+        });
+        edges.push({ from: idx === 1 ? 'entry_point' : 'sec_1', to: nid, road: 'road', travel: '2 мин' });
+    }
+    const fog = [
+        { id: 'vfog_n', label: 'Северный квартал', dir: 'N', x: 325, y: 68, rx: 92, ry: 36 },
+        { id: 'vfog_e', label: 'Дальняя окраина', dir: 'E', x: 540, y: 215, rx: 72, ry: 52 },
+        { id: 'vfog_s', label: 'Южные переулки', dir: 'S', x: 325, y: 356, rx: 96, ry: 36 },
+        { id: 'vfog_nw', label: 'Задворки', dir: 'NW', x: 115, y: 98, rx: 74, ry: 40 },
+    ].filter(f => !nodes.some(n => Math.hypot(n.x - f.x, n.y - f.y) < 75));
+
+    return {
+        v: 2,
+        title: locName,
+        theme: 'settlement',
+        nodes,
+        edges,
+        fog,
+    };
+}
+
+function migrateGridLevelToSchematic(oldLvl, levelId) {
+    const isKingdom = levelId === 'kingdom';
+    const base = isKingdom ? defaultKingdomSchematic() : defaultSettlementSchematic(oldLvl.title || levelId.slice(4));
+    const cols = Math.max(2, Number(oldLvl.cols) || 7);
+    const rows = Math.max(2, Number(oldLvl.rows) || 5);
+    const haveNames = new Set(base.nodes.map(n => n.name.toLowerCase()));
+    for (const [xy, c] of Object.entries(oldLvl.cells || {})) {
+        if (!c || c.status === 'fog' || !c.name) continue;
+        const low = c.name.toLowerCase();
+        if (haveNames.has(low)) {
+            const ex = base.nodes.find(n => n.name.toLowerCase() === low);
+            if (ex && c.desc) ex.desc = c.desc;
+            continue;
+        }
+        const [gx, gy] = xy.split(',').map(Number);
+        const px = clamp(Math.round(70 + ((gx + 0.5) / cols) * (MAP_VB_W - 140)), 58, MAP_VB_W - 58);
+        const py = clamp(Math.round(62 + ((gy + 0.5) / rows) * (MAP_VB_H - 124)), 52, MAP_VB_H - 52);
+        const k = inferMapKind(c.kind, c.name);
+        const nid = c.id || ('mn_' + Math.random().toString(36).slice(2, 7));
+        base.nodes.push({
+            id: nid,
+            name: c.name,
+            kind: k,
+            x: px, y: py,
+            status: c.status === 'rumored' ? 'rumored' : 'known',
+            drillId: c.drillId || (isKingdom && isDrillableKind(k, c.name) ? `loc:${c.name}` : ''),
+            attrKey: c.attrKey || '',
+            locEntity: c.locEntity || c.name,
+            desc: c.desc || '',
+        });
+        haveNames.add(low);
+    }
+    pruneClearedFog(base);
+    return base;
+}
+
+function pruneClearedFog(lvl) {
+    if (!lvl || !Array.isArray(lvl.fog) || !Array.isArray(lvl.nodes)) return;
+    lvl.fog = lvl.fog.filter(f => !lvl.nodes.some(n => Math.hypot((n.x - f.x) / Math.max(45, f.rx * 0.85), (n.y - f.y) / Math.max(36, f.ry * 0.9)) < 1.0));
+}
+
 function ensureMapLevel(st, levelId, title = '') {
-    st.map = (st.map && typeof st.map === 'object') ? st.map : { levels: {}, pins: {} };
+    st.map = (st.map && typeof st.map === 'object') ? st.map : { v: 2, levels: {}, pins: {} };
     st.map.levels = (st.map.levels && typeof st.map.levels === 'object') ? st.map.levels : {};
     st.map.pins = (st.map.pins && typeof st.map.pins === 'object') ? st.map.pins : {};
-    if (!st.map.levels.kingdom) st.map.levels.kingdom = defaultKingdomMap();
 
-    if (levelId && levelId.startsWith('loc:') && !st.map.levels[levelId]) {
-        const locName = levelId.slice(4);
-        const cols = 5, rows = 4;
-        const cells = {
-            '2,2': {
-                id: 'entry_point',
-                name: 'Въезд / Околица',
-                kind: 'entry',
-                icon: 'fa-signs-post',
-                status: 'known',
-                desc: `Точка прибытия в «${locName}». Вокруг лежит туман войны — новые улицы и постройки проявятся при посещении или через ИИ.`,
-            },
-        };
-        const locEnt = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === locName.toLowerCase());
-        const freeSlots = [[2, 1], [3, 2], [1, 2], [2, 3], [3, 1], [1, 1], [3, 3], [1, 3]];
-        let si = 0;
-        for (const [k, v] of Object.entries(locEnt?.a || {})) {
-            if (si >= freeSlots.length) break;
-            const [fx, fy] = freeSlots[si++];
-            cells[`${fx},${fy}`] = {
-                id: `sec_${si}`,
-                name: k.replace(/\s+\/\s+/g, ' · '),
-                kind: 'building',
-                icon: 'fa-house',
-                status: 'known',
-                attrKey: k,
-                locEntity: locEnt.n,
-                desc: String(v || '').trim(),
-            };
+    // Бесшовная миграция уровней v18.3 (ячейки) → v18.4 (схематические узлы и дороги)
+    for (const [lid, lv] of Object.entries(st.map.levels)) {
+        if (lv && lv.cells && !Array.isArray(lv.nodes)) {
+            st.map.levels[lid] = migrateGridLevelToSchematic(lv, lid);
         }
-        st.map.levels[levelId] = { title: title || locName, cols, rows, cells };
+    }
+    if (!st.map.levels.kingdom || !Array.isArray(st.map.levels.kingdom.nodes)) {
+        st.map.levels.kingdom = defaultKingdomSchematic();
+    }
+    if (levelId && levelId.startsWith('loc:') && (!st.map.levels[levelId] || !Array.isArray(st.map.levels[levelId].nodes))) {
+        const locName = title || levelId.slice(4);
+        const locEnt = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === locName.toLowerCase());
+        st.map.levels[levelId] = defaultSettlementSchematic(locName, locEnt);
     }
     return st.map.levels[levelId] || st.map.levels.kingdom;
 }
 
-function findFreeFogNeighbor(lvl, fromX, fromY, dirCode) {
-    const [dx, dy] = MAP_DIR_OFFSETS[String(dirCode || 'E').toUpperCase()] || [1, 0];
-    for (let step = 1; step <= Math.max(lvl.cols, lvl.rows); step++) {
-        const nx = clamp(fromX + dx * step, 0, lvl.cols - 1);
-        const ny = clamp(fromY + dy * step, 0, lvl.rows - 1);
-        const c = lvl.cells[`${nx},${ny}`];
-        if (!c || c.status === 'fog') return { x: nx, y: ny };
-    }
-    for (let y = 0; y < lvl.rows; y++) {
-        for (let x = 0; x < lvl.cols; x++) {
-            const c = lvl.cells[`${x},${y}`];
-            if (!c || c.status === 'fog') return { x, y };
+function findFreeMapSpot(lvl, anchorX, anchorY, dirCode) {
+    const [dx, dy] = MAP_DIR_VEC[String(dirCode || 'E').toUpperCase()] || [1, 0];
+    const baseDist = 118;
+    const isFree = (cx, cy) => {
+        if (cx < 58 || cx > MAP_VB_W - 58 || cy < 52 || cy > MAP_VB_H - 52) return false;
+        return !(lvl.nodes || []).some(n => Math.hypot(n.x - cx, n.y - cy) < 76);
+    };
+    const angles = [0, 0.35, -0.35, 0.7, -0.7, 1.15, -1.15, 1.6, -1.6, 2.2, -2.2, 3.14];
+    const dists = [baseDist, baseDist * 1.35, baseDist * 0.82, baseDist * 1.7];
+    const baseAng = Math.atan2(dy, dx);
+    for (const d of dists) {
+        for (const da of angles) {
+            const cx = Math.round(anchorX + Math.cos(baseAng + da) * d);
+            const cy = Math.round(anchorY + Math.sin(baseAng + da) * d);
+            if (isFree(cx, cy)) return { x: cx, y: cy };
         }
     }
-    return { x: 0, y: 0 };
+    // Запасной перебор по сетке
+    for (let y = 76; y <= MAP_VB_H - 64; y += 68) {
+        for (let x = 80; x <= MAP_VB_W - 80; x += 82) {
+            if (isFree(x, y)) return { x, y };
+        }
+    }
+    return { x: clamp(Math.round(anchorX + dx * 90), 64, MAP_VB_W - 64), y: clamp(Math.round(anchorY + dy * 80), 56, MAP_VB_H - 56) };
+}
+
+function compassDirBetween(ax, ay, bx, by) {
+    const ang = Math.atan2(by - ay, bx - ax) * 180 / Math.PI;
+    if (ang >= -22.5 && ang < 22.5) return 'E';
+    if (ang >= 22.5 && ang < 67.5) return 'SE';
+    if (ang >= 67.5 && ang < 112.5) return 'S';
+    if (ang >= 112.5 && ang < 157.5) return 'SW';
+    if (ang >= 157.5 || ang < -157.5) return 'W';
+    if (ang >= -157.5 && ang < -112.5) return 'NW';
+    if (ang >= -112.5 && ang < -67.5) return 'N';
+    return 'NE';
+}
+
+function addEdgeUnique(lvl, fromId, toId, road = 'path', travel = '') {
+    if (!fromId || !toId || fromId === toId) return;
+    lvl.edges = Array.isArray(lvl.edges) ? lvl.edges : [];
+    const ex = lvl.edges.find(e => (e.from === fromId && e.to === toId) || (e.from === toId && e.to === fromId));
+    if (ex) {
+        if (road && ['road', 'path', 'secret'].includes(road)) ex.road = road;
+        if (travel) ex.travel = String(travel).slice(0, 32);
+        return;
+    }
+    lvl.edges.push({ from: fromId, to: toId, road: ['road', 'path', 'secret'].includes(road) ? road : 'path', travel: String(travel || '').slice(0, 32) });
+}
+
+// Автосинхронизация карты с карточками во вкладке «Локации» (даже если техническая модель забыла поле "map")
+function syncMapFromState(st) {
+    if (!st) return;
+    const kd = ensureMapLevel(st, 'kingdom');
+    const locs = (st.ents || []).filter(e => e.g === 'Локации');
+    const manorNode = kd.nodes.find(n => n.drillId === 'manor') || kd.nodes[0];
+    const freeDirs = ['N', 'NE', 'S', 'SE', 'SW', 'W', 'NW', 'E'];
+    let dirCursor = 0;
+
+    for (const loc of locs) {
+        if (/усадьб|сильвер/i.test(loc.n)) continue;
+        let kNode = kd.nodes.find(n => n.name.toLowerCase() === loc.n.toLowerCase() || (n.locEntity && n.locEntity.toLowerCase() === loc.n.toLowerCase()));
+        if (!kNode) {
+            const dCode = freeDirs[dirCursor++ % freeDirs.length];
+            const pos = findFreeMapSpot(kd, manorNode ? manorNode.x : 320, manorNode ? manorNode.y : 210, dCode);
+            const k = inferMapKind('', loc.n);
+            const drillable = isDrillableKind(k, loc.n) || Object.keys(loc.a || {}).length >= 2;
+            kNode = {
+                id: 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5),
+                name: loc.n,
+                kind: k,
+                x: pos.x, y: pos.y,
+                status: 'known',
+                drillId: drillable ? `loc:${loc.n}` : '',
+                locEntity: loc.n,
+                desc: briefOf(loc),
+            };
+            kd.nodes.push(kNode);
+            if (manorNode) addEdgeUnique(kd, manorNode.id, kNode.id, 'road', '');
+            pruneClearedFog(kd);
+        } else if (!kNode.locEntity) {
+            kNode.locEntity = loc.n;
+        }
+        // Если у локации уже открыта внутренняя карта — подтягиваем новые разделы из её карточки
+        const subId = kNode.drillId;
+        if (subId && subId.startsWith('loc:') && st.map.levels[subId]) {
+            const subLvl = st.map.levels[subId];
+            const anchor = subLvl.nodes[0] || { id: 'entry_point', x: 220, y: 210 };
+            let sDir = 0;
+            for (const [ak, av] of Object.entries(loc.a || {})) {
+                if (/^(?:облик\s+и\s+устав|общее|описание)$/i.test(ak.trim())) continue;
+                const clean = ak.replace(/\s+\/\s+/g, ' · ').trim();
+                const exists = subLvl.nodes.some(n => n.attrKey === ak || n.name.toLowerCase() === clean.toLowerCase());
+                if (!exists) {
+                    const pos = findFreeMapSpot(subLvl, anchor.x, anchor.y, freeDirs[sDir++ % freeDirs.length]);
+                    const nid = 'ms_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+                    subLvl.nodes.push({
+                        id: nid,
+                        name: clean,
+                        kind: inferMapKind('', clean),
+                        x: pos.x, y: pos.y,
+                        status: 'known',
+                        drillId: '',
+                        attrKey: ak,
+                        locEntity: loc.n,
+                        desc: String(av || '').trim().slice(0, 500),
+                    });
+                    addEdgeUnique(subLvl, anchor.id, nid, 'road', '2 мин');
+                    pruneClearedFog(subLvl);
+                }
+            }
+        }
+    }
 }
 
 function applyMapPatch(st, mp) {
     if (!mp || typeof mp !== 'object') return;
     ensureMapLevel(st, 'kingdom');
+    const findNode = (lvl, q) => {
+        const low = String(q || '').trim().toLowerCase();
+        if (!low) return null;
+        return (lvl.nodes || []).find(n => n.name.toLowerCase() === low)
+            || (lvl.nodes || []).find(n => n.name.toLowerCase().includes(low) || low.includes(n.name.toLowerCase()))
+            || null;
+    };
+
     for (const item of Array.isArray(mp.add) ? mp.add : []) {
         if (!item?.name) continue;
-        const lvlId = item.level || 'kingdom';
+        const lvlId = String(item.level || 'kingdom').trim() || 'kingdom';
         const lvl = ensureMapLevel(st, lvlId, item.levelTitle);
-        const existingKey = Object.keys(lvl.cells).find(k => lvl.cells[k]?.name?.toLowerCase() === String(item.name).trim().toLowerCase());
-        if (existingKey) {
-            lvl.cells[existingKey].status = item.status === 'rumored' ? 'rumored' : 'known';
-            if (item.desc) lvl.cells[existingKey].desc = String(item.desc).slice(0, 500);
+        const cleanName = String(item.name).trim().slice(0, 60);
+        const existing = findNode(lvl, cleanName);
+        if (existing) {
+            if (item.status === 'known' || item.status === 'rumored') existing.status = item.status;
+            else existing.status = 'known';
+            if (item.desc) existing.desc = String(item.desc).trim().slice(0, 500);
+            if (item.near) {
+                const nearN = findNode(lvl, item.near);
+                if (nearN) addEdgeUnique(lvl, nearN.id, existing.id, item.road || 'road', item.travel || '');
+            }
             continue;
         }
-        let anchor = { x: Math.floor(lvl.cols / 2), y: Math.floor(lvl.rows / 2) };
-        if (item.near) {
-            const nearKey = Object.keys(lvl.cells).find(k => lvl.cells[k]?.name?.toLowerCase().includes(String(item.near).toLowerCase()));
-            if (nearKey) {
-                const [ax, ay] = nearKey.split(',').map(Number);
-                anchor = { x: ax, y: ay };
-            }
-        }
-        const pos = Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y))
-            ? { x: clamp(Number(item.x), 0, lvl.cols - 1), y: clamp(Number(item.y), 0, lvl.rows - 1) }
-            : findFreeFogNeighbor(lvl, anchor.x, anchor.y, item.dir || 'E');
-        const cleanName = String(item.name).trim().slice(0, 60);
-        const canDrill = lvlId === 'kingdom' && /деревн|город|крепост|посел|лагер|замок|усадьб|руин|храм|подземел/i.test(`${item.kind || ''} ${cleanName}`);
-        lvl.cells[`${pos.x},${pos.y}`] = {
-            id: 'mn_' + Date.now().toString(36).slice(-5) + Math.random().toString(36).slice(2, 4),
+        const nearNode = findNode(lvl, item.near) || lvl.nodes[0] || { id: '', x: 320, y: 210 };
+        const pos = (Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) && Number(item.x) > 15 && Number(item.y) > 15)
+            ? { x: clamp(Math.round(Number(item.x)), 58, MAP_VB_W - 58), y: clamp(Math.round(Number(item.y)), 52, MAP_VB_H - 52) }
+            : findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E');
+        const k = inferMapKind(item.kind, cleanName);
+        const canDrill = lvlId === 'kingdom' && isDrillableKind(k, cleanName);
+        const nid = 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+        lvl.nodes.push({
+            id: nid,
             name: cleanName,
-            kind: String(item.kind || 'place'),
-            icon: String(item.icon || (canDrill ? 'fa-village' : 'fa-location-dot')),
+            kind: k,
+            x: pos.x, y: pos.y,
             status: item.status === 'rumored' ? 'rumored' : 'known',
             drillId: canDrill ? `loc:${cleanName}` : '',
             locEntity: cleanName,
             desc: String(item.desc || '').trim().slice(0, 500),
-        };
+        });
+        if (nearNode?.id) addEdgeUnique(lvl, nearNode.id, nid, item.road || (lvlId === 'kingdom' ? 'road' : 'path'), item.travel || '');
+        pruneClearedFog(lvl);
     }
+
+    for (const ed of Array.isArray(mp.connect) ? mp.connect : []) {
+        if (!ed?.from || !ed?.to) continue;
+        const lvl = ensureMapLevel(st, ed.level || 'kingdom');
+        const a = findNode(lvl, ed.from), b = findNode(lvl, ed.to);
+        if (a && b) addEdgeUnique(lvl, a.id, b.id, ed.road || 'road', ed.travel || '');
+    }
+
     for (const mv of Array.isArray(mp.move) ? mp.move : []) {
         if (!mv?.char || !mv?.to) continue;
         const ent = findEnt(st, mv.char);
@@ -2479,131 +2669,370 @@ function applyMapPatch(st, mp) {
     }
 }
 
-function charsInMapNode(st, levelId, cellObj) {
-    const chars = (st.ents || []).filter(e => e.g === 'Characters');
-    const out = [];
-    for (const ch of chars) {
-        const pin = st.map?.pins?.[ch.n];
-        const info = getCharLocationInfo(st, ch);
-        let hit = false;
-        if (pin && cellObj.name && pin.toLowerCase() === cellObj.name.toLowerCase()) hit = true;
-        else if (levelId === 'manor') {
-            if (cellObj.attrKey && info?.attrKey === cellObj.attrKey) hit = true;
-            else if (cellObj.jumpSub === 'house1' && info?.tab === 'Дом' && info?.sub === '1-й этаж') hit = true;
-            else if (cellObj.jumpSub === 'house2' && info?.tab === 'Дом' && info?.sub === '2-й этаж') hit = true;
-            else if (cellObj.jumpSub === 'basement' && info?.tab === 'Подвал') hit = true;
-        } else if (levelId === 'kingdom') {
-            if (cellObj.drillId === 'manor' && info?.locName && /усадьб|сильвер/i.test(info.locName)) hit = true;
-            else if (cellObj.name && info?.label && info.label.toLowerCase().includes(cellObj.name.toLowerCase())) hit = true;
-        } else if (levelId.startsWith('loc:')) {
-            const parentLoc = levelId.slice(4).toLowerCase();
-            if (info?.label && info.label.toLowerCase().includes(parentLoc) && info.label.toLowerCase().includes(cellObj.name.toLowerCase())) hit = true;
+// Архитектурные SVG-чертежи Усадьбы Сильверов (4 плана: двор, 1-й этаж, 2-й этаж, подвал К1–К6)
+function buildManorBlueprint(st, subKey) {
+    const manor = getManorEnt(st);
+    const valOf = (k) => String(manor?.a?.[k] || '').trim();
+    if (subKey === 'yard') {
+        return {
+            title: 'Двор и постройки',
+            walls: [
+                { x: 24, y: 24, w: 592, h: 372, cls: 'outer-wall' }, // глухой каменный забор
+            ],
+            paths: [
+                'M 320 388 L 320 265',
+                'M 320 295 L 505 295 L 505 215',
+                'M 320 295 L 135 295 L 135 235',
+                'M 320 135 L 320 82',
+                'M 210 175 L 135 120',
+                'M 430 175 L 505 110',
+            ],
+            rooms: [
+                { id: 'y_bath', name: 'Баня', x: 52, y: 48, w: 145, h: 92, attrKey: 'Баня', desc: valOf('Баня'), glyph: '♨' },
+                { id: 'y_cellar', name: 'Спуск в подвал', x: 245, y: 44, w: 150, h: 66, jumpSub: 'basement', attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '▼', portal: true },
+                { id: 'y_storage', name: 'Склад', x: 445, y: 48, w: 145, h: 92, attrKey: 'Склад', desc: valOf('Склад'), glyph: '▣' },
+                { id: 'y_garden', name: 'Сарай и сад', x: 52, y: 185, w: 145, h: 122, attrKey: 'Двор / Сарай и сад', desc: valOf('Двор / Сарай и сад'), glyph: '🌿' },
+                { id: 'y_house', name: 'Жилой дом (1–2 эт.)', x: 222, y: 142, w: 196, h: 132, jumpSub: 'house1', attrKey: 'Облик и устав', desc: valOf('Облик и устав') || 'Двухэтажный каменный жилой дом семьи Сильверов.', glyph: '⌂', portal: true, isHouse: true },
+                { id: 'y_workshop', name: 'Мастерская', x: 445, y: 185, w: 145, h: 122, attrKey: 'Мастерская', desc: valOf('Мастерская'), glyph: '⚒' },
+                { id: 'y_gate', name: 'Ограда и ворота', x: 205, y: 332, w: 230, h: 54, attrKey: 'Двор / Ограда и территория', desc: valOf('Двор / Ограда и территория'), glyph: '⛩' },
+            ],
+        };
+    }
+    if (subKey === 'house2') {
+        return {
+            title: 'Дом · 2-й этаж и чердак',
+            walls: [{ x: 42, y: 34, w: 556, h: 352, cls: 'house-shell' }],
+            doors: [
+                { x1: 230, y1: 112, x2: 230, y2: 142 },
+                { x1: 230, y1: 248, x2: 230, y2: 278 },
+                { x1: 410, y1: 112, x2: 410, y2: 142 },
+                { x1: 410, y1: 248, x2: 410, y2: 278 },
+                { x1: 300, y1: 122, x2: 340, y2: 122 },
+            ],
+            rooms: [
+                { id: 'h2_hero', name: 'Комната {{user}} и Розы', x: 54, y: 46, w: 176, h: 158, attrKey: 'Дом / 2-й этаж', desc: valOf('Дом / 2-й этаж'), glyph: '🛏' },
+                { id: 'h2_attic', name: 'Чердак (лестница)', x: 234, y: 46, w: 172, h: 76, attrKey: 'Дом / Чердак', desc: valOf('Дом / Чердак'), glyph: '▲' },
+                { id: 'h2_guest1', name: 'Гостевая 1', x: 410, y: 46, w: 176, h: 158, attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.', glyph: '🚪' },
+                { id: 'h2_hall', name: 'Коридор 2-го этажа', x: 234, y: 126, w: 172, h: 172, attrKey: 'Дом / 2-й этаж', desc: 'Общий коридор второго этажа с выходом в четыре комнаты и на чердак.', glyph: '·' },
+                { id: 'h2_guest2', name: 'Гостевая 2', x: 54, y: 208, w: 176, h: 166, attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.', glyph: '🚪' },
+                { id: 'h2_guest3', name: 'Гостевая 3', x: 410, y: 208, w: 176, h: 166, attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.', glyph: '🚪' },
+                { id: 'h2_stairs', name: 'Лестница на 1-й этаж', x: 234, y: 302, w: 172, h: 72, jumpSub: 'house1', desc: 'Спуск на первый этаж дома.', glyph: '▼', portal: true },
+            ],
+        };
+    }
+    if (subKey === 'basement') {
+        return {
+            title: 'Тайный подвал · К1–К6',
+            walls: [{ x: 26, y: 26, w: 588, h: 368, cls: 'basement-shell' }],
+            doors: [
+                { x1: 156, y1: 186, x2: 156, y2: 234 },
+                { x1: 222, y1: 166, x2: 262, y2: 166 },
+                { x1: 368, y1: 166, x2: 408, y2: 166 },
+                { x1: 514, y1: 166, x2: 554, y2: 166 },
+                { x1: 222, y1: 254, x2: 262, y2: 254 },
+                { x1: 368, y1: 254, x2: 408, y2: 254 },
+                { x1: 514, y1: 254, x2: 554, y2: 254 },
+            ],
+            rooms: [
+                { id: 'b_entry', name: 'Погреб и вход', x: 38, y: 40, w: 118, h: 256, attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '🗝' },
+                { id: 'b_up', name: 'Наверх во двор', x: 38, y: 304, w: 118, h: 76, jumpSub: 'yard', desc: 'Каменная лестница наружу во двор за окованной дверью.', glyph: '▲', portal: true },
+                { id: 'b_corridor', name: 'Коридор подвала', x: 160, y: 170, w: 442, h: 80, attrKey: 'Подвал / Общее и коридор', desc: valOf('Подвал / Общее и коридор') || 'Глухой каменный коридор со 100% звукоизоляцией.', glyph: '═' },
+                { id: 'b_k1', name: 'Комната К1', x: 168, y: 40, w: 140, h: 126, attrKey: 'Подвал / К1', cellCode: 'К1', desc: valOf('Подвал / К1') },
+                { id: 'b_k2', name: 'Комната К2', x: 314, y: 40, w: 140, h: 126, attrKey: 'Подвал / К2', cellCode: 'К2', desc: valOf('Подвал / К2') },
+                { id: 'b_k3', name: 'Комната К3', x: 460, y: 40, w: 140, h: 126, attrKey: 'Подвал / К3', cellCode: 'К3', desc: valOf('Подвал / К3') },
+                { id: 'b_k4', name: 'Комната К4', x: 168, y: 254, w: 140, h: 126, attrKey: 'Подвал / К4', cellCode: 'К4', desc: valOf('Подвал / К4') },
+                { id: 'b_k5', name: 'Комната К5', x: 314, y: 254, w: 140, h: 126, attrKey: 'Подвал / К5', cellCode: 'К5', desc: valOf('Подвал / К5') },
+                { id: 'b_k6', name: 'Комната К6', x: 460, y: 254, w: 140, h: 126, attrKey: 'Подвал / К6', cellCode: 'К6', desc: valOf('Подвал / К6') },
+            ],
+        };
+    }
+    return {
+        title: 'Дом · 1-й этаж',
+        walls: [{ x: 36, y: 34, w: 568, h: 352, cls: 'house-shell' }],
+        doors: [
+            { x1: 218, y1: 112, x2: 218, y2: 148 },
+            { x1: 422, y1: 112, x2: 422, y2: 148 },
+            { x1: 270, y1: 266, x2: 310, y2: 266 },
+            { x1: 295, y1: 374, x2: 345, y2: 374 },
+        ],
+        rooms: [
+            { id: 'h1_parents', name: 'Спальня Альберта и Лили', x: 48, y: 46, w: 168, h: 170, attrKey: 'Дом / 1-й этаж', desc: 'Супружеская спальня Альберта и Лили на 1-м этаже.', glyph: '🛏' },
+            { id: 'h1_hall', name: 'Общий зал и кухня', x: 220, y: 46, w: 202, h: 216, attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж'), glyph: '🔥' },
+            { id: 'h1_bath', name: 'Купальня', x: 426, y: 46, w: 166, h: 216, attrKey: 'Дом / Купальня', desc: valOf('Дом / Купальня'), glyph: '♨' },
+            { id: 'h1_entry', name: 'Прихожая и чулан', x: 48, y: 220, w: 168, h: 154, attrKey: 'Дом / 1-й этаж', desc: 'Прихожая и чулан с ключами от ворот, калитки, склада и подвала.', glyph: '🗝' },
+            { id: 'h1_out', name: 'Выход во двор', x: 220, y: 266, w: 202, h: 108, jumpSub: 'yard', desc: 'Выход из дома на территорию двора.', glyph: '🚪', portal: true },
+            { id: 'h1_stairs', name: 'Лестница на 2-й этаж', x: 426, y: 266, w: 166, h: 108, jumpSub: 'house2', desc: 'Деревянная лестница на второй этаж и чердак.', glyph: '▲', portal: true },
+        ],
+    };
+}
+
+// Точное сопоставление персонажа к ОДНОЙ комнате чертежа Усадьбы (без клонирования по всем комнатам 1-го этажа!)
+function matchManorRoomId(st, ch, subKey) {
+    const info = getCharLocationInfo(st, ch);
+    const pin = String(st.map?.pins?.[ch.n] || '').trim().toLowerCase();
+    const isHereNow = ch.p || (Array.isArray(st.here) && st.here.includes(ch.n));
+    const rawText = `${pin} ${isHereNow && st.loc ? st.loc : ''} ${extractCurrentPlaceClause(ch.a?.['Состояние и место'] || '')}`.toLowerCase();
+
+    if (subKey === 'basement') {
+        if (info?.cellCode) return `b_k${info.cellCode.slice(1)}`;
+        if (pin.includes('погреб') || info?.attrKey === 'Подвал / Погреб и вход') return 'b_entry';
+        if (pin.includes('коридор подвал') || info?.attrKey === 'Подвал / Общее и коридор' || (info?.tab === 'Подвал' && !info.cellCode)) return 'b_corridor';
+        return '';
+    }
+    if (subKey === 'yard') {
+        if (info?.attrKey === 'Мастерская' || pin.includes('мастерск')) return 'y_workshop';
+        if (info?.attrKey === 'Склад' || pin.includes('склад')) return 'y_storage';
+        if (info?.attrKey === 'Баня' || pin.includes('баня')) return 'y_bath';
+        if (info?.attrKey === 'Двор / Сарай и сад' || pin.includes('сарай') || pin.includes('сад')) return 'y_garden';
+        if (info?.attrKey === 'Двор / Ограда и территория' || pin.includes('оград') || pin.includes('ворот')) return 'y_gate';
+        if (info?.tab === 'Подвал' && !info?.isCaptive) return 'y_cellar';
+        if (info?.tab === 'Дом') return 'y_house';
+        return '';
+    }
+    if (subKey === 'house2') {
+        if (info?.attrKey === 'Дом / Чердак' || pin.includes('чердак')) return 'h2_attic';
+        if (info?.attrKey === 'Дом / 2-й этаж' || pin.includes('2-й этаж') || pin.includes('комната') || pin.includes('коридор 2')) {
+            if (/коридор/.test(rawText)) return 'h2_hall';
+            if (/гостев\w*\s*1/.test(rawText)) return 'h2_guest1';
+            if (/гостев\w*\s*2/.test(rawText)) return 'h2_guest2';
+            if (/гостев\w*\s*3/.test(rawText)) return 'h2_guest3';
+            return 'h2_hero';
         }
-        if (hit) out.push({ ent: ch, isCaptive: !!info?.isCaptive });
+        return '';
     }
-    return out;
+    // house1
+    if (info?.attrKey === 'Дом / Купальня' || pin.includes('купальн')) return 'h1_bath';
+    if (info?.attrKey === 'Дом / 1-й этаж' || pin.includes('1-й этаж') || pin.includes('прихож') || pin.includes('общий зал') || pin.includes('спальня альберт')) {
+        if (/прихож|чулан/.test(rawText)) return 'h1_entry';
+        if (/спальн\w*\s+(?:альберт|лили|родител)|их\s+спальн/.test(rawText)) return 'h1_parents';
+        return 'h1_hall';
+    }
+    return '';
 }
 
-function relativeDirFromCenter(cols, rows, x, y) {
-    const cx = Math.floor(cols / 2), cy = Math.floor(rows / 2);
-    const dx = Math.sign(x - cx), dy = Math.sign(y - cy);
-    for (const [code, [ox, oy]] of Object.entries(MAP_DIR_OFFSETS)) {
-        if (ox === dx && oy === dy) return code;
+// Сопоставление персонажей к узлам карты (гарантия: максимум 1 узел на уровень для каждого персонажа!)
+function resolveCharsByNode(st, levelId, subKey, items) {
+    const map = new Map();
+    const put = (id, obj) => { if (!map.has(id)) map.set(id, []); map.get(id).push(obj); };
+    const chars = (st.ents || []).filter(e => e.g === 'Characters');
+    for (const ch of chars) {
+        const info = getCharLocationInfo(st, ch);
+        const isCaptive = !!info?.isCaptive;
+        if (levelId === 'manor') {
+            const rid = matchManorRoomId(st, ch, subKey);
+            if (rid) put(rid, { ent: ch, isCaptive });
+            continue;
+        }
+        const pin = String(st.map?.pins?.[ch.n] || '').trim().toLowerCase();
+        const isHereNow = ch.p || (Array.isArray(st.here) && st.here.includes(ch.n));
+        const rawPlace = `${isHereNow && st.loc ? st.loc : ''} ${info?.locName || ''} ${info?.label || ''} ${extractCurrentPlaceClause(ch.a?.['Состояние и место'] || '')}`.toLowerCase();
+        let hitId = '';
+        if (pin) {
+            const pHit = items.find(n => n.name.toLowerCase() === pin || n.name.toLowerCase().includes(pin));
+            if (pHit) hitId = pHit.id;
+        }
+        if (!hitId && levelId === 'kingdom') {
+            const manorN = items.find(n => n.drillId === 'manor');
+            if (manorN && ((info?.locName && /усадьб|сильвер/i.test(info.locName)) || /усадьб|сильвер|подвал|к[1-6]|купальн|мастерск|склад|чердак|1-?й\s+этаж|2-?й\s+этаж/i.test(rawPlace))) {
+                hitId = manorN.id;
+            } else {
+                const best = items.find(n => n.name && rawPlace.includes(n.name.toLowerCase()));
+                if (best) hitId = best.id;
+            }
+        } else if (!hitId && levelId.startsWith('loc:')) {
+            const parentLow = levelId.slice(4).toLowerCase();
+            if (rawPlace.includes(parentLow) || (info?.locName && info.locName.toLowerCase() === parentLow)) {
+                const best = items.find(n => (n.attrKey && info?.attrKey === n.attrKey) || (n.name && rawPlace.includes(n.name.toLowerCase())))
+                    || items.find(n => n.id === 'entry_point') || items[0];
+                if (best) hitId = best.id;
+            }
+        }
+        if (hitId) put(hitId, { ent: ch, isCaptive });
     }
-    return 'E';
+    return map;
 }
 
+// Компактный локальный радар для рассказчика (не перегружает контекст, держит геометрию, двери и туман войны)
 function mapPromptForNarrator(st) {
     if (!st?.map?.levels) return '';
-    const kd = st.map.levels.kingdom;
-    if (!kd) return '';
-    const knownNodes = Object.entries(kd.cells || {})
-        .filter(([, c]) => c && c.status !== 'fog')
-        .map(([xy, c]) => `${c.name} [${xy}${c.status === 'rumored' ? ', слухи' : ''}]`);
+    const kd = ensureMapLevel(st, 'kingdom');
+    const hero = (st.ents || []).find(e => e.p);
+    const heroInfo = hero ? getCharLocationInfo(st, hero) : null;
+    const locLow = String(st.loc || '').toLowerCase();
     const lines = [
-        `[КАРТА МИРА И ЛОКАЛЬНЫЙ РАДАР (опирайся на геометрию и расстояния; пустые клетки под туманом войны можно свободно заселять новыми местами):`,
-        `• Текущая позиция героя: ${st.loc || 'Усадьба Сильверов'}`,
-        `• Открытые точки Королевства: ${knownNodes.join('; ') || 'только Усадьба Сильверов'}`,
+        `[КАРТА МИРА И ЛОКАЛЬНЫЙ РАДАР — строго соблюдай взаимное расположение комнат, дверей, дорог и расстояния; не перемещай персонажей сквозь запертые двери и стены. В направлениях под туманом войны можно свободно вводить новые места — движок нанесёт их на карту:`,
+        `• Текущая позиция {{user}}: ${st.loc || heroInfo?.label || 'Усадьба Сильверов'}`,
     ];
-    const activeLocKey = Object.keys(st.map.levels).find(k => k.startsWith('loc:') && st.loc && st.loc.toLowerCase().includes(k.slice(4).toLowerCase()));
-    if (activeLocKey) {
-        const subLvl = st.map.levels[activeLocKey];
-        const subPts = Object.entries(subLvl.cells || {}).filter(([, c]) => c && c.status !== 'fog').map(([xy, c]) => `${c.name} [${xy}]`);
-        lines.push(`• План локации «${subLvl.title}»: ${subPts.join('; ')} (остальные сектора в тумане войны)`);
+
+    const inManor = (heroInfo?.locName && /усадьб|сильвер/i.test(heroInfo.locName)) || /усадьб|сильвер|дом|подвал|двор|мастерск|склад|бан|купальн|чердак|к[1-6]/i.test(locLow);
+    if (inManor) {
+        lines.push(`• Схема Усадьбы Сильверов: Дом 1-й эт. (Прихожая/чулан, Общий зал/кухня, Спальня Альберта и Лили, Купальня, Лестница на 2-й эт., Выход во двор) ⇄ Дом 2-й эт. (Комната {{user}} и Розы, Коридор, 3 гостевые, Чердак) ⇄ Двор за глухим каменным забором (Ворота, Мастерская, Склад, Баня, Сарай/сад, Отдельный уличный спуск в Подвал) ⇄ Тайный подвал со 100% звукоизоляцией (Погреб, Коридор, железные комнаты К1–К6).`);
+    }
+
+    // Узлы Королевства и связи от текущей зоны
+    const activeKNode = kd.nodes.find(n => n.name && locLow.includes(n.name.toLowerCase()))
+        || (inManor ? kd.nodes.find(n => n.drillId === 'manor') : null)
+        || kd.nodes[0];
+    if (activeKNode) {
+        const adj = [];
+        for (const ed of kd.edges || []) {
+            const otherId = ed.from === activeKNode.id ? ed.to : (ed.to === activeKNode.id ? ed.from : '');
+            if (!otherId) continue;
+            const other = kd.nodes.find(n => n.id === otherId);
+            if (!other) continue;
+            const dir = MAP_DIR_RU[compassDirBetween(activeKNode.x, activeKNode.y, other.x, other.y)] || '';
+            const tr = ed.travel ? `, ${ed.travel}` : '';
+            adj.push(`${dir}: ${other.name}${tr}${other.status === 'rumored' ? ' (слухи)' : ''}`);
+        }
+        if (adj.length) lines.push(`• Дороги от «${activeKNode.name}»: ${adj.join('; ')}`);
+    }
+    const allKnown = kd.nodes.map(n => `${n.name}${n.status === 'rumored' ? ' (слухи)' : ''}`);
+    lines.push(`• Открытые места Королевства: ${allKnown.join(', ')}`);
+    if (kd.fog?.length) {
+        lines.push(`• Туман войны (свободные направления для новых мест): ${kd.fog.map(f => `${MAP_DIR_RU[f.dir] || f.dir} (${f.label})`).join(', ')}`);
+    }
+    const activeSubKey = Object.keys(st.map.levels).find(k => k.startsWith('loc:') && locLow.includes(k.slice(4).toLowerCase()));
+    if (activeSubKey) {
+        const subLvl = st.map.levels[activeSubKey];
+        const pts = (subLvl.nodes || []).map(n => n.name).join(', ');
+        lines.push(`• План «${subLvl.title}»: ${pts}` + (subLvl.fog?.length ? ` (туман войны: ${subLvl.fog.map(f => f.label).join(', ')})` : ''));
     }
     lines.push(']');
     return lines.join('\n');
 }
 
+// Инструкция для технической модели (семантическая топология — без ручного расчёта пикселей!)
 function mapPromptForTracker(st) {
-    ensureMapLevel(st, 'kingdom');
-    return `\n\nКАРТА МИРА И ТУМАН ВОЙНЫ (поле JSON "map"):`
-        + `\nЕсли персонажи открыли новую деревню, здание, дорогу или тайник, прояви клетку в тумане войны:`
-        + `\n  "map": {"add": [{"level": "kingdom" или "loc:Название деревни", "name": "Название", "near": "Соседняя точка", "dir": "N|NE|E|SE|S|SW|W|NW", "kind": "settlement|building|road|wild", "desc": "Кратко"}], "move": [{"char": "Имя", "to": "Название узла"}]}`;
+    const kd = ensureMapLevel(st, 'kingdom');
+    const knownList = kd.nodes.map(n => `${n.name}${n.drillId ? ' [можно открыть внутри]' : ''}`).join(', ');
+    const fogDirs = (kd.fog || []).map(f => `${f.dir} (${f.label})`).join(', ');
+    let out = `\n\nСХЕМАТИЧЕСКАЯ КАРТА И ТУМАН ВОЙНЫ (поле JSON "map", координаты SVG движок расставит сам без наложений):`
+        + `\n• Уже на карте Королевства: ${knownList}`
+        + (fogDirs ? `\n• Свободные сектора тумана войны: ${fogDirs}` : '');
+    const openLocs = Object.keys(st.map.levels).filter(k => k.startsWith('loc:'));
+    if (openLocs.length) {
+        out += `\n• Внутренние планы поселений: ` + openLocs.map(k => `${k} (${(st.map.levels[k].nodes || []).map(n => n.name).join(', ')})`).join('; ');
+    }
+    out += `\nЕсли в ходе герои открыли НОВУЮ деревню, город, дорогу, рощу или новое здание внутри поселения — добавь в "map":`
+        + `\n  "map": {"add": [{"level": "kingdom" или "loc:Название поселения", "name": "Название", "near": "Соседний узел", "dir": "N|NE|E|SE|S|SW|W|NW", "travel": "20 мин", "road": "road|path|secret", "kind": "settlement|city|building|shop|tavern|guard|temple|wild|road|dungeon", "status": "known|rumored", "desc": "Кратко"}], "connect": [{"level":"kingdom","from":"А","to":"Б","road":"road","travel":"15 мин"}], "move": [{"char":"Имя","to":"Название узла"}]}`
+        + `\nНе дублируй уже существующие узлы и не придумывай координаты x/y — достаточно "near" и направления "dir".`;
+    return out;
 }
 
-async function editMapNodeDialog(levelId, x, y, useAI = false) {
+// ИИ-генерация одного узла или заполнение нескольких построек внутри деревни
+async function aiRevealMapSpot(levelId, targetX, targetY, dirCode, fogLabel = '') {
+    const st0 = clone(findState().state);
+    const lvl = ensureMapLevel(st0, levelId);
+    const dirTitle = MAP_DIR_RU[dirCode] || dirCode || 'рядом';
+    toast('info', `Развеиваю туман (${fogLabel || dirTitle}) через ИИ…`);
+    try {
+        const known = (lvl.nodes || []).map(n => `• ${n.name} (${n.kind}): ${n.desc || ''}`).join('\n');
+        const isKingdom = levelId === 'kingdom';
+        const sys = 'Ты — картограф тёмной фэнтези RPG. Придумай органичное место/поселение/постройку для разведанной области карты.\n'
+            + 'Отвечай строго ОДНИМ JSON-объектом:\n'
+            + '{"name":"Короткое название (2–4 слова)","kind":"settlement|city|building|shop|tavern|guard|temple|wild|mountain|road|dungeon","travel":"15 мин","road":"road|path|secret","isSettlement":true|false,"desc":"Атмосферное описание в 2–3 предложениях без спойлеров"}';
+        const usr = `Уровень карты: ${lvl.title || 'Королевство'} (${isKingdom ? 'карта региона' : 'план поселения'}).\n`
+            + `Область тумана: ${fogLabel || dirTitle} (направление: ${dirTitle}).\n`
+            + `Уже открытые места рядом:\n${known || 'Усадьба Сильверов'}\n`
+            + `Текущая локация героя: ${st0.loc || 'Усадьба Сильверов'}.\nВерни только JSON.`;
+        const raw = await callTech(sys, usr, 650, 0.5);
+        const p = parsePatch(raw);
+        const cleanName = String(p.name || '').trim().slice(0, 60);
+        if (!cleanName) throw new Error('пустое название');
+        const k = inferMapKind(p.kind, cleanName);
+        const canDrill = isKingdom && (!!p.isSettlement || isDrillableKind(k, cleanName));
+        let newId = '';
+        await mutate(st => {
+            const targetLvl = ensureMapLevel(st, levelId);
+            const near = (targetLvl.nodes || []).reduce((best, n) => (!best || Math.hypot(n.x - targetX, n.y - targetY) < Math.hypot(best.x - targetX, best.y - targetY)) ? n : best, null);
+            const nid = 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+            newId = nid;
+            targetLvl.nodes.push({
+                id: nid,
+                name: cleanName,
+                kind: k,
+                x: clamp(Math.round(targetX), 58, MAP_VB_W - 58),
+                y: clamp(Math.round(targetY), 52, MAP_VB_H - 52),
+                status: 'known',
+                drillId: canDrill ? `loc:${cleanName}` : '',
+                locEntity: cleanName,
+                desc: String(p.desc || '').trim().slice(0, 500),
+            });
+            if (near) addEdgeUnique(targetLvl, near.id, nid, p.road || (isKingdom ? 'road' : 'path'), p.travel || '');
+            pruneClearedFog(targetLvl);
+        });
+        mapSel = { levelId, sub: '', kind: 'node', id: newId };
+        renderMapModal();
+        toast('success', `Туман рассеян: открыто «${cleanName}»`);
+    } catch (e) {
+        toast('error', 'Не удалось сгенерировать точку: ' + (e?.message || e));
+    }
+}
+
+async function aiPopulateSettlement(levelId) {
+    if (!levelId.startsWith('loc:')) return;
+    const locName = levelId.slice(4);
+    const st0 = clone(findState().state);
+    const lvl = ensureMapLevel(st0, levelId, locName);
+    toast('info', `Набрасываю план «${locName}» через ИИ…`);
+    try {
+        const known = (lvl.nodes || []).map(n => `• ${n.name}: ${n.desc || ''}`).join('\n');
+        const sys = 'Ты — картограф тёмной фэнтези RPG. Создай 3–4 характерных места внутри указанного поселения (площадь, трактир, лавка, кузница, дом старосты, пост стражи и т.п.), не повторяя уже существующие.\n'
+            + 'Отвечай строго ОДНИМ JSON-объектом:\n'
+            + '{"places":[{"name":"Название","kind":"building|shop|tavern|guard|temple|road","dir":"N|NE|E|SE|S|SW|W|NW","travel":"3 мин","desc":"1–2 предложения"}]}';
+        const usr = `Поселение: ${locName}.\nУже есть на плане:\n${known}\nВерни только JSON.`;
+        const raw = await callTech(sys, usr, 900, 0.55);
+        const p = parsePatch(raw);
+        const arr = Array.isArray(p.places) ? p.places : [];
+        if (!arr.length) throw new Error('ИИ не вернул список построек');
+        await mutate(st => {
+            applyMapPatch(st, {
+                add: arr.slice(0, 5).map(pl => ({
+                    level: levelId,
+                    levelTitle: locName,
+                    name: pl.name,
+                    near: (lvl.nodes[0]?.name || 'Въезд'),
+                    dir: pl.dir || 'E',
+                    travel: pl.travel || '3 мин',
+                    road: 'road',
+                    kind: pl.kind || 'building',
+                    status: 'known',
+                    desc: pl.desc || '',
+                })),
+            });
+        });
+        renderMapModal();
+        toast('success', `План «${locName}» дополнен (${arr.slice(0, 5).length} точек)`);
+    } catch (e) {
+        toast('error', 'Не удалось заполнить локацию: ' + (e?.message || e));
+    }
+}
+
+async function editMapNodeDialog(levelId, existingId = '', defaultX = 320, defaultY = 210) {
     const c = C();
     const st0 = clone(findState().state);
     const lvl = ensureMapLevel(st0, levelId);
-    const xy = `${x},${y}`;
-    const cur = lvl.cells?.[xy] || { name: '', icon: 'fa-location-dot', status: 'known', drillId: '', desc: '' };
-    const dirCode = relativeDirFromCenter(lvl.cols, lvl.rows, x, y);
-    const dirTitle = MAP_DIR_NAMES[dirCode] || dirCode;
-
-    if (useAI) {
-        toast('info', `Генерирую локацию (${dirTitle}) через ИИ…`);
-        try {
-            const knownNeighbors = Object.entries(lvl.cells || {})
-                .filter(([, n]) => n && n.status !== 'fog')
-                .map(([kxy, n]) => `${n.name} [${kxy}]: ${n.desc || ''}`)
-                .join('\n');
-            const sys = 'Ты — картограф тёмной фэнтези RPG. Придумай интересную локацию/постройку для пустой клетки карты в указанном направлении.\n'
-                + 'Отвечай строго ОДНИМ JSON-объектом:\n'
-                + '{"name":"Короткое название (2–4 слова)","icon":"fa-village|fa-house|fa-store|fa-beer-mug-empty|fa-shield-halved|fa-place-of-worship|fa-trees|fa-mountain|fa-road|fa-dungeon","status":"known","isSettlement":true|false,"desc":"Атмосферное описание в 2–3 предложениях без спойлеров сюжета"}';
-            const usr = `Уровень карты: ${lvl.title || 'Королевство'} (${levelId}).\nНаправление от центра: ${dirTitle} (координаты [${xy}]).\n`
-                + `Уже известные соседние точки:\n${knownNeighbors || 'Усадьба Сильверов'}\n`
-                + `Текущее место героя: ${st0.loc || 'Усадьба Сильверов'}.\nВерни только JSON.`;
-            const raw = await callTech(sys, usr, 600, 0.5);
-            const p = parsePatch(raw);
-            const cleanName = String(p.name || '').trim().slice(0, 60);
-            if (!cleanName) throw new Error('пустое название');
-            const canDrill = levelId === 'kingdom' && (!!p.isSettlement || /деревн|город|крепост|посел|лагер|замок|руин|храм|подземел/i.test(cleanName));
-            await mutate(st => {
-                const targetLvl = ensureMapLevel(st, levelId);
-                targetLvl.cells[xy] = {
-                    id: cur.id || ('mn_' + Date.now().toString(36).slice(-5)),
-                    name: cleanName,
-                    kind: canDrill ? 'settlement' : 'place',
-                    icon: String(p.icon || (canDrill ? 'fa-village' : 'fa-location-dot')),
-                    status: 'known',
-                    drillId: canDrill ? `loc:${cleanName}` : '',
-                    locEntity: cleanName,
-                    desc: String(p.desc || '').trim().slice(0, 500),
-                };
-            });
-            renderMapModal();
-            toast('success', `Открыта новая точка: «${cleanName}»`);
-        } catch (e) {
-            toast('error', 'Не удалось сгенерировать точку: ' + (e?.message || e));
-        }
-        return;
-    }
-
+    const cur = existingId ? (lvl.nodes || []).find(n => n.id === existingId) : null;
     const isKingdom = levelId === 'kingdom';
+    const curKind = cur?.kind || (isKingdom ? 'settlement' : 'building');
+
     const root = document.createElement('div');
     root.className = 'hw-ed';
-    root.innerHTML = `<h3><i class='fa-solid fa-map-pin'></i> Узел карты [${xy}] (${esc(dirTitle)})</h3>`
-        + `<label>Название места / постройки</label><input class='text_pole' data-mf='name' value='${esc(cur.name || '')}' placeholder='например: Деревня Ольховка или Лавка алхимика'>`
-        + `<div class='flex-container'><div class='flex1'><label>Статус на карте</label><select class='text_pole' data-mf='status'>`
-        + `<option value='known'${cur.status !== 'rumored' ? ' selected' : ''}>Открыто (известно)</option>`
-        + `<option value='rumored'${cur.status === 'rumored' ? ' selected' : ''}>Слухи / контур</option>`
+    root.innerHTML = `<h3><i class='fa-solid fa-map-pin'></i> ${cur ? `Изменить «${esc(cur.name)}»` : 'Новая точка на схеме'}</h3>`
+        + `<label>Название места / постройки</label><input class='text_pole' data-mf='name' value='${esc(cur?.name || '')}' placeholder='например: Деревня Ольховка или Лавка алхимика'>`
+        + `<div class='flex-container'><div class='flex1'><label>Статус</label><select class='text_pole' data-mf='status'>`
+        + `<option value='known'${cur?.status !== 'rumored' ? ' selected' : ''}>Открыто (известно)</option>`
+        + `<option value='rumored'${cur?.status === 'rumored' ? ' selected' : ''}>Слухи / контур</option>`
         + `</select></div>`
-        + `<div class='flex1'><label>Иконка</label><select class='text_pole' data-mf='icon'>`
-        + MAP_ICON_CHOICES.map(([ic, lbl]) => `<option value='${ic}'${ic === (cur.icon || 'fa-location-dot') ? ' selected' : ''}>${esc(lbl)}</option>`).join('')
+        + `<div class='flex1'><label>Тип значка</label><select class='text_pole' data-mf='kind'>`
+        + Object.entries(MAP_GLYPHS).map(([k, g]) => `<option value='${k}'${k === curKind ? ' selected' : ''}>${esc(g.sym)} ${esc(g.label)}</option>`).join('')
         + `</select></div></div>`
-        + (isKingdom ? `<label class='checkbox_label'><input type='checkbox' data-mf='drill'${cur.drillId ? ' checked' : ''}> Это поселение / крупная локация (можно кликнуть и открыть её внутреннюю карту)</label>` : '')
-        + `<label>Описание места</label><textarea class='text_pole' rows='3' data-mf='desc' placeholder='Что здесь находится, кто живёт, особенности и слухи'>${esc(cur.desc || '')}</textarea>`;
+        + (isKingdom ? `<label class='checkbox_label'><input type='checkbox' data-mf='drill'${(!cur || cur.drillId) ? ' checked' : ''}> Крупная локация / поселение (можно провалиться внутрь по клику)</label>` : '')
+        + (!cur ? `<div class='flex-container'><div class='flex1'><label>Соединить дорогой с</label><select class='text_pole' data-mf='near'><option value=''>— без дороги —</option>`
+            + (lvl.nodes || []).map(n => `<option value='${esc(n.id)}'${n === lvl.nodes[0] ? ' selected' : ''}>${esc(n.name)}</option>`).join('')
+            + `</select></div><div class='flex1'><label>Время в пути</label><input class='text_pole' data-mf='travel' placeholder='например: 20 мин'></div></div>` : '')
+        + (!cur && isKingdom ? `<label class='checkbox_label'><input type='checkbox' data-mf='makecard'> Также создать карточку во вкладке «Локации»</label>` : '')
+        + `<label>Описание места</label><textarea class='text_pole' rows='3' data-mf='desc' placeholder='Что здесь находится, кто живёт, особенности и слухи'>${esc(cur?.desc || '')}</textarea>`;
 
     root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
@@ -2611,25 +3040,46 @@ async function editMapNodeDialog(levelId, x, y, useAI = false) {
     const name = String(root.querySelector(`[data-mf='name']`)?.value || '').trim().slice(0, 60);
     if (!name) { toast('warning', 'Название точки не может быть пустым'); return; }
     const status = String(root.querySelector(`[data-mf='status']`)?.value || 'known');
-    const icon = String(root.querySelector(`[data-mf='icon']`)?.value || 'fa-location-dot');
+    const kind = String(root.querySelector(`[data-mf='kind']`)?.value || 'place');
     const desc = String(root.querySelector(`[data-mf='desc']`)?.value || '').trim().slice(0, 500);
     const drill = isKingdom && !!root.querySelector(`[data-mf='drill']`)?.checked;
+    const nearId = String(root.querySelector(`[data-mf='near']`)?.value || '');
+    const travel = String(root.querySelector(`[data-mf='travel']`)?.value || '').trim();
+    const makeCard = !!root.querySelector(`[data-mf='makecard']`)?.checked;
 
+    let savedId = existingId;
     await mutate(st => {
         const targetLvl = ensureMapLevel(st, levelId);
-        targetLvl.cells[xy] = {
-            id: cur.id || ('mn_' + Date.now().toString(36).slice(-5)),
-            name,
-            kind: drill ? 'settlement' : 'place',
-            icon,
-            status,
-            drillId: drill ? (cur.drillId || `loc:${name}`) : '',
-            locEntity: name,
-            desc,
-        };
+        if (cur) {
+            const target = targetLvl.nodes.find(n => n.id === existingId);
+            if (target) {
+                target.name = name;
+                target.status = status;
+                target.kind = kind;
+                target.desc = desc;
+                if (isKingdom && target.id !== 'node_manor') target.drillId = drill ? (target.drillId || `loc:${name}`) : '';
+            }
+        } else {
+            savedId = 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+            targetLvl.nodes.push({
+                id: savedId,
+                name, kind, status, desc,
+                x: clamp(Math.round(defaultX), 58, MAP_VB_W - 58),
+                y: clamp(Math.round(defaultY), 52, MAP_VB_H - 52),
+                drillId: drill ? `loc:${name}` : '',
+                locEntity: name,
+            });
+            if (nearId) addEdgeUnique(targetLvl, nearId, savedId, isKingdom ? 'road' : 'path', travel);
+            pruneClearedFog(targetLvl);
+            if (makeCard && !findEnt(st, name)) {
+                const ent = createEnt(st, name, 'Новая локация', 'Локации');
+                ent.a['Общее'] = desc || `Локация «${name}».`;
+            }
+        }
     });
+    mapSel = { levelId, sub: '', kind: 'node', id: savedId };
     renderMapModal();
-    toast('success', `Точка «${name}» сохранена на карте`);
+    toast('success', `Точка «${name}» сохранена на схеме`);
 }
 
 async function pinCharToMapNodeDialog(nodeName) {
@@ -2643,7 +3093,7 @@ async function pinCharToMapNodeDialog(nodeName) {
         + `<label>Выберите персонажа</label><select class='text_pole' data-pf='char'>`
         + chars.map(ch => `<option value='${esc(ch.n)}'>${esc(ch.n)}</option>`).join('')
         + `</select>`
-        + `<label class='checkbox_label'><input type='checkbox' data-pf='sync-loc' checked> Также обновить локацию сцены (если выбран герой)</label>`;
+        + `<label class='checkbox_label'><input type='checkbox' data-pf='sync-loc' checked> Также обновить текущую локацию (если выбран герой)</label>`;
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: false, okButton: 'Поставить', cancelButton: 'Отмена' });
     if (!ok) return;
     const charName = String(root.querySelector(`[data-pf='char']`)?.value || '');
@@ -2658,86 +3108,256 @@ async function pinCharToMapNodeDialog(nodeName) {
     toast('success', `Фишка «${firstWord(charName)}» поставлена в «${nodeName}»`);
 }
 
+function renderSvgTokenStrip(occList, cx, cy) {
+    if (!occList || !occList.length) return '';
+    const r = 11;
+    const step = 20;
+    const startX = cx - ((occList.length - 1) * step) / 2;
+    return occList.map((o, idx) => {
+        const tx = Math.round(startX + idx * step);
+        const ty = Math.round(cy);
+        const u = safeUrl(imgOf(o.ent));
+        const letter = esc((firstWord(o.ent.n)[0] || '?').toUpperCase());
+        const clipId = `hwc_${idx}_${tx}_${ty}_${Math.abs(o.ent.n.length)}`;
+        const stroke = o.isCaptive ? '#ff6b6b' : (o.ent.p ? '#62d989' : '#e6b95c');
+        return `<g class='hw-svg-tok' data-mact='char' data-ent='${esc(o.ent.n)}'>`
+            + `<title>${esc(o.ent.n)}${o.isCaptive ? ' (узник)' : ''} — клик: открыть профиль</title>`
+            + (u ? `<defs><clipPath id='${clipId}'><circle cx='${tx}' cy='${ty}' r='${r - 1}'/></clipPath></defs>` : '')
+            + `<circle cx='${tx}' cy='${ty}' r='${r}' fill='#5d4270' stroke='${stroke}' stroke-width='2'/>`
+            + (u
+                ? `<image href='${esc(u)}' x='${tx - r + 1}' y='${ty - r + 1}' width='${(r - 1) * 2}' height='${(r - 1) * 2}' preserveAspectRatio='xMidYMid slice' clip-path='url(#${clipId})'/>`
+                : `<text x='${tx}' y='${ty + 3.5}' text-anchor='middle' fill='#fff' font-size='10' font-weight='700'>${letter}</text>`)
+            + `</g>`;
+    }).join('');
+}
+
+function renderManorSvg(st, subKey, occMap) {
+    const bp = buildManorBlueprint(st, subKey);
+    const wallsSvg = (bp.walls || []).map(w =>
+        `<rect x='${w.x}' y='${w.y}' width='${w.w}' height='${w.h}' rx='10' class='hw-bp-wall ${w.cls || ''}'/>`
+    ).join('');
+    const pathsSvg = (bp.paths || []).map(d => `<path d='${d}' class='hw-bp-path'/>`).join('');
+    const roomsSvg = bp.rooms.map(rm => {
+        const occ = occMap.get(rm.id) || [];
+        const isSel = mapSel && mapSel.levelId === 'manor' && mapSel.sub === subKey && mapSel.id === rm.id;
+        const hasCap = occ.some(o => o.isCaptive);
+        const hasHero = occ.some(o => o.ent.p);
+        const cell = rm.cellCode ? st.cells?.[rm.cellCode] : null;
+        const cellM = cell ? cellMetrics(st, cell) : null;
+        const isCrit = cellM && (cellM.foodSev === 'crit' || cellM.waterSev === 'crit' || cellM.tempSev === 'crit');
+        const runeCnt = rm.desc ? extractTags(normalizeBareTags(rm.desc)).length : 0;
+        const cls = [
+            'hw-bp-room',
+            isSel ? 'sel' : '',
+            rm.portal ? 'portal' : '',
+            rm.cellCode ? 'cell' : '',
+            hasCap ? 'occupied' : '',
+            hasHero ? 'hero-here' : '',
+            cell?.temp?.level ? `t-${cell.temp.level}` : '',
+        ].filter(Boolean).join(' ');
+        const cx = Math.round(rm.x + rm.w / 2);
+        const titleTxt = sub(rm.name);
+        const subLine = rm.cellCode
+            ? (cell ? `${cell.temp.current.split('(')[0].trim()}${runeCnt ? ` · ✦${runeCnt}` : ''}` : (runeCnt ? `✦ ${runeCnt} чар` : 'Пуста'))
+            : (rm.portal ? 'двойной клик ➔' : (runeCnt ? `✦ ${runeCnt} чар` : ''));
+        return `<g class='${cls}' data-mact='pick-room' data-rid='${esc(rm.id)}' data-jump='${esc(rm.jumpSub || '')}'>`
+            + `<rect x='${rm.x}' y='${rm.y}' width='${rm.w}' height='${rm.h}' rx='8'/>`
+            + (rm.glyph ? `<text x='${rm.x + 10}' y='${rm.y + 18}' class='hw-bp-glyph'>${esc(rm.glyph)}</text>` : '')
+            + (isCrit ? `<circle cx='${rm.x + rm.w - 11}' cy='${rm.y + 11}' r='4.5' fill='#ff5e5e'><title>Критическое состояние узника!</title></circle>` : '')
+            + `<text x='${cx}' y='${rm.y + (rm.h > 88 ? 30 : 24)}' text-anchor='middle' class='hw-bp-rname'>${esc(titleTxt.length > 22 ? titleTxt.slice(0, 21) + '…' : titleTxt)}</text>`
+            + (subLine ? `<text x='${cx}' y='${rm.y + (rm.h > 88 ? 45 : 39)}' text-anchor='middle' class='hw-bp-rsub'>${esc(subLine)}</text>` : '')
+            + renderSvgTokenStrip(occ, cx, rm.y + rm.h - 20)
+            + `</g>`;
+    }).join('');
+    const doorsSvg = (bp.doors || []).map(d =>
+        `<line x1='${d.x1}' y1='${d.y1}' x2='${d.x2}' y2='${d.y2}' class='hw-bp-door'/>`
+    ).join('');
+
+    return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-bp'>`
+        + `<defs><pattern id='hwBpGrid' width='24' height='24' patternUnits='userSpaceOnUse'><path d='M 24 0 L 0 0 0 24' fill='none' stroke='rgba(255,255,255,0.03)' stroke-width='1'/></pattern></defs>`
+        + `<rect width='100%' height='100%' fill='url(#hwBpGrid)'/>`
+        + wallsSvg + pathsSvg + roomsSvg + doorsSvg
+        + `<g class='hw-mp-compass' transform='translate(604, 34)'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
+        + `</svg>`;
+}
+
+function renderRegionSvg(st, levelId, lvl, occMap) {
+    const isKingdom = levelId === 'kingdom';
+    // Фоновый рельеф (река, лесная дымка, контуры)
+    const decoSvg = isKingdom
+        ? `<g class='hw-rg-deco' pointer-events='none'>`
+            + `<path d='M -10 285 Q 115 245, 205 295 T 430 330 T 660 280' fill='none' stroke='rgba(82,154,214,0.22)' stroke-width='16' stroke-linecap='round'/>`
+            + `<path d='M -10 285 Q 115 245, 205 295 T 430 330 T 660 280' fill='none' stroke='rgba(125,196,255,0.26)' stroke-width='3' stroke-dasharray='8 6'/>`
+            + `<ellipse cx='145' cy='135' rx='95' ry='55' fill='rgba(70,135,88,0.13)'/>`
+            + `<ellipse cx='505' cy='210' rx='72' ry='48' fill='rgba(230,185,92,0.05)'/>`
+            + `</g>`
+        : `<g class='hw-rg-deco' pointer-events='none'>`
+            + `<path d='M 40 225 Q 240 205, 420 218 T 605 210' fill='none' stroke='rgba(210,185,140,0.14)' stroke-width='18' stroke-linecap='round'/>`
+            + `<circle cx='320' cy='210' r='54' fill='rgba(230,185,92,0.05)' stroke='rgba(230,185,92,0.14)' stroke-dasharray='5 5'/>`
+            + `</g>`;
+
+    // Дороги и тропы между узлами
+    const nodeById = new Map((lvl.nodes || []).map(n => [n.id, n]));
+    const edgesSvg = (lvl.edges || []).map(ed => {
+        const a = nodeById.get(ed.from), b = nodeById.get(ed.to);
+        if (!a || !b) return '';
+        const mx = Math.round((a.x + b.x) / 2);
+        const my = Math.round((a.y + b.y) / 2 - 14);
+        const rCls = ed.road === 'secret' ? 'secret' : (ed.road === 'road' ? 'road' : 'path');
+        return `<g class='hw-rg-edge ${rCls}'>`
+            + `<path d='M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}' fill='none'/>`
+            + (ed.travel ? `<text x='${mx}' y='${my - 3}' text-anchor='middle' class='hw-rg-elbl'>${esc(ed.travel)}</text>` : '')
+            + `</g>`;
+    }).join('');
+
+    // Облака тумана войны
+    const fogSvg = (lvl.fog || []).map(f => {
+        const isSel = mapSel && mapSel.levelId === levelId && mapSel.kind === 'fog' && mapSel.id === f.id;
+        return `<g class='hw-rg-fog${isSel ? ' sel' : ''}' data-mact='pick-fog' data-fid='${esc(f.id)}'>`
+            + `<ellipse cx='${f.x}' cy='${f.y}' rx='${f.rx}' ry='${f.ry}'/>`
+            + `<ellipse cx='${f.x - f.rx * 0.32}' cy='${f.y + 4}' rx='${Math.round(f.rx * 0.58)}' ry='${Math.round(f.ry * 0.72)}'/>`
+            + `<ellipse cx='${f.x + f.rx * 0.34}' cy='${f.y - 3}' rx='${Math.round(f.rx * 0.55)}' ry='${Math.round(f.ry * 0.7)}'/>`
+            + `<text x='${f.x}' y='${f.y - 2}' text-anchor='middle' class='hw-rg-flbl'>☁ ${esc(f.label)}</text>`
+            + `<text x='${f.x}' y='${f.y + 12}' text-anchor='middle' class='hw-rg-fsub'>Туман войны</text>`
+            + `</g>`;
+    }).join('');
+
+    // Узлы локаций
+    const nodesSvg = (lvl.nodes || []).map(n => {
+        const g = MAP_GLYPHS[n.kind] || MAP_GLYPHS.place;
+        const occ = occMap.get(n.id) || [];
+        const hasHero = occ.some(o => o.ent.p);
+        const isSel = mapSel && mapSel.levelId === levelId && mapSel.kind === 'node' && mapSel.id === n.id;
+        const r = n.kind === 'manor' || n.kind === 'city' ? 21 : (n.drillId ? 19 : 16);
+        const cls = [
+            'hw-rg-node',
+            `st-${n.status || 'known'}`,
+            n.drillId ? 'has-drill' : '',
+            hasHero ? 'hero-here' : '',
+            isSel ? 'sel' : '',
+        ].filter(Boolean).join(' ');
+        const lbl = sub(n.name);
+        const pillW = Math.max(66, Math.min(148, lbl.length * 6.8 + 18));
+        return `<g class='${cls}' data-mact='pick-node' data-nid='${esc(n.id)}' data-drill='${esc(n.drillId || '')}' data-drilltitle='${esc(n.name)}'>`
+            + (hasHero ? `<circle cx='${n.x}' cy='${n.y}' r='${r + 7}' class='hw-rg-pulse'/>` : '')
+            + (n.drillId ? `<circle cx='${n.x}' cy='${n.y}' r='${r + 3.5}' fill='none' stroke='${g.col}' stroke-opacity='0.42' stroke-dasharray='4 3'/>` : '')
+            + `<circle cx='${n.x}' cy='${n.y}' r='${r}' class='hw-rg-ncir' stroke='${g.col}'/>`
+            + `<text x='${n.x}' y='${n.y + 5}' text-anchor='middle' class='hw-rg-nglyph' fill='${g.col}'>${esc(g.sym)}</text>`
+            + `<rect x='${Math.round(n.x - pillW / 2)}' y='${n.y + r + 5}' width='${Math.round(pillW)}' height='18' rx='6' class='hw-rg-npill'/>`
+            + `<text x='${n.x}' y='${n.y + r + 17}' text-anchor='middle' class='hw-rg-nname'>${esc(lbl.length > 20 ? lbl.slice(0, 19) + '…' : lbl)}</text>`
+            + renderSvgTokenStrip(occ, n.x, n.y - r - 11)
+            + `</g>`;
+    }).join('');
+
+    return `<svg viewBox='0 0 ${MAP_VB_W} ${MAP_VB_H}' class='hw-mp-svg hw-mp-svg-rg' data-lvl='${esc(levelId)}'>`
+        + `<defs><radialGradient id='hwMapBg' cx='50%' cy='48%' r='65%'><stop offset='0%' stop-color='#27221d'/><stop offset='100%' stop-color='#121115'/></radialGradient></defs>`
+        + `<rect width='100%' height='100%' fill='url(#hwMapBg)'/>`
+        + decoSvg + edgesSvg + fogSvg + nodesSvg
+        + `<g class='hw-mp-compass' transform='translate(604, 34)'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
+        + `</svg>`;
+}
+
 function renderMapModal() {
     const el = document.getElementById('hw-map');
     if (!el) return;
     if (!isActive() || !openMap) { el.classList.remove('open'); el.innerHTML = ''; return; }
     const st = findState().state;
     ensureMapLevel(st, 'kingdom');
+    syncMapFromState(st);
+
     const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
     const isManor = cur.id === 'manor';
-    const gridData = isManor ? buildManorSubGrid(st, mapSubTab) : ensureMapLevel(st, cur.id, cur.title);
+    const isLoc = cur.id.startsWith('loc:');
 
     const crumbsHtml = mapStack.map((cr, idx) =>
         (idx > 0 ? `<i class='fa-solid fa-chevron-right hw-mp-sep'></i>` : '')
         + `<button type='button' class='hw-mp-crumb${idx === mapStack.length - 1 ? ' on' : ''}' data-mact='crumb' data-idx='${idx}'>${esc(cr.title)}</button>`
     ).join('');
 
-    const manorTabsHtml = isManor
+    const subBarHtml = isManor
         ? `<div class='hw-mp-subbar'>`
             + [['yard', 'Двор и постройки'], ['house1', 'Дом · 1-й этаж'], ['house2', 'Дом · 2-й этаж / Чердак'], ['basement', 'Подвал · К1–К6']].map(([k, lbl]) =>
                 `<button type='button' class='${mapSubTab === k ? 'on' : ''}' data-mact='msub' data-sub='${k}'>${esc(lbl)}</button>`
             ).join('')
             + `</div>`
-        : '';
+        : `<div class='hw-mp-subbar'>`
+            + `<button type='button' data-mact='add-node'><i class='fa-solid fa-plus'></i> Добавить точку</button>`
+            + (isLoc ? `<button type='button' data-mact='ai-fill-loc'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить план (ИИ)</button>` : '')
+            + `<span class='hw-mp-tip'>Перетаскивайте узлы мышкой · Двойной клик по поселению — открыть внутри</span>`
+            + `</div>`;
 
-    let cellsHtml = '';
-    for (let y = 0; y < gridData.rows; y++) {
-        for (let x = 0; x < gridData.cols; x++) {
-            const xy = `${x},${y}`;
-            const c = gridData.cells?.[xy];
-            const isSel = mapSelCell && mapSelCell.levelId === cur.id && mapSelCell.sub === (isManor ? mapSubTab : '') && mapSelCell.x === x && mapSelCell.y === y;
-            if (!c || c.status === 'fog') {
-                cellsHtml += `<div class='hw-mp-cell st-fog${isSel ? ' sel' : ''}' data-mact='pick' data-x='${x}' data-y='${y}'>`
-                    + `<i class='fa-solid fa-cloud'></i><span>Туман войны</span></div>`;
-                continue;
+    let svgHtml = '';
+    let sideHtml = `<div class='hw-ed-note'>Нажмите на любую комнату, поселение или облако тумана войны на схеме.<br><br><small>• <b>Двойной клик</b> по поселению или лестнице сразу переводит на нужный уровень.<br>• <b>Узлы на карте мира/деревни</b> можно перетаскивать для удобного расположения.<br>• <b>Клик по аватару</b> персонажа сразу открывает его карточку.</small></div>`;
+
+    if (isManor) {
+        const bp = buildManorBlueprint(st, mapSubTab);
+        const occMap = resolveCharsByNode(st, 'manor', mapSubTab, bp.rooms);
+        svgHtml = renderManorSvg(st, mapSubTab, occMap);
+        if (mapSel && mapSel.levelId === 'manor' && mapSel.sub === mapSubTab) {
+            const rm = bp.rooms.find(r => r.id === mapSel.id);
+            if (rm) {
+                const occ = occMap.get(rm.id) || [];
+                const occChips = occ.length
+                    ? `<div class='hw-who-strip'><span class='hw-who-lbl'>Здесь:</span>${occ.map(o => {
+                        const nm = firstWord(o.ent.n);
+                        const u = imgOf(o.ent);
+                        return `<span class='hw-who-chip${o.isCaptive ? ' hw-who-cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}'><span class='hw-mini-av'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : `<b>${esc((nm[0] || '?').toUpperCase())}</b>`}</span>${o.isCaptive ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}<span class='hw-who-nm'>${esc(nm)}</span></span>`;
+                    }).join('')}</div>`
+                    : '';
+                const cellHtml = rm.cellCode ? renderCellPanel(st, rm.cellCode, occ.length > 0) : '';
+                sideHtml = `<h4>${esc(sub(rm.name))}</h4>`
+                    + `<span class='hw-mp-badge'>${esc(bp.title)}</span>`
+                    + occChips
+                    + cellHtml
+                    + `<div class='hw-mp-desc'>${rich(sub(rm.desc || 'Описание пока не добавлено.'), `map|manor|${rm.id}`)}</div>`
+                    + `<div class='hw-mp-acts'>`
+                    + (rm.jumpSub ? `<button type='button' class='go' data-mact='msub' data-sub='${esc(rm.jumpSub)}'><i class='fa-solid fa-stairs'></i> Перейти на план</button>` : '')
+                    + (rm.attrKey ? `<button type='button' data-mact='open-card' data-loc='Усадьба Сильверов' data-attr='${esc(rm.attrKey)}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
+                    + `<button type='button' data-mact='pin-char' data-nodename='${esc(sub(rm.name))}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
+                    + `</div>`;
             }
-            const occ = charsInMapNode(st, cur.id, c);
-            const toks = occ.map(o => {
-                const u = imgOf(o.ent);
-                const letter = esc((firstWord(o.ent.n)[0] || '?').toUpperCase());
-                return `<span class='hw-mp-tok${o.isCaptive ? ' cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}' title='${esc(o.ent.n)}'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : letter}</span>`;
-            }).join('');
-            const cellInfo = c.cellCode && st.cells?.[c.cellCode] ? cellMetrics(st, st.cells[c.cellCode]) : null;
-            const subHint = cellInfo
-                ? `${occ.length ? `Узников: ${occ.length}` : 'Пуста'} · ${st.cells[c.cellCode].temp.current.split('(')[0].trim()}`
-                : (c.status === 'rumored' ? 'Слухи / контур' : (c.desc ? sub(c.desc).slice(0, 48) : ''));
-            cellsHtml += `<div class='hw-mp-cell st-${c.status || 'known'}${c.drillId ? ' has-drill' : ''}${isSel ? ' sel' : ''}' data-mact='pick' data-x='${x}' data-y='${y}' data-drill='${esc(c.drillId || '')}' data-drilltitle='${esc(c.name || '')}'>`
-                + `<div><div class='hw-mp-ctitle'><i class='fa-solid ${esc(c.icon || 'fa-location-dot')}'></i>${esc(sub(c.name))}</div>`
-                + (subHint ? `<div class='hw-mp-csub'>${esc(subHint)}</div>` : '')
-                + `</div>`
-                + (toks ? `<div class='hw-mp-tokens'>${toks}</div>` : '')
-                + `</div>`;
         }
-    }
-
-    let sideHtml = `<div class='hw-ed-note'>Нажмите на любую клетку или постройку на карте, чтобы посмотреть обитателей, провалиться в локацию или развеять туман войны.</div>`;
-    if (mapSelCell && mapSelCell.levelId === cur.id) {
-        const xy = `${mapSelCell.x},${mapSelCell.y}`;
-        const sc = gridData.cells?.[xy];
-        if (!sc || sc.status === 'fog') {
-            sideHtml = `<h4>Туман войны [${xy}]</h4>`
-                + `<span class='hw-mp-badge fog'>Неразведанная область</span>`
-                + `<div class='hw-mp-desc'>Эта зона ещё не открыта. Рассказчик может сам разместить здесь новое место по ходу сюжета, либо вы можете задать его вручную или через ИИ.</div>`
-                + `<div class='hw-mp-acts'>`
-                + `<button type='button' class='go' data-mact='edit-node' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}'><i class='fa-solid fa-plus'></i> Открыть точку вручную</button>`
-                + `<button type='button' data-mact='ai-fill' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать через ИИ</button>`
-                + `</div>`;
-        } else {
-            const occ = charsInMapNode(st, cur.id, sc);
-            const occChips = occ.length ? `<div class='hw-who-strip'><span class='hw-who-lbl'>Здесь:</span>${renderWhoChips(occ, false)}</div>` : '';
-            sideHtml = `<h4>${esc(sub(sc.name))}</h4>`
-                + `<span class='hw-mp-badge ${sc.status || 'known'}'>${sc.status === 'rumored' ? 'Слухи' : 'Открыто'}</span>`
-                + occChips
-                + `<div class='hw-mp-desc'>${rich(sub(sc.desc || 'Описание пока не добавлено.'), `map|${cur.id}|${xy}`)}</div>`
-                + `<div class='hw-mp-acts'>`
-                + (sc.drillId ? `<button type='button' class='go' data-mact='drill' data-drill='${esc(sc.drillId)}' data-drilltitle='${esc(sc.name)}'><i class='fa-solid fa-right-to-bracket'></i> Открыть карту локации</button>` : '')
-                + (sc.jumpSub ? `<button type='button' class='go' data-mact='msub' data-sub='${esc(sc.jumpSub)}'><i class='fa-solid fa-stairs'></i> Перейти в раздел</button>` : '')
-                + (sc.attrKey ? `<button type='button' data-mact='open-card' data-loc='${esc(sc.locEntity || 'Усадьба Сильверов')}' data-attr='${esc(sc.attrKey)}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
-                + `<button type='button' data-mact='pin-char' data-nodename='${esc(sc.name)}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
-                + (!isManor ? `<button type='button' data-mact='edit-node' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}'><i class='fa-solid fa-pen'></i> Изменить</button>` : '')
-                + (!isManor && sc.id !== 'node_manor' ? `<button type='button' data-mact='fog-node' data-x='${mapSelCell.x}' data-y='${mapSelCell.y}' title='Скрыть обратно в туман войны'><i class='fa-solid fa-cloud'></i></button>` : '')
-                + `</div>`;
+    } else {
+        const lvl = ensureMapLevel(st, cur.id, cur.title);
+        const occMap = resolveCharsByNode(st, cur.id, '', lvl.nodes || []);
+        svgHtml = renderRegionSvg(st, cur.id, lvl, occMap);
+        if (mapSel && mapSel.levelId === cur.id) {
+            if (mapSel.kind === 'fog') {
+                const f = (lvl.fog || []).find(x => x.id === mapSel.id);
+                if (f) {
+                    sideHtml = `<h4>☁ ${esc(f.label)}</h4>`
+                        + `<span class='hw-mp-badge fog'>Туман войны · ${esc(MAP_DIR_RU[f.dir] || f.dir)}</span>`
+                        + `<div class='hw-mp-desc'>Неразведанная область. Рассказчик может сам открыть здесь новое место по сюжету, либо вы можете задать его вручную или через ИИ.</div>`
+                        + `<div class='hw-mp-acts'>`
+                        + `<button type='button' class='go' data-mact='add-node-at' data-x='${f.x}' data-y='${f.y}'><i class='fa-solid fa-plus'></i> Открыть вручную</button>`
+                        + `<button type='button' data-mact='ai-fog' data-fid='${esc(f.id)}'><i class='fa-solid fa-wand-magic-sparkles'></i> Развеять через ИИ</button>`
+                        + `</div>`;
+                }
+            } else if (mapSel.kind === 'node') {
+                const n = (lvl.nodes || []).find(x => x.id === mapSel.id);
+                if (n) {
+                    const occ = occMap.get(n.id) || [];
+                    const occChips = occ.length
+                        ? `<div class='hw-who-strip'><span class='hw-who-lbl'>Здесь:</span>${occ.map(o => {
+                            const nm = firstWord(o.ent.n);
+                            const u = imgOf(o.ent);
+                            return `<span class='hw-who-chip${o.isCaptive ? ' hw-who-cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}'><span class='hw-mini-av'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : `<b>${esc((nm[0] || '?').toUpperCase())}</b>`}</span>${o.isCaptive ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}<span class='hw-who-nm'>${esc(nm)}</span></span>`;
+                        }).join('')}</div>`
+                        : '';
+                    const locEnt = (st.ents || []).find(e => e.g === 'Локации' && (e.n.toLowerCase() === n.name.toLowerCase() || (n.locEntity && e.n.toLowerCase() === n.locEntity.toLowerCase())));
+                    sideHtml = `<h4>${esc(sub(n.name))}</h4>`
+                        + `<span class='hw-mp-badge ${n.status || 'known'}'>${n.status === 'rumored' ? 'Слухи' : 'Открыто'}</span>`
+                        + occChips
+                        + `<div class='hw-mp-desc'>${rich(sub(n.desc || 'Описание пока не добавлено.'), `map|${cur.id}|${n.id}`)}</div>`
+                        + `<div class='hw-mp-acts'>`
+                        + (n.drillId ? `<button type='button' class='go' data-mact='drill' data-drill='${esc(n.drillId)}' data-drilltitle='${esc(n.name)}'><i class='fa-solid fa-right-to-bracket'></i> Открыть карту локации</button>` : '')
+                        + (locEnt ? `<button type='button' data-mact='open-card' data-loc='${esc(locEnt.n)}' data-attr='${esc(n.attrKey || '')}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
+                        + `<button type='button' data-mact='pin-char' data-nodename='${esc(n.name)}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
+                        + `<button type='button' data-mact='edit-node' data-nid='${esc(n.id)}'><i class='fa-solid fa-pen'></i> Изменить</button>`
+                        + (n.id !== 'node_manor' ? `<button type='button' data-mact='del-node' data-nid='${esc(n.id)}' title='Убрать с карты'><i class='fa-solid fa-trash-can'></i></button>` : '')
+                        + `</div>`;
+                }
+            }
         }
     }
 
@@ -2746,14 +3366,24 @@ function renderMapModal() {
         + `<div class='hw-mp-crumbs hw-mp-drag' title='Потяните за шапку, чтобы переместить окно карты (двойной клик — вернуть на место)'><i class='fa-solid fa-map-location-dot' style='color:var(--hw-gold);margin-right:4px'></i>${crumbsHtml}</div>`
         + `<div class='hw-gr-hbtns'><button type='button' data-mact='close' title='Закрыть карту'><i class='fa-solid fa-xmark'></i></button></div>`
         + `</div>`
-        + manorTabsHtml
+        + subBarHtml
         + `<div class='hw-mp-body'>`
-        + `<div class='hw-mp-board-wrap'><div class='hw-mp-grid' style='grid-template-columns:repeat(${gridData.cols},minmax(0,1fr))'>${cellsHtml}</div></div>`
+        + `<div class='hw-mp-board-wrap'>${svgHtml}</div>`
         + `<div class='hw-mp-side'>${sideHtml}</div>`
         + `</div>`;
 }
 
 function onMapClick(ev) {
+    if (mapDragMoved) { mapDragMoved = false; return; }
+    // Поддержка быстрых кнопок условий подвала внутри боковой панели карты
+    const cellAct = ev.target.closest('[data-act]');
+    if (cellAct && ['cell-feed', 'cell-water', 'cell-cfg'].includes(cellAct.dataset.act)) {
+        ev.stopPropagation();
+        if (cellAct.dataset.act === 'cell-feed') quickCellFeed(cellAct.dataset.cell);
+        else if (cellAct.dataset.act === 'cell-water') quickCellWater(cellAct.dataset.cell);
+        else if (cellAct.dataset.act === 'cell-cfg') cellConfigDialog(cellAct.dataset.cell);
+        return;
+    }
     const btn = ev.target.closest('[data-mact]');
     if (!btn) return;
     const act = btn.dataset.mact;
@@ -2767,14 +3397,14 @@ function onMapClick(ev) {
             const idx = Number(btn.dataset.idx);
             if (Number.isFinite(idx) && idx >= 0) {
                 mapStack = mapStack.slice(0, idx + 1);
-                mapSelCell = null;
+                mapSel = null;
                 renderMapModal();
             }
             break;
         }
         case 'msub':
             mapSubTab = btn.dataset.sub || 'house1';
-            mapSelCell = null;
+            mapSel = null;
             renderMapModal();
             break;
         case 'char': {
@@ -2785,17 +3415,23 @@ function onMapClick(ev) {
             if (entName) openEntityCard(entName);
             break;
         }
-        case 'pick': {
-            const x = Number(btn.dataset.x), y = Number(btn.dataset.y);
-            mapSelCell = { levelId: cur.id, sub: cur.id === 'manor' ? mapSubTab : '', x, y };
+        case 'pick-room':
+            mapSel = { levelId: 'manor', sub: mapSubTab, kind: 'room', id: btn.dataset.rid };
             renderMapModal();
             break;
-        }
+        case 'pick-node':
+            mapSel = { levelId: cur.id, sub: '', kind: 'node', id: btn.dataset.nid };
+            renderMapModal();
+            break;
+        case 'pick-fog':
+            mapSel = { levelId: cur.id, sub: '', kind: 'fog', id: btn.dataset.fid };
+            renderMapModal();
+            break;
         case 'drill': {
             const dId = btn.dataset.drill, dTitle = btn.dataset.drilltitle || dId;
             if (dId) {
                 mapStack.push({ id: dId, title: dTitle });
-                mapSelCell = null;
+                mapSel = null;
                 renderMapModal();
             }
             break;
@@ -2803,7 +3439,7 @@ function onMapClick(ev) {
         case 'open-card': {
             const loc = btn.dataset.loc || 'Усадьба Сильверов';
             const attr = btn.dataset.attr || '';
-            const parts = attr.split(/\s+\/\s+/);
+            const parts = attr ? attr.split(/\s+\/\s+/) : [];
             openMap = false;
             applyLayout();
             openLocationSection(loc, parts[0] || '', parts.slice(1).join(' / ') || '');
@@ -2812,25 +3448,92 @@ function onMapClick(ev) {
         case 'pin-char':
             pinCharToMapNodeDialog(btn.dataset.nodename || '');
             break;
+        case 'add-node': {
+            const st = findState().state;
+            const lvl = ensureMapLevel(st, cur.id, cur.title);
+            const pos = findFreeMapSpot(lvl, 320, 210, 'N');
+            editMapNodeDialog(cur.id, '', pos.x, pos.y);
+            break;
+        }
+        case 'add-node-at':
+            editMapNodeDialog(cur.id, '', Number(btn.dataset.x) || 320, Number(btn.dataset.y) || 210);
+            break;
         case 'edit-node':
-            editMapNodeDialog(cur.id, Number(btn.dataset.x), Number(btn.dataset.y), false);
+            editMapNodeDialog(cur.id, btn.dataset.nid || '');
             break;
-        case 'ai-fill':
-            editMapNodeDialog(cur.id, Number(btn.dataset.x), Number(btn.dataset.y), true);
+        case 'ai-fog': {
+            const st = findState().state;
+            const lvl = ensureMapLevel(st, cur.id, cur.title);
+            const f = (lvl.fog || []).find(x => x.id === btn.dataset.fid);
+            if (f) aiRevealMapSpot(cur.id, f.x, f.y, f.dir, f.label);
             break;
-        case 'fog-node': {
-            const x = Number(btn.dataset.x), y = Number(btn.dataset.y);
-            C().callGenericPopup('Скрыть эту точку обратно в туман войны?', C().POPUP_TYPE.CONFIRM).then(ok => {
+        }
+        case 'ai-fill-loc':
+            aiPopulateSettlement(cur.id);
+            break;
+        case 'del-node': {
+            const nid = btn.dataset.nid;
+            if (!nid) break;
+            C().callGenericPopup('Убрать эту точку с карты?', C().POPUP_TYPE.CONFIRM).then(ok => {
                 if (!ok) return;
                 mutate(st => {
                     const lvl = ensureMapLevel(st, cur.id);
-                    delete lvl.cells[`${x},${y}`];
-                }).then(() => renderMapModal());
+                    lvl.nodes = (lvl.nodes || []).filter(n => n.id !== nid);
+                    lvl.edges = (lvl.edges || []).filter(e => e.from !== nid && e.to !== nid);
+                }).then(() => { mapSel = null; renderMapModal(); });
             });
             break;
         }
         default: break;
     }
+}
+
+function startMapNodeDrag(ev, nodeEl) {
+    const svg = nodeEl.closest('svg.hw-mp-svg-rg');
+    if (!svg) return;
+    const lvlId = svg.dataset.lvl;
+    const nid = nodeEl.dataset.nid;
+    if (!lvlId || !nid) return;
+    const sx = ev.clientX, sy = ev.clientY;
+    let moved = false;
+    let lastX = null, lastY = null;
+
+    const toSvgPt = (clientX, clientY) => {
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width || !rect.height) return null;
+        return {
+            x: clamp(Math.round(((clientX - rect.left) / rect.width) * MAP_VB_W), 52, MAP_VB_W - 52),
+            y: clamp(Math.round(((clientY - rect.top) / rect.height) * MAP_VB_H), 48, MAP_VB_H - 48),
+        };
+    };
+
+    const move = (e) => {
+        if (!moved && Math.hypot(e.clientX - sx, e.clientY - sy) < 6) return;
+        moved = true;
+        mapDragMoved = true;
+        const pt = toSvgPt(e.clientX, e.clientY);
+        if (!pt) return;
+        lastX = pt.x; lastY = pt.y;
+        const st = findState().state;
+        const lvl = st.map?.levels?.[lvlId];
+        const node = lvl?.nodes?.find(n => n.id === nid);
+        if (node) { node.x = lastX; node.y = lastY; renderMapModal(); }
+    };
+    const up = () => {
+        document.removeEventListener('pointermove', move);
+        document.removeEventListener('pointerup', up);
+        document.body.classList.remove('hw-drag');
+        if (moved && lastX !== null && lastY !== null) {
+            mutate(st => {
+                const lvl = ensureMapLevel(st, lvlId);
+                const node = lvl.nodes.find(n => n.id === nid);
+                if (node) { node.x = lastX; node.y = lastY; pruneClearedFog(lvl); }
+            }).then(() => { setTimeout(() => { mapDragMoved = false; }, 30); });
+        }
+    };
+    document.addEventListener('pointermove', move);
+    document.addEventListener('pointerup', up);
+    document.body.classList.add('hw-drag');
 }
 
 function startMapDrag(ev) {
@@ -3031,6 +3734,7 @@ function norm(st) {
         }
         syncCellsFromState(st);
         ensureMapLevel(st, 'kingdom');
+        syncMapFromState(st);
         const mw = st.ents.find(e => /^мир\s*\/\s*время$/i.test(e.n));
         if (mw && mw.a) {
             for (const k of Object.keys(mw.a)) {
@@ -5003,7 +5707,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
     user += mapPromptForTracker(st);
 
     user += `\n\n=== 4. ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
-        + `\nФормат ключей: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "grimoire_add":[...], "log":"1–2 предложения итога хода"}. Пустые разделы не включай.`
+        + `\nФормат ключей: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "map":{...}, "grimoire_add":[...], "log":"1–2 предложения итога хода"}. Пустые разделы не включай.`
         + `\n1) ВРЕМЯ ("time"): всегда сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м). Без сдвига — только мгновенная мысль.`
         + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (если {{user}} один — []).`
         + `\n3) ТАЙМЕРЫ ("timers"): создавай ТОЛЬКО для (а) разовых/временных эффектов [ВРЕМЕННО]/[ЭФФЕКТ] и (б) расписания мира (возвращение NPC, встречи, дедлайны: утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй в "timers" этапы механик из "fx" (движок считает их сам) и НЕ пиши таймеры в «Мир / Время».`
@@ -5131,6 +5835,7 @@ function applyPatch(st, p, opt = {}) {
             st.ents = st.ents.filter(e => e !== ent);
             if (Array.isArray(st.here)) st.here = st.here.filter(x => x !== ent.n);
             if (Array.isArray(st.fx)) st.fx = st.fx.filter(fx => fx && fx.target !== ent.n);
+            if (st.map?.pins) delete st.map.pins[ent.n];
             delete st.seen[ent.n];
         }
     }
@@ -5173,16 +5878,35 @@ function applyPatch(st, p, opt = {}) {
     if (p.cells && typeof p.cells === 'object') {
         applyCellsPatch(st, p.cells);
     }
-    if (p.map && typeof p.map === 'object') {
-        applyMapPatch(st, p.map);
-    }
-    const lg = typeof p.log === 'string' ? p.log.trim() : '';
-    if (lg && opt.logIdx !== undefined) st.log.push({ t: st.time, s: lg.slice(0, 700), i: opt.logIdx });
     if (typeof p.loc === 'string' && p.loc.trim()) {
         const l = p.loc.trim().slice(0, 80);
         if (l.toLowerCase() !== String(st.loc).toLowerCase()) info.locChanged = true;
         st.loc = l;
     }
+    // Сбрасываем устаревшие фишки на карте, если персонаж сменил место в карточке или герой/сцена переместились
+    if (st.map?.pins) {
+        if (p.set && typeof p.set === 'object') {
+            for (const [nm, attrs] of Object.entries(p.set)) {
+                if (attrs && ('Состояние и место' in attrs || 'Местоположение' in attrs)) {
+                    const ent = findEnt(st, nm);
+                    if (ent && ent.n in st.map.pins) delete st.map.pins[ent.n];
+                }
+            }
+        }
+        if (info.locChanged) {
+            const hero = st.ents.find(e => e.p);
+            if (hero && hero.n in st.map.pins) delete st.map.pins[hero.n];
+            for (const nm of Array.isArray(st.here) ? st.here : []) {
+                if (nm in st.map.pins) delete st.map.pins[nm];
+            }
+        }
+    }
+    if (p.map && typeof p.map === 'object') {
+        applyMapPatch(st, p.map);
+    }
+    syncMapFromState(st);
+    const lg = typeof p.log === 'string' ? p.log.trim() : '';
+    if (lg && opt.logIdx !== undefined) st.log.push({ t: st.time, s: lg.slice(0, 700), i: opt.logIdx });
     return info;
 }
 const hashOf = (m) => { const t = String(m?.mes ?? ''); return `${t.length}:${t.slice(0, 32)}:${t.slice(-32)}`; };
@@ -5371,6 +6095,7 @@ async function syncAllNow() {
         + `2. Истёкшие временные эффекты: если срок истёк относительно ${st.time} — убери [ВРЕМЕННО]/[ЭФФЕКТ] из карточки и его таймер из "timers.remove". Недостающие таймеры добавь в "timers.set".\n`
         + `3. КРИТИЧНО — поле «Характер и мировоззрение» у ВСЕХ NPC (включая Розу, Лили, Альберта и новых персонажей): ОБЯЗАТЕЛЬНО проверь его и ПЕРЕПИШИ для каждого персонажа, чей характер, взгляды, подчинение или отношения уже изменились в игре! Стартовая заготовка 1-го дня может быть устаревшей — сверься с полями «Установки и внушения», «Сексуальный опыт», «Родство и отношения», «Сознание и планы», хроникой и последними сценами. Если на персонажа уже повлияли (например, Роза уже перешла в подчинение/особую привязанность, носит ошейник/игрушки или пережила сильные перемены) — чётко отрази и базовую натуру, и реальный новый сдвиг характера. У тех NPC, на кого не воздействовали (как Альберт), сохрани твёрдые природные границы.\n`
         + `4. Локация «Усадьба Сильверов» (вкладка «Локации», разделы формата «Вкладка / Подвкладка»): разложи все реальные изменения дома и подвала (из «Облик и устав», «Подвал / Общее и коридор», хроники и последних сцен) по точным разделам ("Дом / 1-й этаж", "Дом / 2-й этаж", "Дом / Купальня", "Подвал / Погреб и вход", "Подвал / К1", "Подвал / К2", "Подвал / К3", "Подвал / К4", "Подвал / К5", "Подвал / К6", "Двор / Ограда и территория", "Мастерская", "Склад", "Баня", "Облик и устав") без потери деталей. Все руны, печати, зачарования и свойства в комнатах, локациях и предметах оформи строго в ярлыках [ТИП: Название — суть || Полное описание].\n`
+        + `5. Схематическая карта мира ("map"): если в хронике или последних сценах посещались новые деревни, дороги или постройки, которых ещё нет на карте — добавь их в "map.add" с указанием "near" и "dir".\n`
         + (chron ? `\nХРОНИКА ИГРЫ (для сверки уже произошедших перемен):\n${chron}\n` : '')
         + (recent ? `\nПОСЛЕДНИЕ СЦЕНЫ (для сверки текущих перемен):\n${recent}\n` : '')
         + `Оставь "time": "${st.time}" без изменений и верни только JSON-патч с исправлениями (если всё уже сходится — верни {}).`;
@@ -5768,7 +6493,7 @@ function renderLeft(st) {
         + `<button data-act='nometa' title='Перегенерировать ответ без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i></button>`
         + `<button data-act='scene' title='Нарисовать текущую сцену с персонажами (картинка в ленту чата)'><i class='fa-solid fa-image'></i></button>`
         + `<button data-act='bg' title='Нарисовать фон чата: текущее место без персонажей'><i class='fa-solid fa-mountain-sun'></i></button>`
-        + `<button data-act='map' title='Карта королевства, деревень, усадьбы и подвала'><i class='fa-solid fa-map-location-dot'></i></button>`
+        + `<button data-act='map' title='Схематическая карта королевства, деревень, усадьбы и подвала'><i class='fa-solid fa-map-location-dot'></i></button>`
         + `<button data-act='memory' title='Хроника — долгая память игры'><i class='fa-solid fa-book-open'></i></button>`
         + `<button data-act='music' title='Музыка по настроению сцены' class='${s.music ? 'on' : ''}'><i class='fa-solid fa-music'></i></button>`
         + `<button data-act='fullscreen' title='Полный экран (удобно на телефоне)' class='${isFullscreenNow() ? 'on' : ''}'><i class='fa-solid fa-${isFullscreenNow() ? 'compress' : 'expand'}'></i></button>`
@@ -7049,7 +7774,7 @@ function applyLayout() {
         mapModal.classList.toggle('open', openMap && isActive());
         const mp = s.mapPos;
         if (mp && !nw && Number.isFinite(mp.x) && Number.isFinite(mp.y)) {
-            const mw = mapModal.offsetWidth || 720;
+            const mw = mapModal.offsetWidth || 780;
             mapModal.style.left = clamp(mp.x, 8, Math.max(8, window.innerWidth - Math.min(mw, window.innerWidth) - 8)) + 'px';
             mapModal.style.top = clamp(mp.y, 8, Math.max(8, window.innerHeight - 90)) + 'px';
             mapModal.style.transform = 'none';
@@ -8619,14 +9344,25 @@ function buildDom() {
         mapEl.addEventListener('click', onMapClick);
         mapEl.addEventListener('dblclick', (ev) => {
             if (ev.target.closest('.hw-mp-drag')) { cfg().mapPos = null; saveCfg(); applyLayout(); return; }
-            const cell = ev.target.closest('.hw-mp-cell[data-drill]');
-            if (cell && cell.dataset.drill) {
-                mapStack.push({ id: cell.dataset.drill, title: cell.dataset.drilltitle || cell.dataset.drill });
-                mapSelCell = null;
+            const node = ev.target.closest('.hw-rg-node[data-drill]');
+            if (node && node.dataset.drill) {
+                mapStack.push({ id: node.dataset.drill, title: node.dataset.drilltitle || node.dataset.drill });
+                mapSel = null;
+                renderMapModal();
+                return;
+            }
+            const rm = ev.target.closest('.hw-bp-room[data-jump]');
+            if (rm && rm.dataset.jump) {
+                mapSubTab = rm.dataset.jump;
+                mapSel = null;
                 renderMapModal();
             }
         });
-        mapEl.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.hw-mp-drag')) startMapDrag(ev); });
+        mapEl.addEventListener('pointerdown', (ev) => {
+            if (ev.target.closest('.hw-mp-drag')) { startMapDrag(ev); return; }
+            const nodeEl = ev.target.closest('.hw-rg-node[data-nid]');
+            if (nodeEl && !ev.target.closest('.hw-svg-tok')) startMapNodeDrag(ev, nodeEl);
+        });
     }
     document.addEventListener('keydown', (ev) => {
         if (ev.key === 'Escape') {
@@ -8705,7 +9441,7 @@ function buildDom() {
 function bindEvents() {
     const { eventSource, eventTypes } = C();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSelCell = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
+    on('CHAT_CHANGED', () => { mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -8781,6 +9517,6 @@ jQuery(async () => {
         syncMobileUi();
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v18.3 готов:', S.title);
+        console.log('[HW] HW Engine v18.4 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

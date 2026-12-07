@@ -2695,13 +2695,13 @@ body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar {
 }
 
 
-/* ---- v18.3: Интерактивная многоуровневая карта с туманом войны ---- */
+/* ---- v18.4: Схематическая SVG-карта (чертежи Усадьбы/подвала, карта Королевства и деревень, туман войны) ---- */
 #hw-map { display: none; }
 body.hw-on #hw-map {
     position: fixed;
-    left: min(370px, 14vw);
+    left: min(350px, 10vw);
     top: calc(var(--topBarBlockSize, 45px) + 12px);
-    width: min(760px, calc(100vw - 24px));
+    width: min(860px, calc(100vw - 24px));
     max-height: calc(100vh - var(--topBarBlockSize, 45px) - 24px);
     max-height: calc(100dvh - var(--topBarBlockSize, 45px) - 24px);
     z-index: 1014;
@@ -2710,11 +2710,11 @@ body.hw-on #hw-map {
     font-family: var(--mainFontFamily, sans-serif);
     font-size: 13px;
     color: #ece6dc;
-    background: linear-gradient(170deg, rgba(25, 23, 28, .98), rgba(16, 15, 18, .99));
-    border: 1px solid rgba(230, 185, 92, .45);
+    background: linear-gradient(170deg, rgba(25, 23, 28, .98), rgba(15, 14, 18, .99));
+    border: 1px solid rgba(230, 185, 92, .48);
     border-radius: 18px;
     padding: 12px;
-    box-shadow: 0 20px 55px rgba(0, 0, 0, .78);
+    box-shadow: 0 22px 60px rgba(0, 0, 0, .82);
     box-sizing: border-box;
     backdrop-filter: blur(10px);
 }
@@ -2723,7 +2723,7 @@ body.hw-on #hw-map.open { display: flex; }
     body.hw-on #hw-map {
         left: 50%;
         transform: translateX(-50%);
-        width: min(760px, calc(100vw - 16px));
+        width: min(840px, calc(100vw - 16px));
         height: calc(100vh - var(--topBarBlockSize, 45px) - 20px);
         height: calc(100dvh - var(--topBarBlockSize, 45px) - 20px);
     }
@@ -2783,145 +2783,149 @@ body.hw-on #hw-map.open { display: flex; }
 .hw-mp-subbar {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
+    align-items: center;
+    gap: 6px;
     margin-bottom: 8px;
     flex: 0 0 auto;
 }
 .hw-mp-subbar button {
-    border: 1px solid rgba(255, 255, 255, .1);
-    background: rgba(255, 255, 255, .04);
-    color: #bfb8ac;
+    border: 1px solid rgba(255, 255, 255, .12);
+    background: rgba(255, 255, 255, .05);
+    color: #cdc6ba;
     border-radius: 8px;
-    padding: 4px 9px;
+    padding: 4px 10px;
     font-size: 11.5px;
     font-weight: 600;
     cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
 }
+.hw-mp-subbar button:hover { border-color: var(--hw-gold); color: #fff; }
 .hw-mp-subbar button.on {
     background: rgba(92, 200, 255, .2);
     border-color: rgba(92, 200, 255, .65);
     color: #b8e8ff;
+}
+.hw-mp-tip {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--hw-dim);
 }
 
 .hw-mp-body {
     flex: 1 1 0%;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1.45fr) minmax(220px, 1fr);
+    grid-template-columns: minmax(0, 1.7fr) minmax(230px, 1fr);
     gap: 10px;
     overflow: hidden;
 }
 @media (max-width: 768px) {
     .hw-mp-body {
         grid-template-columns: 1fr;
-        grid-template-rows: minmax(220px, 1.2fr) minmax(150px, 1fr);
+        grid-template-rows: minmax(240px, 1.25fr) minmax(150px, 1fr);
     }
+    .hw-mp-tip { display: none; }
 }
 
 .hw-mp-board-wrap {
     overflow: auto;
     border-radius: 12px;
-    background: radial-gradient(circle at 50% 40%, rgba(44, 38, 32, .65), rgba(14, 13, 16, .92));
-    border: 1px solid rgba(255, 255, 255, .09);
-    padding: 10px;
-}
-.hw-mp-grid {
-    display: grid;
-    gap: 6px;
-    min-width: 420px;
-}
-.hw-mp-cell {
-    position: relative;
-    min-height: 68px;
-    border-radius: 10px;
-    padding: 6px 7px;
-    border: 1px solid rgba(255, 255, 255, .12);
-    background: rgba(36, 33, 35, .88);
-    cursor: pointer;
+    background: #121115;
+    border: 1px solid rgba(255, 255, 255, .1);
     display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    transition: border-color .15s ease, transform .12s ease, background .15s ease;
-}
-.hw-mp-cell:hover {
-    border-color: rgba(230, 185, 92, .6);
-    transform: translateY(-1px);
-}
-.hw-mp-cell.sel {
-    border: 1.5px solid var(--hw-gold);
-    box-shadow: 0 0 0 2px rgba(230, 185, 92, .25);
-    background: rgba(54, 46, 34, .92);
-}
-.hw-mp-cell.st-fog {
-    background: repeating-linear-gradient(135deg, rgba(22, 22, 26, .85), rgba(22, 22, 26, .85) 8px, rgba(30, 30, 36, .85) 8px, rgba(30, 30, 36, .85) 16px);
-    border-style: dashed;
-    border-color: rgba(255, 255, 255, .1);
-    color: rgba(255, 255, 255, .32);
     align-items: center;
     justify-content: center;
-    text-align: center;
-    font-size: 11px;
+    padding: 4px;
 }
-.hw-mp-cell.st-rumored {
-    border-style: dashed;
-    border-color: rgba(154, 167, 255, .5);
-    background: rgba(34, 34, 48, .75);
+.hw-mp-svg {
+    width: 100%;
+    height: auto;
+    max-height: 100%;
+    display: block;
+    user-select: none;
+    touch-action: none;
 }
-.hw-mp-cell.has-drill::after {
-    content: '35d';
-    font-family: 'Font Awesome 6 Free';
-    font-weight: 900;
-    position: absolute;
-    top: 5px;
-    right: 6px;
-    font-size: 9.5px;
-    color: var(--hw-gold);
-    opacity: .8;
-}
-.hw-mp-ctitle {
-    font-weight: 700;
-    font-size: 11.5px;
-    line-height: 1.25;
-    color: #f4eee3;
-    padding-right: 12px;
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-}
-.hw-mp-ctitle i { color: var(--hw-gold); margin-right: 4px; font-size: 10.5px; }
-.hw-mp-csub {
-    font-size: 10px;
-    color: var(--hw-dim);
-    margin-top: 2px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.hw-mp-tokens {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 3px;
-    margin-top: 4px;
-}
-.hw-mp-tok {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    overflow: hidden;
-    border: 1.5px solid var(--hw-gold);
-    background: #6a4a7c;
-    color: #fff;
-    font-size: 10px;
-    font-weight: 700;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-}
-.hw-mp-tok.cap { border-color: #ff6b6b; box-shadow: 0 0 6px rgba(255, 90, 90, .55); }
-.hw-mp-tok img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
+/* Архитектурный чертёж Усадьбы */
+.hw-bp-wall { fill: rgba(24, 22, 24, .75); stroke: rgba(230, 185, 92, .45); stroke-width: 3; }
+.hw-bp-wall.outer-wall { fill: rgba(20, 24, 20, .55); stroke: #8c8273; stroke-width: 5; }
+.hw-bp-wall.basement-shell { fill: rgba(16, 13, 16, .88); stroke: rgba(200, 95, 95, .45); stroke-width: 4; }
+.hw-bp-path { fill: none; stroke: rgba(205, 182, 138, .28); stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 2 10; }
+.hw-bp-door { stroke: #e6b95c; stroke-width: 3.5; stroke-linecap: round; }
+
+.hw-bp-room { cursor: pointer; }
+.hw-bp-room rect {
+    fill: rgba(42, 39, 44, .88);
+    stroke: rgba(255, 255, 255, .2);
+    stroke-width: 1.5;
+    transition: fill .14s ease, stroke .14s ease;
+}
+.hw-bp-room:hover rect { fill: rgba(58, 52, 46, .95); stroke: rgba(230, 185, 92, .75); }
+.hw-bp-room.portal rect { fill: rgba(48, 43, 30, .86); stroke: rgba(230, 185, 92, .55); stroke-dasharray: 5 3; }
+.hw-bp-room.cell rect { fill: rgba(34, 30, 34, .92); stroke: rgba(180, 140, 140, .35); }
+.hw-bp-room.cell.t-cold rect { fill: rgba(26, 38, 52, .92); }
+.hw-bp-room.cell.t-warm rect { fill: rgba(52, 42, 30, .92); }
+.hw-bp-room.cell.t-hot rect { fill: rgba(64, 34, 26, .92); }
+.hw-bp-room.occupied rect { stroke: #ff6b6b; stroke-width: 2; }
+.hw-bp-room.hero-here rect { stroke: #62d989; stroke-width: 2; }
+.hw-bp-room.sel rect { fill: rgba(68, 56, 36, .96); stroke: var(--hw-gold); stroke-width: 2.5; }
+.hw-bp-glyph { font-size: 13px; fill: rgba(230, 185, 92, .78); pointer-events: none; }
+.hw-bp-rname { font-size: 11px; font-weight: 700; fill: #f3ede2; pointer-events: none; }
+.hw-bp-rsub { font-size: 9.5px; fill: #b5afa4; pointer-events: none; }
+
+/* Карта Королевства и поселений */
+.hw-rg-edge.road path { stroke: rgba(230, 185, 92, .52); stroke-width: 3; stroke-linecap: round; }
+.hw-rg-edge.path path { stroke: rgba(205, 190, 160, .42); stroke-width: 2; stroke-dasharray: 6 5; stroke-linecap: round; }
+.hw-rg-edge.secret path { stroke: rgba(185, 140, 255, .52); stroke-width: 2; stroke-dasharray: 3 5; stroke-linecap: round; }
+.hw-rg-elbl { font-size: 9px; fill: rgba(235, 224, 198, .72); font-weight: 600; paint-order: stroke; stroke: #121115; stroke-width: 3px; }
+
+.hw-rg-fog { cursor: pointer; }
+.hw-rg-fog ellipse {
+    fill: rgba(165, 172, 192, .11);
+    stroke: rgba(190, 198, 220, .24);
+    stroke-width: 1.2;
+    stroke-dasharray: 5 4;
+    transition: fill .15s ease, stroke .15s ease;
+}
+.hw-rg-fog:hover ellipse, .hw-rg-fog.sel ellipse {
+    fill: rgba(230, 185, 92, .16);
+    stroke: rgba(230, 185, 92, .75);
+}
+.hw-rg-flbl { font-size: 10.5px; font-weight: 700; fill: rgba(220, 225, 240, .75); pointer-events: none; }
+.hw-rg-fsub { font-size: 8.5px; fill: rgba(180, 186, 204, .52); pointer-events: none; }
+
+.hw-rg-node { cursor: grab; }
+.hw-rg-node:active { cursor: grabbing; }
+.hw-rg-ncir {
+    fill: rgba(28, 25, 30, .96);
+    stroke-width: 2;
+    transition: fill .15s ease, stroke-width .15s ease;
+}
+.hw-rg-node.st-rumored .hw-rg-ncir { stroke-dasharray: 4 3; fill: rgba(28, 28, 40, .86); }
+.hw-rg-node:hover .hw-rg-ncir { fill: rgba(52, 44, 34, .98); stroke-width: 2.6; }
+.hw-rg-node.sel .hw-rg-ncir { fill: rgba(66, 54, 34, .98); stroke: var(--hw-gold); stroke-width: 3; }
+.hw-rg-nglyph { font-size: 15px; pointer-events: none; }
+.hw-rg-npill { fill: rgba(16, 15, 19, .86); stroke: rgba(255, 255, 255, .14); stroke-width: 1; }
+.hw-rg-node.sel .hw-rg-npill { stroke: var(--hw-gold); }
+.hw-rg-nname { font-size: 10.5px; font-weight: 700; fill: #f4eee3; pointer-events: none; }
+
+@keyframes hwMapPulse {
+    0% { stroke-opacity: .85; stroke-width: 2.5; }
+    50% { stroke-opacity: .2; stroke-width: 5; }
+    100% { stroke-opacity: .85; stroke-width: 2.5; }
+}
+.hw-rg-pulse {
+    fill: none;
+    stroke: #62d989;
+    animation: hwMapPulse 2.2s ease-in-out infinite;
+    pointer-events: none;
+}
+.hw-svg-tok { cursor: pointer; }
+.hw-svg-tok:hover circle { stroke-width: 3; }
+
+/* Боковая панель деталей карты */
 .hw-mp-side {
     overflow-y: auto;
     scrollbar-width: thin;
@@ -2935,8 +2939,9 @@ body.hw-on #hw-map.open { display: flex; }
 }
 .hw-mp-side h4 { margin: 0; font-size: 14px; color: #f6dc96; }
 .hw-mp-badge {
+    align-self: flex-start;
     display: inline-block;
-    padding: 1px 7px;
+    padding: 1px 8px;
     border-radius: 999px;
     font-size: 10.5px;
     font-weight: 700;
