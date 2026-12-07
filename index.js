@@ -10525,7 +10525,7 @@ function buildDom() {
     $('#form_sheld').prepend(`<div id='hw-options'></div>`);
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-    <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine — Право Владыки</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+    <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
     <div class='inline-drawer-content'>
     <label class='checkbox_label'><input type='checkbox' id='hw_enabled'> Включить движок</label>
     <label for='hw_force'>В текущем чате</label>
