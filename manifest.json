@@ -1,12 +1,12 @@
 {
     "display_name": "HW Engine",
-    "loading_order": 50,
+    "loading_order": 10,
     "requires": [],
     "optional": [],
     "js": "index.js",
     "css": "style.css",
-    "author": "порт сценария с dream.hiwaifu",
-    "version": "2.4.0",
-    "generate_interceptor": "hwEngineInterceptor",
-    "auto_update": false
+    "author": "HW Engine",
+    "version": "19.0.0",
+    "homePage": "",
+    "generate_interceptor": "hwEngineInterceptor"
 }
