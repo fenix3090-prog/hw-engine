@@ -914,7 +914,7 @@ async function syncFirstMessage() {
     m.extra = m.extra || {};
     m.extra.hw_named = clone(want);
     try { c.updateMessageBlock(0, m); } catch (e) { /* noop */ }
-    await c.saveChat();
+    await scheduleSaveChat(C);
     refreshSoon();
 }
 function namesNotice() {
@@ -954,12 +954,23 @@ async function renameInChat(map, title) {
         if (m.extra?.hw_src !== undefined) m.extra.hw_src = hashOf(m);
     }
     const md = c.chatMetadata || {};
-    if (r.length) for (const k of ['hw_init', 'hw_img', 'hw_arc']) if (md[k]) md[k] = fix(md[k]);
+    if (r.length) {
+        for (const k of ['hw_init', 'hw_img', 'hw_arc']) if (md[k]) md[k] = fix(md[k]);
+        if (md.hw_arc_gz) {
+            const decArc = await hydrateArchiveAsync(md);
+            if (Array.isArray(decArc) && decArc.length) {
+                const fixedArc = fix(decArc);
+                const gz = await compressJsonObj(fixedArc);
+                if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
+                else { md.hw_arc = fixedArc; delete md.hw_arc_gz; }
+            }
+        }
+    }
     if (title) {
         retitle(md.hw_init, title[0], title[1]);
         if (md.hw_img && title[0] in md.hw_img) { md.hw_img[title[1]] = md.hw_img[title[0]]; delete md.hw_img[title[0]]; }
     }
-    await c.saveChat();
+    await scheduleSaveChat(C, true);
     scnKey = null;
     await c.reloadCurrentChat();
 }
@@ -7404,7 +7415,7 @@ async function setImg(name, url) {
         c.chatMetadata.hw_img_hist[name] = [prev, ...hist.filter(u => u && u !== prev && u !== url)].slice(0, 6);
     }
     if (url) c.chatMetadata.hw_img[name] = url; else delete c.chatMetadata.hw_img[name];
-    await c.saveMetadata();
+    await scheduleSaveMetadata(C);
     document.querySelectorAll('#chat .custom-hw-say[data-hw]').forEach(el => { el.removeAttribute('data-hw'); const av = el.querySelector('.custom-hw-ava'); if (av) { av.classList.remove('hw-has-ava'); av.style.backgroundImage = ''; av.querySelector('img')?.remove(); } });
     refreshAll();
 }
@@ -7458,7 +7469,7 @@ async function redrawMsg(idx, m) {
         if (typeof c.updateMessageBlock === 'function') c.updateMessageBlock(idx, m);
         else { const el = document.querySelector(`#chat .mes[mesid='${idx}'] .mes_text`); if (el) el.innerHTML = c.messageFormatting(m.mes, m.name, false, false, idx); }
     } catch (e) { console.warn('[HW] не удалось перерисовать сообщение', e); }
-    await c.saveChat();
+    await scheduleSaveChat(C);
     decorateBubbles();
 }
 async function attachImage(idx, url, replaceIdx = null) {
@@ -7567,7 +7578,7 @@ async function placeImage(auto, force) {
         const keys = Object.keys(md.hw_bgs);
         for (const k of keys.slice(0, Math.max(0, keys.length - 40))) delete md.hw_bgs[k];
         if (bgKey(findState().state.loc) === key) { md.hw_bg = url; md.hw_bg_loc = key; }
-        await C().saveMetadata();
+        await scheduleSaveMetadata(C);
         applyBg();
     };
     if (auto && c.chatMetadata.hw_bg_loc === key) return;
@@ -8800,7 +8811,7 @@ async function deleteChatRange(startIdx, endIdx) {
         console.warn('[HW] /cut fallback', e);
     }
     chat.splice(a, b - a + 1);
-    await c.saveChat();
+    await scheduleSaveChat(C);
     await c.reloadCurrentChat();
     refreshSoon();
     return true;
@@ -9418,7 +9429,7 @@ async function undoDiffDialog() {
             c.chat[targetIdx].extra.hw_state = clone(entry.prevState);
             if (entry.prevSugs) c.chat[targetIdx].extra.hw_sugs = clone(entry.prevSugs);
             else delete c.chat[targetIdx].extra.hw_sugs;
-            await c.saveChat();
+            await scheduleSaveChat(C);
         } else {
             await writeState(clone(entry.prevState));
         }
@@ -9443,6 +9454,7 @@ function tokenStatsDialog() {
         hw_director: directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '',
         hw_fate: pendingFateRoll?.promptText || '',
         hw_notes: sub(notesPromptForNarrator(c.chatMetadata)),
+        hw_antislop: cfg().antiSlop ? buildAntiSlopPrompt(list, stripNarr) : '',
     };
     const root = document.createElement('div');
     root.className = 'hw-aside';
@@ -9483,7 +9495,7 @@ async function worldSearchDialog() {
     const c = C();
     const st = findState().state;
     const grim = ensureGrimoire();
-    const arc = Array.isArray(c.chatMetadata?.hw_arc) ? c.chatMetadata.hw_arc : [];
+    const arc = await hydrateArchiveAsync(c.chatMetadata);
 
     const root = document.createElement('div');
     root.className = 'hw-aside hw-wsearch-dlg';
@@ -10050,7 +10062,7 @@ async function savesDialog() {
         if (!nm || !nm.trim()) return;
         const entry = await createSaveEntry(st, nm.trim(), (c.chat || []).length);
         md.hw_saves = [entry, ...md.hw_saves].slice(0, 15);
-        await c.saveMetadata();
+        await scheduleSaveMetadata(C);
         toast('success', `Чекпоинт «${entry.name}» сохранён${entry.gzState ? ' (сжато gzip)' : ''}`);
     } else if (pending.act === 'diff') {
         const sv = md.hw_saves[pending.idx];
@@ -10093,7 +10105,7 @@ async function savesDialog() {
         setTimeout(() => URL.revokeObjectURL(url), 1500);
     } else if (pending.act === 'del') {
         md.hw_saves.splice(pending.idx, 1);
-        await c.saveMetadata();
+        await scheduleSaveMetadata(C);
         savesDialog();
     }
 }
@@ -10131,7 +10143,7 @@ async function playerNotesDialog() {
     notes.text = String(root.querySelector(`[data-pn='text']`)?.value || '').trim();
     notes.inject = !!root.querySelector(`[data-pn='inject']`)?.checked;
     notes.updatedAt = new Date().toISOString();
-    await c.saveMetadata();
+    await scheduleSaveMetadata(C);
     toast('success', 'Блокнот сохранён');
 }
 
@@ -10852,7 +10864,7 @@ async function recapAndChaptersDialog() {
         const title = await ask(`Название главы для сообщения #${lastIdx}:`, `Глава ${chapEntries.length + 1}`, 1);
         if (title && title.trim()) {
             md.hw_chapters[String(lastIdx)] = title.trim();
-            await c.saveMetadata();
+            await scheduleSaveMetadata(C);
             toast('success', `Глава «${title.trim()}» отмечена`);
         }
     } else if (act.type === 'exp-fb2' || act.type === 'exp-html' || act.type === 'exp-md') {
@@ -11421,7 +11433,7 @@ async function mbUnhideRanges(ranges) {
             }
         }
     }
-    await c.saveChat();
+    await scheduleSaveChat(C);
     return count;
 }
 async function memoryBooksRepairDialog() {
@@ -12925,13 +12937,13 @@ function buildDom() {
     $('#hw_force').on('change', async function () {
         const c = C();
         if (this.value === 'auto') delete c.chatMetadata.hw_force; else c.chatMetadata.hw_force = this.value === 'on';
-        await c.saveMetadata();
+        await scheduleSaveMetadata(C);
         refreshAll();
     });
     $('#hw_btn_memory').on('click', memoryDialog);
     $('#hw_btn_mbfix').on('click', memoryBooksRepairDialog);
     $('#hw_btn_portraits').on('click', portraitsForAll);
-    $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await c.saveMetadata(); applyBg(); });
+    $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await scheduleSaveMetadata(C); applyBg(); });
     $('#hw_btn_bgnew').on('click', () => { if (isActive()) queueImg(() => placeImage(false, true)); });
     $('#hw_btn_hud').on('click', () => { s.hudPos = null; s.tgPos = null; s.grimPos = null; s.hudMin = false; s.rightMin = false; saveCfg(); refreshAll(); });
     $('#hw_btn_hudcfg').on('click', hudButtonsConfigDialog);
@@ -13466,6 +13478,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v20.5 готов:', S.title);
+        console.log('[HW] HW Engine v20.5.3 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
