@@ -4462,3 +4462,123 @@ body.hw-on.hw-zen .hw-zen-exit { display: inline-flex; align-items: center; gap:
     margin: 8px 0 !important;
     justify-content: center;
 }
+
+
+/* ---- v20.5.4: Фикс мобильной левой панели (скролл чата снизу) и удобные высокие верхние вкладки на смартфоне ---- */
+body.hw-on #hw-left {
+    pointer-events: none;
+}
+body.hw-on #hw-left > * {
+    pointer-events: auto;
+}
+@media (max-width: 768px) {
+    /* Левая панель занимает высоту ТОЛЬКО по своему содержимому, нижняя часть экрана свободна для скролла и кликов по чату */
+    body.hw-on #hw-left {
+        height: auto !important;
+        min-height: 0 !important;
+        max-height: calc(100dvh - var(--topBarBlockSize, 45px) - 62px) !important;
+        bottom: auto !important;
+        padding: 0 !important;
+        background: transparent !important;
+        border: 0 !important;
+        pointer-events: none !important;
+        overflow-y: visible !important;
+    }
+    body.hw-on #hw-left.open {
+        overflow-y: auto !important;
+    }
+    body.hw-on #hw-left > * {
+        pointer-events: auto !important;
+    }
+
+    /* Увеличенные удобные верхние вкладки (правая панель, вкладки HUD, Гримуар, Локации) с плавным горизонтальным скроллом */
+    body.hw-on #hw-right .hw-tabs {
+        padding: 6px 4px !important;
+        gap: 6px !important;
+        min-height: 46px !important;
+        align-items: center !important;
+        touch-action: pan-x !important;
+    }
+    body.hw-on #hw-right .hw-tabs button {
+        min-height: 36px !important;
+        padding: 8px 13px !important;
+        font-size: 13px !important;
+        line-height: 1.2 !important;
+        touch-action: pan-x !important;
+    }
+    body.hw-on #hw-right .hw-tabs .hw-x {
+        min-height: 36px !important;
+        flex: 0 0 38px !important;
+        padding: 8px 0 !important;
+    }
+    body.hw-on .hw-hud-tabs {
+        padding: 4px 2px !important;
+        gap: 6px !important;
+        touch-action: pan-x !important;
+    }
+    body.hw-on .hw-hud-tabs button {
+        min-height: 34px !important;
+        padding: 7px 12px !important;
+        font-size: 12.5px !important;
+        touch-action: pan-x !important;
+    }
+    body.hw-on .hw-gr-tabs,
+    body.hw-on .hw-gr-subs,
+    body.hw-on .hw-loc-tabs,
+    body.hw-on .hw-loc-subtabs,
+    body.hw-on .hw-mx-bar {
+        touch-action: pan-x !important;
+    }
+    body.hw-on .hw-gr-tabs button,
+    body.hw-on .hw-gr-subs button,
+    body.hw-on .hw-loc-tabs button,
+    body.hw-on .hw-loc-subtabs button {
+        min-height: 34px !important;
+        padding: 7px 11px !important;
+        font-size: 12.5px !important;
+    }
+}
+
+
+/* ---- v20.6: Тактический HUD-индикатор, Бейдж Canon Guard и Улики тайн ---- */
+.hw-tac-hud {
+    margin-top: 6px;
+    padding: 5px 9px;
+    border-radius: 10px;
+    background: rgba(235, 92, 92, .16);
+    border: 1px solid rgba(255, 130, 130, .55);
+    color: #ffd8d8;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+}
+.hw-tac-hud i { color: #ff8e8e; margin-right: 4px; }
+.hw-tac-hud button {
+    border: 1px solid rgba(255, 150, 150, .45);
+    background: rgba(220, 60, 60, .24);
+    color: #fff;
+    border-radius: 6px;
+    padding: 2px 6px;
+    font-size: 10.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.hw-tac-hud button:hover { background: rgba(220, 60, 60, .5); }
+.hw-ai-acts .hw-canon-warn {
+    border-color: rgba(242, 201, 76, .65) !important;
+    background: rgba(242, 201, 76, .18) !important;
+    color: #ffe89e !important;
+}
+.hw-ai-acts .hw-canon-warn:hover {
+    background: rgba(242, 201, 76, .34) !important;
+    color: #fff !important;
+}
+.hw-sec-clues {
+    margin-top: 5px;
+    padding-top: 4px;
+    border-top: 1px dashed rgba(255, 255, 255, .1);
+    font-size: 11.5px;
+    color: #b4e6ff;
+}
