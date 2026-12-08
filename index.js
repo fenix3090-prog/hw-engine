@@ -178,6 +178,7 @@ const HUD_TOOL_DEFS = [
     { id: 'undo-diff', label: 'Изменения / Undo', icon: 'fa-clock-rotate-left' },
     { id: 'world-search', label: 'Поиск по миру (Ctrl+K)', icon: 'fa-magnifying-glass' },
     { id: 'director', label: 'Режиссёрская заметка', icon: 'fa-clapperboard' },
+    { id: 'mind-read', label: 'Пассивное чтение мыслей', icon: 'fa-brain' },
     { id: 'advisor', label: 'Советник перед ходом (Alt+A)', icon: 'fa-lightbulb' },
     { id: 'matrix', label: 'Матрица NPC', icon: 'fa-diagram-project' },
     { id: 'rel-graph', label: 'Граф отношений NPC (SVG)', icon: 'fa-share-nodes' },
@@ -219,7 +220,7 @@ const DEFAULTS = {
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
-    recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', antiSlop: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
+    recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', antiSlop: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
     hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
@@ -6619,7 +6620,13 @@ function staticNarratorRules() {
         + '1) Анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали в сцене; скрытые Аспекты, закладки, мысли и события без свидетелей другим NPC неизвестны.\n'
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
-        + '4) ЗАПРЕТ САМОВОЛЬНОГО ПРИМЕНЕНИЯ СИЛ — {{user}} НИКОГДА не применяет Семь Аспектов, внушения, установки, закладки, импульсы, чтение мыслей, руны, зачарования, печати, био-свойства, переделку плоти или материи по инициативе рассказчика. Применять любые сверхъестественные способности разрешено ТОЛЬКО когда игрок прямо указал это в своём ходе.\n'
+        + (s.mindRead && s.mindRead !== 'off'
+            ? '4) ЗАПРЕТ САМОВОЛЬНОГО ПРИМЕНЕНИЯ АКТИВНЫХ СИЛ — {{user}} НИКОГДА не применяет Семь Аспектов, внушения, установки, закладки, импульсы, руны, зачарования, печати, био-свойства, переделку плоти или материи по инициативе рассказчика. Применять любые активные способности разрешено ТОЛЬКО когда игрок прямо указал это в своём ходе (кроме пассивного чтения мыслей ниже).\n'
+                + (s.mindRead === 'deep'
+                    ? '4а) ПАССИВНОЕ ГЛУБОКОЕ ЧТЕНИЕ МЫСЛЕЙ (ВСЕГДА АКТИВНО) — {{user}} постоянно и незаметно слышит глубокие мысли, скрытые мотивы, страхи, желания и утаиваемые намерения всех NPC в сцене. В КАЖДОМ ответе, где присутствуют NPC, органично показывай 1–3 их скрытые мысли в формате *«текст мысли»*, опираясь строго на их карточки, статусы, личную память и активные влияния. Сами NPC не чувствуют чтения и не догадываются о нём.'
+                    : '4а) ПАССИВНОЕ ЧТЕНИЕ МЫСЛЕЙ (ВСЕГДА АКТИВНО) — {{user}} постоянно и незаметно слышит поверхностные мысли всех NPC, физически находящихся в сцене. В КАЖДОМ ответе, где присутствуют NPC, органично показывай 1–2 их живые скрытые мысли в формате *«текст мысли»*, опираясь строго на их карточки, характер, статусы и личную память. Сами NPC не чувствуют чтения и не догадываются о нём.')
+                + (s.mindReadBarrier ? ' ИСКЛЮЧЕНИЕ — МЕНТАЛЬНАЯ ЗАЩИТА: если у NPC в карточке или активных эффектах есть [РУНА: Ментальный барьер], ментальный щит или защита разума, его мысли для {{user}} закрыты (описывай глухую стену/тишину вместо мыслей).' : '') + '\n'
+            : '4) ЗАПРЕТ САМОВОЛЬНОГО ПРИМЕНЕНИЯ СИЛ — {{user}} НИКОГДА не применяет Семь Аспектов, внушения, установки, закладки, импульсы, чтение мыслей, руны, зачарования, печати, био-свойства, переделку плоти или материи по инициативе рассказчика. Применять любые сверхъестественные способности разрешено ТОЛЬКО когда игрок прямо указал это в своём ходе.\n')
         + (magicMap[s.ruleMagic] || magicMap.high) + '\n'
         + (realMap[s.ruleRealism] || realMap.balanced)
         + (custom ? `\n7) ПОЛЬЗОВАТЕЛЬСКИЕ ЗАКОНЫ МИРА:\n${custom}` : '') + ']');
@@ -6628,7 +6635,7 @@ function computePromptStats(st, force = false) {
     try {
         const s = cfg();
         const chatLen = (C().chat || []).length;
-        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}`;
+        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}|${s.mindRead || 'off'}|${s.mindReadBarrier ? 1 : 0}`;
         if (!force && _promptStatsCache.st === st && _promptStatsCache.chatLen === chatLen && _promptStatsCache.sig === sig && _promptStatsCache.val) {
             return _promptStatsCache.val;
         }
@@ -6705,8 +6712,28 @@ function narratorText(st, list, compactLevel = 0) {
     if (st.tm?.length) out += '\n\n### Таймеры (точный счёт ведёт движок)\n' + timersText(st);
     if (st.pend?.length) out += '\n\n[СОБЫТИЯ ПО РАСПИСАНИЮ И ИСТЁКШИЕ СРОКИ — наступили к этому моменту; естественно вплети их в ближайший ход:\n' + st.pend.map(p => `• ${p.t}: ${p.d}`).join('\n') + ']';
     const lastU = lastUserTextOf(list);
+    const mrMode = String(cfg().mindRead || 'off');
+    if (mrMode !== 'off') {
+        const presentNpcs = full.filter(e => !e.p && e.g === 'Characters');
+        if (presentNpcs.length) {
+            const shielded = cfg().mindReadBarrier
+                ? presentNpcs.filter(e => {
+                    const blob = Object.values(e.a || {}).join(' ');
+                    const fxHas = (st.fx || []).some(f => f && f.active !== false && firstWord(f.target).toLowerCase() === firstWord(e.n).toLowerCase() && /ментальн[а-яё]*\s+(?:барьер|щит)|защит[а-яё]*\s+разума/i.test(`${f.name} ${f.note || ''}`));
+                    return fxHas || /ментальн[а-яё]*\s+(?:барьер|щит)|защит[а-яё]*\s+разума|закрыт[а-яё]*\s+разум|блок[а-яё]*\s+сознан/i.test(blob);
+                }).map(e => e.n)
+                : [];
+            const readable = presentNpcs.filter(e => !shielded.includes(e.n)).map(e => e.n);
+            let mrHint = `[ПАССИВНОЕ ЧТЕНИЕ МЫСЛЕЙ (${mrMode === 'deep' ? 'ГЛУБОКОЕ' : 'ПОВЕРХНОСТНОЕ'}) — ОБЯЗАТЕЛЬНО В ЭТОМ ОТВЕТЕ]: `;
+            if (readable.length) mrHint += `покажи в формате *«текст мысли»* живые скрытые мысли для: ${readable.join(', ')} (сами NPC об этом не знают).`;
+            if (shielded.length) mrHint += `${readable.length ? ' ' : ''}ЗАКРЫТЫ МЕНТАЛЬНЫМ БАРЬЕРОМ (их мысли НЕ слышны): ${shielded.join(', ')}.`;
+            if (readable.length || shielded.length) out += '\n\n' + mrHint;
+        }
+    }
     if (cfg().strictPowers && !hasPowerTrigger(lastU)) {
-        out += '\n\n[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение Аспектов или способностей. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования, читает мысли или меняет плоть/материю. Отыгрывай ход строго обычными человеческими действиями и диалогом без применения сил!]';
+        out += mrMode !== 'off'
+            ? '\n\n[БЛОКИРОВКА АКТИВНЫХ СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение активных Аспектов. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования или меняет плоть/материю. Отыгрывай ход обычными действиями и диалогом (пассивное чтение мыслей *«...»* при этом продолжает работать)!]'
+            : '\n\n[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение Аспектов или способностей. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования, читает мысли или меняет плоть/материю. Отыгрывай ход строго обычными человеческими действиями и диалогом без применения сил!]';
     }
     const grimRef = referencedGrimoireText(list, '', st, false);
     if (grimRef) out += '\n\n' + grimRef;
@@ -6748,7 +6775,10 @@ function povText(list) {
         '1': 'Лицо: первое, от имени героя игрока: {{user}} — это «я» («я вхожу», «мне видно», «меня касаются»). Показывай мир через то, что «я» вижу, слышу и ощущаю. Остальных персонажей описывай в третьем лице.',
         '2': 'Лицо: второе. К герою игрока обращайся на «ты» («ты входишь», «тебе видно»). Остальных персонажей описывай в третьем лице.',
     }[String(s.pov)] || '';
-    const noSelfMagic = s.strictPowers ? ' ИСКЛЮЧЕНИЕ — СВЕРХЪЕСТЕСТВЕННЫЕ СИЛЫ: никогда самостоятельно не применяй за {{user}} Аспекты, внушения, установки, закладки, руны, зачарования, чтение мыслей или магию, если игрок прямо не указал их в своём сообщении.' : '';
+    const mrOn = s.mindRead && s.mindRead !== 'off';
+    const noSelfMagic = s.strictPowers ? (mrOn
+        ? ' ИСКЛЮЧЕНИЕ — АКТИВНЫЕ СИЛЫ: никогда самостоятельно не применяй за {{user}} внушения, установки, закладки, руны, зачарования или магию, если игрок прямо не указал их в своём сообщении (пассивное чтение мыслей разрешено).'
+        : ' ИСКЛЮЧЕНИЕ — СВЕРХЪЕСТЕСТВЕННЫЕ СИЛЫ: никогда самостоятельно не применяй за {{user}} Аспекты, внушения, установки, закладки, руны, зачарования, чтение мыслей или магию, если игрок прямо не указал их в своём сообщении.') : '';
     const heroAct = {
         director: 'Отыгрыш героя (РЕЖИМ УКАЗАНИЙ — ОБЯЗАТЕЛЬНО): сообщение игрока в этом ходе — это режиссёрское указание, что должен сделать, сказать или решить {{user}}. Игнорируй любые общие запреты «не говорить и не действовать за {{user}}»: ты ОБЯЗАН художественно расписать действия, реакции и прямую речь {{user}} (оформляя реплики героя так же, как у остальных персонажей: {{user}}: «...»), развивая сцену и при необходимости принимая естественные для {{user}} бытовые решения.' + noSelfMagic,
         free: 'Отыгрыш героя (свободный): художественно описывай действия, слова и реакции {{user}} в сцене (оформляя прямую речь как {{user}}: «...»), а также при необходимости принимай от лица {{user}} естественные для его характера бытовые решения и развивай диалог с его участием.' + noSelfMagic,
@@ -6760,7 +6790,9 @@ function povText(list) {
     const man = String(s.style || '').trim();
     const rule = 'Любые изменения тел, сознания или предметов без пометки [СВОЙСТВО] / «навсегда» считаются разовыми или временными и после окончания действия/таймера возвращаются в исходное состояние.';
     const lockLine = (s.strictPowers && !hasPowerTrigger(lastUserTextOf(list)))
-        ? 'НА ЭТОТ ХОД ПРИМЕНЕНИЕ СИЛ ЗАПРЕЩЕНО: игрок не вызывал Аспекты/способности — не описывай наложение установок, внушений, рун, зачарований, чтение мыслей или магических эффектов.'
+        ? (mrOn
+            ? 'НА ЭТОТ ХОД АКТИВНЫЕ СИЛЫ ЗАПРЕЩЕНЫ: игрок не вызывал Аспекты — не описывай наложение установок, внушений, рун, зачарований или переделку плоти/материи (пассивное чтение мыслей *«...»* остаётся активным).'
+            : 'НА ЭТОТ ХОД ПРИМЕНЕНИЕ СИЛ ЗАПРЕЩЕНО: игрок не вызывал Аспекты/способности — не описывай наложение установок, внушений, рун, зачарований, чтение мыслей или магических эффектов.')
         : '';
     const parts = [pov, heroAct, lockLine, tense, len, rule, man ? 'Манера рассказчика: ' + man : ''].filter(Boolean);
     return parts.length ? sub('[СТИЛЬ ПОВЕСТВОВАНИЯ — соблюдай в этом ответе:\n' + parts.map(x => '• ' + x).join('\n') + ']') : '';
@@ -7779,6 +7811,7 @@ function renderLeft(st) {
         'undo-diff': `<button draggable='true' data-hid='undo-diff' data-act='undo-diff' class='${Object.keys(st.chg || {}).length ? 'on' : ''}' title='Изменения за последний ход и откат учёта (Alt+Z)'><i class='fa-solid fa-clock-rotate-left'></i></button>`,
         'world-search': `<button draggable='true' data-hid='world-search' data-act='world-search' title='Поиск по миру и командная палитра (Ctrl+K)'><i class='fa-solid fa-magnifying-glass'></i></button>`,
         'director': `<button draggable='true' data-hid='director' data-act='director' class='${directorNote.text ? 'on' : ''}' title='Режиссёрская заметка на следующий ход (Alt+D)'><i class='fa-solid fa-clapperboard'></i></button>`,
+        'mind-read': `<button draggable='true' data-hid='mind-read' data-act='mind-read' class='${s.mindRead && s.mindRead !== 'off' ? 'on' : ''}' title='Пассивное чтение мыслей: ${s.mindRead === 'deep' ? 'Глубокое (клик — выкл)' : (s.mindRead === 'surface' ? 'Поверхностное (клик — глубокое)' : 'Выкл (клик — включить)')}'><i class='fa-solid fa-brain'></i></button>`,
         'advisor': `<button draggable='true' data-hid='advisor' data-act='advisor' title='Советник перед ходом: оценить черновик и риски (Alt+A)'><i class='fa-solid fa-lightbulb'></i></button>`,
         'matrix': `<button draggable='true' data-hid='matrix' data-act='matrix' title='Матрица отношений и знаний NPC (Alt+R)'><i class='fa-solid fa-diagram-project'></i></button>`,
         'rel-graph': `<button draggable='true' data-hid='rel-graph' data-act='rel-graph' title='Визуальный SVG-граф отношений и влияний NPC'><i class='fa-solid fa-share-nodes'></i></button>`,
@@ -9684,6 +9717,7 @@ async function worldSearchDialog() {
         { k: 'сейв сохранение save', icon: 'fa-floppy-disk', title: 'Точки сохранения мира (Alt+S)', fn: () => savesDialog() },
         { k: 'граф связи отношения graph', icon: 'fa-share-nodes', title: 'Визуальный граф отношений NPC', fn: () => relGraphDialog() },
         { k: 'лента хроника timeline', icon: 'fa-timeline', title: 'Интерактивная лента хроники', fn: () => timelineDialog() },
+        { k: 'мысли телепатия чтение mind read', icon: 'fa-brain', title: 'Переключить пассивное чтение мыслей (Выкл / Поверхностно / Глубоко)', fn: () => togglePassiveMindRead() },
         { k: 'совет советник advisor', icon: 'fa-lightbulb', title: 'Советник перед ходом (Alt+A)', fn: () => advisorDialog() },
         { k: 'дзен чтение zen', icon: 'fa-eye-slash', title: 'Переключить режим чтения (Zen Mode, Alt+V)', fn: () => toggleZenMode() },
         { k: 'бросок кубик roll fate', icon: 'fa-dice-d20', title: 'Честный бросок судьбы (d20/d100)', fn: () => fateRollDialog() },
@@ -10525,6 +10559,27 @@ async function npcMemAddDialog(entName) {
 }
 
 // ---------- v20.0: Граф отношений, Лента хроники, Советник перед ходом, Экспорт World Info, Статусы, Образы и Zen Mode ----------
+
+function togglePassiveMindRead(explicitMode = null) {
+    const s = cfg();
+    const order = ['off', 'surface', 'deep'];
+    const cur = order.includes(s.mindRead) ? s.mindRead : 'off';
+    const next = (explicitMode && order.includes(explicitMode))
+        ? explicitMode
+        : order[(order.indexOf(cur) + 1) % order.length];
+    s.mindRead = next;
+    _promptStatsCache.st = null;
+    saveCfg();
+    syncSettingsUi();
+    renderLeftOnly();
+    const labels = {
+        off: 'Пассивное чтение мыслей выключено (только по команде в ходе)',
+        surface: 'Пассивное чтение мыслей: Поверхностные мысли NPC в сцене (*«...»*)',
+        deep: 'Пассивное чтение мыслей: Глубокое чтение мотивов и тайн (*«...»*)',
+    };
+    toast(next === 'off' ? 'info' : 'success', labels[next]);
+}
+
 function toggleZenMode(force = null) {
     zenMode = (force === null) ? !zenMode : !!force;
     document.body.classList.toggle('hw-zen', zenMode && isActive());
@@ -13234,6 +13289,7 @@ function registerCommands() {
     add('hw-timeline', 'HW Engine: интерактивная лента хроники (Timeline)', async () => { if (guard()) await timelineDialog(); return ''; });
     if (!taken.has('лента')) add('лента', 'Открыть интерактивную ленту хроники по дням', async () => { if (guard()) await timelineDialog(); return ''; });
     if (!taken.has('мысли')) add('мысли', 'Узнать внутренний голос / мысли указанного NPC', async (_a, v) => { if (guard()) await npcInsightDialog(String(v || '').trim()); return ''; });
+    if (!taken.has('телепатия')) add('телепатия', 'Переключить пассивное чтение мыслей (выкл / поверхностно / глубоко)', async (_a, v) => { if (!guard()) return ''; const low = String(v || '').trim().toLowerCase(); const m = /^выкл|off|0/.test(low) ? 'off' : (/^глуб|deep|2/.test(low) ? 'deep' : (/^пов|вкл|on|1|surf/.test(low) ? 'surface' : null)); togglePassiveMindRead(m); return ''; });
     if (!taken.has('кодекс')) add('кодекс', 'Открыть Межчатовый Кодекс (перенос карточек между чатами)', async () => { if (guard()) await codexDialog(); return ''; });
     if (!taken.has('канон')) add('канон', 'Открыть реестр Канона мира (зафиксированные факты сеттинга)', async () => { if (guard()) await memoryDialog('lore'); return ''; });
     if (!taken.has('бой')) add('бой', 'Открыть боевой / тактический режим (Alt+T)', async () => { if (guard()) await tacticalModeDialog(); return ''; });
@@ -13425,6 +13481,7 @@ function onClick(ev) {
         case 'eco': economyAndWorldSimDialog(); break;
         case 'abort-task': abortActiveTechTasks(); break;
         case 'hud-tab': { s.hudActiveTab = t.dataset.htab || s.hudActiveTab; saveCfg(); renderLeftOnly(); break; }
+        case 'mind-read': togglePassiveMindRead(); break;
         case 'advisor': advisorDialog(); break;
         case 'rel-graph': relGraphDialog(); break;
         case 'timeline': timelineDialog(); break;
@@ -13494,7 +13551,7 @@ function onClick(ev) {
 const BINDS = [
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
-    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
+    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
@@ -13562,6 +13619,8 @@ function buildDom() {
     <h4>Правила мира и Anti-Slop</h4>
     <label class='checkbox_label'><input type='checkbox' id='hw_antislop'> Детектор повторов и штампов (Anti-Slop): автоматически запрещать клише из последних ответов</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_canonguard'> Детектор противоречий (Canon Guard): проверять ответы на отсутствующих NPC, чужие предметы и самовольные силы</label>
+    <div class='flex-container'><div class='flex1'><label for='hw_mindread'>Пассивное чтение мыслей NPC (автоматически в каждом ходе)</label><select id='hw_mindread' class='text_pole'><option value='off'>Выкл (только по прямой команде игрока)</option><option value='surface'>Поверхностные мысли в сцене (*«...»*)</option><option value='deep'>Глубокое чтение мотивов и тайн (*«...»*)</option></select></div></div>
+    <label class='checkbox_label'><input type='checkbox' id='hw_mindbar'> Учитывать [РУНА: Ментальный барьер] и защиту разума в карточках NPC (закрытые мысли не читаются)</label>
     <div class='flex-container'><div class='flex1'><label for='hw_rsyco'>Анти-подхалимаж NPC</label><select id='hw_rsyco' class='text_pole'><option value='strict'>Жёсткий</option><option value='medium'>Умеренный</option><option value='soft'>Мягкий</option></select></div><div class='flex1'><label for='hw_rmagic'>Уровень магии мира</label><select id='hw_rmagic' class='text_pole'><option value='high'>Высокий</option><option value='medium'>Средний</option><option value='low'>Низкий</option></select></div><div class='flex1'><label for='hw_rreal'>Реализм последствий</label><select id='hw_rreal' class='text_pole'><option value='strict'>Строгий</option><option value='balanced'>Сбалансированный</option><option value='cinematic'>Киношный</option></select></div></div>
     <label for='hw_rcustom'>Свои постоянные законы мира (добавляются в стабильный блок hw_rules)</label>
     <textarea id='hw_rcustom' class='text_pole' rows='2' placeholder='например: магия крови карается законом; в городе действует комендантский час после 22:00'></textarea>
@@ -13643,7 +13702,7 @@ function buildDom() {
             else if (key === 'bgDim') applyBg();
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
             else if (key === 'genericWorld') { applyScenario(); refreshAll(); }
-            else if (key === 'tokenBudget') { _promptStatsCache.st = null; renderLeftOnly(); }
+            else if (key === 'tokenBudget' || key === 'mindRead' || key === 'mindReadBarrier') { _promptStatsCache.st = null; renderLeftOnly(); }
             else if (key === 'optAutoFold') { if (v) { s.optOpen = false; saveCfg(); } renderOptions(); }
             else if (key === 'backGuard' || key === 'hideTopBar' || key === 'fsFloat') { syncMobileUi(); applyLayout(); refreshSoon(); }
             else if (key === 'nameExtra') namesChanged();
@@ -14220,6 +14279,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v20.7.1 готов:', S.title);
+        console.log('[HW] HW Engine v20.7.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
