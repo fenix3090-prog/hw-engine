@@ -1,4 +1,4 @@
-// HW Engine v20.6 — перенос мира в «Том 2» (с метаданными SillyTavern/расширений), Оптимизатор веса чата, фоновая симуляция World Tick, База и Персонал, Журнал тайн, Тактический/Боевой режим (Alt+T), Детектор противоречий (Canon Guard) и Встречи в пути.
+// HW Engine v20.7 — глубокая оптимизация (rAF-троттлинг стрима, инкрементальный рендер ленты, diff-кеш панелей, WeakMap DF-кеш Recall v2, быстрый кеш findState, debounce resize) и улучшение существующих модулей (Ctrl+K по лору/тайнам/якорям со стрелками, Матрица+Тайны+Мысли, авто-раунды Тактики, единые формы с ИИ для Базы/Тайн, расширенный Доктор).
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -249,6 +249,9 @@ let taskAbortCtrl = null;
 let taskAbortToken = 0;
 let zenMode = false;
 let lastCanonWarnings = { mesId: -1, list: [] };
+let pendingWorldTickHours = 0;
+let _findStateCache = { chat: null, len: -1, upTo: undefined, res: null };
+function invalidateStateCache() { _findStateCache.chat = null; _findStateCache.res = null; }
 const closedGroups = new Set(), revealedEnts = new Set();
 const locNav = new Map();
 const foldedImgs = new Set();
@@ -4629,7 +4632,7 @@ function migrateManorRooms(manor) {
     manor.a = nextA;
 }
 const _normedStates = new WeakSet();
-function invalidateNorm(st) { if (st && typeof st === 'object') _normedStates.delete(st); }
+function invalidateNorm(st) { if (st && typeof st === 'object') _normedStates.delete(st); invalidateStateCache(); }
 function norm(st, force = false) {
     if (!st || typeof st !== 'object') return st;
     if (!force && _normedStates.has(st)) return st;
@@ -4728,11 +4731,23 @@ function stateIn(list, upTo) {
 }
 function findState(upTo) {
     const c = C();
-    const f = stateIn(c.chat || [], upTo);
-    if (f) return f;
-    const m = c.chatMetadata?.hw_init;
-    if (m && Array.isArray(m.ents)) return { state: norm(m), idx: -1 };
-    return { state: initialState(), idx: -2 };
+    const chat = c.chat || [];
+    if (upTo === undefined && _findStateCache.chat === chat && _findStateCache.len === chat.length && _findStateCache.res) {
+        const r = _findStateCache.res;
+        if (r.idx >= 0 && chat[r.idx]?.extra?.hw_state === r.state) return r;
+        if (r.idx === -1 && c.chatMetadata?.hw_init === r.state) return r;
+    }
+    const f = stateIn(chat, upTo);
+    let res;
+    if (f) res = f;
+    else {
+        const m = c.chatMetadata?.hw_init;
+        res = (m && Array.isArray(m.ents)) ? { state: norm(m), idx: -1 } : { state: initialState(), idx: -2 };
+    }
+    if (upTo === undefined && res.idx >= -1) {
+        _findStateCache = { chat, len: chat.length, upTo: undefined, res };
+    }
+    return res;
 }
 async function saveSwipeSnapshot(msg, st, srcHash, sugs) {
     if (!msg || typeof msg !== 'object') return;
@@ -4761,12 +4776,14 @@ async function onMessageSwiped(mesId) {
         msg.extra.hw_state = restoredState;
         msg.extra.hw_src = saved.src || hashOf(msg);
         if (saved.sugs) msg.extra.hw_sugs = clone(saved.sugs); else delete msg.extra.hw_sugs;
+        invalidateStateCache();
         _promptStatsCache.st = null;
         refreshAll();
     } else if (msg.extra.hw_state && msg.extra.hw_src !== hashOf(msg)) {
         delete msg.extra.hw_state;
         delete msg.extra.hw_src;
         delete msg.extra.hw_sugs;
+        invalidateStateCache();
         _promptStatsCache.st = null;
         refreshAll();
         if (cfg().autoUpdate && idx === (c.chat || []).length - 1 && idx > 0) {
@@ -6622,7 +6639,7 @@ function computePromptStats(st, force = false) {
         const mem = memRaw ? (memRaw + recallText(list)) : '';
         const stateTxt = narratorText(st, list);
         const styleTxt = povText(list);
-        const dirTxt = directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '';
+        const dirTxt = [directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '', pendingFateRoll?.promptText || '', sub(notesPromptForNarrator(C().chatMetadata))].filter(Boolean).join('\n');
         const rT = estimateTokens(rules), mT = estimateTokens(mem), sT = estimateTokens(stateTxt), stT = estimateTokens(styleTxt), dT = estimateTokens(dirTxt);
         const val = {
             rules: { chars: rules.length, tokens: rT },
@@ -7243,6 +7260,10 @@ async function doUpdate(idx) {
     await scheduleSaveChat(C, true);
     const s = cfg();
     for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
+    if (st.tac?.active && st.tac.autoRound !== false) {
+        advanceTacticalRound(st, { parseT, fmtT });
+    }
+    if ((info.hoursSkipped || 0) >= 6) pendingWorldTickHours = Math.round(info.hoursSkipped);
     if (s.autoBg) autoPlaceBg(st.loc);
 }
 function queueUpdate(job) {
@@ -7801,6 +7822,7 @@ function renderLeft(st) {
     return `<div class='hw-card hw-hud hw-hud-clean'><div class='hw-hud-body'>${time}${locLine}</div>${ctl}</div>`
         + (present.length ? `<div class='hw-chip'><span>В СЦЕНЕ</span> ${present.join(', ')}</div>` : '')
         + renderTacticalHudStrip(st)
+        + (pendingWorldTickHours >= 6 ? `<div class='hw-wtick-pill'><span data-act='world-tick-go' style='cursor:pointer'><i class='fa-solid fa-hourglass-end'></i> Прошло ~${pendingWorldTickHours}ч · Симулировать мир?</span><button type='button' data-act='world-tick-skip' title='Скрыть'>✕</button></div>` : '')
         + tabBarHtml
         + `<div class='hw-tools' data-hudtab='${esc(activeTab.id)}' title='Иконки можно перетаскивать мышкой, чтобы менять их порядок'>${toolBtns}<button data-act='hud-cfg' class='hw-hud-cfgbtn' title='Настроить вкладки пресетов и порядок иконок'><i class='fa-solid fa-sliders'></i></button></div>`
         + modelSelect()
@@ -9012,9 +9034,19 @@ async function handleUserMsgAction(act, mesIdx) {
         toast('info', withAi ? 'Запрос и ответ ИИ удалены' : 'Ваш запрос удалён');
     }
 }
+function getRecentChatMesEls(onlyEl, tailLimit = 26) {
+    if (onlyEl) return [onlyEl];
+    const all = document.querySelectorAll('#chat .mes[mesid]');
+    if (all.length <= tailLimit) return [...all];
+    const out = [];
+    for (let i = 0; i < all.length; i++) {
+        if (i >= all.length - tailLimit || !all[i].dataset.hwDec) out.push(all[i]);
+    }
+    return out;
+}
 function decorateMsgControls(onlyEl = null) {
     const lastAi = lastNarrIdx();
-    const list = onlyEl ? [onlyEl] : document.querySelectorAll('#chat .mes[mesid]');
+    const list = getRecentChatMesEls(onlyEl, 26);
     list.forEach(mesEl => {
         const mesId = Number(mesEl.getAttribute('mesid'));
         const isUser = mesEl.getAttribute('is_user') === 'true';
@@ -9069,8 +9101,9 @@ function decorateMsgControls(onlyEl = null) {
 }
 
 function decorateScenes(onlyEl = null) {
-    const list = onlyEl ? [onlyEl] : document.querySelectorAll('#chat .mes[mesid]');
+    const list = getRecentChatMesEls(onlyEl, 26);
     list.forEach(mesEl => {
+        mesEl.dataset.hwDec = '1';
         const mesId = mesEl.getAttribute('mesid');
         const imgs = [...mesEl.querySelectorAll('.mes_text img[alt="сцена"]')].filter(img => !img.closest('.custom-hw-ava'));
         imgs.forEach((img, sIdx) => {
@@ -9409,54 +9442,64 @@ function bindImgErrorHandlers(rootEl) {
     if (!rootEl) return;
     rootEl.querySelectorAll('img').forEach(i => i.addEventListener('error', () => { const box = i.closest('.hw-ent-img'); if (box) box.remove(); else i.remove(); }));
 }
+let _lastLeftHtml = '', _lastRightHtml = '', _lastTokHtml = '';
 function renderLeftOnly(st = null) {
     if (!isActive()) return;
     const left = document.getElementById('hw-left');
     if (!left) return;
     const state = st || findState().state;
-    left.innerHTML = renderLeft(state);
-    bindImgErrorHandlers(left);
+    const html = renderLeft(state);
+    if (html !== _lastLeftHtml) {
+        _lastLeftHtml = html;
+        left.innerHTML = html;
+        bindImgErrorHandlers(left);
+    }
     const tokEl = document.getElementById('hw_tok_stat');
     if (tokEl) {
         const stats = computePromptStats(state);
-        tokEl.innerHTML = `Сейчас движок добавляет в контекст: <b>~${stats.totalTokens} токенов</b> (${stats.totalChars} симв.) — правила: ~${stats.rules.tokens}, карточки/карта: ~${stats.state.tokens}, хроника: ~${stats.mem.tokens}, стиль: ~${stats.style.tokens}.`;
+        const tHtml = `Сейчас движок добавляет в контекст: <b>~${stats.totalTokens} токенов</b> (${stats.totalChars} симв.) — правила: ~${stats.rules.tokens}, карточки/карта: ~${stats.state.tokens}, хроника: ~${stats.mem.tokens}, стиль: ~${stats.style.tokens}.`;
+        if (tHtml !== _lastTokHtml) { _lastTokHtml = tHtml; tokEl.innerHTML = tHtml; }
     }
 }
-function renderRightOnly(st = null) {
+function renderRightOnly(st = null, skipLayout = false) {
     if (!isActive()) return;
     const right = document.getElementById('hw-right');
     if (!right) return;
     const state = st || findState().state;
-    const sc = right.querySelector('.hw-tab-body')?.scrollTop || 0;
-    const prevTabs = right.querySelector('.hw-tabs');
-    if (prevTabs) savedTabScroll = prevTabs.scrollLeft;
-    right.innerHTML = renderRight(state);
-    const tb = right.querySelector('.hw-tab-body');
-    if (tb) tb.scrollTop = sc;
-    const nextTabs = right.querySelector('.hw-tabs');
-    if (nextTabs) {
-        nextTabs.scrollLeft = savedTabScroll;
-        const onBtn = nextTabs.querySelector('button.on');
-        if (onBtn && (scrollActiveTab || onBtn.offsetLeft < nextTabs.scrollLeft || (onBtn.offsetLeft + onBtn.offsetWidth) > (nextTabs.scrollLeft + nextTabs.clientWidth - 36))) {
-            const target = Math.max(0, onBtn.offsetLeft - Math.max(12, Math.round((nextTabs.clientWidth - 36 - onBtn.offsetWidth) / 2)));
-            nextTabs.scrollLeft = target;
-            savedTabScroll = nextTabs.scrollLeft;
+    const html = renderRight(state);
+    if (html !== _lastRightHtml) {
+        const sc = right.querySelector('.hw-tab-body')?.scrollTop || 0;
+        const prevTabs = right.querySelector('.hw-tabs');
+        if (prevTabs) savedTabScroll = prevTabs.scrollLeft;
+        _lastRightHtml = html;
+        right.innerHTML = html;
+        const tb = right.querySelector('.hw-tab-body');
+        if (tb) tb.scrollTop = sc;
+        const nextTabs = right.querySelector('.hw-tabs');
+        if (nextTabs) {
+            nextTabs.scrollLeft = savedTabScroll;
+            const onBtn = nextTabs.querySelector('button.on');
+            if (onBtn && (scrollActiveTab || onBtn.offsetLeft < nextTabs.scrollLeft || (onBtn.offsetLeft + onBtn.offsetWidth) > (nextTabs.scrollLeft + nextTabs.clientWidth - 36))) {
+                const target = Math.max(0, onBtn.offsetLeft - Math.max(12, Math.round((nextTabs.clientWidth - 36 - onBtn.offsetWidth) / 2)));
+                nextTabs.scrollLeft = target;
+                savedTabScroll = nextTabs.scrollLeft;
+            }
+            nextTabs.addEventListener('scroll', () => { savedTabScroll = nextTabs.scrollLeft; }, { passive: true });
         }
-        nextTabs.addEventListener('scroll', () => { savedTabScroll = nextTabs.scrollLeft; }, { passive: true });
+        bindImgErrorHandlers(right);
     }
     scrollActiveTab = false;
-    bindImgErrorHandlers(right);
-    applyLayout();
+    if (!skipLayout) applyLayout();
 }
 function refreshAll() {
     ensureScenario();
     const on = isActive();
     document.body.classList.toggle('hw-on', on);
     applyBg();
-    if (!on) { openGrim = false; openMap = false; document.getElementById('hw-grim')?.classList.remove('open'); document.getElementById('hw-map')?.classList.remove('open'); syncMobileUi(); stopAllAudio(); renderOptions(); return; }
+    if (!on) { _lastLeftHtml = ''; _lastRightHtml = ''; openGrim = false; openMap = false; document.getElementById('hw-grim')?.classList.remove('open'); document.getElementById('hw-map')?.classList.remove('open'); syncMobileUi(); stopAllAudio(); renderOptions(); return; }
     const st = findState().state;
     renderLeftOnly(st);
-    renderRightOnly(st);
+    renderRightOnly(st, true);
     syncMobileUi();
     applyLayout();
     renderOptions();
@@ -9703,6 +9746,31 @@ async function worldSearchDialog() {
             }
         }
         if (q) {
+            for (const lr of st.lore || []) {
+                if (`${lr.title} ${lr.text} ${(lr.keys || []).join(' ')}`.toLowerCase().includes(q)) {
+                    add('lore', 'fa-landmark', 'Канон мира', lr.title, String(lr.text || '').slice(0, 130), {});
+                }
+            }
+            for (const sc of st.secrets || []) {
+                if (`${sc.title} ${sc.desc} ${(sc.knowers || []).join(' ')} ${(sc.clues || []).join(' ')}`.toLowerCase().includes(q)) {
+                    add('secret', 'fa-mask', 'Тайна', sc.title, String(sc.desc || '').slice(0, 130), {});
+                }
+            }
+            for (const an of st.anchors || []) {
+                if (String(an?.s || '').toLowerCase().includes(q)) {
+                    add('anchor', 'fa-star', 'Якорь ★', stamp(an.t), String(an.s).slice(0, 140), {});
+                }
+            }
+            for (const dy of st.days || []) {
+                if (String(dy?.s || '').toLowerCase().includes(q)) {
+                    add('log', 'fa-calendar-day', `День ${dy.day}`, dy.date || `День ${dy.day}`, String(dy.s).slice(0, 150), {});
+                }
+            }
+            for (const bl of st.base?.buildings || []) {
+                if (`${bl.name} ${bl.bonus || ''}`.toLowerCase().includes(q)) {
+                    add('base', 'fa-fort-awesome', 'База', `${bl.name} (ур.${bl.level || 1})`, String(bl.bonus || '').slice(0, 120), {});
+                }
+            }
             for (const g of grim) {
                 const hay = `${g.name} ${g.sub} ${g.short} ${g.full}`.toLowerCase();
                 if (hay.includes(q)) {
@@ -9718,24 +9786,37 @@ async function worldSearchDialog() {
 
         if (!hits.length) {
             resBox.innerHTML = `<div class='hw-gr-empty'>Ничего не найдено по запросу «${esc(rawQ)}».</div>`;
+            resBox._hits = [];
             return;
         }
         resBox.innerHTML = hits.map((h, idx) =>
-            `<button type='button' class='hw-ws-row' data-wsidx='${idx}'>`
+            `<button type='button' class='hw-ws-row${idx === 0 ? ' active' : ''}' data-wsidx='${idx}'>`
             + `<span class='hw-ws-ico'><i class='fa-solid ${h.icon}'></i></span>`
             + `<span class='hw-ws-main'><b>${esc(sub(h.title))}</b> <span class='hw-ws-bdg'>${esc(h.badge)}</span><small>${esc(sub(h.snippet))}</small></span>`
             + `</button>`
         ).join('');
         resBox._hits = hits;
+        resBox._sel = 0;
+    };
+
+    const setSel = (nextIdx) => {
+        const rows = [...resBox.querySelectorAll('.hw-ws-row')];
+        if (!rows.length) return;
+        const idx = ((nextIdx % rows.length) + rows.length) % rows.length;
+        resBox._sel = idx;
+        rows.forEach((r, i) => r.classList.toggle('active', i === idx));
+        rows[idx]?.scrollIntoView({ block: 'nearest' });
     };
 
     inp.addEventListener('input', () => runSearch(inp.value));
     inp.addEventListener('keydown', (ev) => {
-        if (ev.key === 'Enter') {
+        if (ev.key === 'ArrowDown') { ev.preventDefault(); setSel((resBox._sel ?? 0) + 1); }
+        else if (ev.key === 'ArrowUp') { ev.preventDefault(); setSel((resBox._sel ?? 0) - 1); }
+        else if (ev.key === 'Enter') {
             ev.preventDefault();
             ev.stopPropagation();
-            const first = resBox.querySelector('.hw-ws-row');
-            if (first) first.click();
+            const cur = resBox.querySelector('.hw-ws-row.active') || resBox.querySelector('.hw-ws-row');
+            if (cur) cur.click();
         }
     });
     resBox.addEventListener('click', (ev) => {
@@ -9752,6 +9833,10 @@ async function worldSearchDialog() {
     await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
     if (!picked) return;
     if (picked.kind === 'cmd') { picked.payload.fn?.(); return; }
+    if (picked.kind === 'lore') { memoryDialog('lore'); return; }
+    if (picked.kind === 'anchor') { memoryDialog('anchors'); return; }
+    if (picked.kind === 'secret') { secretsLedgerDialog(); return; }
+    if (picked.kind === 'base') { baseRosterDialog(); return; }
     if (picked.kind === 'ent') openEntityCard(picked.payload.ent, picked.payload.hero);
     else if (picked.kind === 'loc') openLocationSection(picked.payload.loc, picked.payload.tab, picked.payload.sub);
     else if (picked.kind === 'timer') {
@@ -9955,22 +10040,45 @@ async function baseRosterDialog() {
             if (res) toast('success', `Баланс базы применён: ${res.net >= 0 ? `+${res.net}` : res.net} сер.`);
             else toast('info', 'Нечего рассчитывать — добавьте персонал или постройки');
         } else if (act === 'radd') {
-            const defNm = chars[0]?.n || '';
-            const nm = await ask(`Имя NPC (например: ${esc(chars.slice(0, 4).map(x => x.n).join(', ') || 'Стражник')}):`, defNm, 1);
-            if (!nm || !nm.trim()) return;
-            const role = await ask(`Роль (${BASE_ROLES.join(', ')}):`, BASE_ROLES[0], 1);
-            if (!role || !role.trim()) return;
-            const task = await ask('Текущая задача или бонус для сюжета:', '', 1);
-            const cost = Number(await ask('Содержание в серебре/день (0 = бесплатно):', '0', 1)) || 0;
-            base.roster.push({ name: nm.trim(), role: role.trim(), task: String(task || '').trim(), dailyCost: Math.max(0, cost) });
+            const fRoot = document.createElement('div');
+            fRoot.className = 'hw-ed';
+            fRoot.innerHTML = `<h3>Назначить NPC на роль</h3>`
+                + `<datalist id='hw-br-chars'>${chars.map(x => `<option value='${esc(x.n)}'>`).join('')}</datalist>`
+                + `<datalist id='hw-br-roles'>${BASE_ROLES.map(r => `<option value='${esc(r)}'>`).join('')}</datalist>`
+                + `<div class='flex-container'><div class='flex1'><label>Персонаж</label><input class='text_pole' list='hw-br-chars' data-bf='name' value='${esc(chars[0]?.n || '')}'></div>`
+                + `<div class='flex1'><label>Роль</label><input class='text_pole' list='hw-br-roles' data-bf='role' value='${esc(BASE_ROLES[0])}'></div></div>`
+                + `<div class='flex-container'><div class='flex1'><label>Задача / бонус</label><input class='text_pole' data-bf='task' placeholder='напр. охраняет ворота и докладывает о гостях'></div>`
+                + `<div style='width:130px'><label>Содержание (сер./д)</label><input type='number' class='text_pole' data-bf='cost' value='0'></div></div>`;
+            const fOk = await c.callGenericPopup(fRoot, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Назначить', cancelButton: 'Отмена' });
+            if (!fOk) return;
+            const nm = String(fRoot.querySelector(`[data-bf='name']`)?.value || '').trim();
+            const role = String(fRoot.querySelector(`[data-bf='role']`)?.value || '').trim();
+            if (!nm || !role) return;
+            base.roster.push({ name: nm, role, task: String(fRoot.querySelector(`[data-bf='task']`)?.value || '').trim(), dailyCost: Math.max(0, Number(fRoot.querySelector(`[data-bf='cost']`)?.value) || 0) });
             draw();
         } else if (act === 'badd') {
-            const nm = await ask('Название постройки или улучшения (напр. «Алхимическая лаборатория», «Кузница», «Сторожевая башня»):', '', 1);
-            if (!nm || !nm.trim()) return;
-            const bonus = await ask('Бонус / эффект для рассказчика (напр. «можно варить сложные зелья, +2 к алхимии»):', '', 2);
-            const inc = Number(await ask('Суточный доход в серебре (0 если без дохода):', '0', 1)) || 0;
-            const cost = Number(await ask('Суточное содержание в серебре:', '0', 1)) || 0;
-            base.buildings.push({ id: 'bl_' + Date.now().toString(36), name: nm.trim(), level: 1, bonus: String(bonus || '').trim(), dailyIncome: Math.max(0, inc), dailyCost: Math.max(0, cost) });
+            const fRoot = document.createElement('div');
+            fRoot.className = 'hw-ed';
+            fRoot.innerHTML = `<h3>Новая постройка / улучшение базы</h3>`
+                + renderAiFillBox({ key: 'bld-ai', title: 'ИИ-заполнение постройки', placeholder: 'Напр. «подземная алхимическая лаборатория с защитными рунами»…', hint: 'ИИ придумает название, игровой бонус и баланс доход/содержание.' })
+                + `<label>Название постройки</label><input class='text_pole' data-bf='name' placeholder='Алхимическая лаборатория'>`
+                + `<label>Бонус / эффект для рассказчика</label><textarea class='text_pole' rows='2' data-bf='bonus' placeholder='напр. позволяет варить сложные зелья, +2 к алхимии'></textarea>`
+                + `<div class='flex-container'><div class='flex1'><label>Доход (сер./день)</label><input type='number' class='text_pole' data-bf='inc' value='0'></div>`
+                + `<div class='flex1'><label>Содержание (сер./день)</label><input type='number' class='text_pole' data-bf='cost' value='0'></div></div>`;
+            bindAiFillBox(fRoot, 'bld-ai', async (wish) => {
+                if (!wish) { toast('warning', 'Опишите постройку'); return; }
+                const p = parsePatch(await callTech('Верни строго JSON: {"name":"Название","bonus":"Игровой эффект в 1-2 предложениях","inc":0,"cost":2}. Никакого текста кроме JSON.', wish, 350, 0.4));
+                if (p.name) fRoot.querySelector(`[data-bf='name']`).value = String(p.name).trim();
+                if (p.bonus) fRoot.querySelector(`[data-bf='bonus']`).value = String(p.bonus).trim();
+                if (Number.isFinite(Number(p.inc))) fRoot.querySelector(`[data-bf='inc']`).value = String(Math.max(0, Number(p.inc)));
+                if (Number.isFinite(Number(p.cost))) fRoot.querySelector(`[data-bf='cost']`).value = String(Math.max(0, Number(p.cost)));
+                toast('success', 'Постройка заполнена через ИИ');
+            }, toast);
+            const fOk = await c.callGenericPopup(fRoot, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Добавить', cancelButton: 'Отмена' });
+            if (!fOk) return;
+            const nm = String(fRoot.querySelector(`[data-bf='name']`)?.value || '').trim();
+            if (!nm) return;
+            base.buildings.push({ id: 'bl_' + Date.now().toString(36), name: nm, level: 1, bonus: String(fRoot.querySelector(`[data-bf='bonus']`)?.value || '').trim(), dailyIncome: Math.max(0, Number(fRoot.querySelector(`[data-bf='inc']`)?.value) || 0), dailyCost: Math.max(0, Number(fRoot.querySelector(`[data-bf='cost']`)?.value) || 0) });
             draw();
         }
     });
@@ -10020,21 +10128,33 @@ async function secretsLedgerDialog() {
             if (cl && cl.trim()) { list[idx].clues = [...(list[idx].clues || []), cl.trim()]; draw(); }
         } else if (act === 'add' || (act === 'edit' && list[idx])) {
             const cur = act === 'edit' ? list[idx] : { title: '', desc: '', status: 'hidden', knowers: [], suspects: [], clues: [] };
-            const ttl = await ask('Название тайны:', cur.title, 1);
-            if (!ttl || !ttl.trim()) return;
-            const desc = await ask('Суть тайны:', cur.desc, 2);
-            if (desc === null) return;
-            const kn = await ask('Кто ЗНАЕТ эту тайну (имена через запятую; пусто = только герой):', (cur.knowers || []).join(', '), 1);
-            if (kn === null) return;
-            const sp = await ask('Кто ПОДОЗРЕВАЕТ (имена через запятую):', (cur.suspects || []).join(', '), 1);
-            if (sp === null) return;
+            const fRoot = document.createElement('div');
+            fRoot.className = 'hw-ed';
+            fRoot.innerHTML = `<h3>${act === 'edit' ? 'Редактировать тайну' : 'Новая тайна'}</h3>`
+                + renderAiFillBox({ key: 'sec-ai', title: 'ИИ-заполнение тайны', placeholder: 'Опишите секрет или оставьте пустым, чтобы ИИ выделил интригу из последних сцен…', hint: 'ИИ заполнит название, суть, списки знающих/подозревающих и первую улику.' })
+                + `<label>Название тайны</label><input class='text_pole' data-sf='title' value='${esc(cur.title || '')}'>`
+                + `<label>Суть тайны</label><textarea class='text_pole' rows='2' data-sf='desc'>${esc(cur.desc || '')}</textarea>`
+                + `<div class='flex-container'><div class='flex1'><label>Кто ЗНАЕТ (через запятую; пусто = только герой)</label><input class='text_pole' data-sf='kn' value='${esc((cur.knowers || []).join(', '))}'></div>`
+                + `<div class='flex1'><label>Кто ПОДОЗРЕВАЕТ (через запятую)</label><input class='text_pole' data-sf='sp' value='${esc((cur.suspects || []).join(', '))}'></div></div>`;
+            bindAiFillBox(fRoot, 'sec-ai', async (wish) => {
+                const p = parsePatch(await callTech('Верни строго JSON: {"title":"Название тайны","desc":"Суть в 1-2 предложениях","knowers":["Имя"],"suspects":["Имя"]}. Никакого текста кроме JSON.', `Пожелание: ${wish || 'выдели главную тайну из последних событий'}\nКонтекст:\n${recentText(4).slice(-1400)}`, 450, 0.35));
+                if (p.title) fRoot.querySelector(`[data-sf='title']`).value = String(p.title).trim();
+                if (p.desc) fRoot.querySelector(`[data-sf='desc']`).value = String(p.desc).trim();
+                if (Array.isArray(p.knowers)) fRoot.querySelector(`[data-sf='kn']`).value = p.knowers.join(', ');
+                if (Array.isArray(p.suspects)) fRoot.querySelector(`[data-sf='sp']`).value = p.suspects.join(', ');
+                toast('success', 'Тайна заполнена через ИИ');
+            }, toast);
+            const fOk = await c.callGenericPopup(fRoot, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
+            if (!fOk) return;
+            const ttl = String(fRoot.querySelector(`[data-sf='title']`)?.value || '').trim();
+            if (!ttl) return;
             const obj = {
                 id: cur.id || ('sc_' + Date.now().toString(36)),
-                title: ttl.trim().slice(0, 80),
-                desc: desc.trim().slice(0, 320),
+                title: ttl.slice(0, 80),
+                desc: String(fRoot.querySelector(`[data-sf='desc']`)?.value || '').trim().slice(0, 320),
                 status: cur.status || 'hidden',
-                knowers: kn.split(',').map(x => x.trim()).filter(Boolean),
-                suspects: sp.split(',').map(x => x.trim()).filter(Boolean),
+                knowers: String(fRoot.querySelector(`[data-sf='kn']`)?.value || '').split(',').map(x => x.trim()).filter(Boolean),
+                suspects: String(fRoot.querySelector(`[data-sf='sp']`)?.value || '').split(',').map(x => x.trim()).filter(Boolean),
                 clues: cur.clues || [],
             };
             if (act === 'edit') list[idx] = obj; else list.unshift(obj);
@@ -10066,11 +10186,12 @@ async function tacticalModeDialog() {
         ).join('');
         const unitsHtml = tac.units.map((u, idx) =>
             `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${idx + 1}. ${esc(u.name)} (иниц. ${u.init})</b>`
-            + `<span class='hw-sv-btns'><button type='button' class='hw-cmd-fill' data-tu='hp-10' data-i='${idx}'>-10 HP</button><button type='button' class='hw-cmd-fill' data-tu='hp+10' data-i='${idx}'>+10 HP</button><button type='button' class='hw-cmd-fill' data-tu='pos' data-i='${idx}' title='Позиция'>Поз.</button><button type='button' class='hw-cmd-fill' data-tu='del' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></span></div>`
-            + `<div class='hw-diff-row'><small>HP: <b>${u.hp}/${u.maxHp}</b> · Энергия/Мана: <b>${u.mp}/${u.maxMp}</b> · Позиция: <b>${esc(u.pos || 'рядом')}</b>${u.note ? ` · ${esc(u.note)}` : ''}</small></div></div>`
+            + `<span class='hw-sv-btns'><button type='button' class='hw-cmd-fill' data-tu='hp-10' data-i='${idx}'>-10HP</button><button type='button' class='hw-cmd-fill' data-tu='hp+10' data-i='${idx}'>+10HP</button><button type='button' class='hw-cmd-fill' data-tu='mp-10' data-i='${idx}'>-10MP</button><button type='button' class='hw-cmd-fill' data-tu='mp+10' data-i='${idx}'>+10MP</button><button type='button' class='hw-cmd-fill' data-tu='pos' data-i='${idx}' title='Позиция и заметка'>Поз.</button><button type='button' class='hw-cmd-fill' data-tu='del' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></span></div>`
+            + `<div class='hw-diff-row'><small>HP: <b>${u.hp}/${u.maxHp}</b> · MP: <b>${u.mp}/${u.maxMp}</b> · Позиция: <b>${esc(u.pos || 'рядом')}</b>${u.note ? ` · ${esc(u.note)}` : ''}</small></div></div>`
         ).join('') || `<p class='hw-ed-note'>Участников нет — нажмите «Собрать из сцены».</p>`;
         root.innerHTML = `<h3><i class='fa-solid fa-shield'></i> Тактический / Боевой режим <small>(Alt+T · Раунд ${tac.round})</small></h3>`
-            + `<label class='checkbox_label'><input type='checkbox' data-tact='active'${tac.active ? ' checked' : ''}> Активировать тактический режим (подмешивает масштаб раундов и компактную полосу в HUD)</label>`
+            + `<label class='checkbox_label'><input type='checkbox' data-tact='active'${tac.active ? ' checked' : ''}> Активировать тактический режим (масштаб раундов + полоса в HUD)</label>`
+            + `<label class='checkbox_label'><input type='checkbox' data-tact='autoround'${tac.autoRound !== false ? ' checked' : ''}> Автоматически переключать раунд после каждого ответа рассказчика</label>`
             + `<div class='hw-gr-chips'>${modeBtns}</div>`
             + `<div class='hw-ed-scnbar'>`
             + `<button type='button' class='menu_button hw-mb-primary' data-tact='next-round'><i class='fa-solid fa-forward-step'></i> Следующий раунд (+${tac.stepSec} сек)</button>`
@@ -10081,6 +10202,7 @@ async function tacticalModeDialog() {
 
     root.addEventListener('change', (ev) => {
         if (ev.target?.dataset?.tact === 'active') tac.active = !!ev.target.checked;
+        else if (ev.target?.dataset?.tact === 'autoround') tac.autoRound = !!ev.target.checked;
     });
     root.addEventListener('click', async (ev) => {
         const tm = ev.target.closest('[data-tm]');
@@ -10114,6 +10236,8 @@ async function tacticalModeDialog() {
             if (!u) return;
             if (tu.dataset.tu === 'hp-10') u.hp = Math.max(0, u.hp - 10);
             else if (tu.dataset.tu === 'hp+10') u.hp = Math.min(u.maxHp, u.hp + 10);
+            else if (tu.dataset.tu === 'mp-10') u.mp = Math.max(0, u.mp - 10);
+            else if (tu.dataset.tu === 'mp+10') u.mp = Math.min(u.maxMp, u.mp + 10);
             else if (tu.dataset.tu === 'del') tac.units.splice(idx, 1);
             else if (tu.dataset.tu === 'pos') {
                 const np = await ask(`Позиция и состояние для «${esc(u.name)}»:`, u.pos || '', 1);
@@ -11400,26 +11524,58 @@ async function recapAndChaptersDialog() {
 async function stateDoctorDialog() {
     const c = C();
     const st = findState().state;
+    const md = c.chatMetadata || {};
     const issues = runStateDoctor(st, { parseT, getItemHolders });
+    const legacyArc = Array.isArray(md.hw_arc) && md.hw_arc.length > 0;
+    const legacySaves = (md.hw_saves || []).filter(sv => sv && sv.state && !sv.gzState).length;
+    const stateMsgs = (c.chat || []).filter(m => m?.extra?.hw_state).length;
+    if (legacyArc || legacySaves > 0 || stateMsgs > 12) {
+        issues.push({
+            id: 'storage_bloat',
+            sev: 'warn',
+            fixable: true,
+            title: `Оптимизация веса чата (${stateMsgs} снимков${legacyArc ? ', несжатый архив' : ''}${legacySaves ? `, ${legacySaves} несжатых сейвов` : ''})`,
+            desc: 'Сжатие в gzip и очистка старых снимков ускорит сохранение и снизит нагрузку на память сервера.',
+        });
+    }
     const root = document.createElement('div');
     root.className = 'hw-aside';
-    root.innerHTML = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек (аудит мира)</h3>`
+    root.innerHTML = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек и Оптимизатор</h3>`
         + (issues.length
-            ? `<div class='hw-diff-list'>${issues.map(it => `<div class='hw-diff-card'><b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b><div class='hw-diff-row'>${esc(it.desc)}</div></div>`).join('')}</div>`
-                + (issues.some(x => x.fixable) ? `<div class='hw-mb-acts'><button type='button' class='menu_button hw-mb-primary' data-docfix='1'><i class='fa-solid fa-wand-magic-sparkles'></i> Автоисправить найденные проблемы</button></div>` : '')
-            : `<div class='hw-mb-ok'><i class='fa-solid fa-circle-check'></i> Карточки, ярлыки, таймеры и списки присутствующих в полном порядке!</div>`);
-    let doFix = false;
+            ? `<div class='hw-diff-list'>${issues.map(it =>
+                `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b>`
+                + (it.actionEnt ? `<button type='button' class='hw-cmd-btn' data-doccryst='${esc(it.actionEnt)}'>💎 Сжать</button>` : '')
+                + `</div><div class='hw-diff-row'>${esc(it.desc)}</div></div>`
+            ).join('')}</div>`
+                + (issues.some(x => x.fixable) ? `<div class='hw-mb-acts'><button type='button' class='menu_button hw-mb-primary' data-docfix='1'><i class='fa-solid fa-wand-magic-sparkles'></i> Автоисправить и сжать всё</button></div>` : '')
+            : `<div class='hw-mb-ok'><i class='fa-solid fa-circle-check'></i> Карточки, ярлыки, таймеры, эффекты и вес чата в полном порядке!</div>`);
+    let doFix = false, crystEnt = '';
     root.addEventListener('click', (ev) => {
-        if (ev.target.closest('[data-docfix]')) {
-            doFix = true;
-            root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
-        }
+        const cr = ev.target.closest('[data-doccryst]');
+        if (cr) { crystEnt = cr.dataset.doccryst; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
+        if (ev.target.closest('[data-docfix]')) { doFix = true; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); }
     });
-    await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, okButton: 'Закрыть' });
+    await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
+    if (crystEnt) { await crystallizeEntityDialog(crystEnt); return; }
     if (doFix) {
         let count = 0;
-        await mutate(st2 => { count = applyDoctorFixes(st2, { parseT }); });
-        toast('success', `Автоисправлено проблем: ${count}`);
+        const healFxTimers = (st2) => {
+            let n = 0;
+            for (const fx of st2.fx || []) {
+                if (!fx || fx.active === false || fx.inPhase0 || fx.stageUntil || (Number(fx.stage) || 0) <= 0) continue;
+                const g = findGrimForFx(fx);
+                const br = resolveFxBranch(g?.mech, fx);
+                const stObj = br?.stages?.[Math.min(br.stages.length, Number(fx.stage)) - 1];
+                const u = calcStageUntil(fx.updatedAt || st2.time, stObj);
+                if (u) { fx.stageUntil = u; n++; }
+            }
+            return n;
+        };
+        await mutate(st2 => { count = applyDoctorFixes(st2, { parseT, healFxTimers }); });
+        const opt = await optimizeChatStorage(c, { hydrateArchiveAsync, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
+        await scheduleSaveMetadata(C, true);
+        await scheduleSaveChat(C, true);
+        toast('success', `Исправлено проблем: ${count}; сжато/очищено ${opt.savedKb} КБ памяти чата`);
     }
 }
 
@@ -11531,6 +11687,7 @@ async function matrixDialog() {
     if (!picked) return;
     if (picked.act === 'goto') openEntityCard(picked.ent);
     else if (picked.act === 'edit-know') editAttr(picked.ent, picked.key);
+    else if (picked.act === 'insight') npcInsightDialog(picked.ent);
 }
 
 async function newQuestDialog() {
@@ -13246,7 +13403,9 @@ function onClick(ev) {
         case 'tac-off': mutate(st => { ensureTactical(st).active = false; }); break;
         case 'base': baseRosterDialog(); break;
         case 'secrets': secretsLedgerDialog(); break;
-        case 'world-tick': worldTickDialog(8); break;
+        case 'world-tick': worldTickDialog(pendingWorldTickHours || 8); pendingWorldTickHours = 0; renderLeftOnly(); break;
+        case 'world-tick-go': { const h = pendingWorldTickHours || 8; pendingWorldTickHours = 0; renderLeftOnly(); worldTickDialog(h); break; }
+        case 'world-tick-skip': pendingWorldTickHours = 0; renderLeftOnly(); break;
         case 'encounter': roadEncounterDialog(); break;
         case 'volume': volumeTransferDialog(); break;
         case 'eco': economyAndWorldSimDialog(); break;
@@ -13833,16 +13992,22 @@ function buildDom() {
         else if (k === 'KeyT') { ev.preventDefault(); tacticalModeDialog(); }
         else if (k === 'KeyX') { ev.preventDefault(); if (narrow()) { openR = !openR; if (openR) { openL = false; openGrim = false; } } else { cfg().rightMin = !cfg().rightMin; saveCfg(); } applyLayout(); }
     });
-    window.addEventListener('resize', applyLayout);
+    let resizeTimer = null;
+    window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(applyLayout, 90); }, { passive: true });
     const chatEl = document.getElementById('chat');
     if (chatEl) {
-        let t = null;
+        let t = null, rafId = 0;
         new MutationObserver(() => {
             if (decorating || !isActive() || document.hidden) return;
             const fastOnly = generating;
-            decorateSayFast(false, fastOnly);
+            if (!rafId) {
+                rafId = requestAnimationFrame(() => {
+                    rafId = 0;
+                    if (!decorating && isActive() && !document.hidden) decorateSayFast(false, fastOnly);
+                });
+            }
             clearTimeout(t);
-            t = setTimeout(() => decorateExtras(fastOnly), fastOnly ? 140 : 80);
+            t = setTimeout(() => decorateExtras(fastOnly), fastOnly ? 220 : 90);
         }).observe(chatEl, { childList: true, subtree: true });
         // Клик по иконке (или имени) персонажа/героя в ленте чата открывает его вкладку и карточку характеристик
         chatEl.addEventListener('click', (ev) => {
@@ -13962,7 +14127,7 @@ function bindEvents() {
     const { eventSource, eventTypes } = C();
     bindEdgeSwipeGestures();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).catch(() => {}); mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).catch(() => {}); mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -14041,6 +14206,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v20.6 готов:', S.title);
+        console.log('[HW] HW Engine v20.7 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

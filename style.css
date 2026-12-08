@@ -4582,3 +4582,34 @@ body.hw-on #hw-left > * {
     font-size: 11.5px;
     color: #b4e6ff;
 }
+
+
+/* ---- v20.7: Подсветка строки Ctrl+K при навигации стрелками и плашка фоновой симуляции ---- */
+.hw-ws-row.active {
+    border-color: var(--hw-gold, #e6b95c) !important;
+    background: rgba(230, 185, 92, .16) !important;
+}
+.hw-wtick-pill {
+    margin-top: 6px;
+    padding: 5px 9px;
+    border-radius: 10px;
+    background: rgba(92, 200, 255, .14);
+    border: 1px solid rgba(92, 200, 255, .48);
+    color: #cdeeff;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11.5px;
+    font-weight: 600;
+}
+.hw-wtick-pill i { color: #7cc8ff; margin-right: 4px; }
+.hw-wtick-pill button {
+    border: 0;
+    background: none;
+    color: #9ed4f5;
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0 3px;
+}
+.hw-wtick-pill button:hover { color: #fff; }
