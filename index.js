@@ -6829,7 +6829,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
         + `\n   • СОЗДАНИЕ ("set"): ставь для (а) любых временных эффектов [ВРЕМЕННО]/[ЭФФЕКТ] со сроком, (б) ступеней/триггеров без записи в "fx", (в) всех договорённостей, планов, встреч, поездок и возвращений NPC (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй в "timers" этапы механик, которые уже ведутся в "fx", и НЕ пиши таймеры в «Мир / Время».`
         + `\n   • ОБЯЗАТЕЛЬНАЯ ОТМЕНА И ПЕРЕНОС ("remove"): на КАЖДОМ ходе проверяй список АКТИВНЫХ ТАЙМЕРОВ выше! Если запланированное событие УЖЕ ПРОИЗОШЛО РАНЬШЕ СРОКА (например, договорились пойти на рыбалку через 2 дня, но сходили сегодня), было ОТМЕНЕНО, выполнено досрочно, потеряло смысл или ПЕРЕНЕСЕНО на другую дату — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Точное название таймера"]} (а при переносе дополнительно укажи новую дату в "set")!`
         + `\n4) ГРУППЫ И ВКЛАДКИ:`
-        + `\n   • «Предметы» — материальные вещи, снаряжение, алхимия, артефакты, а также ЛЮБЫЕ памятные, особо значимые, важные, личные и сакральные вещи для {{user}} и знакомых персонажей (реликвии, дорогие подарки, обереги, письма, знаки клятвы — даже без магии). В «Владелец и место» чётко пиши носителя или комнату; дополнительно передавай точные ключи "holder":"Имя" (на ком надето / кто держит, иначе "") или "locKey":"Дом / 2-й этаж" (где лежит).`
+        + `\n   • «Предметы» — материальные вещи, снаряжение, алхимия, артефакты, а также ЛЮБЫЕ памятные, особо значимые, важные, личные и сакральные вещи для {{user}} и знакомых персонажей (реликвии, дорогие подарки, обереги, письма, знаки клятвы — даже без магии). В «Владелец и место» чётко пиши носителя или комнату; дополнительно передавай точные ключи "holder":"Имя" (на ком надето, вставлено, проколото, закреплено или кто держит при себе — передавай "holder":"Имя носителя" и "locKey":"", НЕ указывай "locKey" комнаты/двора, где стоит этот персонаж!) или "locKey":"Дом / 2-й этаж" (ТОЛЬКО если вещь лежит/хранится отдельно в помещении, не на персонаже).`
         + `\n   • ДЛЯ ДЛИННЫХ ПОЛЕЙ (установки, экипировка, комнаты): чтобы не потерять старые ярлыки, можно вместо перезаписи передавать {"append":"новый ярлык/строка", "remove":"название снятого"}.`
         + `\n   • «Локации» — важные места, базы, поселения, а также памятные, особо значимые, тайные и сакральные места для {{user}} и знакомых персонажей (святилища, алтари, родовые места, места клятв и переломных встреч). Вложенные разделы оформляй через « / » (в Усадьбе Сильверов: "Дом / 1-й этаж", "Дом / 2-й этаж", "Дом / Купальня", "Дом / Чердак", "Подвал / Погреб и вход", "Подвал / К1" … "Подвал / К6", "Двор / Ограда и территория", "Двор / Сарай и сад", "Мастерская", "Склад", "Баня", "Облик и устав").`
         + `\n   • НЕ создавай карточки в группе «Механики» — сложные эффекты хранятся в Гримуаре и ведутся движком в "fx".`
@@ -6968,10 +6968,10 @@ function setAttr(ent, name, value, chg) {
         const oldPos = `${ent.holder || ''}|${ent.locKey || ''}`;
         if (name === 'holder') {
             const h = String(value ?? '').trim();
-            if (h) { ent.holder = h; delete ent.locKey; } else delete ent.holder;
+            if (h) { ent.holder = h; delete ent.locKey; delete ent.posManual; } else delete ent.holder;
         } else {
             const lk = String(value ?? '').trim();
-            if (lk) { ent.locKey = lk; delete ent.holder; } else delete ent.locKey;
+            if (lk) { ent.locKey = lk; delete ent.holder; delete ent.posManual; } else delete ent.locKey;
         }
         const newPos = `${ent.holder || ''}|${ent.locKey || ''}`;
         if (chg && oldPos !== newPos) (chg[ent.n] = chg[ent.n] || {})['Положение'] = oldPos.replace(/^\||\|$/g, '');
@@ -8175,13 +8175,18 @@ function isItemLeftInLocation(rawText, strict = false) {
     return roomRe.test(low);
 }
 function findExplicitItemWearer(chars, rawText) {
-    const cleaned = stripNonCurrentLocClauses(rawText);
+    let cleaned = stripNonCurrentLocClauses(rawText);
+    if (!cleaned) return null;
+    // Убираем упоминания снятия/извлечения с тела («снято с шеи Розы», «вынуто из сосков ...»)
+    cleaned = cleaned.replace(/(?:снят|вынут|извлеч[ёе]н|вытащен|сорван)[а-яё]*\s+(?:с|со|из)\s+[^.,;()\n]+/gi, ' ').replace(/\s+/g, ' ').trim();
     if (!cleaned) return null;
     const pName = String(C().name1 ?? '').trim();
-    // Сначала проверяем НЕ-героев (если написано «Хозяин: герой, но надето на Розу», побеждает Роза), затем героя
+    // Сначала проверяем НЕ-героев (если написано «Хозяин: герой, вставлено в соски Розы», побеждает Роза), затем героя
     const ordered = [...chars.filter(c => !c.p), ...chars.filter(c => c.p)];
-    const bodyPart = '(?:шее|руке|руках|пальце|пальцах|запясть[еи]|поясе|голове|теле|груди|талии|ноге|лодыжке|плече|ушах|ухе|соск[ае]х|кармане|сумке)';
+    const bodyPart = '(?:ше[еию]|рук(?:е|и|ах|у)?|пальц(?:е|ах|ы|у|ев)|запясть[еия]х?|пояс[еуа]?|голов[еуы]|тел[еуа]|груд[иья]|тали[ию]|ног(?:е|и|у|а|ах)?|лодыжк[еиуа]х?|плеч(?:е|ах|а|у)?|уш(?:ах|ей|и|ам)|ух[еоа]|мочк[еиуа]х?|соск(?:ах|ех|и|а|у|ов)|клитор[еау]?(?:ом)?|кожиц[еуы]\\s+над\\s+клитор[а-яё]*|капюшон[еау]?\\s+клитор[а-яё]*|пупк[еау]|губ(?:е|у|ах|ы)?|язык[еау]|нос[уеа]?|бров[иьей]х?|кож[еу]|лон[еоа]|влагалищ[еау]|анус[еау]?|рту|рот|б[ёе]др(?:ах|а|е|у)?|живот[еау]|спин[еуы]|волос(?:ах|ы)?|кармане|карманах|сумк[еиу])';
+    const wearVerb = '(?:(?:на|о)дет[а-яё]*|натянут[а-яё]*|заст[ёе]гнут[а-яё]*|закрепл[ёе]н[а-яё]*|прист[ёе]гнут[а-яё]*|повязан[а-яё]*|обмотан[а-яё]*|вставлен[а-яё]*|продет[а-яё]*|проколот[а-яё]*|вживл[ёе]н[а-яё]*|вшит[а-яё]*|введ[ёе]н[а-яё]*|зафиксирован[а-яё]*)';
     for (const ch of ordered) {
+        if (isNegatedMention(cleaned, ch.n)) continue;
         const tokens = [];
         if (ch.p) {
             tokens.push('\\{\\{user\\}\\}', 'геро[йяюе]', 'владык[аиеу]', 'себе', 'себя');
@@ -8195,8 +8200,9 @@ function findExplicitItemWearer(chars, rawText) {
         if (!tokens.length) continue;
         const whoPat = `(?:${tokens.join('|')})(?![а-яёa-z0-9_])`;
         const wearRe = new RegExp(
-            `(?:(?:на|о)дет[а-яё]*\\s+на|натянут[а-яё]*\\s+на|заст[ёе]гнут[а-яё]*\\s+на|закрепл[ёе]н[а-яё]*\\s+на|носит|сейчас\\s+(?:на|у)|передан[а-яё]*|отдан[а-яё]*|вруч[ёе]н[а-яё]*|на\\s+${bodyPart}\\s+у|в\\s+${bodyPart}\\s+у|при\\s+себе\\s+у)\\s+${whoPat}`
-            + `|(?:(?:на|о)дет[а-яё]*|заст[ёе]гнут[а-яё]*)\\s+на\\s+${bodyPart}\\s+${whoPat}`
+            `(?:${wearVerb}\\s+(?:на|в|во|через|под|над|к)|носит|сейчас\\s+(?:на|у)|передан[а-яё]*|отдан[а-яё]*|вруч[ёе]н[а-яё]*|при\\s+себе\\s+у)\\s+${whoPat}`
+            + `|${wearVerb}\\s+(?:на|в|во|через|под|над|к)\\s+(?:[а-яё]+\\s+){0,3}${bodyPart}(?:\\s+у)?\\s+${whoPat}`
+            + `|(?:^|[^а-яёa-z0-9_])(?:на|в|во|над|под|через)\\s+(?:[а-яё]+\\s+){0,2}${bodyPart}(?:\\s+у)?\\s+${whoPat}`
             + `|(?:^|[^а-яёa-z0-9_])у\\s+${whoPat}\\s+(?:на\\s+${bodyPart}|в\\s+${bodyPart}|при\\s+себе|с\\s+собой)`
             + (!ch.p ? `|(?:[,;(—–]|(?:^|[^а-яё])но(?![а-яё]))\\s*(?:на|у)\\s+${whoPat}` : `|(?:^|[^а-яё])(?:на\\s+себе|при\\s+себе|с\\s+собой)(?![а-яё])`),
             'i'
@@ -8257,12 +8263,20 @@ function getItemHolders(st, itemEnt) {
         const exact = findEnt(st, itemEnt.holder);
         if (exact && exact.g === 'Characters') return { chars: [exact], loc: null, explicit: true };
     }
-    if (itemEnt.locKey && String(itemEnt.locKey).trim()) {
-        const exactLoc = resolveLocByKey(st, itemEnt.locKey);
-        if (exactLoc) return { chars: [], loc: exactLoc, explicit: true };
-    }
     const ownerKeys = ['Владелец и место', 'Владелец', 'Носитель', 'Местоположение'];
     const ownerFields = ownerKeys.map(k => itemEnt.a?.[k]).filter(Boolean).join(' ').trim();
+    if (itemEnt.locKey && String(itemEnt.locKey).trim()) {
+        const exactLoc = resolveLocByKey(st, itemEnt.locKey);
+        if (exactLoc) {
+            if (!itemEnt.posManual && ownerFields) {
+                const wornChar = findExplicitItemWearer(chars, ownerFields);
+                if (wornChar && !isItemLeftInLocation(ownerFields, true)) {
+                    return { chars: [wornChar], loc: null };
+                }
+            }
+            return { chars: [], loc: exactLoc, explicit: true };
+        }
+    }
     const otherFields = Object.entries(itemEnt.a || {})
         .filter(([k, v]) => !ownerKeys.includes(k) && v)
         .map(([, v]) => String(v))
@@ -8328,7 +8342,7 @@ function getItemHolders(st, itemEnt) {
     }
 
     // 4) Если в поле владельца упоминается только формальное «хозяин/принадлежит», но карточка локации явно содержит этот предмет — показываем локацию
-    const formalOwnerOnly = /(?:хозяин|владелец|собственност|принадлеж)/i.test(ownerFields) && !/(?:у\s+себя|на\s+себе|при\s+себе|с\s+собой|носит|(?:на|о)дет)/i.test(ownerFields);
+    const formalOwnerOnly = /(?:хозяин|владелец|собственност|принадлеж)/i.test(ownerFields) && !/(?:у\s+себя|на\s+себе|при\s+себе|с\s+собой|носит|(?:на|о)дет|вставлен|продет|проколот|вживл[ёе]н|вшит|введ[ёе]н|заст[ёе]гнут|закрепл[ёе]н|прист[ёе]гнут)/i.test(ownerFields);
     if (formalOwnerOnly && (loc || locFromCards)) {
         const bestLoc = (loc && loc.attrKey) ? loc : (locFromCards || loc);
         return { chars: [], loc: bestLoc };
@@ -13768,9 +13782,9 @@ function buildDom() {
                 mutate(st => {
                     const e = st.ents.find(x => x.n === entName);
                     if (!e) return false;
-                    if (val === 'auto') { delete e.holder; delete e.locKey; }
-                    else if (val.startsWith('char:')) { e.holder = val.slice(5); delete e.locKey; }
-                    else if (val.startsWith('loc:')) { e.locKey = val.slice(4); delete e.holder; }
+                    if (val === 'auto') { delete e.holder; delete e.locKey; delete e.posManual; }
+                    else if (val.startsWith('char:')) { e.holder = val.slice(5); delete e.locKey; e.posManual = true; }
+                    else if (val.startsWith('loc:')) { e.locKey = val.slice(4); delete e.holder; e.posManual = true; }
                 });
             }
         } else if (ch === 'fx-branch') {
@@ -14206,6 +14220,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v20.7 готов:', S.title);
+        console.log('[HW] HW Engine v20.7.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
