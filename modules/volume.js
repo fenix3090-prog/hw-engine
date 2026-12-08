@@ -1,0 +1,221 @@
+// HW Engine v20.6 — Перенос мира в «Том 2» (с метаданными SillyTavern/расширений) и Оптимизатор веса чата
+import { esc, clone } from './utils.js';
+import { compressJsonObj, decompressJsonObj } from './compression.js';
+
+const SKIP_EXT_META_KEYS = new Set([
+    'chat_id', 'integrity', 'tainted', 'timedWorldInfo',
+    'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache',
+    'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
+    'note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role',
+    'world_info', 'memory', 'summary', 'vectors',
+]);
+
+export function collectExternalMetaKeys(chatMetadata) {
+    if (!chatMetadata || typeof chatMetadata !== 'object') return [];
+    return Object.keys(chatMetadata).filter(k => !SKIP_EXT_META_KEYS.has(k) && chatMetadata[k] !== undefined && chatMetadata[k] !== null);
+}
+
+export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsync, stripNarr, sub }) {
+    const md = ctx?.chatMetadata || {};
+    const arc = await hydrateArchiveAsync(md);
+    const arcGz = arc.length ? await compressJsonObj(arc) : null;
+    const cleanSt = clone(st);
+    const stGz = await compressJsonObj(cleanSt);
+
+    const prologueCount = Math.max(0, Math.min(20, Number(opts.prologueCount) || 6));
+    const coreMsgs = (ctx?.chat || []).filter(m => m && !m.is_system);
+    const prologue = prologueCount > 0
+        ? coreMsgs.slice(-prologueCount).map(m => ({
+            is_user: !!m.is_user,
+            name: String(m.name || ''),
+            text: sub(stripNarr(m.mes || '')).trim().slice(0, 2400),
+        })).filter(x => x.text)
+        : [];
+
+    const stMeta = {};
+    if (opts.keepAuthorNote !== false) {
+        for (const k of ['note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role']) {
+            if (md[k] !== undefined) stMeta[k] = clone(md[k]);
+        }
+    }
+    if (opts.keepWorldInfo !== false && md.world_info !== undefined) {
+        stMeta.world_info = clone(md.world_info);
+    }
+    if (opts.keepSummarize !== false) {
+        if (md.memory !== undefined) stMeta.memory = clone(md.memory);
+        if (md.summary !== undefined) stMeta.summary = clone(md.summary);
+    }
+    const extraExt = {};
+    if (opts.keepOtherExt !== false) {
+        for (const k of collectExternalMetaKeys(md)) {
+            try { extraExt[k] = clone(md[k]); } catch (_) {}
+        }
+    }
+
+    return {
+        format: 'hw-engine-volume',
+        version: '20.6',
+        exportedAt: new Date().toISOString(),
+        sourceChat: String(ctx?.getCurrentChatId?.() || ''),
+        charName: String(ctx?.characters?.[ctx?.characterId]?.name || ''),
+        gameTime: String(st?.time || ''),
+        loc: String(st?.loc || ''),
+        hw: {
+            gzState: stGz || undefined,
+            state: stGz ? undefined : cleanSt,
+            hw_img: clone(md.hw_img || {}),
+            hw_img_hist: clone(md.hw_img_hist || {}),
+            hw_bg: md.hw_bg || '',
+            hw_bg_loc: md.hw_bg_loc || '',
+            hw_bg_cache: clone(md.hw_bg_cache || {}),
+            hw_chapters: clone(md.hw_chapters || {}),
+            hw_notes: clone(md.hw_notes || null),
+            hw_names: clone(md.hw_names || null),
+            hw_force: md.hw_force,
+            hw_arc_gz: arcGz || undefined,
+            hw_arc: arcGz ? undefined : arc,
+        },
+        stMeta,
+        extraExt,
+        prologue,
+    };
+}
+
+export function downloadVolumePackage(pkg, titleHint = 'volume-2') {
+    const safeName = String(titleHint || 'volume-2').replace(/[^a-zA-Zа-яА-ЯёЁ0-9_-]+/g, '_').slice(0, 40) || 'hw_volume';
+    const blob = new Blob([JSON.stringify(pkg)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${safeName}.hwvol.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAsync, scheduleSaveMetadata, scheduleSaveChat }) {
+    if (!pkg || pkg.format !== 'hw-engine-volume' || !pkg.hw) {
+        throw new Error('Неверный формат файла тома (.hwvol.json)');
+    }
+    const st = pkg.hw.gzState ? await decompressJsonObj(pkg.hw.gzState) : clone(pkg.hw.state);
+    if (!st || !Array.isArray(st.ents)) throw new Error('В файле тома повреждено состояние мира');
+
+    const md = ctx.chatMetadata = ctx.chatMetadata || {};
+    md.hw_init = st;
+    if (pkg.hw.hw_img) md.hw_img = clone(pkg.hw.hw_img);
+    if (pkg.hw.hw_img_hist) md.hw_img_hist = clone(pkg.hw.hw_img_hist);
+    if (pkg.hw.hw_bg) md.hw_bg = pkg.hw.hw_bg;
+    if (pkg.hw.hw_bg_loc) md.hw_bg_loc = pkg.hw.hw_bg_loc;
+    if (pkg.hw.hw_bg_cache) md.hw_bg_cache = clone(pkg.hw.hw_bg_cache);
+    if (pkg.hw.hw_chapters) md.hw_chapters = clone(pkg.hw.hw_chapters);
+    if (pkg.hw.hw_notes) md.hw_notes = clone(pkg.hw.hw_notes);
+    if (pkg.hw.hw_names) md.hw_names = clone(pkg.hw.hw_names);
+    if (pkg.hw.hw_force !== undefined) md.hw_force = pkg.hw.hw_force;
+    if (pkg.hw.hw_arc_gz) { md.hw_arc_gz = pkg.hw.hw_arc_gz; delete md.hw_arc; }
+    else if (Array.isArray(pkg.hw.hw_arc)) { md.hw_arc = clone(pkg.hw.hw_arc); delete md.hw_arc_gz; }
+
+    let restoredExtCount = 0;
+    if (opts.applyStMeta !== false && pkg.stMeta && typeof pkg.stMeta === 'object') {
+        for (const [k, v] of Object.entries(pkg.stMeta)) {
+            md[k] = clone(v);
+            restoredExtCount++;
+        }
+    }
+    if (opts.applyOtherExt !== false && pkg.extraExt && typeof pkg.extraExt === 'object') {
+        for (const [k, v] of Object.entries(pkg.extraExt)) {
+            if (!SKIP_EXT_META_KEYS.has(k)) {
+                md[k] = clone(v);
+                restoredExtCount++;
+            }
+        }
+    }
+
+    // Если в текущем чате уже есть последнее сообщение ИИ (например стартовое), привязываем состояние и туда
+    const chat = ctx.chat || [];
+    let lastAiIdx = -1;
+    for (let i = chat.length - 1; i >= 0; i--) {
+        if (chat[i] && !chat[i].is_user && !chat[i].is_system) { lastAiIdx = i; break; }
+    }
+    if (opts.insertPrologue !== false && Array.isArray(pkg.prologue) && pkg.prologue.length && chat.length <= 2 && lastAiIdx >= 0) {
+        const recapText = `[ТОМ 2 — ПРОДОЛЖЕНИЕ ИСТОРИИ (${pkg.gameTime || st.time}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
+            + pkg.prologue.map(p => (p.is_user ? `> **${p.name || 'Герой'}:** ${p.text}` : p.text)).join('\n\n---\n\n');
+        chat[lastAiIdx].mes = recapText;
+        chat[lastAiIdx].extra = chat[lastAiIdx].extra || {};
+        chat[lastAiIdx].extra.hw_state = clone(st);
+    } else if (lastAiIdx >= 0) {
+        chat[lastAiIdx].extra = chat[lastAiIdx].extra || {};
+        chat[lastAiIdx].extra.hw_state = clone(st);
+    }
+
+    await hydrateArchiveAsync(md);
+    await scheduleSaveMetadata(() => ctx, true);
+    await scheduleSaveChat(() => ctx, true);
+    return { st, restoredExtCount, prologueUsed: !!(opts.insertPrologue !== false && pkg.prologue?.length && chat.length <= 2) };
+}
+
+export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, keepStates = 5, milestoneEvery = 40 } = {}) {
+    const chat = ctx?.chat || [];
+    const md = ctx?.chatMetadata || {};
+    const sizeOf = (o) => { try { return JSON.stringify(o || {}).length; } catch (_) { return 0; } };
+    const beforeBytes = sizeOf(chat) + sizeOf(md);
+
+    let prunedStates = 0, prunedSwipes = 0, compressedItems = 0;
+
+    // 1. Очистка старых hw_state и hw_swipes
+    const stateIdxs = [];
+    chat.forEach((m, i) => { if (m?.extra?.hw_state) stateIdxs.push(i); });
+    const keepSet = new Set(stateIdxs.slice(-Math.max(3, keepStates)));
+    const keepSwipeSet = new Set(stateIdxs.slice(-2));
+    for (const i of stateIdxs) {
+        if (!keepSet.has(i) && (milestoneEvery <= 0 || i % milestoneEvery !== 0)) {
+            delete chat[i].extra.hw_state;
+            delete chat[i].extra.hw_src;
+            prunedStates++;
+        }
+        if (!keepSwipeSet.has(i) && chat[i]?.extra?.hw_swipes) {
+            delete chat[i].extra.hw_swipes;
+            prunedSwipes++;
+        }
+    }
+
+    // 2. Сжатие несжатого архива hw_arc -> hw_arc_gz
+    if (Array.isArray(md.hw_arc) && md.hw_arc.length) {
+        const gz = await compressJsonObj(md.hw_arc);
+        if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; compressedItems++; }
+    }
+
+    // 3. Сжатие старых несжатых сейвов в hw_saves
+    if (Array.isArray(md.hw_saves)) {
+        for (const sv of md.hw_saves) {
+            if (sv && sv.state && !sv.gzState) {
+                const gz = await compressJsonObj(sv.state);
+                if (gz) { sv.gzState = gz; delete sv.state; compressedItems++; }
+            }
+        }
+    }
+
+    // 4. Ограничение кэша фонов и истории портретов (убираем раздутие метаданных)
+    if (md.hw_bg_cache && typeof md.hw_bg_cache === 'object') {
+        const keys = Object.keys(md.hw_bg_cache);
+        if (keys.length > 10) {
+            for (const k of keys.slice(0, keys.length - 10)) delete md.hw_bg_cache[k];
+        }
+    }
+    if (md.hw_img_hist && typeof md.hw_img_hist === 'object') {
+        for (const [k, arr] of Object.entries(md.hw_img_hist)) {
+            if (Array.isArray(arr) && arr.length > 4) md.hw_img_hist[k] = arr.slice(0, 4);
+        }
+    }
+
+    await hydrateArchiveAsync(md);
+    const afterBytes = sizeOf(chat) + sizeOf(md);
+    return {
+        beforeKb: Math.round(beforeBytes / 1024),
+        afterKb: Math.round(afterBytes / 1024),
+        savedKb: Math.max(0, Math.round((beforeBytes - afterBytes) / 1024)),
+        prunedStates,
+        prunedSwipes,
+        compressedItems,
+    };
+}
