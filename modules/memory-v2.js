@@ -166,6 +166,7 @@ export function dayDigestsPrompt(st, { sub }) {
 }
 
 const _arcMemCache = new WeakMap();
+const _arcIdxCache = new WeakMap();
 
 export async function hydrateArchiveAsync(chatMetadata) {
     if (!chatMetadata) return [];
@@ -209,6 +210,7 @@ export async function archiveAddV2(chatMetadata, entries) {
         });
     }
     if (arc.length > 15000) arc = arc.slice(-15000);
+    arc = [...arc];
     _arcMemCache.set(chatMetadata, arc);
     const gz = await compressJsonObj(arc);
     if (gz) {
@@ -237,15 +239,25 @@ export function recallListV2(chatMetadata, list, st, { stripNarr, sub, wordsOf, 
     const hereStems = new Set((Array.isArray(st?.here) ? st.here : []).map(n => stem(n)).filter(x => x.length >= 3));
     const locStem = stem(st?.loc || '');
 
-    const toks = live.map(y => [...new Set(wordsOf(sub(y.s)))]);
-    const df = new Map();
-    for (const ws of toks) for (const k of new Set(ws.map(w => w.slice(0, 4)))) df.set(k, (df.get(k) || 0) + 1);
+    // Кешируем токенизацию и DF-индекс по ссылке на массив архива (O(1) повторные вызовы при рендере HUD и промптов)
+    let idxCache = _arcIdxCache.get(arc);
+    if (!idxCache || idxCache.len !== arc.length) {
+        const allToks = arc.map(y => (y && y.s) ? [...new Set(wordsOf(sub(y.s)))] : []);
+        const dfAll = new Map();
+        for (const ws of allToks) {
+            for (const k of new Set(ws.map(w => w.slice(0, 4)))) dfAll.set(k, (dfAll.get(k) || 0) + 1);
+        }
+        idxCache = { len: arc.length, toks: allToks, df: dfAll };
+        _arcIdxCache.set(arc, idxCache);
+    }
+    const df = idxCache.df;
     const need = Math.min(1.4, Math.log(1 + live.length) - 0.01);
 
     const scored = [];
-    live.forEach((y, n) => {
+    arc.forEach((y, n) => {
+        if (!y || !y.s || (Number.isFinite(y.i) && y.i >= core.length)) return;
         const hit = new Set();
-        for (const w of toks[n]) {
+        for (const w of idxCache.toks[n]) {
             const cand = q.get(w.slice(0, 3));
             if (cand && cand.some(x => sameWord(w, x))) hit.add(w.slice(0, 4));
         }

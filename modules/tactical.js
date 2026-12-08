@@ -9,9 +9,10 @@ export const TACTICAL_MODES = [
 
 export function ensureTactical(st) {
     if (!st.tac || typeof st.tac !== 'object') {
-        st.tac = { active: false, mode: 'combat', round: 1, stepSec: 15, secAcc: 0, units: [] };
+        st.tac = { active: false, mode: 'combat', round: 1, stepSec: 15, secAcc: 0, autoRound: true, units: [] };
     }
     st.tac.units = Array.isArray(st.tac.units) ? st.tac.units : [];
+    if (st.tac.autoRound === undefined) st.tac.autoRound = true;
     return st.tac;
 }
 

@@ -227,10 +227,39 @@ export function runStateDoctor(st, { parseT, getItemHolders }) {
         });
     }
 
+    // 6. Раздувшиеся текстовые поля (> 1000 символов) — кандидаты на «Кристаллизацию»
+    const bloatedEnts = [];
+    for (const e of ents) {
+        const longFields = Object.entries(e.a || {}).filter(([, v]) => String(v ?? '').length > 1000).map(([k]) => k);
+        if (longFields.length) bloatedEnts.push({ name: e.n, fields: longFields });
+    }
+    if (bloatedEnts.length) {
+        issues.push({
+            id: 'bloated_fields',
+            sev: 'info',
+            fixable: false,
+            title: `Раздувшиеся поля (> 1000 симв.) в ${bloatedEnts.length} карточках`,
+            desc: bloatedEnts.slice(0, 5).map(x => `${x.name} (${x.fields.join(', ')})`).join('; ') + ' — нажмите «Сжать» (💎) в карточке, чтобы сэкономить токены.',
+            actionEnt: bloatedEnts[0].name,
+        });
+    }
+
+    // 7. Активные многоступенчатые эффекты без таймера stageUntil
+    const fxNoTimer = (st.fx || []).filter(fx => fx && fx.active !== false && !fx.inPhase0 && (Number(fx.stage) || 0) > 0 && !fx.stageUntil);
+    if (fxNoTimer.length) {
+        issues.push({
+            id: 'fx_no_timer',
+            sev: 'warn',
+            fixable: true,
+            title: `Эффекты на ступени без таймера перехода: ${fxNoTimer.length}`,
+            desc: fxNoTimer.map(f => `${f.name} (${f.target})`).join(', ') + ' — автоисправление восстановит срок ступени из Гримуара.',
+        });
+    }
+
     return issues;
 }
 
-export function applyDoctorFixes(st, { parseT }) {
+export function applyDoctorFixes(st, { parseT, healFxTimers }) {
     let fixed = 0;
     const now = parseT(st.time);
     if (now && Array.isArray(st.tm)) {
@@ -254,6 +283,7 @@ export function applyDoctorFixes(st, { parseT }) {
             }
         }
     }
+    if (typeof healFxTimers === 'function') fixed += (Number(healFxTimers(st)) || 0);
     return fixed;
 }
 
