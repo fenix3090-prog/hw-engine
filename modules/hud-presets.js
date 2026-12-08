@@ -10,7 +10,7 @@ export const DEFAULT_HUD_TABS = [
     {
         id: 'ht_sim',
         name: 'Мир и RPG',
-        icons: ['fate', 'calendar', 'eco', 'timeline', 'saves', 'notes', 'macros', 'stats', 'recap', 'doctor', 'wi-export'],
+        icons: ['fate', 'calendar', 'eco', 'lore', 'codex', 'timeline', 'saves', 'notes', 'macros', 'stats', 'recap', 'doctor', 'wi-export'],
     },
     {
         id: 'ht_media',

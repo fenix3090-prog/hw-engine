@@ -1,4 +1,4 @@
-// HW Engine v19.0 — устойчивый JSON-парсер и автовосстановление ответов ИИ
+// HW Engine v20.5.2 — устойчивый JSON-парсер и автовосстановление ответов ИИ (с учётом стека массивов/объектов)
 function isValidJsonAfterComma(s, commaIdx) {
     let j = commaIdx + 1;
     const n = s.length;
@@ -15,6 +15,7 @@ function isValidJsonAfterComma(s, commaIdx) {
 export function repairJsonStringsAndStructure(rawSlice) {
     let fixed = '';
     let inStr = false, escNext = false, expectKey = false;
+    const containers = []; // стек '{' и '[' чтобы различать ключ объекта и элемент массива
     const n = rawSlice.length;
     for (let i = 0; i < n; i++) {
         const ch = rawSlice[i];
@@ -39,12 +40,17 @@ export function repairJsonStringsAndStructure(rawSlice) {
             if (ch === '\t') { fixed += '\\t'; continue; }
             fixed += ch;
         } else {
-            if (ch === '"') {
+            if (ch === '{' || ch === '[') {
+                containers.push(ch);
+            } else if ((ch === '}' && containers[containers.length - 1] === '{') || (ch === ']' && containers[containers.length - 1] === '[')) {
+                containers.pop();
+            } else if (ch === '"') {
                 inStr = true;
                 let k = fixed.length - 1;
                 while (k >= 0 && (fixed[k] === ' ' || fixed[k] === '\t' || fixed[k] === '\r' || fixed[k] === '\n')) k--;
                 const prev = k >= 0 ? fixed[k] : '';
-                expectKey = (prev === '{' || prev === ',');
+                const inObj = containers[containers.length - 1] === '{';
+                expectKey = inObj && (prev === '{' || prev === ',');
             }
             fixed += ch;
         }
@@ -55,6 +61,7 @@ export function repairJsonStringsAndStructure(rawSlice) {
     fixed = fixed.replace(/(\])\s*(\[)/g, '$1,$2');
     fixed = fixed.replace(/(\})\s*(")/g, '$1,$2');
     fixed = fixed.replace(/(\])\s*(")/g, '$1,$2');
+    fixed = fixed.replace(/("\s*)\n\s*(")/g, '$1,$2');
     return fixed;
 }
 
