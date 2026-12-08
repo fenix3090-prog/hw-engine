@@ -1,4 +1,17 @@
 // HW Engine v19.0 — устойчивый JSON-парсер и автовосстановление ответов ИИ
+function isValidJsonAfterComma(s, commaIdx) {
+    let j = commaIdx + 1;
+    const n = s.length;
+    while (j < n && (s[j] === ' ' || s[j] === '\t' || s[j] === '\r' || s[j] === '\n')) j++;
+    if (j >= n) return true;
+    const ch = s[j];
+    if ('"{}[]-0123456789'.includes(ch)) return true;
+    for (const kw of ['true', 'false', 'null']) {
+        if (s.startsWith(kw, j) && (j + kw.length >= n || !/[A-Za-z0-9_$]/.test(s[j + kw.length]))) return true;
+    }
+    return false;
+}
+
 export function repairJsonStringsAndStructure(rawSlice) {
     let fixed = '';
     let inStr = false, escNext = false, expectKey = false;
