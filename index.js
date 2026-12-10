@@ -1,4 +1,4 @@
-// HW Engine v21.3.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3.3 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -7515,6 +7515,51 @@ function setAttr(ent, name, value, chg) {
     }
     if (chg && String(old ?? '') !== String(ent.a[name] ?? '')) (chg[ent.n] = chg[ent.n] || {})[name] = String(old ?? '').slice(0, 800);
 }
+const INANIMATE_ITEM_NAME_RE = /\b(?:список|перечень|реестр|записк\w*|книг\w*|том\b|фолиант\w*|письм\w*|послани\w*|свиток|свитк\w*|дневник\w*|журнал\w*|карт[ауеы]\b|чертеж\w*|чертёж\w*|схем\w*|меч\w*|кинжал\w*|клинок|клинк\w*|сабл\w*|шпаг\w*|копь[еёя]\w*|лук\w*|арбалет\w*|стрел\w*|щит\w*|посох\w*|жезл\w*|палочк\w*|кольц\w*|перстен\w*|перстн\w*|ошейник\w*|браслет\w*|цеп[ьиью]\w*|амулет\w*|талисман\w*|оберег\w*|серьг\w*|серёг\w*|кулон\w*|диадем\w*|корон\w*|зель\w*|эликсир\w*|настойк\w*|флакон\w*|пузыр[её]к\w*|бутыл\w*|порошок\w*|маз[ьиью]\w*|ключ\w*|замок\w*|замк\w*|сундук\w*|шкатулк\w*|лар[ец]\w*|ларец\w*|кошел\w*|мешок\w*|сумк\w*|рюкзак\w*|плащ\w*|доспех\w*|брон[яиюей]\w*|лат[ыах]\w*|шлем\w*|перчатк\w*|сапог\w*|плать\w*|одежд\w*|рубах\w*|камзол\w*|корсет\w*|бель[еёя]\w*|камен\w*|камн\w*|кристалл\w*|рубин\w*|изумруд\w*|алмаз\w*|монет\w*|слиток\w*|слитк\w*|инструмент\w*|молот\w*|кузниц\w*|бадь\w*|стол\w*|кроват\w*|стул\w*|трон\w*|алтар\w*|стату[яиюей]\w*)\b/i;
+const ABILITY_BEING_RE = /(?:голем\w*|гуманоид\w*|гомункул\w*|автоматон\w*|конструкт\w*|фамильяр\w*|питом\w*|прислужник\w*|слуг[аиуой]\b|служанк\w*|страж\w*|охранник\w*|телохранител\w*|воин\w*|боец\w*|бойц\w*|девушк\w*|женщин\w*|мужчин\w*|юнош\w*|девочк\w*|мальчик\w*|реб[её]н\w*|существ[оауом]\b|дух\w*|элементал\w*|двойник\w*|клон\w*|кукл\w*|манекен\w*|оболочк\w*|творени\w*|помощник\w*|помощниц\w*|воспитанниц\w*|рабын\w*|\bраб[ауеом]?\b|персонаж\w*|нпс|\bnpc\b|(?:создан|сотвор[её]н|вылеплен|выкован|воплощ[её]н|призван|оживл[её]н|порожд[её]н|сформирован|выращен)\w*\s+(?:способност|маги|аспект|рун|волей|геро|владык|персонаж|из\s+(?:металл|камн|глин|плот|эфир|матери|тени|крови|кости))|рост(?:ом)?\s*\d|выполняет\s+приказ|разумн\w*\s+существ|безлик\w*\s+(?:овал|голов|силуэт|фигур)|визор\w*)/i;
+const CHAR_ATTR_KEY_RE = /^(?:характер|внешност|возраст|родств|отношен|сознан|информированност|здоровь|навык|экипировк|интимн|сексуальн)/i;
+
+function isAbilityCreatedCharacter(name, summary = '', attrs = null) {
+    const nm = String(name || '').trim();
+    if (!nm || INANIMATE_ITEM_NAME_RE.test(nm)) return false;
+    if (attrs && typeof attrs === 'object') {
+        for (const k of Object.keys(attrs)) {
+            if (CHAR_ATTR_KEY_RE.test(String(k || '').trim())) return true;
+        }
+    }
+    const blob = `${nm} ${summary || ''} ${attrs && typeof attrs === 'object' ? Object.values(attrs).join(' ') : ''}`;
+    return ABILITY_BEING_RE.test(blob);
+}
+function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
+    if (!ent || ent.p || !targetGroup) return false;
+    const prevGroup = ent.g;
+    ent.g = targetGroup;
+    if (targetTplTitle) ent.tpl = targetTplTitle;
+    if (prevGroup === 'Предметы' && (targetGroup === 'Characters' || targetGroup === 'Спутники и творения')) {
+        const tpl = (targetTplTitle && S.creation_templates.find(t => t.title === targetTplTitle))
+            || S.creation_templates.find(t => t.target_group === targetGroup)
+            || S.creation_templates[0];
+        if (tpl && Array.isArray(tpl.attributes) && tpl.attributes.length) {
+            const oldDesc = String(ent.a?.['Описание и свойства'] || ent.a?.['Описание'] || '').trim();
+            const oldPlace = String(ent.a?.['Владелец и место'] || ent.a?.['Местоположение'] || '').trim();
+            const nextA = {};
+            for (const a of tpl.attributes) {
+                nextA[a.name] = (a.name in (ent.a || {})) ? ent.a[a.name] : (a.value ?? '');
+            }
+            for (const [k, v] of Object.entries(ent.a || {})) {
+                if (k !== 'Описание и свойства' && k !== 'Владелец и место' && !(k in nextA)) nextA[k] = v;
+            }
+            const descKey = Object.keys(nextA).find(k => /^(?:описание|внешност)/i.test(k)) || Object.keys(nextA)[0];
+            const placeKey = Object.keys(nextA).find(k => /^(?:состояние|место)/i.test(k));
+            if (oldDesc && descKey && !String(nextA[descKey] || '').trim()) nextA[descKey] = oldDesc;
+            if (oldPlace && placeKey && !String(nextA[placeKey] || '').trim()) nextA[placeKey] = oldPlace;
+            ent.a = nextA;
+        }
+        delete ent.holder;
+        delete ent.locKey;
+    }
+    return prevGroup !== targetGroup;
+}
 function createEnt(st, name, tplName, group) {
     const tpl = S.creation_templates.find(t => t.title === tplName) || S.creation_templates.find(t => t.target_group === (group || tplName)) || S.creation_templates[0];
     const ent = { n: String(name).trim(), g: tpl?.target_group || group || 'Characters', tpl: tpl?.title || '', p: false, img: '', a: {} };
@@ -7545,9 +7590,18 @@ function applyPatch(st, p, opt = {}) {
     const make = (name, tplName, group) => { const e = createEnt(st, name, tplName, group); fresh.add(e); info.created.push(e.n); chg[e.n] = { '*': '' }; return e; };
     for (const cr of Array.isArray(p.create) ? p.create : []) {
         if (!cr?.name) continue;
-        const ent = findEnt(st, cr.name) || make(cr.name, cr.template, cr.group);
-        if (cr.holder !== undefined) setAttr(ent, 'holder', cr.holder, fresh.has(ent) ? null : chg);
-        if (cr.locKey !== undefined) setAttr(ent, 'locKey', cr.locKey, fresh.has(ent) ? null : chg);
+        let crTpl = cr.template;
+        let crGrp = cr.group;
+        const rawGrpLow = String(crGrp || '').trim().toLowerCase();
+        const isItemTarget = !crGrp || rawGrpLow === 'предметы' || rawGrpLow === 'items' || /предмет|артефакт/i.test(String(crTpl || ''));
+        if (isItemTarget && isAbilityCreatedCharacter(cr.name, '', cr.attributes)) {
+            const charTpl = S.creation_templates.find(t => t.target_group === 'Characters') || S.creation_templates[0];
+            crGrp = charTpl?.target_group || 'Characters';
+            crTpl = charTpl?.title || 'Новый персонаж (NPC)';
+        }
+        const ent = findEnt(st, cr.name) || make(cr.name, crTpl, crGrp);
+        if (cr.holder !== undefined && ent.g === 'Предметы') setAttr(ent, 'holder', cr.holder, fresh.has(ent) ? null : chg);
+        if (cr.locKey !== undefined && ent.g === 'Предметы') setAttr(ent, 'locKey', cr.locKey, fresh.has(ent) ? null : chg);
         for (const [k, v] of Object.entries(cr.attributes || {})) setAttr(ent, k, v, fresh.has(ent) ? null : chg);
     }
     for (const [name, attrs] of Object.entries(p.set || {})) {
@@ -10646,13 +10700,6 @@ async function scanChatEntitiesDialog() {
             if (/^(?:quests?|задан\w*|квест\w*)$/i.test(g)) return 'Quests';
             return String(rawGrp || '').trim();
         };
-        const isAbilityCreatedBeing = (x) => {
-            const blob = `${x.name || ''} ${x.summary || ''} ${Object.values(x.attrs || {}).join(' ')}`.toLowerCase();
-            const isInanimate = /\b(?:список|записк\w*|книг\w*|письм\w*|свиток|дневник|меч|кинжал|клинок|кольц\w*|ошейник|амулет|зель\w*|флакон|ключ|сундук|плащ|доспех|плать\w*|одежд\w*)\b/i.test(String(x.name || ''));
-            if (isInanimate) return false;
-            return /(?:голем\w*|гуманоид\w*|гомункул\w*|автоматон\w*|конструкт\w*|фамильяр\w*|питом\w*|прислужник\w*|слуг[аиуой]\b|страж\w*|существ[оауом]\b|создан\w*\s+(?:способност|маги|аспект|руной|волей|героем)|оживл[её]н\w*|манекен\w*|рост(?:ом)?\s*\d|выполняет\s+приказ|разумн\w*\s+существ)/i.test(blob);
-        };
-
         const pickOpt = (x) => {
             const tRaw = String(x.template || '').trim().toLowerCase();
             let hit = tRaw ? tplOpts.find(o => o.title && o.title.toLowerCase() === tRaw) : null;
@@ -10661,7 +10708,7 @@ async function scanChatEntitiesDialog() {
             }
             const gNorm = normScanGroup(hit ? hit.group : x.group);
             // Если ИИ по ошибке отнёс созданного способностью голема/персонажа/существо к «Предметам» — перенаправляем в «Персонажи» (Characters)
-            if ((gNorm === 'Предметы' || !gNorm) && isAbilityCreatedBeing(x)) {
+            if ((gNorm === 'Предметы' || !gNorm) && isAbilityCreatedCharacter(x.name, x.summary, x.attrs)) {
                 return tplOpts.find(o => o.group === 'Characters')
                     || tplOpts.find(o => o.group === 'Спутники и творения')
                     || tplOpts[0];
@@ -10718,8 +10765,11 @@ async function scanChatEntitiesDialog() {
                 const targetTplTitle = optObj?.title || '';
                 const ex = findEnt(st2, it.name);
                 if (ex) {
-                    if (ex.g !== targetGroup && !ex.p) { ex.g = targetGroup; moved++; lastName = ex.n; lastGroup = targetGroup; }
-                    if (targetTplTitle) ex.tpl = targetTplTitle;
+                    if (!ex.p && migrateEntityToGroup(ex, targetGroup, targetTplTitle)) {
+                        moved++; lastName = ex.n; lastGroup = targetGroup;
+                    } else if (targetTplTitle) {
+                        ex.tpl = targetTplTitle;
+                    }
                     ex.manual = true;
                     return;
                 }
@@ -13115,7 +13165,7 @@ async function moveEnt(entName) {
     if (pick === null) return;
     const target = groups[(parseInt(pick, 10) || 0) - 1];
     if (!target || target[0] === cur.g) return;
-    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; e.g = target[0]; });
+    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; migrateEntityToGroup(e, target[0]); });
     openEnts.add(entName);
     cfg().tab = tabForGroup(target[0]);
     saveCfg();
@@ -15275,7 +15325,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15294,7 +15344,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16258,6 +16308,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3.2 готов:', S.title);
+        console.log('[HW] HW Engine v21.3.3 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
