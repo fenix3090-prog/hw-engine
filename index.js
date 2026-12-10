@@ -1,4 +1,4 @@
-// HW Engine v21.3.3 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3.4 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -892,7 +892,7 @@ function applyScenario() {
     if (Array.isArray(o?.entities) && o.entities.length) src.entities = clone(o.entities);
     if (!Array.isArray(src.creation_templates)) src.creation_templates = [];
     src.creation_templates = src.creation_templates.filter(t => t.target_group !== 'Механики');
-    const SACRED_ITEM_RULE = 'Также обязательно создавай карточку для любых памятных, особо значимых, важных, личных, символических или сакральных предметов для {{user}} или знакомых персонажей (семейные реликвии, дорогие подарки с историей, обереги, письма, знаки клятвы, ритуальные и священные вещи), даже если они не обладают магией.';
+    const SACRED_ITEM_RULE = 'Также обязательно создавай карточку для любых памятных, особо значимых, важных, личных, символических или сакральных предметов для {{user}} или знакомых персонажей (семейные реликвии, дорогие подарки с историей, обереги, письма, знаки клятвы, ритуальные и священные вещи), даже если они не обладают магией. НЕ используй этот шаблон для персонажей, големов, конструктов, фамильяров, слуг и существ, созданных способностью/магией — для них используй шаблон персонажей (Characters)!';
     const SACRED_LOC_RULE = 'Также обязательно создавай карточку для любых памятных, особо значимых, важных, тайных или сакральных мест для {{user}} или знакомых персонажей (святилища, алтари, родовые места, тайные убежища, памятные поляны, места клятв, важных встреч или переломных событий).';
     const isGeneric = !!cfg().genericWorld;
 
@@ -7515,11 +7515,22 @@ function setAttr(ent, name, value, chg) {
     }
     if (chg && String(old ?? '') !== String(ent.a[name] ?? '')) (chg[ent.n] = chg[ent.n] || {})[name] = String(old ?? '').slice(0, 800);
 }
-const INANIMATE_ITEM_NAME_RE = /\b(?:список|перечень|реестр|записк\w*|книг\w*|том\b|фолиант\w*|письм\w*|послани\w*|свиток|свитк\w*|дневник\w*|журнал\w*|карт[ауеы]\b|чертеж\w*|чертёж\w*|схем\w*|меч\w*|кинжал\w*|клинок|клинк\w*|сабл\w*|шпаг\w*|копь[еёя]\w*|лук\w*|арбалет\w*|стрел\w*|щит\w*|посох\w*|жезл\w*|палочк\w*|кольц\w*|перстен\w*|перстн\w*|ошейник\w*|браслет\w*|цеп[ьиью]\w*|амулет\w*|талисман\w*|оберег\w*|серьг\w*|серёг\w*|кулон\w*|диадем\w*|корон\w*|зель\w*|эликсир\w*|настойк\w*|флакон\w*|пузыр[её]к\w*|бутыл\w*|порошок\w*|маз[ьиью]\w*|ключ\w*|замок\w*|замк\w*|сундук\w*|шкатулк\w*|лар[ец]\w*|ларец\w*|кошел\w*|мешок\w*|сумк\w*|рюкзак\w*|плащ\w*|доспех\w*|брон[яиюей]\w*|лат[ыах]\w*|шлем\w*|перчатк\w*|сапог\w*|плать\w*|одежд\w*|рубах\w*|камзол\w*|корсет\w*|бель[еёя]\w*|камен\w*|камн\w*|кристалл\w*|рубин\w*|изумруд\w*|алмаз\w*|монет\w*|слиток\w*|слитк\w*|инструмент\w*|молот\w*|кузниц\w*|бадь\w*|стол\w*|кроват\w*|стул\w*|трон\w*|алтар\w*|стату[яиюей]\w*)\b/i;
-const ABILITY_BEING_RE = /(?:голем\w*|гуманоид\w*|гомункул\w*|автоматон\w*|конструкт\w*|фамильяр\w*|питом\w*|прислужник\w*|слуг[аиуой]\b|служанк\w*|страж\w*|охранник\w*|телохранител\w*|воин\w*|боец\w*|бойц\w*|девушк\w*|женщин\w*|мужчин\w*|юнош\w*|девочк\w*|мальчик\w*|реб[её]н\w*|существ[оауом]\b|дух\w*|элементал\w*|двойник\w*|клон\w*|кукл\w*|манекен\w*|оболочк\w*|творени\w*|помощник\w*|помощниц\w*|воспитанниц\w*|рабын\w*|\bраб[ауеом]?\b|персонаж\w*|нпс|\bnpc\b|(?:создан|сотвор[её]н|вылеплен|выкован|воплощ[её]н|призван|оживл[её]н|порожд[её]н|сформирован|выращен)\w*\s+(?:способност|маги|аспект|рун|волей|геро|владык|персонаж|из\s+(?:металл|камн|глин|плот|эфир|матери|тени|крови|кости))|рост(?:ом)?\s*\d|выполняет\s+приказ|разумн\w*\s+существ|безлик\w*\s+(?:овал|голов|силуэт|фигур)|визор\w*)/i;
+const INANIMATE_ITEM_NAME_RE = /\b(?:список|перечень|реестр|записк\w*|книг\w*|том\b|фолиант\w*|письм\w*|послани\w*|свиток|свитк\w*|дневник\w*|журнал\w*|карт[ауеы]\b|чертеж\w*|чертёж\w*|схем\w*|меч\w*|кинжал\w*|клинок|клинк\w*|сабл\w*|шпаг\w*|копь[еёя]\w*|лук\w*|арбалет\w*|стрел\w*|щит\w*|посох\w*|жезл\w*|палочк\w*|кольц\w*|перстен\w*|перстн\w*|ошейник\w*|браслет\w*|цеп[ьиью]\w*|амулет\w*|талисман\w*|оберег\w*|серьг\w*|серёг\w*|кулон\w*|диадем\w*|корон\w*|зель\w*|эликсир\w*|настойк\w*|флакон\w*|пузыр[её]к\w*|бутыл\w*|порошок\w*|маз[ьиью]\w*|ключ\w*|замок\w*|замк\w*|сундук\w*|шкатулк\w*|лар[ец]\w*|ларец\w*|кошел\w*|мешок\w*|сумк\w*|рюкзак\w*|плащ\w*|доспех\w*|брон[яиюей]\w*|лат[ыах]\w*|шлем\w*|перчатк\w*|сапог\w*|плать\w*|одежд\w*|рубах\w*|камзол\w*|корсет\w*|бель[еёя]\w*|кристалл\w*|рубин\w*|изумруд\w*|алмаз\w*|монет\w*|слиток\w*|слитк\w*|инструмент\w*|молот\w*|кузниц\w*|бадь\w*|стол\w*|кроват\w*|стул\w*|трон\w*|алтар\w*)\b/i;
+const ABILITY_BEING_RE = /(?:голем\w*|гуманоид\w*|гомункул\w*|автоматон\w*|конструкт\w*|фамильяр\w*|питом\w*|прислужник\w*|слуг[аиуой]\b|служанк\w*|страж\w*|охранник\w*|телохранител\w*|воин\w*|боец\w*|бойц\w*|рыцар\w*|девушк\w*|женщин\w*|мужчин\w*|юнош\w*|девочк\w*|мальчик\w*|реб[её]н\w*|существ[оауом]\b|дух\w*|элементал\w*|двойник\w*|клон\w*|кукл\w*|манекен\w*|оболочк\w*|творени\w*|помощник\w*|помощниц\w*|воспитанниц\w*|рабын\w*|\bраб[ауеом]?\b|персонаж\w*|нпс|\bnpc\b|(?:создан|создал|сотвор[её]н|сотворил|вылеплен|вылепил|слеплен|выкован|воплощ[её]н|призван|оживл[её]н|оживил|порожд[её]н|сформирован|выращен)\w*[\s\S]{0,60}?(?:способност|маги|аспект|рун|волей|геро|владык|персонаж|с\s+помощью|из\s+(?:металл|графит|камн|глин|плот|эфир|матери|тени|крови|кости|земл|дерев|льда|огн))|рост(?:ом)?\s*\d|выполняет\s+приказ|разумн\w*\s+существ|безлик\w*\s+(?:овал|голов|силуэт|фигур)|визор\w*|человекоподобн\w*)/i;
 const CHAR_ATTR_KEY_RE = /^(?:характер|внешност|возраст|родств|отношен|сознан|информированност|здоровь|навык|экипировк|интимн|сексуальн)/i;
 
-function isAbilityCreatedCharacter(name, summary = '', attrs = null) {
+function extractNameContext(text, name) {
+    const src = String(text || '');
+    const nm = String(name || '').trim();
+    if (!src || nm.length < 2) return '';
+    const low = src.toLowerCase();
+    const probe = firstWord(nm).toLowerCase();
+    let idx = low.indexOf(nm.toLowerCase());
+    if (idx < 0 && probe.length >= 3) idx = low.indexOf(probe);
+    if (idx < 0) return '';
+    return src.slice(Math.max(0, idx - 260), Math.min(src.length, idx + 360));
+}
+function isAbilityCreatedCharacter(name, summary = '', attrs = null, chatContext = '') {
     const nm = String(name || '').trim();
     if (!nm || INANIMATE_ITEM_NAME_RE.test(nm)) return false;
     if (attrs && typeof attrs === 'object') {
@@ -7527,7 +7538,8 @@ function isAbilityCreatedCharacter(name, summary = '', attrs = null) {
             if (CHAR_ATTR_KEY_RE.test(String(k || '').trim())) return true;
         }
     }
-    const blob = `${nm} ${summary || ''} ${attrs && typeof attrs === 'object' ? Object.values(attrs).join(' ') : ''}`;
+    const nearChat = extractNameContext(chatContext, nm);
+    const blob = `${nm} ${summary || ''} ${attrs && typeof attrs === 'object' ? Object.values(attrs).join(' ') : ''} ${nearChat}`;
     return ABILITY_BEING_RE.test(blob);
 }
 function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
@@ -7586,6 +7598,7 @@ function applyPatch(st, p, opt = {}) {
         st.pend.push({ t: `Баланс базы (${st.base?.name || 'База'})`, d: `Суточный итог: доход ${_baseTick.income} сер., содержание ${_baseTick.upkeep} сер. (итог ${_baseTick.net >= 0 ? `+${_baseTick.net}` : _baseTick.net} сер.).` });
     }
     info.hoursSkipped = computeHoursBetween(_prevTimeForTick, st.time, parseT);
+    const turnTxtLow = String(opt.turnText || recentText(2) || '').toLowerCase();
     const fresh = new Set();
     const make = (name, tplName, group) => { const e = createEnt(st, name, tplName, group); fresh.add(e); info.created.push(e.n); chg[e.n] = { '*': '' }; return e; };
     for (const cr of Array.isArray(p.create) ? p.create : []) {
@@ -7594,7 +7607,7 @@ function applyPatch(st, p, opt = {}) {
         let crGrp = cr.group;
         const rawGrpLow = String(crGrp || '').trim().toLowerCase();
         const isItemTarget = !crGrp || rawGrpLow === 'предметы' || rawGrpLow === 'items' || /предмет|артефакт/i.test(String(crTpl || ''));
-        if (isItemTarget && isAbilityCreatedCharacter(cr.name, '', cr.attributes)) {
+        if (isItemTarget && isAbilityCreatedCharacter(cr.name, '', cr.attributes, turnTxtLow)) {
             const charTpl = S.creation_templates.find(t => t.target_group === 'Characters') || S.creation_templates[0];
             crGrp = charTpl?.target_group || 'Characters';
             crTpl = charTpl?.title || 'Новый персонаж (NPC)';
@@ -7609,7 +7622,6 @@ function applyPatch(st, p, opt = {}) {
         const ent = findEnt(st, name) || make(name, 'Новый персонаж (NPC)');
         for (const [k, v] of Object.entries(attrs)) setAttr(ent, k, v, fresh.has(ent) ? null : chg);
     }
-    const turnTxtLow = String(opt.turnText || recentText(2) || '').toLowerCase();
     const DESTROY_CUE_RE = /(?:уничтож|сжег|сжёг|сожгл|сожжен|сожжён|сгорел|порвал|разорвал|разорван|сломал|сломан|разбил|разбит|выбросил|выкинул|выброшен|потерял|потерян|утерян|растворил|испарил|испепел|съел|съеден|выпил|выпит|израсходован|истрачен|продан|продал)/i;
     for (const name of Array.isArray(p.delete) ? p.delete : []) {
         const ent = findEnt(st, name);
@@ -10708,7 +10720,7 @@ async function scanChatEntitiesDialog() {
             }
             const gNorm = normScanGroup(hit ? hit.group : x.group);
             // Если ИИ по ошибке отнёс созданного способностью голема/персонажа/существо к «Предметам» — перенаправляем в «Персонажи» (Characters)
-            if ((gNorm === 'Предметы' || !gNorm) && isAbilityCreatedCharacter(x.name, x.summary, x.attrs)) {
+            if ((gNorm === 'Предметы' || !gNorm) && isAbilityCreatedCharacter(x.name, x.summary, x.attrs, recent)) {
                 return tplOpts.find(o => o.group === 'Characters')
                     || tplOpts.find(o => o.group === 'Спутники и творения')
                     || tplOpts[0];
@@ -10743,7 +10755,11 @@ async function scanChatEntitiesDialog() {
                 `<div class='hw-diff-card'>`
                 + `<div class='hw-diff-hd'>`
                 + `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-scchk='${idx}'> <b>${esc(it.name)}</b>`
-                + (it.existing ? ` <span class='hw-ws-bdg'>уже в «${esc(it.existing.g)}»</span>` : ` <span class='hw-mx-tag scene'>новая</span>`)
+                + (it.existing
+                    ? (it.existing.g !== it.group
+                        ? ` <span class='hw-ws-bdg'>из «${esc(it.existing.g)}» → «${esc(GROUP_TITLES[it.group] || it.group)}»</span>`
+                        : ` <span class='hw-ws-bdg'>уже в «${esc(it.existing.g)}»</span>`)
+                    : ` <span class='hw-mx-tag scene'>новая</span>`)
                 + `</label>`
                 + `<select class='hw-q-sel' data-scgrp='${idx}'>${tplOpts.map(o => `<option value='${esc(o.key)}'${o.key === it.optKey ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`
                 + `</div>`
@@ -15325,7 +15341,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.4</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15344,7 +15360,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16308,6 +16324,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3.3 готов:', S.title);
+        console.log('[HW] HW Engine v21.3.4 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
