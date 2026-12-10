@@ -5,7 +5,7 @@ export const DEFAULT_HUD_TABS = [
     {
         id: 'ht_main',
         name: 'Основное',
-        icons: ['update', 'sync', 'undo-diff', 'world-search', 'director', 'mind-read', 'advisor', 'matrix', 'rel-graph', 'map', 'memory', 'settings'],
+        icons: ['update', 'sync', 'undo-diff', 'world-search', 'director', 'mind-read', 'advisor', 'ooc-console', 'matrix', 'rel-graph', 'map', 'memory', 'settings'],
     },
     {
         id: 'ht_sim',
