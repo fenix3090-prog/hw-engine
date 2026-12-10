@@ -145,7 +145,7 @@ export function rollFateCheck(statName = 'Общая проверка', bonus = 
     };
 }
 
-export function runStateDoctor(st, { parseT, getItemHolders }) {
+export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer }) {
     const issues = [];
     const ents = Array.isArray(st?.ents) ? st.ents : [];
     const seenNames = new Map();
@@ -227,63 +227,75 @@ export function runStateDoctor(st, { parseT, getItemHolders }) {
         });
     }
 
-    // 6. Раздувшиеся текстовые поля (> 1000 символов) — кандидаты на «Кристаллизацию»
+    // 6. Раздувшиеся текстовые поля (> 1000 символов) — возвращаем полный список карточек с размерами
     const bloatedEnts = [];
     for (const e of ents) {
-        const longFields = Object.entries(e.a || {}).filter(([, v]) => String(v ?? '').length > 1000).map(([k]) => k);
-        if (longFields.length) bloatedEnts.push({ name: e.n, fields: longFields });
+        const longFields = Object.entries(e.a || {})
+            .filter(([, v]) => String(v ?? '').length > 1000)
+            .map(([k, v]) => ({ name: k, len: String(v ?? '').length }));
+        if (longFields.length) {
+            const totalChars = longFields.reduce((s, x) => s + x.len, 0);
+            bloatedEnts.push({ name: e.n, group: e.g, fields: longFields.map(x => `${x.name} (${x.len})`), totalChars });
+        }
     }
+    bloatedEnts.sort((a, b) => b.totalChars - a.totalChars);
     if (bloatedEnts.length) {
         issues.push({
             id: 'bloated_fields',
             sev: 'info',
             fixable: false,
             title: `Раздувшиеся поля (> 1000 симв.) в ${bloatedEnts.length} карточках`,
-            desc: bloatedEnts.slice(0, 5).map(x => `${x.name} (${x.fields.join(', ')})`).join('; ') + ' — нажмите «Сжать» (💎) в карточке, чтобы сэкономить токены.',
-            actionEnt: bloatedEnts[0].name,
+            desc: 'Выберите ниже конкретную карточку и нажмите «💎 Сжать» напротив неё.',
+            bloatedEnts,
         });
     }
 
-    // 7. Активные многоступенчатые эффекты без таймера stageUntil
-    const fxNoTimer = (st.fx || []).filter(fx => fx && fx.active !== false && !fx.inPhase0 && (Number(fx.stage) || 0) > 0 && !fx.stageUntil);
+    // 7. Активные многоступенчатые эффекты, у которых в Гримуаре ЗАДАНА длительность ступени, но пропал таймер stageUntil
+    const fxNoTimer = (st.fx || []).filter(fx => {
+        if (!fx || fx.active === false || fx.inPhase0 || (Number(fx.stage) || 0) <= 0 || fx.stageUntil) return false;
+        return typeof isFxMissingTimer === 'function' ? !!isFxMissingTimer(fx) : false;
+    });
     if (fxNoTimer.length) {
         issues.push({
             id: 'fx_no_timer',
             sev: 'warn',
             fixable: true,
-            title: `Эффекты на ступени без таймера перехода: ${fxNoTimer.length}`,
-            desc: fxNoTimer.map(f => `${f.name} (${f.target})`).join(', ') + ' — автоисправление восстановит срок ступени из Гримуара.',
+            title: `Эффекты на временной ступени без таймера: ${fxNoTimer.length}`,
+            desc: fxNoTimer.map(f => `${f.name} (${f.target})`).join(', ') + ' — восстановит срок ступени из Гримуара (бессрочные и условные ступени не затрагиваются).',
         });
     }
 
     return issues;
 }
 
-export function applyDoctorFixes(st, { parseT, healFxTimers }) {
+export function applyDoctorFixes(st, { parseT, healFxTimers, allowedIds = null }) {
+    const can = (id) => !allowedIds || allowedIds.has(id);
     let fixed = 0;
     const now = parseT(st.time);
-    if (now && Array.isArray(st.tm)) {
+    if (can('expired_timers') && now && Array.isArray(st.tm)) {
         const before = st.tm.length;
         st.tm = st.tm.filter(t => { const u = parseT(t.u); return !u || now < u; });
         fixed += (before - st.tm.length);
     }
-    if (Array.isArray(st.here)) {
+    if (can('invalid_here') && Array.isArray(st.here)) {
         const before = st.here.length;
         st.here = st.here.filter(nm => (st.ents || []).some(e => e.n === nm));
         fixed += (before - st.here.length);
     }
-    for (const e of st.ents || []) {
-        for (const [k, v] of Object.entries(e.a || {})) {
-            const s = String(v ?? '');
-            const op = (s.match(/\[/g) || []).length;
-            const cl = (s.match(/\]/g) || []).length;
-            if (op > cl) {
-                e.a[k] = s + ']'.repeat(op - cl);
-                fixed++;
+    if (can('broken_brackets')) {
+        for (const e of st.ents || []) {
+            for (const [k, v] of Object.entries(e.a || {})) {
+                const s = String(v ?? '');
+                const op = (s.match(/\[/g) || []).length;
+                const cl = (s.match(/\]/g) || []).length;
+                if (op > cl) {
+                    e.a[k] = s + ']'.repeat(op - cl);
+                    fixed++;
+                }
             }
         }
     }
-    if (typeof healFxTimers === 'function') fixed += (Number(healFxTimers(st)) || 0);
+    if (can('fx_no_timer') && typeof healFxTimers === 'function') fixed += (Number(healFxTimers(st)) || 0);
     return fixed;
 }
 
