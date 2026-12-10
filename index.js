@@ -1,4 +1,4 @@
-// HW Engine v21.3.4 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3.5 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -7515,20 +7515,32 @@ function setAttr(ent, name, value, chg) {
     }
     if (chg && String(old ?? '') !== String(ent.a[name] ?? '')) (chg[ent.n] = chg[ent.n] || {})[name] = String(old ?? '').slice(0, 800);
 }
-const INANIMATE_ITEM_NAME_RE = /\b(?:список|перечень|реестр|записк\w*|книг\w*|том\b|фолиант\w*|письм\w*|послани\w*|свиток|свитк\w*|дневник\w*|журнал\w*|карт[ауеы]\b|чертеж\w*|чертёж\w*|схем\w*|меч\w*|кинжал\w*|клинок|клинк\w*|сабл\w*|шпаг\w*|копь[еёя]\w*|лук\w*|арбалет\w*|стрел\w*|щит\w*|посох\w*|жезл\w*|палочк\w*|кольц\w*|перстен\w*|перстн\w*|ошейник\w*|браслет\w*|цеп[ьиью]\w*|амулет\w*|талисман\w*|оберег\w*|серьг\w*|серёг\w*|кулон\w*|диадем\w*|корон\w*|зель\w*|эликсир\w*|настойк\w*|флакон\w*|пузыр[её]к\w*|бутыл\w*|порошок\w*|маз[ьиью]\w*|ключ\w*|замок\w*|замк\w*|сундук\w*|шкатулк\w*|лар[ец]\w*|ларец\w*|кошел\w*|мешок\w*|сумк\w*|рюкзак\w*|плащ\w*|доспех\w*|брон[яиюей]\w*|лат[ыах]\w*|шлем\w*|перчатк\w*|сапог\w*|плать\w*|одежд\w*|рубах\w*|камзол\w*|корсет\w*|бель[еёя]\w*|кристалл\w*|рубин\w*|изумруд\w*|алмаз\w*|монет\w*|слиток\w*|слитк\w*|инструмент\w*|молот\w*|кузниц\w*|бадь\w*|стол\w*|кроват\w*|стул\w*|трон\w*|алтар\w*)\b/i;
-const ABILITY_BEING_RE = /(?:голем\w*|гуманоид\w*|гомункул\w*|автоматон\w*|конструкт\w*|фамильяр\w*|питом\w*|прислужник\w*|слуг[аиуой]\b|служанк\w*|страж\w*|охранник\w*|телохранител\w*|воин\w*|боец\w*|бойц\w*|рыцар\w*|девушк\w*|женщин\w*|мужчин\w*|юнош\w*|девочк\w*|мальчик\w*|реб[её]н\w*|существ[оауом]\b|дух\w*|элементал\w*|двойник\w*|клон\w*|кукл\w*|манекен\w*|оболочк\w*|творени\w*|помощник\w*|помощниц\w*|воспитанниц\w*|рабын\w*|\bраб[ауеом]?\b|персонаж\w*|нпс|\bnpc\b|(?:создан|создал|сотвор[её]н|сотворил|вылеплен|вылепил|слеплен|выкован|воплощ[её]н|призван|оживл[её]н|оживил|порожд[её]н|сформирован|выращен)\w*[\s\S]{0,60}?(?:способност|маги|аспект|рун|волей|геро|владык|персонаж|с\s+помощью|из\s+(?:металл|графит|камн|глин|плот|эфир|матери|тени|крови|кости|земл|дерев|льда|огн))|рост(?:ом)?\s*\d|выполняет\s+приказ|разумн\w*\s+существ|безлик\w*\s+(?:овал|голов|силуэт|фигур)|визор\w*|человекоподобн\w*)/i;
+const INANIMATE_ITEM_NAME_RE = /\b(?:список|списк\w*|перечень|реестр|записк\w*|книг\w*|том\b|фолиант\w*|письм\w*|послани\w*|свиток|свитк\w*|дневник\w*|журнал\w*|карт[ауеы]\b|чертеж\w*|чертёж\w*|схем\w*|меч\w*|кинжал\w*|клинок|клинк\w*|сабл\w*|шпаг\w*|копь[еёя]\w*|лук\w*|арбалет\w*|стрел\w*|щит\w*|посох\w*|жезл\w*|палочк\w*|кольц\w*|перстен\w*|перстн\w*|ошейник\w*|браслет\w*|цеп[ьиью]\w*|амулет\w*|талисман\w*|оберег\w*|серьг\w*|серёг\w*|кулон\w*|диадем\w*|корон\w*|зель\w*|эликсир\w*|настойк\w*|флакон\w*|пузыр[её]к\w*|бутыл\w*|порошок\w*|маз[ьиью]\w*|ключ\w*|замок\w*|замк\w*|сундук\w*|шкатулк\w*|лар[ец]\w*|ларец\w*|кошел\w*|мешок\w*|сумк\w*|рюкзак\w*|плащ\w*|доспех\w*|брон[яиюей]\w*|лат[ыах]\w*|шлем\w*|перчатк\w*|сапог\w*|плать\w*|одежд\w*|рубах\w*|камзол\w*|корсет\w*|бель[еёя]\w*|рубин\w*|изумруд\w*|алмаз\w*|монет\w*|слиток\w*|слитк\w*|инструмент\w*|молот\w*|кузниц\w*|бадь\w*|стол\w*|кроват\w*|стул\w*|трон\w*|алтар\w*)\b/i;
+const ABILITY_BEING_RE = /(?:голем\w*|гуманоид\w*|гомункул\w*|автоматон\w*|конструкт\w*|андроид\w*|киборг\w*|робот\w*|фамильяр\w*|питом\w*|прислужник\w*|слуг[аиуой]\b|служанк\w*|горничн\w*|страж\w*|охранник\w*|телохранител\w*|воин\w*|боец\w*|бойц\w*|рыцар\w*|девушк\w*|женщин\w*|мужчин\w*|юнош\w*|девочк\w*|мальчик\w*|реб[её]н\w*|существ[оауом]\b|дух\w*|элементал\w*|двойник\w*|клон\w*|кукл\w*|манекен\w*|оболочк\w*|творени\w*|создани[еяюем]\b|помощник\w*|помощниц\w*|воспитанниц\w*|рабын\w*|\bраб[ауеом]?\b|персонаж\w*|нпс|\bnpc\b|искусственн\w*|вдохнул\w*\s+жизн|(?:создан|создал|сотвор[её]н|сотворил|вылеплен|вылепил|слеплен|выкован|воплощ[её]н|призван|оживл[её]н|оживил|порожд[её]н|сформирован|выращен)\w*[\s\S]{0,80}?(?:способност|маги|аспект|рун|волей|геро|владык|персонаж|с\s+помощью|из\s+(?:металл|графит|камн|глин|плот|эфир|матери|тени|крови|кости|земл|дерев|льда|огн|кристалл))|рост(?:ом)?\s*\d|выполняет\s+приказ|послушн\w*|разумн\w*\s+существ|безлик\w*\s+(?:овал|голов|силуэт|фигур)|визор\w*|человекоподобн\w*|открыл[аои]?\s+глаз|встал[аои]?\s+на\s+ног|заговорил[аои]?|поклонил[аои]?с)/i;
 const CHAR_ATTR_KEY_RE = /^(?:характер|внешност|возраст|родств|отношен|сознан|информированност|здоровь|навык|экипировк|интимн|сексуальн)/i;
 
+function normalizeGroupName(rawGrp) {
+    const g = String(rawGrp || '').trim().toLowerCase();
+    if (!g) return '';
+    if (/^(?:characters?|персонаж\w*|npc|нпс|геро[йи]\w*|люди)$/i.test(g)) return 'Characters';
+    if (/(?:спутник|творени|существ|питом|фамильяр|голем|companion|creature)/i.test(g)) return 'Спутники и творения';
+    if (/^(?:предмет\w*|вещ\w*|артефакт\w*|items?)$/i.test(g)) return 'Предметы';
+    if (/^(?:локац\w*|мест\w*|locations?)$/i.test(g)) return 'Локации';
+    if (/^(?:quests?|задан\w*|квест\w*)$/i.test(g)) return 'Quests';
+    return String(rawGrp || '').trim();
+}
 function extractNameContext(text, name) {
     const src = String(text || '');
     const nm = String(name || '').trim();
     if (!src || nm.length < 2) return '';
     const low = src.toLowerCase();
     const probe = firstWord(nm).toLowerCase();
+    const probeStem = probe.length >= 4 ? stem(probe) : probe;
     let idx = low.indexOf(nm.toLowerCase());
     if (idx < 0 && probe.length >= 3) idx = low.indexOf(probe);
+    if (idx < 0 && probeStem.length >= 4) idx = low.indexOf(probeStem);
     if (idx < 0) return '';
-    return src.slice(Math.max(0, idx - 260), Math.min(src.length, idx + 360));
+    return src.slice(Math.max(0, idx - 360), Math.min(src.length, idx + 480));
 }
 function isAbilityCreatedCharacter(name, summary = '', attrs = null, chatContext = '') {
     const nm = String(name || '').trim();
@@ -7540,22 +7552,35 @@ function isAbilityCreatedCharacter(name, summary = '', attrs = null, chatContext
     }
     const nearChat = extractNameContext(chatContext, nm);
     const blob = `${nm} ${summary || ''} ${attrs && typeof attrs === 'object' ? Object.values(attrs).join(' ') : ''} ${nearChat}`;
-    return ABILITY_BEING_RE.test(blob);
+    if (ABILITY_BEING_RE.test(blob)) return true;
+    // Однословное имя собственное с заглавной буквы без слов неодушевлённых предметов — это имя персонажа, а не вещь
+    if (/^[А-ЯЁA-Z][а-яёa-z]{2,22}$/.test(nm) && !/^(?:Сталь|Железо|Серебро|Золото|Медь|Камень|Дерево|Вода|Огонь|Лёд|Эфир|Тень|Кровь|Свет)$/i.test(nm)) {
+        return true;
+    }
+    return false;
+}
+function findTemplateForGroup(targetGroup, targetTplTitle = '') {
+    const normGrp = normalizeGroupName(targetGroup);
+    return (targetTplTitle && S.creation_templates.find(t => t.title === targetTplTitle))
+        || (normGrp && S.creation_templates.find(t => normalizeGroupName(t.target_group) === normGrp))
+        || (targetGroup && S.creation_templates.find(t => t.target_group === targetGroup))
+        || null;
 }
 function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
     if (!ent || ent.p || !targetGroup) return false;
+    const normTarget = normalizeGroupName(targetGroup) || targetGroup;
     const prevGroup = ent.g;
-    ent.g = targetGroup;
-    if (targetTplTitle) ent.tpl = targetTplTitle;
-    if (prevGroup === 'Предметы' && (targetGroup === 'Characters' || targetGroup === 'Спутники и творения')) {
-        const tpl = (targetTplTitle && S.creation_templates.find(t => t.title === targetTplTitle))
-            || S.creation_templates.find(t => t.target_group === targetGroup)
-            || S.creation_templates[0];
-        if (tpl && Array.isArray(tpl.attributes) && tpl.attributes.length) {
+    ent.g = normTarget;
+    const tpl = findTemplateForGroup(normTarget, targetTplTitle);
+    const fallbackCharTpl = findTemplateForGroup('Characters') || S.creation_templates[0];
+    const attrSource = tpl || ((normTarget === 'Characters' || normTarget === 'Спутники и творения') ? fallbackCharTpl : null);
+    if (attrSource?.title) ent.tpl = attrSource.title;
+    if (prevGroup === 'Предметы' && (normTarget === 'Characters' || normTarget === 'Спутники и творения')) {
+        if (attrSource && Array.isArray(attrSource.attributes) && attrSource.attributes.length) {
             const oldDesc = String(ent.a?.['Описание и свойства'] || ent.a?.['Описание'] || '').trim();
             const oldPlace = String(ent.a?.['Владелец и место'] || ent.a?.['Местоположение'] || '').trim();
             const nextA = {};
-            for (const a of tpl.attributes) {
+            for (const a of attrSource.attributes) {
                 nextA[a.name] = (a.name in (ent.a || {})) ? ent.a[a.name] : (a.value ?? '');
             }
             for (const [k, v] of Object.entries(ent.a || {})) {
@@ -7570,12 +7595,17 @@ function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
         delete ent.holder;
         delete ent.locKey;
     }
-    return prevGroup !== targetGroup;
+    return prevGroup !== normTarget;
 }
 function createEnt(st, name, tplName, group) {
-    const tpl = S.creation_templates.find(t => t.title === tplName) || S.creation_templates.find(t => t.target_group === (group || tplName)) || S.creation_templates[0];
-    const ent = { n: String(name).trim(), g: tpl?.target_group || group || 'Characters', tpl: tpl?.title || '', p: false, img: '', a: {} };
-    for (const a of tpl?.attributes || []) ent.a[a.name] = a.value ?? '';
+    const normGrp = normalizeGroupName(group);
+    const tpl = findTemplateForGroup(normGrp || group, tplName);
+    const fallbackCharTpl = findTemplateForGroup('Characters') || S.creation_templates[0];
+    // КРИТИЧНО: если группа явно передана (например Characters или Спутники и творения), никогда не подменяем её группой S.creation_templates[0]
+    const finalGroup = normGrp || group || normalizeGroupName(tpl?.target_group) || tpl?.target_group || 'Characters';
+    const attrSource = tpl || ((finalGroup === 'Characters' || finalGroup === 'Спутники и творения') ? fallbackCharTpl : S.creation_templates[0]);
+    const ent = { n: String(name).trim(), g: finalGroup, tpl: attrSource?.title || '', p: false, img: '', a: {} };
+    for (const a of attrSource?.attributes || []) ent.a[a.name] = a.value ?? '';
     st.ents.push(ent);
     return ent;
 }
@@ -7598,19 +7628,19 @@ function applyPatch(st, p, opt = {}) {
         st.pend.push({ t: `Баланс базы (${st.base?.name || 'База'})`, d: `Суточный итог: доход ${_baseTick.income} сер., содержание ${_baseTick.upkeep} сер. (итог ${_baseTick.net >= 0 ? `+${_baseTick.net}` : _baseTick.net} сер.).` });
     }
     info.hoursSkipped = computeHoursBetween(_prevTimeForTick, st.time, parseT);
-    const turnTxtLow = String(opt.turnText || recentText(2) || '').toLowerCase();
+    const turnTxtLow = String(opt.turnText || recentText(6) || '').toLowerCase();
     const fresh = new Set();
     const make = (name, tplName, group) => { const e = createEnt(st, name, tplName, group); fresh.add(e); info.created.push(e.n); chg[e.n] = { '*': '' }; return e; };
     for (const cr of Array.isArray(p.create) ? p.create : []) {
         if (!cr?.name) continue;
         let crTpl = cr.template;
-        let crGrp = cr.group;
+        let crGrp = normalizeGroupName(cr.group) || cr.group;
         const rawGrpLow = String(crGrp || '').trim().toLowerCase();
-        const isItemTarget = !crGrp || rawGrpLow === 'предметы' || rawGrpLow === 'items' || /предмет|артефакт/i.test(String(crTpl || ''));
+        const isItemTarget = !crGrp || rawGrpLow === 'предметы' || rawGrpLow === 'items' || /предмет|артефакт|книг|запис|спис/i.test(String(crTpl || ''));
         if (isItemTarget && isAbilityCreatedCharacter(cr.name, '', cr.attributes, turnTxtLow)) {
-            const charTpl = S.creation_templates.find(t => t.target_group === 'Characters') || S.creation_templates[0];
-            crGrp = charTpl?.target_group || 'Characters';
-            crTpl = charTpl?.title || 'Новый персонаж (NPC)';
+            const charTpl = findTemplateForGroup('Characters');
+            crGrp = 'Characters';
+            crTpl = charTpl?.title || '';
         }
         const ent = findEnt(st, cr.name) || make(cr.name, crTpl, crGrp);
         if (cr.holder !== undefined && ent.g === 'Предметы') setAttr(ent, 'holder', cr.holder, fresh.has(ent) ? null : chg);
@@ -10667,13 +10697,13 @@ async function npcFactAddDialog(entName) {
 async function scanChatEntitiesDialog() {
     const c = C();
     const st = findState().state;
-    const recent = recentText(16).slice(-7500);
+    const recent = recentText(24).slice(-16000);
     if (!recent.trim()) { toast('warning', 'В чате пока нет сообщений для сканирования'); return; }
     toast('info', 'Сканирую последние сообщения чата на предмет персонажей, существ, предметов и локаций…');
     try {
         const existingList = (st.ents || []).map(e => `${e.n} [${e.g}]`).join(', ');
         const availTpls = (S.creation_templates || []).filter(t => t && t.target_group !== 'Механики');
-        const tplListStr = availTpls.map(t => `• «${t.title}» (группа: ${t.target_group}; поля: ${(t.attributes || []).map(a => a.name).join(', ')})`).join('\n');
+        const tplListStr = availTpls.map(t => `• «${t.title}» (группа: ${normalizeGroupName(t.target_group) || t.target_group}; поля: ${(t.attributes || []).map(a => a.name).join(', ')})`).join('\n');
         const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных способностями/магией существ, големов, конструктов, фамильяров, важные/обсуждаемые предметы, книги, записки, списки, артефакты и локации, которые:\n'
             + '1) ещё НЕ имеют карточки в списке существующих, ИЛИ\n'
             + '2) уже есть в списке, но лежат в неочевидной категории (например голем/созданный персонаж попал в «Предметы» или «Спутники и творения», а игрок хочет его в «Characters»).\n'
@@ -10685,14 +10715,16 @@ async function scanChatEntitiesDialog() {
         const usr = `ДОСТУПНЫЕ ШАБЛОНЫ:\n${tplListStr}\n\nСуществующие карточки: ${existingList || 'нет'}\n\nПоследние сообщения чата:\n${recent}`;
         const p = parsePatch(await callTech(sys, sub(usr), 2600, 0.2));
         const rawList = Array.isArray(p?.candidates) ? p.candidates.filter(x => x && String(x.name || '').trim()) : [];
-        if (!rawList.length) { toast('info', 'Новых неучтённых сущностей в последних сообщениях не найдено'); return; }
 
-        const tplOpts = availTpls.map((t, ti) => ({
-            key: `tpl:${ti}`,
-            title: t.title,
-            group: t.target_group,
-            label: `${t.title} → ${GROUP_TITLES[t.target_group] || t.target_group}`,
-        }));
+        const tplOpts = availTpls.map((t, ti) => {
+            const ng = normalizeGroupName(t.target_group) || t.target_group;
+            return {
+                key: `tpl:${ti}`,
+                title: t.title,
+                group: ng,
+                label: `${t.title} → ${GROUP_TITLES[ng] || ng}`,
+            };
+        });
         const extraGroups = [
             ['Characters', 'Персонажи'],
             ['Спутники и творения', 'Спутники и творения (Мир)'],
@@ -10702,35 +10734,26 @@ async function scanChatEntitiesDialog() {
         ].filter(([gk]) => !tplOpts.some(o => o.group === gk));
         for (const [gk, gl] of extraGroups) tplOpts.push({ key: `grp:${gk}`, title: '', group: gk, label: gl });
 
-        const normScanGroup = (rawGrp) => {
-            const g = String(rawGrp || '').trim().toLowerCase();
-            if (!g) return '';
-            if (/^(?:characters?|персонаж\w*|npc|нпс|геро[йи]\w*|люди)$/i.test(g)) return 'Characters';
-            if (/(?:спутник|творени|существ|питом|фамильяр|голем|companion|creature)/i.test(g)) return 'Спутники и творения';
-            if (/^(?:предмет\w*|вещ\w*|артефакт\w*|items?)$/i.test(g)) return 'Предметы';
-            if (/^(?:локац\w*|мест\w*|locations?)$/i.test(g)) return 'Локации';
-            if (/^(?:quests?|задан\w*|квест\w*)$/i.test(g)) return 'Quests';
-            return String(rawGrp || '').trim();
-        };
+        const charOpt = tplOpts.find(o => o.group === 'Characters')
+            || tplOpts.find(o => o.group === 'Спутники и творения')
+            || tplOpts[0];
+
         const pickOpt = (x) => {
             const tRaw = String(x.template || '').trim().toLowerCase();
             let hit = tRaw ? tplOpts.find(o => o.title && o.title.toLowerCase() === tRaw) : null;
             if (!hit && tRaw) {
                 hit = tplOpts.find(o => o.title && (o.title.toLowerCase().includes(tRaw) || tRaw.includes(o.title.toLowerCase()))) || null;
             }
-            const gNorm = normScanGroup(hit ? hit.group : x.group);
-            // Если ИИ по ошибке отнёс созданного способностью голема/персонажа/существо к «Предметам» — перенаправляем в «Персонажи» (Characters)
+            const gNorm = normalizeGroupName(hit ? hit.group : x.group);
             if ((gNorm === 'Предметы' || !gNorm) && isAbilityCreatedCharacter(x.name, x.summary, x.attrs, recent)) {
-                return tplOpts.find(o => o.group === 'Characters')
-                    || tplOpts.find(o => o.group === 'Спутники и творения')
-                    || tplOpts[0];
+                return charOpt;
             }
             if (hit) return hit;
             if (gNorm) {
                 const byGrp = tplOpts.find(o => o.group === gNorm);
                 if (byGrp) return byGrp;
             }
-            return tplOpts.find(o => o.group === 'Characters') || tplOpts[0];
+            return charOpt;
         };
 
         const items = rawList.map(x => {
@@ -10746,9 +10769,28 @@ async function scanChatEntitiesDialog() {
             };
         });
 
+        // Также проверяем существующие карточки в «Предметы» — если там уже оказался персонаж/голем, предлагаем перенести его в «Персонажи»
+        for (const e of (st.ents || [])) {
+            if (e.p || e.g !== 'Предметы') continue;
+            if (items.some(it => it.name.toLowerCase() === e.n.toLowerCase())) continue;
+            const desc = Object.values(e.a || {}).join(' ');
+            if (isAbilityCreatedCharacter(e.n, desc, e.a, recent)) {
+                items.unshift({
+                    name: e.n,
+                    optKey: charOpt?.key || '',
+                    group: charOpt?.group || 'Characters',
+                    summary: desc.slice(0, 220),
+                    attrs: {},
+                    existing: { n: e.n, g: e.g },
+                });
+            }
+        }
+
+        if (!items.length) { toast('info', 'Новых неучтённых сущностей в последних сообщениях не найдено'); return; }
+
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length})</h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.3.5</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -15341,7 +15383,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.4</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15360,7 +15402,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16324,6 +16366,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3.4 готов:', S.title);
+        console.log('[HW] HW Engine v21.3.5 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
