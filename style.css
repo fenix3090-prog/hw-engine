@@ -851,12 +851,10 @@ body.hw-on #hw-grim.open { display: flex; }
 }
 
 /* Вкладки: Избранное + 4 Аспекта */
-.hw-gr-tabs {
+.hw-gr-tabs-wrap {
     display: flex;
-    gap: 5px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
+    align-items: center;
+    gap: 4px;
     background: rgba(255, 255, 255, .045);
     border: 1px solid rgba(255, 255, 255, .07);
     border-radius: 12px;
@@ -864,7 +862,41 @@ body.hw-on #hw-grim.open { display: flex; }
     margin-bottom: 8px;
     flex: 0 0 auto;
 }
-.hw-gr-tabs::-webkit-scrollbar { display: none; }
+.hw-gr-tscroll {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 28px;
+    border: 1px solid rgba(255, 255, 255, .1);
+    border-radius: 8px;
+    background: rgba(255, 255, 255, .06);
+    color: #e8e0d2;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    font-size: 11px;
+    padding: 0;
+    transition: opacity .15s, background .15s;
+}
+.hw-gr-tscroll:hover { background: rgba(230, 185, 92, .22); border-color: rgba(230, 185, 92, .55); color: #fff; }
+.hw-gr-tscroll.dim { opacity: .28; }
+.hw-gr-tabs {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    gap: 5px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scroll-behavior: smooth;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(230, 185, 92, .35) transparent;
+    padding-bottom: 2px;
+}
+.hw-gr-tabs::-webkit-scrollbar { height: 4px; }
+.hw-gr-tabs::-webkit-scrollbar-thumb { background: rgba(230, 185, 92, .35); border-radius: 4px; }
+.hw-gr-tab.hw-tag-unsaved.on { background: rgba(255, 168, 92, .22); border-color: rgba(255, 168, 92, .68); color: #ffd9b3; }
+.hw-gr-desc.hw-tag-unsaved { border-color: rgba(255, 168, 92, .35); background: rgba(255, 168, 92, .08); }
+.hw-gr-subs.hw-tag-unsaved button.on { background: rgba(255, 168, 92, .22); border-color: rgba(255, 168, 92, .65); color: #ffd9b3; }
 .hw-gr-tab {
     flex: 1 0 auto;
     display: inline-flex;

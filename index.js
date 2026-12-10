@@ -1,4 +1,4 @@
-// HW Engine v21.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -799,8 +799,31 @@ function openSugModal(sg) {
     }
     const sumHtml = (shortTxt && full && shortTxt !== full && !shortTxt.endsWith(full))
         ? `<div class='hw-mech-sum'><b>Краткая суть:</b> ${esc(shortTxt)}</div>` : '';
+    const saveBar = !linkedGrim
+        ? `<div class='hw-mb-acts' style='margin-top:10px'><button type='button' class='menu_button hw-mb-primary' data-sug-savegrim='1'><i class='fa-solid fa-book-bookmark'></i> Сохранить в Гримуар</button></div>`
+        : '';
+    const popEl = document.createElement('div');
+    popEl.className = 'hw-aside';
+    popEl.innerHTML = `<h3>${esc(tagTitle)}</h3>${sumHtml}<p style='line-height:1.55;white-space:pre-wrap'>${bodyHtml}</p>${mechHtml}${saveBar}`;
+    popEl.addEventListener('click', (ev) => {
+        if (!ev.target.closest('[data-sug-savegrim]')) return;
+        const cleanShort = shortTxt.replace(/^[^:]+:\s*/, '').trim();
+        const effName = tagEffectName(cleanShort) || cleanShort.slice(0, 60) || tagTitle;
+        const hit = grimFindSubAcross(tagTitle);
+        const res = saveEffectToGrimoire({
+            aspect: hit?.aspect?.id || 'mind',
+            sub: hit?.sub?.name || 'Внушение',
+            name: effName,
+            short: clampSentences(cleanShort || full, 1, 160),
+            full: full || cleanShort || effName,
+            src: 'user',
+        });
+        if (res.added) toast('success', `«${res.entry.name}» сохранено в Гримуар`);
+        else toast('info', `«${res.entry.name}» уже есть в Гримуаре`);
+        popEl.closest('dialog')?.querySelector('.popup-button-ok')?.click();
+    });
     C().callGenericPopup(
-        `<div class='hw-aside'><h3>${esc(tagTitle)}</h3>${sumHtml}<p style='line-height:1.55;white-space:pre-wrap'>${bodyHtml}</p>${mechHtml}</div>`,
+        popEl,
         C().POPUP_TYPE.TEXT,
         '',
         { wide: true, allowVerticalScrolling: true, okButton: 'Закрыть' }
@@ -5021,15 +5044,244 @@ function grimLoadState() {
     grimStateLoaded = true;
     const gs = cfg().grimState;
     if (!gs || typeof gs !== 'object') return;
-    if (gs.tab && (gs.tab === 'fav' || GRIM_SCHEMA.some(a => a.id === gs.tab))) grimTab = gs.tab;
+    if (gs.tab && (gs.tab === 'fav' || gs.tab === 'unsaved' || GRIM_SCHEMA.some(a => a.id === gs.tab))) grimTab = gs.tab;
     if (gs.lastAspect && GRIM_SCHEMA.some(a => a.id === gs.lastAspect)) grimLastAspect = gs.lastAspect;
     if (gs.favFilter) grimFavFilter = gs.favFilter;
     if (gs.subs && typeof gs.subs === 'object') Object.assign(grimSub, gs.subs);
 }
 function grimPersistState() {
-    if (grimTab !== 'fav') grimLastAspect = grimTab;
+    if (grimTab !== 'fav' && grimTab !== 'unsaved') grimLastAspect = grimTab;
     cfg().grimState = { tab: grimTab, lastAspect: grimLastAspect, favFilter: grimFavFilter, subs: { ...grimSub } };
     saveCfg();
+}
+function saveEffectToGrimoire({ aspect, sub, name, short, full, src = 'user', mech = null }) {
+    const list = ensureGrimoire();
+    const cleanName = String(name || '').replace(/^[«"']+|[»"']+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!cleanName) return { added: false, entry: null };
+    const existing = list.find(x => grimNameSimilar(x.name, cleanName));
+    if (existing) {
+        if (existing.pending) {
+            delete existing.pending;
+            if (short && (!existing.short || existing.short === existing.name)) existing.short = String(short).trim().slice(0, 180);
+            if (full && (!existing.full || existing.full.length < String(full).trim().length)) existing.full = String(full).trim().slice(0, 1800);
+            grimSaveNow();
+            updateGrimBadge();
+            if (openGrim) renderGrim();
+            return { added: true, entry: existing };
+        }
+        return { added: false, entry: existing };
+    }
+    const aObj = grimAspectOf(aspect) || GRIM_SCHEMA[0];
+    const sObj = grimSubOf(aObj, sub) || grimSubsFor(aObj)[0];
+    const sh = String(short || '').trim() || clampSentences(String(full || ''), 1, 140) || cleanName;
+    const fl = String(full || '').trim() || sh;
+    const entry = {
+        id: 'gu_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+        aspect: aObj.id,
+        sub: sObj.name,
+        name: cleanName,
+        short: sh.slice(0, 180),
+        full: fl.slice(0, 1800),
+        fav: false,
+        src,
+        uses: 0,
+        createdAt: Date.now(),
+    };
+    const mObj = sanitizeMechObj(mech);
+    if (mObj) entry.mech = mObj;
+    list.push(entry);
+    grimSaveNow();
+    updateGrimBadge();
+    if (openGrim) renderGrim();
+    return { added: true, entry };
+}
+let _unsavedMagicCache = new Map();
+function collectUnsavedActiveMagic(st) {
+    _unsavedMagicCache = new Map();
+    const all = ensureGrimoire();
+    const confirmed = all.filter(x => !x.pending);
+    const pendingItems = all.filter(x => !!x.pending);
+    const found = [];
+    const byKey = new Map();
+
+    const addCarrier = (item, who, field) => {
+        if (!who) return;
+        const lbl = field ? `${who} (${field})` : who;
+        if (!item.carriers.includes(lbl)) item.carriers.push(lbl);
+        if (!item.owners.includes(who)) item.owners.push(who);
+    };
+
+    const ensureCandidate = ({ tag, aspectId, subName, rawName, shortTxt, fullTxt, pendingId = '', mech = null }) => {
+        const cleanName = String(rawName || '').replace(/\([^)]*\)/g, '').replace(/^[«"']+|[»"']+$/g, '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        if (cleanName.length < 3) return null;
+        if (!pendingId && confirmed.some(x => grimNameSimilar(x.name, cleanName))) return null;
+        const normKey = cleanName.toLowerCase();
+        for (const [k, ex] of byKey.entries()) {
+            if (k === normKey || grimNameSimilar(ex.name, cleanName)) {
+                if (fullTxt && String(fullTxt).length > (ex.full || '').length) ex.full = String(fullTxt).trim().slice(0, 1800);
+                if (shortTxt && (!ex.short || ex.short === ex.name)) ex.short = String(shortTxt).trim().slice(0, 180);
+                return ex;
+            }
+        }
+        const aObj = grimAspectOf(aspectId) || GRIM_SCHEMA[0];
+        const sObj = grimSubOf(aObj, subName) || grimSubsFor(aObj)[0];
+        const sh = String(shortTxt || '').trim() || clampSentences(String(fullTxt || ''), 1, 140) || cleanName;
+        const fl = String(fullTxt || '').trim() || sh;
+        const uid = pendingId ? `pend:${pendingId}` : `uns_${found.length}_${normKey.slice(0, 24)}`;
+        const obj = {
+            uid,
+            pendingId,
+            tag: String(tag || sObj.tag || 'ЭФФЕКТ').toUpperCase(),
+            aspect: aObj.id,
+            sub: sObj.name,
+            name: cleanName,
+            short: sh.slice(0, 180),
+            full: fl.slice(0, 1800),
+            mech: mech || null,
+            carriers: [],
+            owners: [],
+        };
+        byKey.set(normKey, obj);
+        found.push(obj);
+        _unsavedMagicCache.set(uid, obj);
+        return obj;
+    };
+
+    // 1. Все эффекты от ИИ, ожидающие подтверждения в Гримуаре (pending: true)
+    for (const p of pendingItems) {
+        const aObj = grimAspectOf(p.aspect) || GRIM_SCHEMA[0];
+        const sObj = grimSubOf(aObj, p.sub) || grimSubsFor(aObj)[0];
+        ensureCandidate({
+            tag: sObj.tag,
+            aspectId: aObj.id,
+            subName: sObj.name,
+            rawName: p.name,
+            shortTxt: p.short,
+            fullTxt: p.full,
+            pendingId: p.id,
+            mech: p.mech || null,
+        });
+    }
+
+    // 2. Активные эффекты в трекере стадий (st.fx), которых ещё нет в Гримуаре
+    if (st && Array.isArray(st.fx)) {
+        for (const fx of st.fx) {
+            if (!fx || fx.active === false || !fx.name) continue;
+            const hit = grimFindSubAcross(fx.tag || '');
+            const cand = ensureCandidate({
+                tag: fx.tag || hit?.sub?.tag || 'ЭФФЕКТ',
+                aspectId: hit?.aspect?.id || 'mind',
+                subName: hit?.sub?.name || 'Внушение',
+                rawName: fx.name,
+                shortTxt: fx.note || fx.name,
+                fullTxt: fx.note || fx.name,
+            });
+            if (cand && fx.target) addCarrier(cand, fx.target, 'трекер стадий');
+        }
+    }
+
+    // 3. Все ярлыки [ТИП: ...], висящие на персонажах, игроке, предметах, локациях и др.
+    if (st && Array.isArray(st.ents)) {
+        for (const e of st.ents) {
+            if (!e || e.g === 'Механики' || e.g === 'Таймеры') continue;
+            for (const [ak, av] of Object.entries(e.a || {})) {
+                const rawStr = String(av ?? '');
+                if (!rawStr.trim()) continue;
+                for (const t of extractTags(normalizeBareTags(rawStr))) {
+                    const hit = grimFindSubAcross(t.tag);
+                    const effNm = tagEffectName(t.short);
+                    if (!effNm || effNm.length < 3) continue;
+                    const cand = ensureCandidate({
+                        tag: t.tag,
+                        aspectId: hit?.aspect?.id || 'mind',
+                        subName: hit?.sub?.name || 'Внушение',
+                        rawName: effNm,
+                        shortTxt: clampSentences(t.short, 1, 160),
+                        fullTxt: t.full || t.short,
+                    });
+                    if (cand) addCarrier(cand, e.n, ak);
+                }
+            }
+        }
+    }
+
+    // Если pending-эффект из Гримуара уже привязан к носителю через grimActiveCarriersMap
+    if (st) {
+        const cMap = grimActiveCarriersMap(st);
+        for (const item of found) {
+            if (item.pendingId && cMap.has(item.pendingId)) {
+                for (const w of cMap.get(item.pendingId)) addCarrier(item, w, '');
+            }
+        }
+    }
+
+    return found;
+}
+function enrichTextWithGrimoireTags(rawText, fieldName = '') {
+    let txt = String(rawText ?? '');
+    if (!txt.trim()) return txt;
+    const grimList = ensureGrimoire();
+    if (!grimList.length) return txt;
+
+    const formatFullTag = (tagWord, g) => {
+        const t = String(tagWord || grimTagOf(g) || 'ВНУШЕНИЕ').toUpperCase();
+        const sh = String(g.short || g.name).trim();
+        const fl = String(g.full || sh).trim();
+        return `[${t}: ${g.name} — ${sh} || ${fl}]`;
+    };
+
+    // 1. Расширяем неполные ярлыки [ТИП: Название] или [ТИП: Название — суть] без «|| Подробности», если эффект есть в Гримуаре
+    const re = sugRe();
+    if (re) {
+        txt = txt.replace(re, (fullMatch, tag, body) => {
+            const cleanBody = String(body || '').replace(/^[:|\s]+/, '').trim();
+            if (cleanBody.includes('||')) return fullMatch;
+            const effNm = tagEffectName(cleanBody) || cleanBody;
+            const g = findGrimByExactTitle(effNm) || findLinkedGrim(effNm, cleanBody);
+            if (!g) return fullMatch;
+            return formatFullTag(tag, g);
+        });
+    }
+
+    // 2. Если в поле установок/свойств/магии ИИ написал просто название эффекта из Гримуара без квадратных скобок — оборачиваем в полный ярлык
+    const isMagicField = /(?:установ|внушен|влиян|свойств|рун|заклад|эффект|маги|чар|особен|артефакт)/i.test(String(fieldName || ''));
+    if (isMagicField && !txt.includes('[')) {
+        const parts = txt.split(/\s*[;\n]+\s*/).map(x => x.trim()).filter(Boolean);
+        let replaced = false;
+        const mapped = parts.map(part => {
+            const stripped = stripTagPrefix(part).split(/\s*[—–-]\s*/)[0].replace(/^[«"']+|[»"']+$/g, '').trim();
+            const g = findGrimByExactTitle(stripped);
+            if (g) {
+                replaced = true;
+                return formatFullTag(grimTagOf(g), g);
+            }
+            return part;
+        });
+        if (replaced) txt = mapped.join('\n');
+    }
+    return txt;
+}
+function enrichPatchWithGrimoireTags(patch) {
+    if (!patch || typeof patch !== 'object') return patch;
+    const processObj = (obj) => {
+        if (!obj || typeof obj !== 'object') return;
+        for (const [k, v] of Object.entries(obj)) {
+            if (typeof v === 'string') {
+                obj[k] = enrichTextWithGrimoireTags(v, k);
+            } else if (v && typeof v === 'object') {
+                if (typeof v.append === 'string') v.append = enrichTextWithGrimoireTags(v.append, k);
+            }
+        }
+    };
+    if (patch.set && typeof patch.set === 'object') {
+        for (const attrs of Object.values(patch.set)) processObj(attrs);
+    }
+    if (Array.isArray(patch.create)) {
+        for (const cr of patch.create) {
+            if (cr?.attributes) processObj(cr.attributes);
+        }
+    }
+    return patch;
 }
 function grimSaveNow() {
     saveCfg();
@@ -6258,7 +6510,51 @@ function grimVisibleItems() {
     }
     return { items: grimSortList(list, grimCurrentSort()), isGlobal };
 }
+function renderUnsavedGrimRowsHtml() {
+    const stNow = isActive() ? findState().state : null;
+    const rawList = collectUnsavedActiveMagic(stNow);
+    const q = String(grimSearch || '').trim().toLowerCase();
+    const items = q
+        ? rawList.filter(it => `${it.name} ${it.tag} ${it.short} ${it.full} ${it.carriers.join(' ')}`.toLowerCase().includes(q))
+        : rawList;
+    if (!items.length) {
+        const msg = q
+            ? 'По вашему запросу среди несохранённых эффектов ничего не найдено.'
+            : 'Все активные внушения, руны и свойства на персонажах и предметах уже сохранены в Гримуаре!';
+        return `<div class='hw-gr-empty'>${esc(msg)}</div>`;
+    }
+    return items.map(it => {
+        const aObj = grimAspectOf(it.aspect) || GRIM_SCHEMA[0];
+        const isOpen = openGrimIds.has(it.uid);
+        const whoText = it.carriers.length ? it.carriers.join(', ') : 'ожидает подтверждения от ИИ';
+        return `<div class='hw-gr-item ${aObj.cls}${isOpen ? ' open' : ''} is-pend' data-uid='${esc(it.uid)}'>`
+            + `<div class='hw-gr-row'>`
+            + `<div class='hw-gr-main' data-gact='expand-unsaved' title='Клик — открыть полное описание'>`
+            + `<span class='hw-gr-badge ${aObj.cls}'>${esc(it.tag)}</span>`
+            + `<b class='hw-gr-name'>${esc(it.name)}</b><span class='hw-gr-sep'>|</span><span class='hw-gr-short'>${esc(it.short)}</span>`
+            + `<span class='hw-gr-who' title='На ком висит: ${esc(whoText)}'>● ${esc(whoText)}</span>`
+            + `</div>`
+            + `<div class='hw-gr-acts'>`
+            + `<button type='button' class='hw-gr-act hw-gr-ok' data-gact='save-unsaved' title='Сохранить в Гримуар в 1 клик'><i class='fa-solid fa-check'></i></button>`
+            + `<button type='button' class='hw-gr-act hw-gr-edit' data-gact='edit-unsaved' title='Открыть в редакторе, выбрать раздел и сохранить'><i class='fa-solid fa-pen'></i></button>`
+            + `</div></div>`
+            + (isOpen
+                ? `<div class='hw-gr-full'>`
+                + `<div class='hw-gr-full-txt'>${esc(it.full || it.short)}</div>`
+                + `<div class='hw-gr-full-who'><i class='fa-solid fa-user-tag'></i> На ком висит: <b>${esc(whoText)}</b></div>`
+                + `<div class='hw-gr-full-foot'>`
+                + `<span class='hw-gr-meta'>Категория по умолчанию: ${esc(aObj.title)} · ${esc(it.sub)}</span>`
+                + `<span class='hw-gr-full-btns'>`
+                + `<button type='button' data-gact='fx-unsaved' title='Отслеживать стадии в движковом трекере'><i class='fa-solid fa-bolt'></i> В трекер</button>`
+                + `<button type='button' data-gact='edit-unsaved' title='Изменить категорию/текст и сохранить'><i class='fa-solid fa-pen'></i> Редактировать</button>`
+                + `<button type='button' data-gact='save-unsaved' class='hw-gr-ok' title='Подтвердить и сохранить в Гримуар'><i class='fa-solid fa-check'></i> В Гримуар</button>`
+                + `</span></div></div>`
+                : '')
+            + `</div>`;
+    }).join('');
+}
 function renderGrimRowsHtml(carriersMap) {
+    if (grimTab === 'unsaved') return renderUnsavedGrimRowsHtml();
     const { items, isGlobal } = grimVisibleItems();
     const isFavTab = grimTab === 'fav';
     const showBadge = isFavTab || isGlobal;
@@ -6345,23 +6641,31 @@ function renderGrim() {
     updateGrimBadge();
     const favCnt = all.filter(x => x.fav).length;
     const pendingList = all.filter(x => x.pending);
+    const stNow = isActive() ? findState().state : null;
+    const unsavedList = collectUnsavedActiveMagic(stNow);
     const isFavTab = grimTab === 'fav';
-    const curA = isFavTab ? null : (grimAspectOf(grimTab) || GRIM_SCHEMA[0]);
+    const isUnsavedTab = grimTab === 'unsaved';
+    const curA = (isFavTab || isUnsavedTab) ? null : (grimAspectOf(grimTab) || GRIM_SCHEMA[0]);
     const curSubs = curA ? grimSubsFor(curA) : [];
     if (curA && !curSubs.some(s => s.name === grimSub[curA.id])) grimSub[curA.id] = curSubs[0].name;
     const curS = curA ? grimSubOf(curA, grimSub[curA.id]) : null;
     const curSort = grimCurrentSort();
-    const accentCls = curA ? curA.cls : 'hw-tag-fav';
-    const carriersMap = grimActiveCarriersMap(findState().state);
+    const accentCls = curA ? curA.cls : (isUnsavedTab ? 'hw-tag-unsaved' : 'hw-tag-fav');
+    const carriersMap = grimActiveCarriersMap(stNow);
     const comboItems = grimCombo.map(id => all.find(x => x.id === id)).filter(Boolean);
     grimCombo = comboItems.map(x => x.id);
 
-    const tabsHtml = `<div class='hw-gr-tabs'>`
+    const tabsHtml = `<div class='hw-gr-tabs-wrap'>`
+        + `<button type='button' class='hw-gr-tscroll' data-gact='tabs-left' title='Прокрутить вкладки влево'><i class='fa-solid fa-chevron-left'></i></button>`
+        + `<div class='hw-gr-tabs'>`
         + `<button type='button' data-gact='tab' data-gtab='fav' class='hw-gr-tab hw-tag-fav${isFavTab ? ' on' : ''}'><i class='fa-solid fa-star'></i> Избранное <small>${favCnt}</small></button>`
+        + `<button type='button' data-gact='tab' data-gtab='unsaved' class='hw-gr-tab hw-tag-unsaved${isUnsavedTab ? ' on' : ''}' title='Магия и свойства, которые сейчас висят на персонажах или предметах, но ещё не сохранены в Гримуаре'><i class='fa-solid fa-sparkles'></i> На ком висит <small>${unsavedList.length}</small></button>`
         + GRIM_SCHEMA.map(a => {
             const cnt = all.filter(x => x.aspect === a.id).length;
             return `<button type='button' data-gact='tab' data-gtab='${a.id}' class='hw-gr-tab ${a.cls}${grimTab === a.id ? ' on' : ''}'><i class='fa-solid ${a.icon}'></i> ${esc(a.title)} <small>${cnt}</small></button>`;
         }).join('')
+        + `</div>`
+        + `<button type='button' class='hw-gr-tscroll' data-gact='tabs-right' title='Прокрутить вкладки вправо'><i class='fa-solid fa-chevron-right'></i></button>`
         + `</div>`;
 
     let subBarHtml = '';
@@ -6375,6 +6679,11 @@ function renderGrim() {
             }).join('')
             + `</div>`;
         infoHtml = `<div class='hw-gr-desc hw-tag-fav'><b>Избранное</b> — быстрый доступ к отмеченным звёздочкой (★) эффектам. Нажмите <b>➔</b> для мгновенной вставки, <b>ползунки</b> — для выбора цели и срока, <b>+</b> — для сборки связки.</div>`;
+    } else if (isUnsavedTab) {
+        subBarHtml = unsavedList.length > 1
+            ? `<div class='hw-gr-subs hw-tag-unsaved'><button type='button' data-gact='save-all-unsaved' class='on'><i class='fa-solid fa-check-double'></i> Сохранить все в Гримуар (${unsavedList.length})</button></div>`
+            : '';
+        infoHtml = `<div class='hw-gr-desc hw-tag-unsaved'><b>Несохранённая магия в игре</b> — внушения, руны, закладки и свойства, которые сейчас висят на персонажах, предметах или локациях, но ещё не подтверждены в Гримуар.</div>`;
     } else {
         subBarHtml = `<div class='hw-gr-subs ${curA.cls}'>`
             + curSubs.map(s => {
@@ -6441,6 +6750,22 @@ function renderGrim() {
         + comboHtml + fabHtml;
     const listEl = el.querySelector('.hw-gr-list');
     if (listEl) listEl.scrollTop = prevScroll;
+    const tabsEl = el.querySelector('.hw-gr-tabs');
+    const actTabEl = tabsEl?.querySelector('.hw-gr-tab.on');
+    if (actTabEl) {
+        try { actTabEl.scrollIntoView({ behavior: 'auto', inline: 'nearest', block: 'nearest' }); } catch (_) {}
+    }
+    syncGrimTabScrollArrows();
+}
+function syncGrimTabScrollArrows() {
+    const tabsEl = document.querySelector('#hw-grim .hw-gr-tabs');
+    const lBtn = document.querySelector(`#hw-grim [data-gact='tabs-left']`);
+    const rBtn = document.querySelector(`#hw-grim [data-gact='tabs-right']`);
+    if (!tabsEl || !lBtn || !rBtn) return;
+    const canLeft = tabsEl.scrollLeft > 4;
+    const canRight = tabsEl.scrollLeft + tabsEl.clientWidth < tabsEl.scrollWidth - 4;
+    lBtn.classList.toggle('dim', !canLeft);
+    rBtn.classList.toggle('dim', !canRight);
 }
 function onGrimClick(ev) {
     const btn = ev.target.closest('[data-gact]');
@@ -6451,6 +6776,93 @@ function onGrimClick(ev) {
     const it = gid ? list.find(x => x.id === gid) : null;
     switch (act) {
         case 'close': openGrim = false; applyLayout(); break;
+        case 'tabs-left': {
+            const tb = document.querySelector('#hw-grim .hw-gr-tabs');
+            if (tb) { tb.scrollBy({ left: -160, behavior: 'smooth' }); setTimeout(syncGrimTabScrollArrows, 220); }
+            break;
+        }
+        case 'tabs-right': {
+            const tb = document.querySelector('#hw-grim .hw-gr-tabs');
+            if (tb) { tb.scrollBy({ left: 160, behavior: 'smooth' }); setTimeout(syncGrimTabScrollArrows, 220); }
+            break;
+        }
+        case 'expand-unsaved': {
+            const uid = btn.closest('[data-uid]')?.dataset.uid;
+            if (!uid) return;
+            if (openGrimIds.has(uid)) openGrimIds.delete(uid); else openGrimIds.add(uid);
+            renderGrimListOnly();
+            break;
+        }
+        case 'save-unsaved': {
+            const uid = btn.closest('[data-uid]')?.dataset.uid;
+            const cand = uid ? _unsavedMagicCache.get(uid) : null;
+            if (!cand) return;
+            const res = saveEffectToGrimoire({
+                aspect: cand.aspect,
+                sub: cand.sub,
+                name: cand.name,
+                short: cand.short,
+                full: cand.full,
+                src: 'user',
+                mech: cand.mech,
+            });
+            const aObj = grimAspectOf(res.entry?.aspect || cand.aspect) || GRIM_SCHEMA[0];
+            toast('success', `«${cand.name}» сохранено в Гримуар (${aObj.title} · ${res.entry?.sub || cand.sub})`);
+            renderGrim();
+            break;
+        }
+        case 'edit-unsaved': {
+            const uid = btn.closest('[data-uid]')?.dataset.uid;
+            const cand = uid ? _unsavedMagicCache.get(uid) : null;
+            if (!cand) return;
+            if (cand.pendingId) {
+                const pIt = list.find(x => x.id === cand.pendingId);
+                if (pIt) { grimEditDialog(pIt); break; }
+            }
+            grimEditDialog({
+                aspect: cand.aspect,
+                sub: cand.sub,
+                name: cand.name,
+                short: cand.short,
+                full: cand.full,
+                mech: cand.mech || null,
+            }, cand.aspect, cand.sub, false);
+            break;
+        }
+        case 'fx-unsaved': {
+            const uid = btn.closest('[data-uid]')?.dataset.uid;
+            const cand = uid ? _unsavedMagicCache.get(uid) : null;
+            if (!cand) return;
+            applyGrimFxDialog({
+                id: cand.pendingId || cand.uid,
+                aspect: cand.aspect,
+                sub: cand.sub,
+                name: cand.name,
+                short: cand.short,
+                full: cand.full,
+                mech: cand.mech || null,
+            });
+            break;
+        }
+        case 'save-all-unsaved': {
+            const items = collectUnsavedActiveMagic(isActive() ? findState().state : null);
+            let saved = 0;
+            for (const cand of items) {
+                const r = saveEffectToGrimoire({
+                    aspect: cand.aspect,
+                    sub: cand.sub,
+                    name: cand.name,
+                    short: cand.short,
+                    full: cand.full,
+                    src: 'user',
+                    mech: cand.mech,
+                });
+                if (r.added) saved++;
+            }
+            toast('success', saved ? `Сохранено в Гримуар: ${saved}` : 'Новых эффектов для сохранения нет');
+            renderGrim();
+            break;
+        }
         case 'tab': grimTab = btn.dataset.gtab; grimSearch = ''; grimPersistState(); renderGrim(); break;
         case 'fab-fav':
             if (grimTab === 'fav') grimTab = grimLastAspect || 'mind';
@@ -14172,45 +14584,82 @@ async function runStory(cmd, value) {
     await C().executeSlashCommandsWithOptions('/trigger');
 }
 const _oocHistoryByChat = new Map();
+const _oocPrefs = { ai: 'tech', patch: true };
+function loadOocHistory(chatKey) {
+    if (_oocHistoryByChat.has(chatKey)) return _oocHistoryByChat.get(chatKey);
+    let arr = [];
+    try {
+        const raw = sessionStorage.getItem('hw_ooc_hist_' + chatKey);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) arr = parsed.slice(-30);
+        }
+    } catch (_) {}
+    _oocHistoryByChat.set(chatKey, arr);
+    return arr;
+}
+function saveOocHistory(chatKey, arr) {
+    try { sessionStorage.setItem('hw_ooc_hist_' + chatKey, JSON.stringify((arr || []).slice(-30))); } catch (_) {}
+}
+function formatOocDialogueHistory(prevMsgs) {
+    if (!Array.isArray(prevMsgs) || !prevMsgs.length) return '';
+    return prevMsgs.slice(-14).map((m) => {
+        const who = m.role === 'user'
+            ? 'ИГРОК (OOC)'
+            : (m.ai === 'main' ? 'ОСНОВНОЙ ИИ (OOC)' : 'ТЕХНИЧЕСКИЙ ИИ (OOC)');
+        let body = String(m.text || '').trim().slice(0, 1800);
+        if (m.patch) {
+            const stLbl = m.applied ? 'УЖЕ ПРИМЕНЁН' : 'ЧЕРНОВИК, ЕЩЁ НЕ ПРИМЕНЁН';
+            body += `\n[Предложенный блок <hw_patch> — ${stLbl}]: ${JSON.stringify(m.patch).slice(0, 2200)}`;
+        }
+        return `${who}:\n${body}`;
+    }).join('\n\n---\n\n');
+}
 async function oocDebugDialog() {
     const c = C();
     const chatKey = String(c.getCurrentChatId?.() || '_default');
-    if (!_oocHistoryByChat.has(chatKey)) _oocHistoryByChat.set(chatKey, []);
-    const history = _oocHistoryByChat.get(chatKey);
+    const history = loadOocHistory(chatKey);
     const root = document.createElement('div');
     root.className = 'hw-ed hw-ooc-dlg';
-    let targetAi = 'tech';
-    let allowPatch = true;
+    let targetAi = _oocPrefs.ai;
+    let allowPatch = _oocPrefs.patch;
 
-    const draw = () => {
-        const view = history.slice(-12);
+    const draw = (keepDraft = '') => {
+        const prevDraft = keepDraft || String(root.querySelector(`[data-ooc='q']`)?.value || '');
+        const view = history.slice(-16);
         const histHtml = view.length
             ? view.map((m, idx) => {
-                const patchPreview = m.patch ? JSON.stringify(m.patch) : '';
+                const patchPreview = m.patch ? JSON.stringify(m.patch, null, 2) : '';
+                const patchShort = m.patch ? JSON.stringify(m.patch) : '';
                 const applyHtml = m.patch
                     ? (m.applied
                         ? `<button type='button' class='hw-cmd-btn' disabled><i class='fa-solid fa-check-double'></i> Применено</button>`
                         : `<button type='button' class='hw-cmd-btn' data-ooc-apply='${idx}'><i class='fa-solid fa-check'></i> Применить правки</button>`)
                     : '';
+                const patchBox = patchPreview
+                    ? (patchShort.length > 260
+                        ? `<details style='margin-top:4px'><summary class='hw-ed-note' style='cursor:pointer'>Показать JSON-правку (${patchShort.length} симв.)</summary><pre style='margin:4px 0 0;white-space:pre-wrap;font-size:11px;opacity:.9'>${esc(patchPreview)}</pre></details>`
+                        : `<div class='hw-ed-note' style='margin-top:4px'><code>${esc(patchShort)}</code></div>`)
+                    : '';
                 return `<div class='hw-diff-card' style='margin-bottom:6px'>`
                     + `<div class='hw-diff-hd'><b>${m.role === 'user' ? 'Вы (OOC)' : (m.ai === 'main' ? 'Основной ИИ' : 'Технический ИИ')}</b>${applyHtml}</div>`
                     + `<div class='hw-diff-row' style='white-space:pre-wrap'>${esc(m.text)}</div>`
-                    + (patchPreview ? `<div class='hw-ed-note' style='margin-top:4px'><code>${esc(patchPreview.slice(0, 320))}${patchPreview.length > 320 ? '…' : ''}</code></div>` : '')
+                    + patchBox
                     + `</div>`;
             }).join('')
-            : `<p class='hw-ed-note'>Задайте любой вопрос или команду отладки вне сюжета (OOC). Запросы не попадают в общий чат, но при включённой галочке ИИ может предложить правки к карточкам, таймерам, Гримуару и знаниям NPC (перед применением создаётся точка Undo).</p>`;
+            : `<p class='hw-ed-note'>Ведите свободный диалог и отладку вне сюжета (OOC). ИИ помнит всю текущую переписку в этом окне (включая черновики правок) — можно сначала обсудить изменения, доработать их в несколько сообщений, а затем нажать «Применить правки».</p>`;
 
-        root.innerHTML = `<h3><i class='fa-solid fa-terminal'></i> ИИ-консоль отладки (OOC · вне чата)</h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-terminal'></i> ИИ-консоль отладки (OOC · вне чата)${history.length ? ` <small style='opacity:.7'>· в памяти ${Math.min(history.length, 14)} сообщ.</small>` : ''}</h3>`
             + `<div class='flex-container' style='align-items:center;gap:8px;margin-bottom:6px'>`
             + `<div class='flex1'><label>Кому адресовать запрос</label><select class='text_pole' data-ooc='ai'>`
             + `<option value='tech'${targetAi === 'tech' ? ' selected' : ''}>Техническая модель (полные карточки, скрытые поля, знания NPC, JSON-правки)</option>`
             + `<option value='main'${targetAi === 'main' ? ' selected' : ''}>Основная модель рассказчика (полный контекст чата и World Info)</option>`
             + `</select></div>`
-            + `<button type='button' class='menu_button' data-ooc='clear' style='margin-top:16px'>Очистить</button>`
+            + `<button type='button' class='menu_button' data-ooc='clear' style='margin-top:16px' title='Сбросить память диалога OOC и начать новую тему'>Новая тема</button>`
             + `</div>`
             + `<label class='checkbox_label'><input type='checkbox' data-ooc='patch'${allowPatch ? ' checked' : ''}> Разрешить ИИ предлагать правки к карточкам, таймерам и знаниям NPC (кнопка «Применить правки»)</label>`
-            + `<div class='hw-ooc-hist' style='max-height:300px;overflow-y:auto;margin:8px 0'>${histHtml}</div>`
-            + `<textarea class='text_pole' rows='3' data-ooc='q' placeholder='Например: «Почему Роза забыла про список подарков?» или «Создай карточку Список подарков Лили и обнови знания Розы» (Ctrl+Enter — отправить)…'></textarea>`
+            + `<div class='hw-ooc-hist' style='max-height:320px;overflow-y:auto;margin:8px 0'>${histHtml}</div>`
+            + `<textarea class='text_pole' rows='3' data-ooc='q' placeholder='Задайте вопрос, обсудите правку или уточните прошлый черновик ИИ (Ctrl+Enter — отправить)…'>${esc(prevDraft)}</textarea>`
             + `<div class='hw-mb-acts' style='margin-top:6px'><button type='button' class='menu_button hw-mb-primary' data-ooc='send'><i class='fa-solid fa-paper-plane'></i> Отправить (не в чат)</button></div>`;
         const hb = root.querySelector('.hw-ooc-hist');
         if (hb) hb.scrollTop = hb.scrollHeight;
@@ -14228,14 +14677,14 @@ async function oocDebugDialog() {
         }
     });
     root.addEventListener('change', (ev) => {
-        if (ev.target?.dataset?.ooc === 'ai') targetAi = ev.target.value;
-        if (ev.target?.dataset?.ooc === 'patch') allowPatch = !!ev.target.checked;
+        if (ev.target?.dataset?.ooc === 'ai') { targetAi = ev.target.value; _oocPrefs.ai = targetAi; }
+        if (ev.target?.dataset?.ooc === 'patch') { allowPatch = !!ev.target.checked; _oocPrefs.patch = allowPatch; }
     });
     root.addEventListener('click', async (ev) => {
         const applyBtn = ev.target.closest('[data-ooc-apply]');
         if (applyBtn) {
             const idx = Number(applyBtn.dataset.oocApply);
-            const rec = history.slice(-12)[idx];
+            const rec = history.slice(-16)[idx];
             if (!rec?.patch || rec.applied) return;
             const curF = findState();
             pushUndoSnapshot(
@@ -14245,9 +14694,14 @@ async function oocDebugDialog() {
                 curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
                 'Правка из OOC-консоли'
             );
+            const patchToApply = clone(rec.patch);
+            if (Array.isArray(patchToApply.grimoire_add) && patchToApply.grimoire_add.length) {
+                ingestGrimoireFromPatch(patchToApply.grimoire_add);
+            }
+            enrichPatchWithGrimoireTags(patchToApply);
             let createdNames = [];
             await mutate(st => {
-                const info = applyPatch(st, rec.patch, { allowBack: true, forceDelete: true });
+                const info = applyPatch(st, patchToApply, { allowBack: true, forceDelete: true });
                 createdNames = info?.created || [];
                 for (const cn of createdNames) {
                     const ce = findEnt(st, cn);
@@ -14255,28 +14709,42 @@ async function oocDebugDialog() {
                 }
                 processTimers(st, true);
             });
-            if (Array.isArray(rec.patch.grimoire_add) && rec.patch.grimoire_add.length) {
-                ingestGrimoireFromPatch(rec.patch.grimoire_add);
-            }
             rec.applied = true;
+            saveOocHistory(chatKey, history);
             draw();
-            toast('success', 'Правки из ИИ-консоли применены (можно откатить через Undo)');
+            toast('success', 'Правки из ИИ-консоли применены со всеми ярлыками (можно откатить через Undo)');
             return;
         }
         const btn = ev.target.closest('[data-ooc]');
         if (!btn || btn.tagName === 'SELECT' || btn.tagName === 'INPUT' || btn.tagName === 'TEXTAREA') return;
         const act = btn.dataset.ooc;
-        if (act === 'clear') { history.length = 0; draw(); return; }
+        if (act === 'clear') {
+            history.length = 0;
+            saveOocHistory(chatKey, history);
+            draw('');
+            return;
+        }
         if (act === 'send') {
-            const q = String(root.querySelector(`[data-ooc='q']`)?.value || '').trim();
+            const ta = root.querySelector(`[data-ooc='q']`);
+            const q = String(ta?.value || '').trim();
             if (!q) { toast('warning', 'Введите вопрос или инструкцию'); return; }
+            const prevDlg = formatOocDialogueHistory(history);
             btn.disabled = true;
             btn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Думаю…`;
             history.push({ role: 'user', text: q });
+            if (ta) ta.value = '';
             try {
                 const st = findState().state;
+                const grimCatalog = ensureGrimoire().map(g => {
+                    const t = grimTagOf(g);
+                    return `• [${t}: ${g.name} — ${g.short} || ${g.full}]`;
+                }).join('\n');
+                const dlgRule = '\nТы ведёшь непрерывный многошаговый диалог с игроком в приватной OOC-консоли. ОБЯЗАТЕЛЬНО опирайся на блок «ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ» (если он есть) и продолжай обсуждение с учётом всех прошлых уточнений, а не начинай с нуля.';
                 const patchInstr = allowPatch
-                    ? '\nЕсли пользователь просит изменить карточки, создать предмет/записку, поправить таймеры, Гримуар или знания NPC — помимо текстового ответа в конце добавь блок <hw_patch>{"set":{...},"create":[{"name":"...","template":"...","group":"...","attributes":{...}}],"delete":[...],"timers":{"set":[...],"remove":[...]},"npc_knows":[{"who":"Имя","fact":"..."}],"lore_add":[...],"grimoire_add":[...]}</hw_patch> с валидным JSON (включай только нужные ключи).'
+                    ? '\nПРАВИЛА ПРАВОК (<hw_patch>):'
+                      + '\n• Если игрок только задаёт вопрос, уточняет детали или обсуждает варианты БЕЗ команды внести/подготовить правку — ответь обычным текстом БЕЗ блока <hw_patch>.'
+                      + '\n• Если игрок просит внести изменения ИЛИ доработать ранее предложенный черновик <hw_patch> — в конце ответа добавь ПОЛНЫЙ обновлённый блок <hw_patch>{"set":{...},"create":[{"name":"...","template":"...","group":"...","attributes":{...}}],"delete":[...],"timers":{"set":[...],"remove":[...]},"npc_knows":[{"who":"Имя","fact":"..."}],"lore_add":[...],"grimoire_add":[{"aspect":"Сознание|Эфир|Жизнь|Материя|Прочие","sub":"Подвкладка","name":"Название","short":"краткая суть","full":"полное описание"}]}</hw_patch> с валидным JSON.'
+                      + '\n• КРИТИЧНО ДЛЯ ВНУШЕНИЙ, РУН, СВОЙСТВ И ЗАКЛАДОК: НИКОГДА не пиши в поля карточки голое название вроде «Послушание»! Любое внушение, установку, руну, зачарование, свойство или закладку ВСЕГДА записывай полным кликабельным ярлыком формата [ТИП: Название — краткая суть || Полное описание], беря точный текст из «КАТАЛОГА ГРИМУАРА» (если эффект уже есть там) или составляя полное описание + добавляя его в "grimoire_add" (если это новый эффект). Для дополнения существующего поля используй {"append":"\\n[ТИП: ...]"}.'
                     : '';
                 let raw = '';
                 if (targetAi === 'tech') {
@@ -14290,33 +14758,37 @@ async function oocDebugDialog() {
                         + (st.tm.length ? '\n\n### Таймеры\n' + timersText(st) : '');
                     const tplsHint = (S.creation_templates || []).map(t => `• «${t.title}» (${t.target_group}): ${(t.attributes || []).map(a => a.name).join(', ')}`).join('\n');
                     const hist = (c.chat || []).filter(m => !m.is_system).slice(-12).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, 750)}`).join('\n\n');
+                    const dlgSection = prevDlg ? `\n\n=== ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ (ПРОДОЛЖАЙ ЕГО) ===\n${prevDlg}` : '';
                     raw = await callTech(
-                        'Ты — технический ассистент и отладчик текстовой RPG (режим OOC вне сюжета). Отвечай по-русски, конкретно и по делу.' + patchInstr,
-                        sub(`ШАБЛОНЫ КАРТОЧЕК:\n${tplsHint}\n\nКАРТОЧКИ МИРА (включая скрытые поля и знания):\n${cards}\n\nПОСЛЕДНИЕ СООБЩЕНИЯ:\n${hist}\n\nВОПРОС/ЗАДАЧА ИГРОКА (OOC):\n${q}`),
-                        2800, 0.25
+                        'Ты — технический ассистент и отладчик текстовой RPG (режим OOC вне сюжета). Отвечай по-русски, конкретно и по делу.' + dlgRule + patchInstr,
+                        sub(`КАТАЛОГ ГРИМУАРА (используй точные ярлыки отсюда при восстановлении):\n${grimCatalog}\n\nШАБЛОНЫ КАРТОЧЕК:\n${tplsHint}\n\nКАРТОЧКИ МИРА (включая скрытые поля и знания):\n${cards}\n\nПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА:\n${hist}${dlgSection}\n\nТЕКУЩЕЕ СООБЩЕНИЕ ИГРОКА (OOC):\n${q}`),
+                        3200, 0.2
                     );
                 } else {
-                    const qPrompt = sub(`[СЛУЖЕБНЫЙ OOC-ВОПРОС ИГРОКА ВНЕ СЮЖЕТА. Не продолжай историю, не пиши <options>, ответь напрямую как мастер/отладчик по-русски.${patchInstr}\nЗапрос игрока: ${q}]`);
+                    const dlgSection = prevDlg ? `\n\nПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ (обязательно учитывай и продолжай его):\n${prevDlg}\n` : '\n';
+                    const qPrompt = sub(`[СЛУЖЕБНЫЙ OOC-ДИАЛОГ ИГРОКА ВНЕ СЮЖЕТА. Не продолжай художественный сюжет, не пиши <options>, отвечай напрямую как мастер/отладчик по-русски.${dlgRule}${patchInstr}\n\nКАТАЛОГ ГРИМУАРА:\n${grimCatalog}${dlgSection}\nТекущее сообщение игрока (OOC): ${q}]`);
                     raw = await c.generateQuietPrompt({ quietPrompt: qPrompt, removeReasoning: true });
                 }
                 let text = String(raw ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
                 let patch = null;
                 const pm = /<hw_patch>([\s\S]*?)<\/hw_patch>/i.exec(text);
                 if (pm) {
-                    try { patch = parsePatch(pm[1]); } catch (_) {}
+                    try { patch = enrichPatchWithGrimoireTags(parsePatch(pm[1])); } catch (_) {}
                     text = text.replace(/<hw_patch>[\s\S]*?<\/hw_patch>/i, '').trim();
                 }
                 history.push({ role: 'ai', ai: targetAi, text: text || '(пустой ответ)', patch, applied: false });
                 if (history.length > 30) history.splice(0, history.length - 30);
-                draw();
+                saveOocHistory(chatKey, history);
+                draw('');
             } catch (e) {
+                history.pop();
                 toast('error', 'Ошибка OOC-запроса: ' + (e?.message || e));
-                draw();
+                draw(q);
             }
         }
     });
 
-    draw();
+    draw('');
     await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
 }
 async function runAside(cmd, value) {
@@ -14744,7 +15216,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -14763,7 +15235,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -15354,6 +15826,18 @@ function buildDom() {
     document.getElementById('hw-tg-top')?.addEventListener('click', () => { toggleHideTopBar(); });
     const grimEl = document.getElementById('hw-grim');
     if (grimEl) {
+        grimEl.addEventListener('wheel', (ev) => {
+            const bar = ev.target.closest('.hw-gr-tabs, .hw-gr-subs');
+            if (!bar || !ev.deltaY) return;
+            if (bar.scrollWidth > bar.clientWidth) {
+                ev.preventDefault();
+                bar.scrollLeft += ev.deltaY;
+                if (bar.classList.contains('hw-gr-tabs')) syncGrimTabScrollArrows();
+            }
+        }, { passive: false });
+        grimEl.addEventListener('scroll', (ev) => {
+            if (ev.target?.classList?.contains('hw-gr-tabs')) syncGrimTabScrollArrows();
+        }, true);
         grimEl.addEventListener('click', onGrimClick);
         grimEl.addEventListener('contextmenu', (ev) => {
             const sendBtn = ev.target.closest(`[data-gact='send']`);
@@ -15715,6 +16199,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.2 готов:', S.title);
+        console.log('[HW] HW Engine v21.3 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
