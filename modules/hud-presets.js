@@ -30,6 +30,19 @@ export function ensureHudTabs(s, allToolDefs) {
             }
         }
         s.hudTabs = tabs;
+        s._hudMigratedOoc = true;
+    } else if (!s._hudMigratedOoc && validIds.has('ooc-console')) {
+        const hasOoc = s.hudTabs.some(t => Array.isArray(t?.icons) && t.icons.includes('ooc-console'));
+        if (!hasOoc) {
+            const mainTab = s.hudTabs.find(t => t.id === 'ht_main') || s.hudTabs[0];
+            if (mainTab) {
+                mainTab.icons = Array.isArray(mainTab.icons) ? mainTab.icons : [];
+                const advIdx = mainTab.icons.indexOf('advisor');
+                if (advIdx >= 0) mainTab.icons.splice(advIdx + 1, 0, 'ooc-console');
+                else mainTab.icons.push('ooc-console');
+            }
+        }
+        s._hudMigratedOoc = true;
     }
     for (const tab of s.hudTabs) {
         tab.id = String(tab.id || ('ht_' + Math.random().toString(36).slice(2, 7)));

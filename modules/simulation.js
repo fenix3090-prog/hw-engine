@@ -227,15 +227,26 @@ export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer })
         });
     }
 
-    // 6. Раздувшиеся текстовые поля (> 1000 символов) — возвращаем полный список карточек с размерами
+    // 6. Раздувшиеся текстовые поля — измеряем длину текста БЕЗ защищённых ярлыков [ТИП: ...],
+    // чтобы карточки с большим числом ярлыков не требовали бесконечной повторной кристаллизации
+    const stripTagsForLen = (val) => String(val ?? '').replace(/\[[А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
     const bloatedEnts = [];
     for (const e of ents) {
         const longFields = Object.entries(e.a || {})
-            .filter(([, v]) => String(v ?? '').length > 1000)
-            .map(([k, v]) => ({ name: k, len: String(v ?? '').length }));
+            .map(([k, v]) => {
+                const raw = String(v ?? '');
+                const proseLen = stripTagsForLen(raw).length;
+                return { name: k, len: raw.length, proseLen };
+            })
+            .filter(x => x.proseLen > 900 || (x.len > 1100 && x.proseLen > 520));
         if (longFields.length) {
             const totalChars = longFields.reduce((s, x) => s + x.len, 0);
-            bloatedEnts.push({ name: e.n, group: e.g, fields: longFields.map(x => `${x.name} (${x.len})`), totalChars });
+            bloatedEnts.push({
+                name: e.n,
+                group: e.g,
+                fields: longFields.map(x => x.proseLen !== x.len ? `${x.name} (${x.proseLen} текст / ${x.len} всего)` : `${x.name} (${x.len})`),
+                totalChars,
+            });
         }
     }
     bloatedEnts.sort((a, b) => b.totalChars - a.totalChars);
