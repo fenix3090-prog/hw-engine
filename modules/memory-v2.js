@@ -11,6 +11,18 @@ export function ensureMemoryV2(st) {
     return st;
 }
 
+export function addNpcFact(ent, factText) {
+    if (!ent) return false;
+    const txt = String(factText || '').trim().slice(0, 220);
+    if (!txt) return false;
+    ent.knows = Array.isArray(ent.knows) ? ent.knows : [];
+    const key = txt.slice(0, 38).toLowerCase();
+    if (ent.knows.some(f => String(f || '').slice(0, 38).toLowerCase() === key)) return false;
+    ent.knows.push(txt);
+    if (ent.knows.length > 18) ent.knows = ent.knows.slice(-18);
+    return true;
+}
+
 export function addNpcMemory(ent, entry) {
     if (!ent || !entry?.s) return;
     ent.mem = Array.isArray(ent.mem) ? ent.mem : [];
@@ -113,23 +125,44 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
         if (imp >= 5 || pin) addAnchor(st, entry);
     }
 
+    if (Array.isArray(p?.npc_knows)) {
+        for (const item of p.npc_knows) {
+            const who = String(item?.who || item?.name || '').trim();
+            const fact = String(item?.fact || item?.text || '').trim();
+            if (!who || !fact) continue;
+            const ent = findEnt(st, who);
+            if (ent && !ent.p) addNpcFact(ent, fact);
+        }
+    }
     if (Array.isArray(p?.lore_add)) {
         for (const lf of p.lore_add) addLoreFact(st, lf);
     }
 }
 
 export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub }) {
-    const blocks = [];
+    const factBlocks = [];
+    const memBlocks = [];
     for (const e of fullEnts || []) {
-        if (e.p || e.g !== 'Characters' || !Array.isArray(e.mem) || !e.mem.length) continue;
-        const picked = [...e.mem]
-            .sort((a, b) => (Number(!!b.pin) - Number(!!a.pin)) || (b.imp - a.imp) || (a.t < b.t ? 1 : -1))
-            .slice(0, 8)
-            .sort((a, b) => (a.t < b.t ? -1 : 1));
-        blocks.push(`• ${e.n}: ` + picked.map(m => `[${stamp(m.t)}] ${m.s}`).join(' | '));
+        if (e.p || e.g !== 'Characters') continue;
+        if (Array.isArray(e.knows) && e.knows.length) {
+            factBlocks.push(`• ${e.n}: ` + e.knows.slice(-10).join('; '));
+        }
+        if (Array.isArray(e.mem) && e.mem.length) {
+            const picked = [...e.mem]
+                .sort((a, b) => (Number(!!b.pin) - Number(!!a.pin)) || (b.imp - a.imp) || (a.t < b.t ? 1 : -1))
+                .slice(0, 6)
+                .sort((a, b) => (a.t < b.t ? -1 : 1));
+            memBlocks.push(`• ${e.n}: ` + picked.map(m => `[${stamp(m.t)}] ${m.s}`).join(' | '));
+        }
     }
-    if (!blocks.length) return '';
-    return sub('[ЛИЧНАЯ ПАМЯТЬ ПРИСУТСТВУЮЩИХ NPC — каждый помнит ТОЛЬКО эти свои эпизоды и НЕ знает чужих тайн]\n' + blocks.join('\n'));
+    const out = [];
+    if (factBlocks.length) {
+        out.push('[ПОДТВЕРЖДЁННЫЕ ЗНАНИЯ ПРИСУТСТВУЮЩИХ NPC — им это УЖЕ говорили и уточняли; НЕ заставляй их повторно удивляться, переспрашивать или «открывать» это заново!]\n' + factBlocks.join('\n'));
+    }
+    if (memBlocks.length) {
+        out.push('[ЛИЧНАЯ ПАМЯТЬ ПРИСУТСТВУЮЩИХ NPC — каждый помнит ТОЛЬКО эти свои эпизоды и НЕ знает чужих тайн]\n' + memBlocks.join('\n'));
+    }
+    return out.length ? sub(out.join('\n\n')) : '';
 }
 
 export function lorePromptForNarrator(st, sceneText, { sub }) {
@@ -349,7 +382,15 @@ export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp,
 }
 
 export function renderNpcMemStripHtml(ent, { stamp, sub }) {
+    const facts = Array.isArray(ent?.knows) ? ent.knows : [];
     const list = Array.isArray(ent?.mem) ? ent.mem : [];
+    const factRows = facts.map((f, idx) =>
+        `<div class='hw-nmem-row pin'>`
+        + `<span class='hw-nmem-t'>✓ Факт</span>`
+        + `<span class='hw-nmem-s'>${esc(sub(f))}</span>`
+        + `<button type='button' class='hw-nmem-btn' data-act='nfact-del' data-fi='${idx}' title='Удалить факт'>×</button>`
+        + `</div>`
+    ).join('');
     const rows = list.slice().reverse().map((m, revIdx) => {
         const realIdx = list.length - 1 - revIdx;
         return `<div class='hw-nmem-row${m.pin ? ' pin' : ''}'>`
@@ -358,9 +399,15 @@ export function renderNpcMemStripHtml(ent, { stamp, sub }) {
             + `<button type='button' class='hw-nmem-btn${m.pin ? ' on' : ''}' data-act='nmem-pin' data-mi='${realIdx}' title='Закрепить / открепить воспоминание'>★</button>`
             + `<button type='button' class='hw-nmem-btn' data-act='nmem-del' data-mi='${realIdx}' title='Удалить воспоминание'>×</button>`
             + `</div>`;
-    }).join('') || `<div class='hw-ed-note' style='padding:4px 0'>Личных воспоминаний пока нет — они появляются автоматически из значимых сцен с этим персонажем.</div>`;
-    return `<details class='hw-group hw-nmem-box'><summary>Личная память NPC <small>${list.length}</small></summary>`
-        + `<div class='hw-nmem-list'>${rows}</div>`
-        + `<div style='margin-top:5px'><button type='button' class='hw-st-add' data-act='nmem-add'>+ Добавить воспоминание</button></div>`
+    }).join('');
+    const emptyNote = (!facts.length && !list.length)
+        ? `<div class='hw-ed-note' style='padding:4px 0'>Подтверждённых фактов и личных воспоминаний пока нет — они появляются автоматически из диалогов и сцен.</div>`
+        : '';
+    return `<details class='hw-group hw-nmem-box'><summary>Знания и память NPC <small>${facts.length} ф. · ${list.length} эп.</small></summary>`
+        + `<div class='hw-nmem-list'>${factRows}${rows}${emptyNote}</div>`
+        + `<div style='margin-top:5px;display:flex;gap:6px;flex-wrap:wrap'>`
+        + `<button type='button' class='hw-st-add' data-act='nfact-add'>+ Подтверждённый факт</button>`
+        + `<button type='button' class='hw-st-add' data-act='nmem-add'>+ Воспоминание</button>`
+        + `</div>`
         + `</details>`;
 }
