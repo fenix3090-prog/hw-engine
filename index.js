@@ -1,4 +1,4 @@
-// HW Engine v20.8 — подтверждённые знания NPC (ent.knows), защита от беспочвенных подозрений (Anti-Paranoia), Экономный режим + 90%+ Prompt Caching (перенос hw_mem и кэш system трекера), модульные выключатели, откат последней главы Memory Book в 1 клик и сканер обсуждаемых сущностей из чата.
+// HW Engine v21.0 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -40,6 +40,8 @@ import { TACTICAL_MODES, ensureTactical, initTacticalUnitsFromScene, advanceTact
 import { checkCanonContradictions } from './modules/canon-guard.js';
 import { computeHoursBetween, buildWorldTickPrompt } from './modules/world-tick.js';
 import { evaluateRoadEncounter } from './modules/encounters.js';
+import { GAME_PRESETS, ensureUserProfiles, saveUserProfile, deleteUserProfile, applyProfileData, applyGamePreset, renderProfilesTabHtml } from './modules/profiles.js';
+import { IMG_TYPES, IMG_SIZE_PRESETS, NANOGPT_MODELS, DEFAULT_IMG_TYPES, IMG_STYLE_PRESETS, stripCharTagsFromStyle, ensureImgTypes, resolveImgTypeConfig, applyImgStylePreset, renderImgTypesEditorHtml } from './modules/img-prompts.js';
 import { renderAiFillBox, bindAiFillBox } from './modules/ai-fill.js';
 
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
@@ -220,7 +222,7 @@ const DEFAULTS = {
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
-    recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', antiSlop: true, antiParanoia: true, ecoMode: true, cacheFriendly: true, modMap: true, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: true, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
+    recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: true, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: true, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
     hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
@@ -228,6 +230,7 @@ const IMG_SYS = {
     portrait: 'You convert a character sheet from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — species, apparent age (every character is an adult), build, hair, eyes, face, expression, the clothing listed in the sheet, a simple background. Framing: bust portrait, looking at the viewer. No names, no story, no explanations, no quotes.',
     thing: 'You convert a card of an object, creature or place from a fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 60 words: comma-separated visual descriptors only — what it is, materials, colours, size, surroundings, light. No names, no story, no explanations, no quotes.',
     creature: 'You convert a card of a creature from a fantasy RPG (a tamed beast, a monster, a golem or an animated object) into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — what kind of creature it is, what it is made of, size, body, colours, distinctive features, pose, a simple background. Framing: full body. No names, no story, no explanations, no quotes.',
+    location: 'You convert a location card from a fantasy RPG (such as a manor estate, village, castle, tower or settlement) into an architectural exterior prompt for an image generator. ALWAYS depict the FULL EXTERIOR establishing view of the entire estate/location from outside (main building, walls, gates, courtyard, outbuildings, surroundings) — NEVER zoom in on a single interior room like a bathhouse or bedroom. Reply with ONE English prompt of at most 80 words: comma-separated visual descriptors only — overall layout, architecture, roof, stone/timber materials, perimeter wall, outbuildings, surrounding landscape, lighting, atmosphere. Never mention people, characters, figures, silhouettes or skin. No names, no story, no explanations, no quotes.',
     place: 'You convert the description of a place from a fantasy RPG into a prompt for an image generator. The picture is a background and must show the place completely empty. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — what kind of place it is (interior or exterior), architecture, materials, furniture and objects, time of day, light, weather, atmosphere. Never mention people, characters, creatures, figures, silhouettes or body parts, even if the source text describes them. No names, no story, no explanations, no quotes.',
     scene: 'You convert a scene from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 90 words: comma-separated visual descriptors only — the place, time of day and light, who is visible (species, apparent age — every character is an adult, hair, build, clothing), their poses and what they are doing at this very moment, mood. No names, no dialogue, no explanations, no quotes.',
 };
@@ -1807,8 +1810,8 @@ function activeFxPromptForNarrator(st, list) {
         + 'Движок уже выбрал актуальную ветку, фазу, счётчик и варианты по условиям. Отыгрывай строго указанное ниже состояние и условные ветки «ЕСЛИ … → …»; не перескакивай этапы раньше срока и не пропускай Фазу 0:\n'
         + blocks.join('\n\n');
 }
-function activeFxPromptForTracker(st) {
-    const complexGrim = ensureGrimoire().filter(isComplexGrim);
+function activeFxPromptForTracker(st, includeCatalog = true) {
+    const complexGrim = includeCatalog ? ensureGrimoire().filter(isComplexGrim) : [];
     const active = Array.isArray(st?.fx) ? st.fx.filter(x => x && x.active !== false) : [];
     if (!complexGrim.length && !active.length) return '';
     let out = '\n\nАКТИВНЫЕ МНОГОСТУПЕНЧАТЫЕ ЭФФЕКТЫ (поле JSON "fx": [...], расчёт времени, веток и стадий ведёт движок):\n';
@@ -6594,6 +6597,9 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '') {
     }
     const lines = picked.map(a => {
         let val = String(a.value ?? '');
+        if (!withRules && cfg().ecoStripDetails && val.includes('||')) {
+            val = val.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
+        }
         if (eco && !withRules && val.length > 1100) val = val.slice(0, 1080) + '…';
         let l = `- ${a.name}: ${val}`;
         if (withRules && !eco && a.meta.rule) l += ` ⟦правило: ${a.meta.rule}⟧`;
@@ -6656,7 +6662,7 @@ function computePromptStats(st, force = false) {
     try {
         const s = cfg();
         const chatLen = (C().chat || []).length;
-        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}|${s.mindRead || 'off'}|${s.mindReadBarrier ? 1 : 0}|${s.ecoMode ? 1 : 0}|${s.antiParanoia ? 1 : 0}|${s.modMap ? 1 : 0}${s.modSim ? 1 : 0}${s.modBase ? 1 : 0}${s.modCells ? 1 : 0}${s.modLore ? 1 : 0}`;
+        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}|${s.mindRead || 'off'}|${s.mindReadBarrier ? 1 : 0}|${s.ecoMode ? 1 : 0}${s.ecoStripDetails ? 1 : 0}|${s.antiParanoia ? 1 : 0}|${s.modMap ? 1 : 0}${s.modSim ? 1 : 0}${s.modBase ? 1 : 0}${s.modCells ? 1 : 0}${s.modLore ? 1 : 0}`;
         if (!force && _promptStatsCache.st === st && _promptStatsCache.chatLen === chatLen && _promptStatsCache.sig === sig && _promptStatsCache.val) {
             return _promptStatsCache.val;
         }
@@ -6905,11 +6911,14 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
         user += `\n\nСРАБОТАВШИЕ СРОКИ К ЭТОМУ ХОДУ (обнови карточки, убери истёкшие [ВРЕМЕННО]/[ЭФФЕКТ]):\n`
             + prevPend.map(p => `• ${p.t}: ${p.d}`).join('\n');
     }
-    const ledger = buildSyncLedger(st, eco ? full : null);
-    if (ledger) user += `\n\nАКТИВНЫЕ ЯРЛЫКИ (для сверки):\n${ledger}`;
+    // В экономном режиме не дублируем buildSyncLedger (все карточки в сцене и их ярлыки уже переданы выше!)
+    if (!eco) {
+        const ledger = buildSyncLedger(st, null);
+        if (ledger) user += `\n\nАКТИВНЫЕ ЯРЛЫКИ (для сверки):\n${ledger}`;
+    }
     const powerAllowedPre = isImport || !s.strictPowers || hasPowerTrigger(userText);
     if (powerAllowedPre || (st.fx || []).some(x => x && x.active !== false)) {
-        user += activeFxPromptForTracker(st);
+        user += activeFxPromptForTracker(st, powerAllowedPre);
     }
     if (s.modCells !== false) user += cellsPromptForTracker(st);
     if (s.modMap !== false) user += mapPromptForTracker(st, isImport ? '' : `${userText}\n${narr}`);
@@ -6948,7 +6957,7 @@ function abortActiveTechTasks() {
     renderLeftOnly();
     toast('info', 'Текущая фоновая задача HW Engine остановлена');
 }
-async function callTech(system, user, maxTokens, temperature) {
+async function callTech(system, user, maxTokens, temperature, profileOverride = '') {
     const c = C(), s = cfg();
     const myToken = taskAbortToken;
     const ctrl = new AbortController();
@@ -6968,11 +6977,12 @@ async function callTech(system, user, maxTokens, temperature) {
     const lim = maxTokens || s.maxTokens;
     const sleep = (ms) => raceAbort(new Promise(r => setTimeout(r, ms)));
     try {
-        if (s.profileId && c.ConnectionManagerRequestService) {
+        const useProfileId = profileOverride || s.profileId;
+        if (useProfileId && c.ConnectionManagerRequestService) {
             for (let attempt = 0; attempt < 3; attempt++) {
                 checkAbort();
                 try {
-                    const r = await raceAbort(c.ConnectionManagerRequestService.sendRequest(s.profileId, messages, lim, { stream: false, extractData: true, includePreset: false, includeInstruct: false, signal: ctrl.signal }, { temperature: temperature ?? 0.2 }));
+                    const r = await raceAbort(c.ConnectionManagerRequestService.sendRequest(useProfileId, messages, lim, { stream: false, extractData: true, includePreset: false, includeInstruct: false, signal: ctrl.signal }, { temperature: temperature ?? 0.2 }));
                     checkAbort();
                     const out = typeof r === 'string' ? r : (r?.content ?? '');
                     if (out) return String(out);
@@ -7570,25 +7580,59 @@ async function sdGenerate(prompt, size, extraNeg) {
 async function buildImgPrompt(kind, src, fallback) {
     const s = cfg();
     const one = (v) => String(v || '').replace(/\s+/g, ' ').trim();
-    const isPlace = kind === 'place';
-    const wish = isPlace ? '' : one(s.imgWish), neg = one(s.imgNeg);
+    const eff = resolveImgTypeConfig(s, kind);
+    const isEnv = (kind === 'place' || kind === 'location');
+    const wish = one(eff.wish), neg = one(eff.neg);
     let body = '';
     if (s.imgLLM) {
         let sys = IMG_SYS[kind] || IMG_SYS.thing;
-        if (wish) sys += `\n\nRequirements from the player (may be written in Russian; follow them, they override the defaults above): ${wish}`;
+        if (wish) sys += `\n\nRequirements from the player for this image type (may be written in Russian; follow them, they override the defaults above): ${wish}`;
         if (neg) sys += `\n\nNever put into the prompt anything from this list of things the player does not want to see: ${neg}`;
-        try { body = cleanText(await callTech(sys, sub(src), 500, 0.4)).replace(/\s+/g, ' ').replace(/^["'«]+|["'»]+$/g, '').slice(0, 900); }
-        catch (e) { console.warn('[HW] запрос для картинки не составлен моделью', e); }
+        try {
+            body = cleanText(await callTech(sys, sub(src), 500, 0.4, s.imgProfileId || ''))
+                .replace(/\s+/g, ' ').replace(/^["'«]+|["'»]+$/g, '').slice(0, 900);
+        } catch (e) { console.warn('[HW] запрос для картинки не составлен моделью', e); }
     }
     if (!body) body = sub(fallback).replace(/\s+/g, ' ').slice(0, 700);
-    const envHint = (kind === 'scene' || isPlace) ? weatherImgHint(findState().state) : '';
-    const extra = kind === 'scene' ? s.imgScene : (kind === 'portrait' ? s.imgPortrait : (isPlace ? s.imgBg : ''));
-    return [one(s.imgStyle), isPlace ? PLACE_POS : '', body, envHint, one(extra)].filter(Boolean).join(', ');
+    const envHint = (kind === 'scene' || isEnv) ? weatherImgHint(findState().state) : '';
+    return [one(eff.style), isEnv ? PLACE_POS : '', body, envHint, one(eff.extra)].filter(Boolean).join(', ');
 }
-const lookSource = (e) => {
-    const picked = LOOK_ATTRS.filter(k => e.a[k]).map(k => `${k}: ${e.a[k]}`);
-    if (!picked.length && e.a) {
-        for (const [k, v] of Object.entries(e.a)) {
+const lookSource = (e, kind = '', focusLoc = '') => {
+    const attrs = e?.a || {};
+    if (kind === 'location' || (e?.g === 'Локации' && kind !== 'place')) {
+        // Для карточки локации (Усадьба Сильверов и др.) берём общий внешний облик и двор, а не случайную баню/комнату!
+        const picked = [];
+        const extKeys = ['Облик и устав', 'Расположение и облик', 'Двор / Ограда и территория', 'Двор / Сарай и сад'];
+        for (const k of extKeys) {
+            if (String(attrs[k] ?? '').trim()) picked.push(`${k}: ${String(attrs[k]).trim().slice(0, 420)}`);
+        }
+        const topZones = [...new Set(Object.keys(attrs).filter(k => !/^облик\s+и\s+устав$/i.test(k)).map(k => k.split(/\s+\/\s+/)[0].trim()))];
+        if (topZones.length) picked.push(`Основные постройки и зоны комплекса (вид снаружи): ${topZones.join(', ')}`);
+        if (!picked.length) {
+            for (const [k, v] of Object.entries(attrs)) {
+                if (String(v ?? '').trim()) picked.push(`${k}: ${String(v).slice(0, 320)}`);
+                if (picked.length >= 3) break;
+            }
+        }
+        return `${e.n} (ОБЩИЙ ВНЕШНИЙ ВИД ЛОКАЦИИ СНАРУЖИ)\n` + picked.join('\n');
+    }
+    if (kind === 'place' && e?.g === 'Локации' && focusLoc) {
+        // Для фона текущей комнаты/места берём именно совпадающий раздел локации!
+        const locLow = String(focusLoc).toLowerCase();
+        const matched = [];
+        for (const [k, v] of Object.entries(attrs)) {
+            const sv = String(v ?? '').trim();
+            if (!sv) continue;
+            const segs = k.toLowerCase().split(/\s+\/\s+/).map(x => x.trim()).filter(x => x.length >= 2);
+            if (segs.some(seg => locLow.includes(seg) || (seg.length >= 4 && locLow.includes(seg.slice(0, 4))))) {
+                matched.push(`${k}: ${sv.slice(0, 500)}`);
+            }
+        }
+        if (matched.length) return `${e.n} — ${focusLoc}\n` + matched.slice(0, 2).join('\n');
+    }
+    const picked = LOOK_ATTRS.filter(k => attrs[k]).map(k => `${k}: ${attrs[k]}`);
+    if (!picked.length) {
+        for (const [k, v] of Object.entries(attrs)) {
             if (String(v ?? '').trim()) picked.push(`${k}: ${v}`);
             if (picked.length >= 4) break;
         }
@@ -7644,14 +7688,19 @@ async function genPortrait(name, manual) {
     const chatId = C().getCurrentChatId();
     const e = findState().state.ents.find(x => x.n === name);
     if (!e) return;
-    const kind = e.g === 'Characters' ? 'portrait' : (e.g === 'Спутники и творения' ? 'creature' : 'thing');
-    let prompt = await buildImgPrompt(kind, lookSource(e), (kind === 'portrait' ? 'портрет по грудь, ' : '') + lookSource(e));
+    const kind = e.g === 'Characters' ? 'portrait'
+        : (e.g === 'Локации' ? 'location'
+            : (e.g === 'Спутники и творения' ? 'creature' : 'thing'));
+    const eff = resolveImgTypeConfig(cfg(), kind);
+    const srcText = lookSource(e, kind);
+    let prompt = await buildImgPrompt(kind, srcText, (kind === 'portrait' ? 'портрет по грудь, ' : '') + srcText);
     if (manual) {
-        const v = await ask(`Запрос для картинки «${esc(name)}». Можно отредактировать перед генерацией:`, prompt, 6);
+        const v = await ask(`Запрос для картинки «${esc(name)}» (тип: ${esc(eff.meta.label)}). Можно отредактировать перед генерацией:`, prompt, 6);
         if (!v || !v.trim()) return;
         prompt = v;
     }
-    const url = await sdGenerate(prompt, cfg().imgSizeP);
+    const extraNeg = (kind === 'location' || kind === 'thing') ? [PLACE_NEG, eff.neg].filter(Boolean).join(', ') : eff.neg;
+    const url = await sdGenerate(prompt, eff.size, extraNeg);
     if (C().getCurrentChatId() !== chatId) return;
     await setImg(name, url);
 }
@@ -7720,7 +7769,8 @@ async function sceneImage(targetIdx = null, replaceImgIdx = null) {
         if (!v || !String(v).trim()) return;
         prompt = String(v);
     }
-    const url = await sdGenerate(prompt, s.imgSizeS);
+    const scEff = resolveImgTypeConfig(s, 'scene');
+    const url = await sdGenerate(prompt, scEff.size, scEff.neg);
     if (C().getCurrentChatId() !== chatId) return;
     if (C().chat[idx] === msg) await attachImage(idx, url, replaceImgIdx);
     else c.callGenericPopup(`<img src='${esc(safeUrl(url))}' style='max-width:100%'>`, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, okButton: 'Закрыть' });
@@ -7782,15 +7832,17 @@ async function placeImage(auto, force) {
         const card = st.ents.find(e => e.g === 'Локации' && (key.includes(e.n.toLowerCase()) || e.n.toLowerCase().includes(key))) || st.ents.find(e => e.g === 'Локации' && key.includes(stem(e.n)));
         const idx = lastNarrIdx();
         const text = idx >= 0 ? stripNarr(c.chat[idx].mes).slice(-1800) : '';
-        const src = `МЕСТО: ${loc}\nДАТА И ВРЕМЯ: ${humanDate(st.time)}, ${clock(st.time)}` + (card ? `\n\nКАРТОЧКА МЕСТА:\n${lookSource(card)}` : '')
+        const cardSrc = card ? lookSource(card, 'place', loc) : '';
+        const src = `МЕСТО: ${loc}\nДАТА И ВРЕМЯ: ${humanDate(st.time)}, ${clock(st.time)}` + (cardSrc ? `\n\nКАРТОЧКА МЕСТА:\n${cardSrc}` : '')
             + (text ? `\n\nОТРЫВОК ИСТОРИИ (возьми из него только обстановку, предметы, свет и погоду; людей и существ не описывай):\n${text}` : '');
-        let prompt = await buildImgPrompt('place', src, `${loc}. ${card ? lookSource(card) : ''}`);
+        let prompt = await buildImgPrompt('place', src, `${loc}. ${cardSrc}`);
         if (!auto && s.imgAsk) {
             const v = await ask('Запрос для фона (место без персонажей). Можно отредактировать перед генерацией:', prompt, 6);
             if (!v || !String(v).trim()) return;
             prompt = String(v);
         }
-        const url = await sdGenerate(prompt, s.imgSizeB, PLACE_NEG);
+        const plEff = resolveImgTypeConfig(s, 'place');
+        const url = await sdGenerate(prompt, plEff.size, [PLACE_NEG, plEff.neg].filter(Boolean).join(', '));
         if (C().getCurrentChatId() !== chatId) return;
         bgFailed.delete(key);
         await use(url);
@@ -9776,6 +9828,7 @@ async function worldSearchDialog() {
         { k: 'world info lorebook экспорт wi', icon: 'fa-file-export', title: 'Экспорт карточек в World Info (Lorebook)', fn: () => exportWorldInfoAction() },
         { k: 'книга главы fb2 html recap', icon: 'fa-bookmark', title: 'Сводка «Ранее в истории» и экспорт книги', fn: () => recapAndChaptersDialog() },
         { k: 'стата статистика stats', icon: 'fa-chart-pie', title: 'Статистика прохождения', fn: () => campaignStatsDialog() },
+        { k: 'настройки студия профили режимы settings studio', icon: 'fa-sliders', title: 'Центр управления HW Engine (Профили и настройки)', fn: () => openSettings('profiles') },
         { k: 'найти сканер сущности голем предмет scan', icon: 'fa-radar', title: 'Найти в чате обсуждаемых персонажей / предметы (ИИ)', fn: () => scanChatEntitiesDialog() },
         { k: 'том перенос оптимизация вес volume', icon: 'fa-box-open', title: 'Перенос мира в Том 2 / Оптимизация чата', fn: () => volumeTransferDialog() },
         { k: 'бой тактика tactical', icon: 'fa-shield', title: 'Боевой / Тактический режим (Alt+T)', fn: () => tacticalModeDialog() },
@@ -10492,7 +10545,17 @@ async function worldTickDialog(hoursHint = 8) {
 async function roadEncounterDialog(toHint = '') {
     const c = C();
     const st = findState().state;
-    const toName = await ask('Куда направляется герой? (Движок проверит шанс случайной встречи по погоде, времени суток и слухам):', toHint || 'Соседняя локация', 1);
+    const kdNodes = (ensureMapLevel(st, 'kingdom')?.nodes || []).map(n => n.name).filter(Boolean);
+    const locNames = [...new Set([...kdNodes, ...(st.ents || []).filter(e => e.g === 'Локации').map(e => e.n)])];
+    const rRoot = document.createElement('div');
+    rRoot.className = 'hw-ed';
+    rRoot.innerHTML = `<h3><i class='fa-solid fa-signs-post'></i> Куда направляется герой?</h3>`
+        + `<p class='hw-ed-note'>Выберите точку маршрута из списка или впишите свою (проверяется шанс встречи по погоде, времени суток и слухам):</p>`
+        + `<datalist id='hw-road-locs'>${locNames.map(n => `<option value='${esc(n)}'>`).join('')}</datalist>`
+        + `<input class='text_pole' list='hw-road-locs' data-rdto='1' value='${esc(toHint || locNames.find(n => n !== st.loc) || 'Соседняя локация')}'>`;
+    const rOk = await c.callGenericPopup(rRoot, c.POPUP_TYPE.CONFIRM, '', { okButton: 'Проверить дорогу', cancelButton: 'Отмена' });
+    if (!rOk) return;
+    const toName = String(rRoot.querySelector(`[data-rdto='1']`)?.value || '').trim();
     if (!toName || !toName.trim()) return;
     const res = evaluateRoadEncounter(st, st.loc, toName.trim(), 'road', { timeSlotOf });
     let desc = res.seed;
@@ -11745,39 +11808,101 @@ async function stateDoctorDialog() {
     const c = C();
     const st = findState().state;
     const md = c.chatMetadata || {};
-    const issues = runStateDoctor(st, { parseT, getItemHolders });
+
+    const isFxMissingTimer = (fx) => {
+        const g = findGrimForFx(fx);
+        const br = resolveFxBranch(g?.mech, fx);
+        const stages = Array.isArray(br?.stages) ? br.stages : [];
+        if (!stages.length) return false;
+        const stObj = stages[Math.min(stages.length, Number(fx.stage)) - 1];
+        // Флагаем ТОЛЬКО если у текущей ступени в Гримуаре реально задан числовой срок (не «до дозы» / не бессрочная)!
+        return !!calcStageUntil(fx.updatedAt || st.time, stObj);
+    };
+
+    const issues = runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer });
+    const bloatedIssue = issues.find(x => x.id === 'bloated_fields');
+    const bloatedList = bloatedIssue?.bloatedEnts || [];
+    const otherIssues = issues.filter(x => x.id !== 'bloated_fields');
+    const fixableIssues = otherIssues.filter(x => x.fixable);
+
     const legacyArc = Array.isArray(md.hw_arc) && md.hw_arc.length > 0;
     const legacySaves = (md.hw_saves || []).filter(sv => sv && sv.state && !sv.gzState).length;
     const stateMsgs = (c.chat || []).filter(m => m?.extra?.hw_state).length;
-    if (legacyArc || legacySaves > 0 || stateMsgs > 12) {
-        issues.push({
-            id: 'storage_bloat',
-            sev: 'warn',
-            fixable: true,
-            title: `Оптимизация веса чата (${stateMsgs} снимков${legacyArc ? ', несжатый архив' : ''}${legacySaves ? `, ${legacySaves} несжатых сейвов` : ''})`,
-            desc: 'Сжатие в gzip и очистка старых снимков ускорит сохранение и снизит нагрузку на память сервера.',
-        });
-    }
+    const hasStorageBloat = legacyArc || legacySaves > 0 || stateMsgs > 10;
+
     const root = document.createElement('div');
-    root.className = 'hw-aside';
-    root.innerHTML = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек и Оптимизатор</h3>`
-        + (issues.length
-            ? `<div class='hw-diff-list'>${issues.map(it =>
-                `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b>`
-                + (it.actionEnt ? `<button type='button' class='hw-cmd-btn' data-doccryst='${esc(it.actionEnt)}'>💎 Сжать</button>` : '')
+    root.className = 'hw-aside hw-doc-dlg';
+
+    let html = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек и Оптимизатор</h3>`;
+
+    // Секция 1: Кристаллизация конкретных раздувшихся карточек (кнопка «💎 Сжать» для КАЖДОЙ отдельно!)
+    if (bloatedList.length) {
+        html += `<h4>💎 Раздувшиеся карточки (> 1 000 симв.) — сжимайте по одной на выбор</h4>`
+            + `<p class='hw-ed-note'>Кристаллизация сжимает только выбранную карточку, сохраняя все ярлыки [ТИП: ...] и перенося старую предысторию в «Личную память». Другие карточки и эффекты не затрагиваются.</p>`
+            + `<div class='hw-diff-list'>`
+            + bloatedList.map(b =>
+                `<div class='hw-diff-card'><div class='hw-diff-hd'><span><b>${esc(b.name)}</b> <small style='color:var(--hw-dim)'>(~${Math.round(b.totalChars / 3.1)} ток.)</small></span>`
+                + `<button type='button' class='hw-cmd-btn' data-doccryst='${esc(b.name)}'>💎 Сжать</button></div>`
+                + `<div class='hw-diff-row'><small>Поля: ${esc(b.fields.join(', '))}</small></div></div>`
+            ).join('')
+            + `</div>`;
+    }
+
+    // Секция 2: Диагностика проблем с индивидуальными галочками
+    if (otherIssues.length) {
+        html += `<h4>🔧 Диагностика карточек, таймеров и эффектов</h4><div class='hw-diff-list'>`
+            + otherIssues.map(it =>
+                `<div class='hw-diff-card'><div class='hw-diff-hd'>`
+                + (it.fixable
+                    ? `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-docfixid='${esc(it.id)}' checked> <b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b></label>`
+                    : `<b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b>`)
                 + `</div><div class='hw-diff-row'>${esc(it.desc)}</div></div>`
-            ).join('')}</div>`
-                + (issues.some(x => x.fixable) ? `<div class='hw-mb-acts'><button type='button' class='menu_button hw-mb-primary' data-docfix='1'><i class='fa-solid fa-wand-magic-sparkles'></i> Автоисправить и сжать всё</button></div>` : '')
-            : `<div class='hw-mb-ok'><i class='fa-solid fa-circle-check'></i> Карточки, ярлыки, таймеры, эффекты и вес чата в полном порядке!</div>`);
-    let doFix = false, crystEnt = '';
+            ).join('')
+            + `</div>`
+            + (fixableIssues.length
+                ? `<div class='hw-mb-acts'><button type='button' class='menu_button hw-mb-primary' data-docfix='1'><i class='fa-solid fa-wrench'></i> Исправить отмеченное</button></div>`
+                : '');
+    }
+
+    // Секция 3: Вес и память чата — ПОЛНОСТЬЮ ОТДЕЛЬНО от карточек и эффектов!
+    html += `<h4>🧹 Вес и память файла чата (не затрагивает карточки и эффекты)</h4>`
+        + `<div class='hw-diff-card'><div class='hw-diff-hd'><span><b>Снимков в чате: ${stateMsgs}</b>${legacyArc ? ' · несжатый архив' : ''}${legacySaves ? ` · несжатых сейвов: ${legacySaves}` : ''}</span>`
+        + `<button type='button' class='menu_button${hasStorageBloat ? ' hw-mb-primary' : ''}' data-docopt='1'><i class='fa-solid fa-broom'></i> Сжать память чата (gzip)</button></div>`
+        + `<div class='hw-diff-row'><small>Удаляет лишние старые снимки hw_state/hw_swipes и сжимает архив и сейвы в gzip. Активные карточки, таймеры и эффекты (включая закладки) при этом НЕ меняются.</small></div></div>`;
+
+    if (!bloatedList.length && !otherIssues.length && !hasStorageBloat) {
+        html += `<div class='hw-mb-ok' style='margin-top:8px'><i class='fa-solid fa-circle-check'></i> Карточки, ярлыки, таймеры, эффекты и вес чата в полном порядке!</div>`;
+    }
+
+    root.innerHTML = html;
+
+    let action = null;
     root.addEventListener('click', (ev) => {
         const cr = ev.target.closest('[data-doccryst]');
-        if (cr) { crystEnt = cr.dataset.doccryst; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
-        if (ev.target.closest('[data-docfix]')) { doFix = true; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); }
+        if (cr) { action = { type: 'cryst', ent: cr.dataset.doccryst }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
+        if (ev.target.closest('[data-docopt]')) { action = { type: 'opt' }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
+        if (ev.target.closest('[data-docfix]')) {
+            const ids = new Set();
+            root.querySelectorAll('input[data-docfixid]:checked').forEach(cb => ids.add(cb.dataset.docfixid));
+            action = { type: 'fix', ids };
+            root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
+        }
     });
-    await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
-    if (crystEnt) { await crystallizeEntityDialog(crystEnt); return; }
-    if (doFix) {
+
+    await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
+    if (!action) return;
+
+    if (action.type === 'cryst') {
+        await crystallizeEntityDialog(action.ent);
+        stateDoctorDialog();
+    } else if (action.type === 'opt') {
+        const opt = await optimizeChatStorage(c, { hydrateArchiveAsync, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
+        await scheduleSaveMetadata(C, true);
+        await scheduleSaveChat(C, true);
+        toast('success', `Память чата сжата: ${opt.beforeKb} КБ → ${opt.afterKb} КБ (сэкономлено ${opt.savedKb} КБ). Карточки и эффекты не изменены.`);
+        stateDoctorDialog();
+    } else if (action.type === 'fix') {
+        if (!action.ids.size) { toast('info', 'Не выбрано ни одной проблемы для исправления'); return; }
         let count = 0;
         const healFxTimers = (st2) => {
             let n = 0;
@@ -11791,14 +11916,11 @@ async function stateDoctorDialog() {
             }
             return n;
         };
-        await mutate(st2 => { count = applyDoctorFixes(st2, { parseT, healFxTimers }); });
-        const opt = await optimizeChatStorage(c, { hydrateArchiveAsync, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
-        await scheduleSaveMetadata(C, true);
-        await scheduleSaveChat(C, true);
-        toast('success', `Исправлено проблем: ${count}; сжато/очищено ${opt.savedKb} КБ памяти чата`);
+        await mutate(st2 => { count = applyDoctorFixes(st2, { parseT, healFxTimers, allowedIds: action.ids }); });
+        toast('success', `Исправлено выбранных проблем: ${count}`);
+        stateDoctorDialog();
     }
 }
-
 async function audioTracksDialog() {
     const c = C();
     const s = cfg();
@@ -12138,8 +12260,25 @@ async function addTimer() {
         })
         + `<label>Название таймера</label><input class='text_pole' data-tmf='name' placeholder='например: Возвращение стражи'>`
         + `<label>Когда сработает (ГГГГ-ММ-ДД ЧЧ:ММ; сейчас: ${esc(st0.time)})</label><input class='text_pole' data-tmf='until' value='${esc(defUntil)}'>`
+        + `<div class='hw-gr-chips' style='margin-top:4px'>`
+        + `<button type='button' class='hw-gr-chip' data-tmq='30'>+30 мин</button>`
+        + `<button type='button' class='hw-gr-chip' data-tmq='60'>+1 час</button>`
+        + `<button type='button' class='hw-gr-chip' data-tmq='180'>+3 часа</button>`
+        + `<button type='button' class='hw-gr-chip' data-tmq='1440'>+1 день</button>`
+        + `<button type='button' class='hw-gr-chip' data-tmq='morn'>Завтра 08:00</button>`
+        + `<button type='button' class='hw-gr-chip' data-tmq='eve'>Сегодня 19:00</button>`
+        + `</div>`
         + `<label>Что должно произойти по истечении срока</label><textarea class='text_pole' rows='3' data-tmf='note' placeholder='Последствия или событие для рассказчика'></textarea>`;
 
+    root.addEventListener('click', (ev) => {
+        const b = ev.target.closest('[data-tmq]');
+        if (!b || !d0) return;
+        const q = b.dataset.tmq, inp = root.querySelector(`[data-tmf='until']`);
+        if (!inp) return;
+        if (q === 'morn') { const nd = new Date(d0.getTime() + 86400000); nd.setUTCHours(8, 0, 0, 0); inp.value = fmtT(nd); }
+        else if (q === 'eve') { const nd = new Date(d0.getTime()); if (nd.getUTCHours() >= 19) nd.setTime(nd.getTime() + 86400000); nd.setUTCHours(19, 0, 0, 0); inp.value = fmtT(nd); }
+        else inp.value = fmtT(new Date(d0.getTime() + (Number(q) || 60) * 60000));
+    });
     bindAiFillBox(root, 'tm-ai', async (wish) => {
         if (!wish) { toast('warning', 'Напишите пожелание для ИИ'); return; }
         const sys = 'Ты — помощник RPG. По пожеланию игрока верни строго ОДИН JSON-объект: {"name":"Название таймера","minutesFromNow":60,"note":"Что произойдёт по истечении срока"}. Никакого текста кроме JSON.';
@@ -12205,6 +12344,31 @@ async function importDialog() {
 }
 
 // ---------- Авто-ремонт «дыр» и скрытых сообщений Memory Books (v14) ----------
+function getWorldInfoNames() {
+    const names = new Set();
+    try {
+        const c = C();
+        if (Array.isArray(c.worldNames)) c.worldNames.forEach(n => n && names.add(String(n).trim()));
+        if (Array.isArray(globalThis.world_names)) globalThis.world_names.forEach(n => n && names.add(String(n).trim()));
+        document.querySelectorAll('#world_editor_select option, #world_info option').forEach(opt => {
+            const txt = String(opt.textContent || '').trim();
+            const val = String(opt.value || '').trim();
+            if (txt && !/^[-—\s]*none[-—\s]*$|^выберите|^select/i.test(txt) && val !== '') names.add(txt);
+        });
+        const cur = mbDetectBookName();
+        if (cur) names.add(cur);
+    } catch (_) {}
+    return [...names].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ru'));
+}
+async function setChatWorldInfoBook(bookName) {
+    const c = C();
+    const md = c.chatMetadata = c.chatMetadata || {};
+    const val = String(bookName || '').trim();
+    if (val) md.world_info = val;
+    else delete md.world_info;
+    await scheduleSaveMetadata(C, true);
+    toast('info', val ? `Книга World Info чата: «${val}»` : 'Привязка World Info от чата снята');
+}
 function mbDetectBookName() {
     const c = C();
     const md = c.chatMetadata || {};
@@ -12352,8 +12516,12 @@ async function memoryBooksRepairDialog() {
     root.className = 'hw-ed hw-mb-dlg';
 
     const renderBody = async () => {
+        const wiList = getWorldInfoNames();
+        if (bookName && !wiList.includes(bookName)) wiList.unshift(bookName);
+        const wiOpts = `<option value=''>— выберите книгу World Info —</option>`
+            + wiList.map(n => `<option value='${esc(n)}'${n === bookName ? ' selected' : ''}>${esc(n)}</option>`).join('');
         root.innerHTML = `<h3><i class='fa-solid fa-book-medical'></i> Диагностика и авто-ремонт Memory Books</h3>`
-            + `<div class='hw-mb-top'><input class='text_pole' data-mb='book' value='${esc(bookName)}' placeholder='Имя книги World Info (например: Memory_Chat)'>`
+            + `<div class='hw-mb-top'><select class='text_pole' data-mb='book-sel'>${wiOpts}</select>`
             + `<button type='button' class='menu_button' data-mb='scan'><i class='fa-solid fa-magnifying-glass'></i> Проверить</button></div>`
             + `<div class='hw-mb-body' data-mb='body'><p class='hw-ed-note'><i class='fa-solid fa-spinner fa-spin'></i> Сканирую книгу памяти и чат…</p></div>`;
 
@@ -12406,6 +12574,7 @@ async function memoryBooksRepairDialog() {
             if (rep.totalHidden > 0) {
                 h += `<button type='button' class='menu_button' data-mb='unhide-all'><i class='fa-solid fa-eye'></i> Раскрыть вообще все скрытые (0–${rep.lastId})</button>`;
             }
+            h += `<button type='button' class='menu_button' data-mb='reload-chat' title='Перезагрузить чат, чтобы Memory Books перечитала World Info и сдвинула жёлтую полосу'><i class='fa-solid fa-rotate'></i> Обновить полосу (перезагрузить чат)</button>`;
             h += `</div><div class='hw-mb-log' data-mb='log'></div>`;
             bodyEl.innerHTML = h;
             bodyEl._rep = rep;
@@ -12416,15 +12585,21 @@ async function memoryBooksRepairDialog() {
     };
 
     root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
+    root.addEventListener('change', async (ev) => {
+        if (ev.target?.dataset?.mb === 'book-sel') {
+            bookName = String(ev.target.value || '').trim();
+            await renderBody();
+        }
+    });
     root.addEventListener('click', async (ev) => {
         const btn = ev.target.closest('[data-mb]');
-        if (!btn || btn.tagName === 'INPUT') return;
+        if (!btn || btn.tagName === 'INPUT' || btn.tagName === 'SELECT') return;
         const act = btn.dataset.mb;
         const bodyEl = root.querySelector(`[data-mb='body']`);
         const logEl = root.querySelector(`[data-mb='log']`);
         const rep = bodyEl?._rep;
         if (act === 'scan') {
-            bookName = String(root.querySelector(`[data-mb='book']`)?.value || '').trim();
+            bookName = String(root.querySelector(`[data-mb='book-sel']`)?.value || bookName || '').trim();
             await renderBody();
         } else if (act === 'pop-last' && rep && bodyEl?._bookData) {
             const lastEntry = rep.entries[rep.entries.length - 1];
@@ -12441,7 +12616,7 @@ async function memoryBooksRepairDialog() {
                 if (keyToDel !== undefined) delete freshData.entries[keyToDel];
                 await mbSaveBook(bookName, freshData);
                 await mbUnhideRanges([{ start: lastEntry.start, end: Math.max(lastEntry.end, rep.lastId) }]);
-                toast('success', `Запись #${lastEntry.uid} удалена из World Info, сообщения ${lastEntry.start}–${rep.lastId} раскрыты — теперь можно удалять и перегенерировать!`);
+                toast('success', `Запись #${lastEntry.uid} удалена из World Info, сообщения ${lastEntry.start}–${rep.lastId} раскрыты! Нажмите «Перезагрузить чат», чтобы обновилась жёлтая полоса Memory Books.`);
                 await renderBody();
             } catch (e) {
                 toast('error', 'Не удалось удалить запись Memory Book: ' + (e?.message || e));
@@ -12459,6 +12634,9 @@ async function memoryBooksRepairDialog() {
                 toast('error', 'Не удалось раскрыть сообщения: ' + (e?.message || e));
                 btn.disabled = false;
             }
+        } else if (act === 'reload-chat') {
+            root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
+            await c.reloadCurrentChat();
         } else if (act === 'unhide-all' && rep) {
             btn.disabled = true;
             try {
@@ -13353,13 +13531,60 @@ async function sendText(text, onlyFill) {
         ta.scrollTop = ta.scrollHeight;
     }
 }
-function openSettings() {
-    const drawer = document.getElementById('hw_settings');
-    if (!drawer) return;
-    if (!$('#rm_extensions_block').hasClass('openDrawer')) $('#extensions-settings-button .drawer-toggle').trigger('click');
-    const content = drawer.querySelector('.inline-drawer-content');
-    if (content && getComputedStyle(content).display === 'none') drawer.querySelector('.inline-drawer-toggle')?.click();
-    setTimeout(() => drawer.scrollIntoView({ block: 'start' }), 400);
+let studioImgType = 'portrait';
+function renderStudioImgTypesPane() {
+    const box = document.getElementById('hw_img_types_box');
+    if (box) box.innerHTML = renderImgTypesEditorHtml(cfg(), studioImgType);
+    const prSel = document.getElementById('hw_img_style_preset');
+    if (prSel && !prSel.options.length) {
+        prSel.innerHTML = `<option value=''>— выберите готовый стиль —</option>`
+            + IMG_STYLE_PRESETS.map(p => `<option value='${esc(p.id)}'>${esc(p.label)}</option>`).join('');
+    }
+}
+let studioTab = 'profiles';
+function renderStudioProfilesPane() {
+    const box = document.getElementById('hw_st_profiles_box');
+    if (!box) return;
+    const s = cfg();
+    const boundId = String(C().chatMetadata?.hw_profile_id || '');
+    box.innerHTML = renderProfilesTabHtml(s, boundId);
+    const badge = document.getElementById('hw_st_badge');
+    if (badge) {
+        const curP = ensureUserProfiles(s).find(x => x.id === s.activeUserProfile);
+        const curG = GAME_PRESETS.find(x => x.id === s.activeGamePreset);
+        badge.textContent = curP ? curP.name : (curG ? curG.title : 'Базовый');
+    }
+    const quickSel = document.getElementById('hw_quick_prof');
+    if (quickSel) {
+        const list = ensureUserProfiles(s);
+        quickSel.innerHTML = `<option value=''>— выбрать профиль —</option>`
+            + list.map(p => `<option value='u:${esc(p.id)}'${p.id === s.activeUserProfile ? ' selected' : ''}>👤 ${esc(p.name)}</option>`).join('')
+            + GAME_PRESETS.map(g => `<option value='g:${esc(g.id)}'${!s.activeUserProfile && g.id === s.activeGamePreset ? ' selected' : ''}>🎮 ${esc(g.title)}</option>`).join('');
+    }
+}
+function switchStudioTab(tabId) {
+    studioTab = tabId || 'profiles';
+    const modal = document.getElementById('hw-studio');
+    if (!modal) return;
+    modal.querySelectorAll('[data-sttab]').forEach(b => b.classList.toggle('on', b.dataset.sttab === studioTab));
+    modal.querySelectorAll('[data-stpane]').forEach(p => p.classList.toggle('on', p.dataset.stpane === studioTab));
+    if (studioTab === 'profiles') renderStudioProfilesPane();
+    if (studioTab === 'media') renderStudioImgTypesPane();
+    if (studioTab === 'models' || studioTab === 'memory') fillProfiles();
+    if (studioTab === 'memory') renderLeftOnly();
+    if (studioTab === 'service') renderNames();
+}
+function closeStudioModal() {
+    document.getElementById('hw-studio-wrap')?.classList.remove('open');
+}
+function openSettings(tabId = '') {
+    syncSettingsUi();
+    renderStudioProfilesPane();
+    const wrap = document.getElementById('hw-studio-wrap');
+    if (!wrap) return;
+    if (tabId) switchStudioTab(tabId);
+    else switchStudioTab(studioTab);
+    wrap.classList.add('open');
 }
 async function switchProfile(id) {
     const p = (C().extensionSettings?.connectionManager?.profiles || []).find(x => x.id === id);
@@ -13489,6 +13714,7 @@ function registerCommands() {
     if (!taken.has('тайны')) add('тайны', 'Открыть журнал тайн и дедукции', async () => { if (guard()) await secretsLedgerDialog(); return ''; });
     if (!taken.has('тик')) add('тик', 'Запустить фоновую симуляцию мира «Пока герой был занят»', async () => { if (guard()) await worldTickDialog(8); return ''; });
     if (!taken.has('дорога')) add('дорога', 'Проверить событие-перекрёсток (встреча в пути)', async () => { if (guard()) await roadEncounterDialog(); return ''; });
+    if (!taken.has('настройки')) add('настройки', 'Открыть Центр управления и профили HW Engine', async () => { openSettings('profiles'); return ''; });
     if (!taken.has('найти')) add('найти', 'Найти в чате обсуждаемых персонажей, существ, предметы или локации и создать карточки', async () => { if (guard()) await scanChatEntitiesDialog(); return ''; });
     if (!taken.has('том')) add('том', 'Перенос мира в Том 2 и оптимизация веса чата', async () => { if (guard()) await volumeTransferDialog(); return ''; });
     add('hw-wi', 'HW Engine: экспорт карточек в World Info (Lorebook)', async () => { if (guard()) exportWorldInfoAction(); return ''; });
@@ -13747,25 +13973,55 @@ function onClick(ev) {
 const BINDS = [
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
-    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
+    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
 ];
 function fillProfiles() {
-    const sel = $('#hw_profile');
-    const profiles = C().extensionSettings?.connectionManager?.profiles || [];
-    sel.empty().append(`<option value=''>— основная модель (без отдельного профиля) —</option>`);
-    for (const p of profiles) sel.append($('<option></option>').val(p.id).text(p.name || p.id));
-    sel.val(cfg().profileId || '');
+    const c = C();
+    const cm = c.extensionSettings?.connectionManager || {};
+    const profiles = Array.isArray(cm.profiles) ? cm.profiles : [];
+    const activeId = cm.selectedProfile || '';
+
+    const selTech = $('#hw_profile');
+    selTech.empty().append(`<option value=''>— основная модель (без отдельного профиля) —</option>`);
+    for (const p of profiles) selTech.append($('<option></option>').val(p.id).text(p.name || p.id));
+    selTech.val(cfg().profileId || '');
+
+    const selImg = $('#hw_img_profile');
+    if (selImg.length) {
+        selImg.empty().append(`<option value=''>— как техническая модель —</option>`);
+        for (const p of profiles) selImg.append($('<option></option>').val(p.id).text(p.name || p.id));
+        selImg.val(cfg().imgProfileId || '');
+    }
+
+    const selNarr = $('#hw_narr_profile');
+    if (selNarr.length) {
+        selNarr.empty().append(`<option value=''>— текущий профиль SillyTavern —</option>`);
+        for (const p of profiles) selNarr.append($('<option></option>').val(p.id).text(p.name || p.id));
+        if (activeId) selNarr.val(activeId);
+    }
+
+    const selWi = $('#hw_chat_wi');
+    if (selWi.length) {
+        const wiNames = getWorldInfoNames();
+        const curWi = mbDetectBookName();
+        selWi.empty().append(`<option value=''>— без привязанной книги чата —</option>`);
+        for (const n of wiNames) selWi.append($('<option></option>').val(n).text(n));
+        selWi.val(curWi || '');
+    }
 }
 function syncSettingsUi() {
     syncGrimTags(false);
     const s = cfg();
     fillProfiles();
     for (const [sel, key, kind] of BINDS) { if (kind === 'b') $(sel).prop('checked', !!s[key]); else $(sel).val(s[key] ?? ''); }
+    $('#hw_enabled_mini').prop('checked', !!s.enabled);
     const forced = C().chatMetadata?.hw_force;
     $('#hw_force').val(forced === undefined || forced === null ? 'auto' : (forced ? 'on' : 'off'));
+    renderStudioProfilesPane();
+    renderStudioImgTypesPane();
     renderNames();
 }
 function buildDom() {
@@ -13777,128 +14033,247 @@ function buildDom() {
         + `<div id='hw-tg-right' class='hw-tg' title='Карточки: Игрок / Мир'><i class='fa-solid fa-book-atlas'></i></div>`
         + `<button type='button' id='hw-zen-exit' class='hw-zen-exit' title='Выйти из режима чтения (Alt+V)'><i class='fa-solid fa-eye'></i> Выйти из Zen</button>`);
     $('#form_sheld').prepend(`<div id='hw-options'></div>`);
+    // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-    <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
-    <div class='inline-drawer-content'>
-    <label class='checkbox_label'><input type='checkbox' id='hw_enabled'> Включить движок</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_genericworld'> Универсальный режим «Мульти-мир» (не добавлять стартовую Усадьбу и стартовые характеры в сторонние сценарии)</label>
-    <label for='hw_force'>В текущем чате</label>
-    <select id='hw_force' class='text_pole'><option value='auto'>авто (по карточке персонажа)</option><option value='on'>всегда включён</option><option value='off'>выключен</option></select>
-	<label for='hw_heroact'>Отыгрыш героя рассказчиком</label>
-    <select id='hw_heroact' class='text_pole'>
-     <option value='director'>по указаниям (пишет действия, реплики и решения за героя)</option>
-     <option value='free'>свободный (описывает действия, реплики и может решать за героя)</option>
-     <option value='hiwaifu'>как в HiWaifu (оформляет действия и реплики героя, без ключевых решений)</option>
-     <option value='strict'>строго по игроку (не говорить и не решать за героя)</option>
-    </select>
-    <h4>Модели</h4>
-    <label for='hw_profile'>Профиль для технических задач (учёт карточек, хроника, сводки, запросы для картинок)</label>
-    <select id='hw_profile' class='text_pole'></select>
-    <label class='checkbox_label'><input type='checkbox' id='hw_auto'> Обновлять карточки и хронику после каждого хода</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_autogrim'> Автоматически пополнять Гримуар новыми эффектами, описанными игроком в чате</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_strictpow'> Запретить ИИ самостоятельно применять силы и Аспекты без прямого слова игрока (двойная защита: промпт + фильтр карточек)</label>
-    <label for='hw_powtrig'>Слова-триггеры разрешения сил в ходе игрока (через запятую; теги [ТИП: ...] разрешают всегда)</label>
-    <textarea id='hw_powtrig' class='text_pole' rows='2'></textarea>
-    <label class='checkbox_label'><input type='checkbox' id='hw_aside'> Сводки (/где, /таймер…) делать технической моделью</label>
-    <label for='hw_tokens'>Лимит токенов ответа технической модели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='16000' step='100'>
-    <label for='hw_depth'>Глубина вставки карточек в запрос (1 = перед последним сообщением)</label><input type='number' id='hw_depth' class='text_pole' min='0' max='20'>
-    <h4>Повествование</h4>
-    <label for='hw_pov'>Лицо</label>
-    <select id='hw_pov' class='text_pole'><option value='3'>Третье лицо («герой входит») — как на hiwaifu</option><option value='1'>Первое лицо («я вхожу»)</option><option value='2'>Второе лицо («ты входишь»)</option></select>
-    <label for='hw_tense'>Время</label>
-    <select id='hw_tense' class='text_pole'><option value='auto'>на усмотрение модели</option><option value='past'>прошедшее («она вошла»)</option><option value='present'>настоящее («она входит»)</option></select>
-    <label for='hw_len'>Объём ответа</label>
-    <select id='hw_len' class='text_pole'><option value='s'>коротко (80–180 слов)</option><option value='m'>средне (120–350 слов)</option><option value='l'>развёрнуто (300–600 слов)</option></select>
-    <label for='hw_style'>Манера рассказчика (свободный текст, необязательно)</label>
-    <textarea id='hw_style' class='text_pole' rows='2' placeholder='например: ироничный наблюдатель; больше внимания запахам и звукам'></textarea>
-    <h4>Правила мира и Anti-Slop</h4>
-    <label class='checkbox_label'><input type='checkbox' id='hw_antislop'> Детектор повторов и штампов (Anti-Slop): автоматически запрещать клише из последних ответов</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_antipara'> Запрет беспочвенных подозрений (Anti-Paranoia): NPC не допрашивают и не обвиняют героя без прямых улик</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_canonguard'> Детектор противоречий (Canon Guard): проверять ответы на отсутствующих NPC, чужие предметы и самовольные силы</label>
-    <div class='flex-container'><div class='flex1'><label for='hw_mindread'>Пассивное чтение мыслей NPC (автоматически в каждом ходе)</label><select id='hw_mindread' class='text_pole'><option value='off'>Выкл (только по прямой команде игрока)</option><option value='surface'>Поверхностные мысли в сцене (*«...»*)</option><option value='deep'>Глубокое чтение мотивов и тайн (*«...»*)</option></select></div></div>
-    <label class='checkbox_label'><input type='checkbox' id='hw_mindbar'> Учитывать [РУНА: Ментальный барьер] и защиту разума в карточках NPC (закрытые мысли не читаются)</label>
-    <div class='flex-container'><div class='flex1'><label for='hw_rsyco'>Анти-подхалимаж NPC</label><select id='hw_rsyco' class='text_pole'><option value='strict'>Жёсткий</option><option value='medium'>Умеренный</option><option value='soft'>Мягкий</option></select></div><div class='flex1'><label for='hw_rmagic'>Уровень магии мира</label><select id='hw_rmagic' class='text_pole'><option value='high'>Высокий</option><option value='medium'>Средний</option><option value='low'>Низкий</option></select></div><div class='flex1'><label for='hw_rreal'>Реализм последствий</label><select id='hw_rreal' class='text_pole'><option value='strict'>Строгий</option><option value='balanced'>Сбалансированный</option><option value='cinematic'>Киношный</option></select></div></div>
-    <label for='hw_rcustom'>Свои постоянные законы мира (добавляются в стабильный блок hw_rules)</label>
-    <textarea id='hw_rcustom' class='text_pole' rows='2' placeholder='например: магия крови карается законом; в городе действует комендантский час после 22:00'></textarea>
-    <h4>Память</h4>
-    <label class='checkbox_label'><input type='checkbox' id='hw_memory'> Вести хронику (долгая память) и подмешивать её рассказчику</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_autorecap'> Показывать компактную сводку «Ранее в истории» при возвращении в старый чат</label>
-    <label for='hw_keep'>Сколько последних сообщений отправлять рассказчику дословно (более старые заменяет хроника; 0 — не скрывать)</label><input type='number' id='hw_keep' class='text_pole' min='0' max='400'>
-    <label class='checkbox_label'><input type='checkbox' id='hw_recall'> Архив подробностей: возвращать рассказчику старые записи хроники, когда в сцене упоминаются их участники, места и вещи</label>
-    <label for='hw_recallmax'>Сколько символов архива добавлять в запрос, не больше</label><input type='number' id='hw_recallmax' class='text_pole' min='300' max='8000' step='100'>
-    <label for='hw_tokbudget'>Адаптивный бюджет токенов движка (0 = без авто-урезки; например 3500 — при превышении сожмёт дальние карточки и архив)</label><input type='number' id='hw_tokbudget' class='text_pole' min='0' max='32000' step='250'>
-    <h4>Экономия токенов и отключаемые модули</h4>
-    <label class='checkbox_label'><input type='checkbox' id='hw_ecomode'> Экономный режим промпта (сжимает дальние комнаты локаций, убирает лишние правила полей и список дальних карточек — экономит 35–55% токенов трекера)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_cachefr'> Максимальный Prompt Caching (переносит динамическую хронику в конец чата, чтобы кэш модели рассказчика попадал на 90–98%)</label>
-    <small>Снимите галочки с подсистем, которыми вы не пользуетесь — они перестанут отправляться моделям и тратить токены:</small>
-    <div class='hw-mod-grid'>
-      <label class='checkbox_label'><input type='checkbox' id='hw_modmap'> Карта мира в промпте</label>
-      <label class='checkbox_label'><input type='checkbox' id='hw_modsim'> Погода, казна, фракции, слухи</label>
-      <label class='checkbox_label'><input type='checkbox' id='hw_modbase'> База и персонал</label>
-      <label class='checkbox_label'><input type='checkbox' id='hw_modtac'> Тактический режим</label>
-      <label class='checkbox_label'><input type='checkbox' id='hw_modsec'> Журнал тайн</label>
-      <label class='checkbox_label'><input type='checkbox' id='hw_modcells'> Условия подвала К1–К6</label>
-      <label class='checkbox_label'><input type='checkbox' id='hw_modlore'> Канон мира и якоря</label>
-    </div>
-    <h4>Картинки</h4>
-    <label class='checkbox_label'><input type='checkbox' id='hw_autoportrait'> Рисовать портрет нового персонажа, питомца или творения, когда появляется его карточка (он же — аватар в пузырях реплик)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_autothing'> Рисовать картинку и для новых карточек предметов и локаций</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_autobg'> Автоматически рисовать фон чата при смене места: только само место, без персонажей (тратит генерации)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_bgcache'> Запоминать фоны мест: при возвращении в уже нарисованное место брать готовую картинку, а не рисовать новую</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_webp'> Сжимать загружаемые картинки в WebP (в 3–5× легче, ускоряет загрузку чата)</label>
-    <small>Картинка сцены с персонажами рисуется только по вашей команде (кнопка с картинкой на HUD или /фото) и вставляется в ленту под текстом хода. Фон вручную: кнопка с горами на HUD или /фон.</small>
-    <label class='checkbox_label'><input type='checkbox' id='hw_imgllm'> Запрос для картинки составляет техническая модель (по-английски)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_imgask'> Показывать запрос перед генерацией по вашей команде (сцена, фон), чтобы его можно было поправить</label>
-    <label for='hw_imgstyle'>Стиль и жанр — теги в начало КАЖДОГО запроса (лучше по-английски)</label>
-    <textarea id='hw_imgstyle' class='text_pole' rows='2' placeholder='anime style illustration, dark fantasy, painterly, soft cinematic lighting'></textarea>
-    <label for='hw_imgportrait'>Добавка к портретам персонажей — теги в конец запроса</label>
-    <textarea id='hw_imgportrait' class='text_pole' rows='2' placeholder='bust portrait, detailed face, medieval village background'></textarea>
-    <label for='hw_imgscene'>Добавка к картинкам сцен — теги в конец запроса</label>
-    <textarea id='hw_imgscene' class='text_pole' rows='2' placeholder='wide shot, atmospheric, detailed background'></textarea>
-    <label for='hw_imgbg'>Добавка к фонам мест — теги в конец запроса (людей с фона движок убирает сам; поле «Пожелания» к фонам не применяется)</label>
-    <textarea id='hw_imgbg' class='text_pole' rows='2' placeholder='wide shot, detailed environment, atmospheric'></textarea>
-    <label for='hw_imgwish'>Пожелания — инструкция модели, которая составляет запрос (можно по-русски)</label>
-    <textarea id='hw_imgwish' class='text_pole' rows='3' placeholder='например: всегда показывай персонажей в полный рост; эльфийкам рисуй длинные уши; одежду бери строго из карточки'></textarea>
-    <label for='hw_imgneg'>Ограничения — чего на картинках быть не должно (negative prompt, лучше по-английски)</label>
-    <textarea id='hw_imgneg' class='text_pole' rows='2' placeholder='text, watermark, extra fingers, blurry, modern clothes'></textarea>
-	<div class='flex-container'><div class='flex1'><label for='hw_nanokey'>Прямой ключ NanoGPT (обход блюра и ошибок 500)</label><input type='password' id='hw_nanokey' class='text_pole' placeholder='пусто = через Image Generation'></div><div class='flex1'><label for='hw_nanomodel'>Модель NanoGPT (для прямого режима)</label><input id='hw_nanomodel' class='text_pole' placeholder='chroma или wai-illustrious-sdxl'></div></div>
-    <div class='flex-container'><div class='flex1'><label for='hw_sizep'>Размер портрета</label><input id='hw_sizep' class='text_pole' placeholder='пусто = как в Image Generation'></div><div class='flex1'><label for='hw_sizes'>Размер сцены</label><input id='hw_sizes' class='text_pole' placeholder='например 1344x768'></div><div class='flex1'><label for='hw_sizeb'>Размер фона</label><input id='hw_sizeb' class='text_pole' placeholder='пусто = как в Image Generation'></div></div>
-    <label for='hw_dim'>Затемнение фона</label><input type='range' id='hw_dim' min='0' max='0.9' step='0.05'>
-    <h4>Оформление и тема</h4>
-    <label for='hw_theme'>Цветовая тема панелей HW Engine</label>
-    <select id='hw_theme' class='text_pole'><option value='gold'>Тёмно-золотая (классика)</option><option value='graphite'>Графитовая строгая</option><option value='amethyst'>Аметистовая мистика</option><option value='oled'>Контрастная OLED-чёрная</option></select>
-    <div class='flex-container'><div class='flex1'><label for='hw_colth'>Цвет мыслей персонажей</label><input type='color' id='hw_colth'></div><div class='flex1'><label for='hw_colsug'>Цвет внушений и закладок</label><input type='color' id='hw_colsug'></div></div>
-    <label class='checkbox_label'><input type='checkbox' id='hw_emth'> Красить как мысли весь курсив в ленте, а не только курсив с кавычками</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_sugfold'> Показывать внушения свёрнутыми: тег и начало текста; клик разворачивает и сворачивает</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_optfold'> Сворачивать варианты ответов над полем ввода по умолчанию (раскрываются кнопкой «Показать»)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_fbopts'> Автоматически генерировать резервные варианты ответов через техмодель, если рассказчик забыл блок &lt;options&gt;</label>
-    <h4>Смартфон и полный экран</h4>
-    <label class='checkbox_label'><input type='checkbox' id='hw_backguard'> Защита от случайного закрытия свайпом «Назад» (закрывает открытые панели, а выход из игры требует двойного свайпа)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_fsfloat'> Показывать плавающую кнопку «Полный экран» на мобильных/узких экранах</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_notop'> Скрывать верхнюю панель иконок SillyTavern (максимум места для текста; вернуть можно кнопкой вверху)</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_sughover'> При наведении на свёрнутое внушение показывать его целиком во всплывающей подсказке</label>
-    <label class='checkbox_label'><input type='checkbox' id='hw_showhid'> Показывать скрытые характеристики во всех карточках (режим отладки)</label>
-    <label for='hw_sugtags'>Теги, которые считаются внушениями на панелях карточек (через запятую). Для ленты чата такой же список стоит в скрипте Regex «HW · внушения и закладки»</label>
-    <textarea id='hw_sugtags' class='text_pole' rows='2'></textarea>
-    <h4>Музыка</h4>
-    <label class='checkbox_label'><input type='checkbox' id='hw_music'> Музыка по настроению сцены</label>
-    <label for='hw_vol'>Громкость музыки</label><input type='range' id='hw_vol' min='0' max='1' step='0.05'>
-    <div class='flex-container'><div class='menu_button' id='hw_btn_tracks'>Свои треки и эмбиент</div></div>
-    <h4>Имена</h4>
-    <small>Имя героя — это имя вашей персоны: назовите персону как угодно, и герой будет носить это имя в карточках, лоре и запросах моделям. Остальных основных персонажей можно переименовать здесь; пустое поле — исходное имя. Новая игра берёт имена сразу, для уже идущей игры нажмите кнопку ниже.</small>
-    <div id='hw_names'></div>
-    <label for='hw_nameextra'>Другие замены в текстах сценария, по одной на строку в виде «Старое = Новое» (например, фамилия или название деревни)</label>
-    <textarea id='hw_nameextra' class='text_pole' rows='2'></textarea>
-    <small id='hw_names_note'></small>
-    <div class='flex-container'><div class='menu_button' id='hw_btn_names'>Применить имена к текущей игре</div></div>
-    <h4>Сценарий</h4>
-    <small>Шаблоны, по которым создаются карточки новых персонажей, предметов, локаций и существ, и стартовые карточки новой игры. Правки шаблонов действуют сразу, стартовых карточек — с нового чата.</small>
-    <div class='flex-container'><div class='menu_button' id='hw_btn_editor'>Шаблоны и стартовые карточки</div><div class='menu_button' id='hw_btn_scnjson'>Сценарий (JSON)</div><div class='menu_button' id='hw_btn_scnpresets'>Менеджер пресетов</div><div class='menu_button' id='hw_btn_scnreset'>Вернуть исходные</div></div>
-    <h4>Сервис</h4>
-    <div class='flex-container'><div class='menu_button' id='hw_btn_memory'>Хроника</div><div class='menu_button' id='hw_btn_mbfix' title='Найти и починить дыры и скрытые хвосты в Memory Books'>Ремонт Memory Books</div><div class='menu_button' id='hw_btn_portraits'>Портреты всем</div><div class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</div><div class='menu_button' id='hw_btn_bg'>Убрать фон</div><div class='menu_button' id='hw_btn_hud'>Вернуть HUD на место</div><div class='menu_button' id='hw_btn_hudcfg'>Кнопки HUD</div><div class='menu_button' id='hw_btn_json'>Состояние (JSON)</div><div class='menu_button' id='hw_btn_import'>Умный импорт</div><div class='menu_button' id='hw_btn_help'>Команды</div><div class='menu_button' id='hw_btn_pexp' title='Сохранить настройки, шаблоны, имена и Гримуар в один файл'>Бэкап профиля (Экспорт)</div><div class='menu_button' id='hw_btn_pimp' title='Восстановить профиль из файла бэкапа'>Восстановить профиль (Импорт)</div><div class='menu_button' id='hw_btn_volume' title='Перенести мир в новый чат «Том 2» или сжать текущий чат'>Том 2 / Оптимизация чата</div></div><div id='hw_tok_stat' class='hw-tok-stat'></div>
-  </div>
-</div>`);
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-content hw-mini-launcher'>
+        <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
+        <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
+        <select id='hw_quick_prof' class='text_pole'></select>
+        <div class='hw-ml-btns'>
+          <button type='button' class='menu_button hw-mb-primary' id='hw_open_studio'><i class='fa-solid fa-sliders'></i> Открыть Центр управления HW Engine</button>
+          <button type='button' class='menu_button' id='hw_open_studio_prof'><i class='fa-solid fa-gamepad'></i> Профили</button>
+          <button type='button' class='menu_button' id='hw_open_studio_mem'><i class='fa-solid fa-gauge-high'></i> Память и токены</button>
+          <button type='button' class='menu_button' id='hw_open_studio_mb'><i class='fa-solid fa-book-medical'></i> Memory Books</button>
+        </div>
+      </div>
+    </div>`);
+
+    // Отдельное окно-студия HW Engine (по аналогии с Memory Books — вкладки, профили, пресеты типов игр и все настройки)
+    $('body').append(`
+    <div id='hw-studio-wrap' class='hw-studio-wrap'>
+      <div id='hw-studio' class='hw-studio'>
+        <div class='hw-studio-head'>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
+        </div>
+        <div class='hw-studio-shell'>
+          <nav class='hw-studio-nav'>
+            <button type='button' class='on' data-sttab='profiles'><i class='fa-solid fa-gamepad'></i><span>Профили и режимы</span></button>
+            <button type='button' data-sttab='models'><i class='fa-solid fa-microchip'></i><span>Модели и отыгрыш</span></button>
+            <button type='button' data-sttab='rules'><i class='fa-solid fa-scale-balanced'></i><span>Правила и ИИ</span></button>
+            <button type='button' data-sttab='memory'><i class='fa-solid fa-gauge-high'></i><span>Память и токены</span></button>
+            <button type='button' data-sttab='media'><i class='fa-solid fa-palette'></i><span>Картинки и аудио</span></button>
+            <button type='button' data-sttab='ui'><i class='fa-solid fa-mobile-screen'></i><span>Интерфейс и HUD</span></button>
+            <button type='button' data-sttab='service'><i class='fa-solid fa-screwdriver-wrench'></i><span>Сценарий и сервис</span></button>
+          </nav>
+          <div class='hw-studio-body'>
+            <section class='hw-studio-pane on' data-stpane='profiles'>
+              <div id='hw_st_profiles_box'></div>
+            </section>
+
+            <section class='hw-studio-pane' data-stpane='models'>
+              <h4>Основные параметры запуска</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_enabled'> Включить движок HW Engine</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_genericworld'> Универсальный режим «Мульти-мир» (не добавлять стартовую Усадьбу и стартовые характеры в сторонние сценарии)</label>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_force'>В текущем чате</label><select id='hw_force' class='text_pole'><option value='auto'>авто (по карточке персонажа)</option><option value='on'>всегда включён</option><option value='off'>выключен</option></select></div>
+                <div class='flex1'><label for='hw_narr_profile'>Основная модель рассказчика (Connection Profile ST)</label><select id='hw_narr_profile' class='text_pole'></select></div>
+              </div>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_profile'>Техническая модель (учёт карточек, хроника, сводки)</label><select id='hw_profile' class='text_pole'></select></div>
+                <div class='flex1'><label for='hw_img_profile'>Модель для промптов картинок (опционально)</label><select id='hw_img_profile' class='text_pole'></select></div>
+              </div>
+              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_refresh_lists'><i class='fa-solid fa-rotate'></i> Обновить списки моделей и World Info</button></div>
+              <h4>Учёт и контроль сил</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_auto'> Обновлять карточки и хронику после каждого хода</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_autogrim'> Автоматически пополнять Гримуар новыми эффектами, описанными игроком в чате</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_strictpow'> Запретить ИИ самостоятельно применять силы и Аспекты без прямого слова игрока (двойная защита)</label>
+              <label for='hw_powtrig'>Слова-триггеры разрешения сил в ходе игрока (через запятую; теги [ТИП: ...] разрешают всегда)</label>
+              <textarea id='hw_powtrig' class='text_pole' rows='2'></textarea>
+              <label class='checkbox_label'><input type='checkbox' id='hw_aside'> Сводки (/где, /таймер…) делать технической моделью</label>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_tokens'>Лимит токенов ответа техмодели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='16000' step='100'></div>
+                <div class='flex1'><label for='hw_depth'>Глубина вставки карточек (1 = перед последним)</label><input type='number' id='hw_depth' class='text_pole' min='0' max='20'></div>
+              </div>
+              <h4>Повествование и стиль</h4>
+              <label for='hw_heroact'>Отыгрыш героя рассказчиком</label>
+              <select id='hw_heroact' class='text_pole'>
+                <option value='director'>по указаниям (пишет действия, реплики и решения за героя)</option>
+                <option value='free'>свободный (описывает действия, реплики и может решать за героя)</option>
+                <option value='hiwaifu'>как в HiWaifu (оформляет действия и реплики героя, без ключевых решений)</option>
+                <option value='strict'>строго по игроку (не говорить и не решать за героя)</option>
+              </select>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_pov'>Лицо</label><select id='hw_pov' class='text_pole'><option value='3'>Третье лицо («герой входит»)</option><option value='1'>Первое лицо («я вхожу»)</option><option value='2'>Второе лицо («ты входишь»)</option></select></div>
+                <div class='flex1'><label for='hw_tense'>Время</label><select id='hw_tense' class='text_pole'><option value='auto'>на усмотрение модели</option><option value='past'>прошедшее («она вошла»)</option><option value='present'>настоящее («она входит»)</option></select></div>
+                <div class='flex1'><label for='hw_len'>Объём ответа</label><select id='hw_len' class='text_pole'><option value='s'>коротко (80–180 слов)</option><option value='m'>средне (120–350 слов)</option><option value='l'>развёрнуто (300–600 слов)</option></select></div>
+              </div>
+              <label for='hw_style'>Манера рассказчика (свободный текст, необязательно)</label>
+              <textarea id='hw_style' class='text_pole' rows='2' placeholder='например: ироничный наблюдатель; больше внимания запахам и звукам'></textarea>
+            </section>
+
+            <section class='hw-studio-pane' data-stpane='rules'>
+              <h4>Контроль качества и поведения NPC</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_antislop'> Детектор повторов и штампов (Anti-Slop): запрещать клише из последних ответов</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_antipara'> Запрет беспочвенных подозрений (Anti-Paranoia): NPC не допрашивают и не обвиняют героя без прямых улик</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_canonguard'> Детектор противоречий (Canon Guard): проверять ответы на отсутствующих NPC, чужие предметы и самовольные силы</label>
+              <h4>Телепатия и чтение мыслей</h4>
+              <label for='hw_mindread'>Пассивное чтение мыслей NPC (автоматически в каждом ходе)</label>
+              <select id='hw_mindread' class='text_pole'><option value='off'>Выкл (только по прямой команде игрока)</option><option value='surface'>Поверхностные мысли в сцене (*«...»*)</option><option value='deep'>Глубокое чтение мотивов и тайн (*«...»*)</option></select>
+              <label class='checkbox_label'><input type='checkbox' id='hw_mindbar'> Учитывать [РУНА: Ментальный барьер] и защиту разума в карточках NPC (закрытые мысли не читаются)</label>
+              <h4>Баланс и законы мира</h4>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_rsyco'>Анти-подхалимаж NPC</label><select id='hw_rsyco' class='text_pole'><option value='strict'>Жёсткий</option><option value='medium'>Умеренный</option><option value='soft'>Мягкий</option></select></div>
+                <div class='flex1'><label for='hw_rmagic'>Уровень магии мира</label><select id='hw_rmagic' class='text_pole'><option value='high'>Высокий</option><option value='medium'>Средний</option><option value='low'>Низкий</option></select></div>
+                <div class='flex1'><label for='hw_rreal'>Реализм последствий</label><select id='hw_rreal' class='text_pole'><option value='strict'>Строгий</option><option value='balanced'>Сбалансированный</option><option value='cinematic'>Киношный</option></select></div>
+              </div>
+              <label for='hw_rcustom'>Свои постоянные законы мира (добавляются в стабильный блок hw_rules)</label>
+              <textarea id='hw_rcustom' class='text_pole' rows='3' placeholder='например: магия крови карается законом; в городе действует комендантский час после 22:00'></textarea>
+            </section>
+
+            <section class='hw-studio-pane' data-stpane='memory'>
+              <div id='hw_tok_stat' class='hw-tok-stat' style='margin-bottom:10px'></div>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_tokinsp'><i class='fa-solid fa-gauge-high'></i> Инспектор промпта</button>
+                <button type='button' class='menu_button' id='hw_btn_memory'><i class='fa-solid fa-book-open'></i> Хроника</button>
+                <button type='button' class='menu_button' id='hw_btn_volume'><i class='fa-solid fa-box-open'></i> Том 2 / Оптимизация чата</button>
+              </div>
+              <h4>Книга World Info / Memory Book этого чата</h4>
+              <div class='flex-container' style='align-items:flex-end'>
+                <div class='flex1'><label for='hw_chat_wi'>Выбрать книгу Lorebook / Memory Book из списка SillyTavern</label><select id='hw_chat_wi' class='text_pole'></select></div>
+                <button type='button' class='menu_button' id='hw_btn_mbfix_mem' style='margin:0 0 4px'><i class='fa-solid fa-book-medical'></i> Ремонт / Откат</button>
+              </div>
+              <h4>Экономия токенов и кэширование</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_ecomode'> Экономный режим промпта (сжимает дальние комнаты, убирает дубли ярлыков и лишние правила — экономит 40–60% токенов трекера)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_ecostrip'> Скрывать «|| Подробности» ярлыков от рассказчика (оставляет только суть [ТИП: Название — суть], экономит ещё 800–2500 ток./ход)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_cachefr'> Максимальный Prompt Caching (переносит динамическую хронику в конец чата для кэша 90–98%)</label>
+              <h4>Отключаемые модули (не тратят токены при снятии галочки)</h4>
+              <div class='hw-mod-grid'>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modmap'> Карта мира в промпте</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modsim'> Погода, казна, фракции, слухи</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modbase'> База и персонал</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modtac'> Тактический режим</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modsec'> Журнал тайн</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modcells'> Условия подвала К1–К6</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modlore'> Канон мира и якоря</label>
+              </div>
+              <h4>Долгая память HW Engine</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_memory'> Вести хронику (отключите, если используете Memory Books, чтобы не дублировать память)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_autorecap'> Показывать сводку «Ранее в истории» при возвращении в старый чат</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_recall'> Архив подробностей (Recall v2)</label>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_keep'>Дословно последних ходов (0 = все)</label><input type='number' id='hw_keep' class='text_pole' min='0' max='400'></div>
+                <div class='flex1'><label for='hw_recallmax'>Лимит символов архива</label><input type='number' id='hw_recallmax' class='text_pole' min='300' max='8000' step='100'></div>
+                <div class='flex1'><label for='hw_tokbudget'>Бюджет токенов движка (0 = без лимита)</label><input type='number' id='hw_tokbudget' class='text_pole' min='0' max='32000' step='250'></div>
+              </div>
+            </section>
+
+            <section class='hw-studio-pane' data-stpane='media'>
+              <datalist id='hw_img_sizes_dl'><option value='832x1216'><option value='1024x1024'><option value='1216x832'><option value='1344x768'><option value='768x1344'><option value='1152x896'><option value='896x1152'><option value='1024x1536'><option value='1536x1024'><option value='1K'><option value='2K'></datalist>
+              <datalist id='hw_nanomodels_dl'><option value='chroma'><option value='hidream'><option value='flux-pro/v1.1'><option value='flux-2-pro'><option value='wai-illustrious-sdxl'><option value='juggernaut-xl'><option value='pony-v6'><option value='qwen-image-3'><option value='gpt-image-1'><option value='ideogram-v3'></datalist>
+              <h4>Генерация изображений</h4>
+              <div class='hw-mod-grid'>
+                <label class='checkbox_label'><input type='checkbox' id='hw_autoportrait'> Авто-портрет новых NPC</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_autothing'> Авто-картинка вещей/локаций</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_autobg'> Авто-фон при смене места</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_bgcache'> Кэшировать фоны мест</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_webp'> Сжимать в WebP (в 3–5× легче)</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_imgllm'> Запрос через техмодель (EN)</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_imgask'> Спрашивать промпт перед генерацией</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_imgcleanchar'> Очищать портретные/NSFW-теги для локаций, фонов и вещей</label>
+              </div>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button' id='hw_btn_portraits'>Портреты всем</button>
+                <button type='button' class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</button>
+                <button type='button' class='menu_button' id='hw_btn_bg'>Убрать фон</button>
+              </div>
+              <h4>Базовый стиль и пресеты оформления</h4>
+              <div class='flex-container' style='align-items:flex-end'>
+                <div class='flex1'><label for='hw_img_style_preset'>Готовый пресет стиля (заполнит стиль под все 6 типов)</label><select id='hw_img_style_preset' class='text_pole'></select></div>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_apply_img_preset' style='margin:0 0 4px'>Применить стиль</button>
+              </div>
+              <label for='hw_imgstyle'>Общий стиль (используется там, где у типа не задан свой стиль)</label>
+              <textarea id='hw_imgstyle' class='text_pole' rows='2' placeholder='cinematic dark medieval fantasy illustration, semi-realistic oil and digital painting blend'></textarea>
+              <label for='hw_imgneg'>Общие ограничения (negative prompt для всех типов)</label>
+              <textarea id='hw_imgneg' class='text_pole' rows='2' placeholder='text, watermark, extra fingers, blurry, modern clothes'></textarea>
+
+              <h4>Раздельные промпты для каждого типа генерации (6 типов)</h4>
+              <div id='hw_img_types_box'></div>
+              <div style='display:none'>
+                <textarea id='hw_imgportrait'></textarea><textarea id='hw_imgscene'></textarea><textarea id='hw_imgbg'></textarea><textarea id='hw_imgwish'></textarea>
+                <input id='hw_sizep'><input id='hw_sizes'><input id='hw_sizeb'>
+              </div>
+
+              <h4>Модель генерации (NanoGPT / Image Generation)</h4>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_nanokey'>Прямой ключ NanoGPT</label><input type='password' id='hw_nanokey' class='text_pole' placeholder='пусто = встроенный Image Generation'></div>
+                <div class='flex1'><label for='hw_nanomodel'>Модель NanoGPT (выбор из списка или своя)</label><input type='text' id='hw_nanomodel' list='hw_nanomodels_dl' class='text_pole' placeholder='chroma'></div>
+              </div>
+              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_fetch_nano_models'><i class='fa-solid fa-cloud-arrow-down'></i> Загрузить список моделей NanoGPT</button></div>
+              <label for='hw_dim'>Затемнение фона</label><input type='range' id='hw_dim' min='0' max='0.9' step='0.05'>
+              <h4>Музыка и эмбиент</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_music'> Музыка по настроению сцены</label>
+              <label for='hw_vol'>Громкость музыки</label><input type='range' id='hw_vol' min='0' max='1' step='0.05'>
+              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_btn_tracks'><i class='fa-solid fa-music'></i> Свои треки и авто-эмбиент</button></div>
+            </section>
+
+            <section class='hw-studio-pane' data-stpane='ui'>
+              <h4>Тема и отображение текста</h4>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_theme'>Цветовая тема панелей</label><select id='hw_theme' class='text_pole'><option value='gold'>Тёмно-золотая (классика)</option><option value='graphite'>Графитовая строгая</option><option value='amethyst'>Аметистовая мистика</option><option value='oled'>Контрастная OLED-чёрная</option></select></div>
+                <div style='width:120px'><label for='hw_colth'>Мысли</label><input type='color' id='hw_colth'></div>
+                <div style='width:120px'><label for='hw_colsug'>Внушения</label><input type='color' id='hw_colsug'></div>
+              </div>
+              <label class='checkbox_label'><input type='checkbox' id='hw_emth'> Красить как мысли весь курсив в ленте</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_sugfold'> Показывать внушения свёрнутыми (клик разворачивает)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_sughover'> Всплывающая подсказка при наведении на внушение</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_optfold'> Сворачивать варианты ответов над полем ввода</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_fbopts'> Автоматически генерировать резервные варианты ответов, если нет &lt;options&gt;</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_showhid'> Показывать скрытые характеристики во всех карточках (отладка)</label>
+              <label for='hw_sugtags'>Теги внушений и эффектов (через запятую)</label>
+              <textarea id='hw_sugtags' class='text_pole' rows='2'></textarea>
+              <h4>Смартфон, экран и кнопки HUD</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_backguard'> Защита от случайного закрытия свайпом «Назад»</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_fsfloat'> Плавающая кнопка «Полный экран» на узких экранах</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_notop'> Скрывать верхнюю панель иконок SillyTavern</label>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_hudcfg'><i class='fa-solid fa-sliders'></i> Настроить вкладки и кнопки HUD</button>
+                <button type='button' class='menu_button' id='hw_btn_hud'><i class='fa-solid fa-rotate-left'></i> Вернуть HUD на место</button>
+              </div>
+            </section>
+
+            <section class='hw-studio-pane' data-stpane='service'>
+              <h4>Имена персонажей</h4>
+              <small>Имя героя берётся из вашей персоны SillyTavern. Остальных можно переименовать ниже:</small>
+              <div id='hw_names'></div>
+              <label for='hw_nameextra'>Дополнительные замены («Старое = Новое» по строкам)</label>
+              <textarea id='hw_nameextra' class='text_pole' rows='2'></textarea>
+              <small id='hw_names_note'></small>
+              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_btn_names'>Применить имена к текущей игре</button></div>
+              <h4>Сценарий и шаблоны карточек</h4>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_editor'>Шаблоны и стартовые карточки</button>
+                <button type='button' class='menu_button' id='hw_btn_scnjson'>Сценарий (JSON)</button>
+                <button type='button' class='menu_button' id='hw_btn_scnpresets'>Менеджер пресетов</button>
+                <button type='button' class='menu_button' id='hw_btn_scnreset'>Вернуть исходные</button>
+              </div>
+              <h4>Диагностика, Memory Books и сервис</h4>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_mbfix'><i class='fa-solid fa-book-medical'></i> Ремонт и откат Memory Books</button>
+                <button type='button' class='menu_button' id='hw_btn_doctor'><i class='fa-solid fa-stethoscope'></i> Доктор карточек</button>
+                <button type='button' class='menu_button' id='hw_btn_json'>Состояние (JSON)</button>
+                <button type='button' class='menu_button' id='hw_btn_import'>Умный импорт</button>
+                <button type='button' class='menu_button' id='hw_btn_help'>Команды</button>
+                <button type='button' class='menu_button' id='hw_btn_pexp'>Бэкап профиля</button>
+                <button type='button' class='menu_button' id='hw_btn_pimp'>Импорт профиля</button>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </div>`);
     const s = cfg();
     for (const [sel, key, kind] of BINDS) {
         $(sel).on(kind === 'b' ? 'change' : 'input change', function () {
@@ -13911,8 +14286,10 @@ function buildDom() {
             if (key === 'volume') applyMusic(findState().state);
             else if (key === 'bgDim') applyBg();
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
+            else if (key === 'enabled') { $('#hw_enabled_mini').prop('checked', !!v); refreshAll(); }
             else if (key === 'genericWorld') { applyScenario(); refreshAll(); }
-            else if (['tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'cacheFriendly', 'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
+            else if (['tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
+            else if (key === 'imgCleanNonChar' || key === 'imgStyle') { renderStudioImgTypesPane(); }
             else if (key === 'optAutoFold') { if (v) { s.optOpen = false; saveCfg(); } renderOptions(); }
             else if (key === 'backGuard' || key === 'hideTopBar' || key === 'fsFloat') { syncMobileUi(); applyLayout(); refreshSoon(); }
             else if (key === 'nameExtra') namesChanged();
@@ -13926,26 +14303,166 @@ function buildDom() {
         await scheduleSaveMetadata(C);
         refreshAll();
     });
-    $('#hw_btn_memory').on('click', memoryDialog);
-    $('#hw_btn_mbfix').on('click', memoryBooksRepairDialog);
+    $('#hw_btn_memory').on('click', () => { closeStudioModal(); memoryDialog(); });
+    $('#hw_btn_mbfix').on('click', () => { closeStudioModal(); memoryBooksRepairDialog(); });
     $('#hw_btn_portraits').on('click', portraitsForAll);
     $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await scheduleSaveMetadata(C); applyBg(); });
     $('#hw_btn_bgnew').on('click', () => { if (isActive()) queueImg(() => placeImage(false, true)); });
     $('#hw_btn_hud').on('click', () => { s.hudPos = null; s.tgPos = null; s.grimPos = null; s.hudMin = false; s.rightMin = false; saveCfg(); refreshAll(); });
-    $('#hw_btn_hudcfg').on('click', hudButtonsConfigDialog);
-    $('#hw_btn_tracks').on('click', audioTracksDialog);
-    $('#hw_btn_import').on('click', importDialog);
-    $('#hw_btn_json').on('click', stateJson);
-    $('#hw_btn_help').on('click', helpDialog);
+    $('#hw_btn_hudcfg').on('click', () => { closeStudioModal(); hudButtonsConfigDialog(); });
+    $('#hw_btn_tracks').on('click', () => { closeStudioModal(); audioTracksDialog(); });
+    $('#hw_btn_import').on('click', () => { closeStudioModal(); importDialog(); });
+    $('#hw_btn_json').on('click', () => { closeStudioModal(); stateJson(); });
+    $('#hw_btn_help').on('click', () => { closeStudioModal(); helpDialog(); });
     $('#hw_btn_pexp').on('click', () => { downloadProfileBackup(cfg()); toast('success', 'Бэкап профиля HW Engine сохранён'); });
-    $('#hw_btn_pimp').on('click', profileImportDialog);
-    $('#hw_btn_volume').on('click', volumeTransferDialog);
-    $('#hw_btn_editor').on('click', editorDialog);
+    $('#hw_btn_pimp').on('click', () => { closeStudioModal(); profileImportDialog(); });
+    $('#hw_btn_volume').on('click', () => { closeStudioModal(); volumeTransferDialog(); });
+    $('#hw_btn_editor').on('click', () => { closeStudioModal(); editorDialog(); });
     $('#hw_btn_names').on('click', applyNamesToChat);
     $(document).on('input', '#hw_names input[data-nm]', function () { const s = cfg(); s.names = { ...(s.names || {}), [this.dataset.nm]: this.value.trim() }; saveCfg(); namesChanged(); });
-    $('#hw_btn_scnjson').on('click', scenarioJson);
-    $('#hw_btn_scnpresets').on('click', scenarioPresetsDialog);
+    $('#hw_btn_scnjson').on('click', () => { closeStudioModal(); scenarioJson(); });
+    $('#hw_btn_scnpresets').on('click', () => { closeStudioModal(); scenarioPresetsDialog(); });
     $('#hw_btn_scnreset').on('click', resetScn);
+    $('#hw_btn_tokinsp').on('click', () => { closeStudioModal(); tokenStatsDialog(); });
+    $('#hw_btn_doctor').on('click', () => { closeStudioModal(); stateDoctorDialog(); });
+    $('#hw_btn_mbfix_mem').on('click', () => { closeStudioModal(); memoryBooksRepairDialog(); });
+    $('#hw_refresh_lists').on('click', () => { fillProfiles(); toast('success', 'Списки профилей моделей и книг World Info обновлены'); });
+    $('#hw_narr_profile').on('change', function () { const id = String(this.value || ''); if (id) switchProfile(id); });
+    $('#hw_chat_wi').on('change', function () { setChatWorldInfoBook(this.value); });
+    $('#hw_apply_img_preset').on('click', () => {
+        const pid = String($('#hw_img_style_preset').val() || '');
+        if (!pid) { toast('info', 'Сначала выберите стиль из списка'); return; }
+        const pr = applyImgStylePreset(cfg(), pid);
+        if (pr) { saveCfg(); syncSettingsUi(); renderStudioImgTypesPane(); toast('success', `Применён стиль «${pr.label}» для всех 6 типов`); }
+    });
+    $('#hw_fetch_nano_models').on('click', async () => {
+        const key = String(cfg().nanoKey || '').trim();
+        try {
+            const headers = key ? { 'x-api-key': key, 'Authorization': `Bearer ${key}` } : {};
+            const res = await fetch('https://nano-gpt.com/api/v1/image-models', { headers });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            const list = Array.isArray(data?.data) ? data.data.map(x => x.id || x.model || x.name) : (Array.isArray(data) ? data.map(x => typeof x === 'string' ? x : (x.id || x.model)) : []);
+            const clean = [...new Set([...NANOGPT_MODELS, ...list.filter(Boolean)])];
+            const dl = document.getElementById('hw_nanomodels_dl');
+            if (dl) dl.innerHTML = clean.map(m => `<option value='${esc(m)}'>`).join('');
+            toast('success', `Загружено моделей NanoGPT: ${clean.length} — выберите в поле «Модель NanoGPT»`);
+        } catch (e) {
+            toast('info', 'Используется встроенный список популярных моделей NanoGPT (' + NANOGPT_MODELS.length + ' шт.)');
+        }
+    });
+    $('#hw_img_types_box').on('click', '[data-itype]', function () {
+        if (this.tagName !== 'BUTTON') return;
+        if (this.dataset.itact === 'reset') {
+            const id = this.dataset.itype;
+            const s0 = cfg();
+            ensureImgTypes(s0)[id] = clone(DEFAULT_IMG_TYPES[id]);
+            saveCfg();
+            renderStudioImgTypesPane();
+            toast('info', 'Настройки этого типа сброшены к стандарту');
+            return;
+        }
+        studioImgType = this.dataset.itype || 'portrait';
+        renderStudioImgTypesPane();
+    });
+    $('#hw_img_types_box').on('input change', '[data-itf]', function () {
+        const id = this.dataset.itype, field = this.dataset.itf;
+        if (!id || !field) return;
+        const s0 = cfg();
+        ensureImgTypes(s0)[id][field] = String(this.value ?? '');
+        saveCfg();
+        const prevEl = document.querySelector('#hw_img_types_box code');
+        if (prevEl) {
+            const eff = resolveImgTypeConfig(s0, id);
+            const pr = [eff.style, '<описание от ИИ>', eff.extra].filter(Boolean).join(', ');
+            prevEl.textContent = pr.slice(0, 320) + (pr.length > 320 ? '…' : '');
+        }
+    });
+    $('#hw_open_studio').on('click', () => openSettings('profiles'));
+    $('#hw_open_studio_prof').on('click', () => openSettings('profiles'));
+    $('#hw_open_studio_mem').on('click', () => openSettings('memory'));
+    $('#hw_open_studio_mb').on('click', () => memoryBooksRepairDialog());
+    $('#hw_studio_close').on('click', closeStudioModal);
+    $('#hw-studio-wrap').on('click', (ev) => { if (ev.target.id === 'hw-studio-wrap') closeStudioModal(); });
+    $('#hw-studio').on('click', '[data-sttab]', function () { switchStudioTab(this.dataset.sttab); });
+    $('#hw_enabled_mini').on('change', function () {
+        cfg().enabled = !!this.checked;
+        $('#hw_enabled').prop('checked', !!this.checked);
+        saveCfg();
+        refreshAll();
+    });
+    $('#hw_quick_prof').on('change', function () {
+        const val = String(this.value || '');
+        if (!val) return;
+        const s0 = cfg();
+        if (val.startsWith('u:')) {
+            const p = ensureUserProfiles(s0).find(x => x.id === val.slice(2));
+            if (p) { applyProfileData(s0, p.data); s0.activeUserProfile = p.id; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Включён профиль «${p.name}»`); }
+        } else if (val.startsWith('g:')) {
+            const pr = applyGamePreset(s0, val.slice(2));
+            if (pr) { s0.activeUserProfile = ''; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Применён режим «${pr.title}»`); }
+        }
+    });
+    $('#hw_st_profiles_box').on('click', '[data-stact]', async function () {
+        const act = this.dataset.stact, pid = this.dataset.pid || '';
+        const s0 = cfg();
+        if (act === 'apply-preset') {
+            const pr = applyGamePreset(s0, pid);
+            if (pr) { s0.activeUserProfile = ''; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Применён игровой режим «${pr.title}»`); }
+        } else if (act === 'prof-new') {
+            const nm = await ask('Название нового профиля настроек (например: «Усадьба — Основной» или «Детектив / Лайт»):', '', 1);
+            if (!nm || !nm.trim()) return;
+            const item = saveUserProfile(s0, nm.trim());
+            saveCfg();
+            renderStudioProfilesPane();
+            toast('success', `Профиль «${item.name}» сохранён`);
+        } else if (act === 'prof-load') {
+            const p = ensureUserProfiles(s0).find(x => x.id === pid);
+            if (!p) return;
+            applyProfileData(s0, p.data);
+            s0.activeUserProfile = p.id;
+            saveCfg();
+            applyLook();
+            applyScenario();
+            syncSettingsUi();
+            refreshAll();
+            toast('success', `Загружен профиль «${p.name}»`);
+        } else if (act === 'prof-upd') {
+            const p = ensureUserProfiles(s0).find(x => x.id === pid);
+            if (!p) return;
+            saveUserProfile(s0, p.name, p.id);
+            saveCfg();
+            renderStudioProfilesPane();
+            toast('success', `Профиль «${p.name}» обновлён текущими настройками`);
+        } else if (act === 'prof-bind') {
+            const c = C();
+            if (!c.chatMetadata) return;
+            if (c.chatMetadata.hw_profile_id === pid) {
+                delete c.chatMetadata.hw_profile_id;
+                await scheduleSaveMetadata(C);
+                renderStudioProfilesPane();
+                toast('info', 'Профиль отвязан от текущего чата');
+            } else {
+                c.chatMetadata.hw_profile_id = pid;
+                await scheduleSaveMetadata(C);
+                renderStudioProfilesPane();
+                toast('success', 'Профиль привязан к этому чату — будет включаться автоматически');
+            }
+        } else if (act === 'prof-del') {
+            const p = ensureUserProfiles(s0).find(x => x.id === pid);
+            if (!p) return;
+            if (!await C().callGenericPopup(`Удалить профиль «${esc(p.name)}»?`, C().POPUP_TYPE.CONFIRM)) return;
+            deleteUserProfile(s0, pid);
+            saveCfg();
+            renderStudioProfilesPane();
+        } else if (act === 'prof-exp') {
+            downloadProfileBackup(cfg());
+            toast('success', 'Бэкап профиля HW Engine сохранён');
+        } else if (act === 'prof-imp') {
+            closeStudioModal();
+            profileImportDialog();
+        }
+    });
     $('#hw-zen-exit').on('click', () => { toggleZenMode(); });
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     left.addEventListener('click', onClick);
@@ -14248,6 +14765,7 @@ function buildDom() {
             return;
         }
         if (ev.key === 'Escape') {
+            if (document.getElementById('hw-studio-wrap')?.classList.contains('open')) { closeStudioModal(); return; }
             if (openMap) { openMap = false; applyLayout(); }
             else if (openGrim) { openGrim = false; applyLayout(); }
             return;
@@ -14410,7 +14928,7 @@ function bindEvents() {
     const { eventSource, eventTypes } = C();
     bindEdgeSwipeGestures();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).catch(() => {}); mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -14489,6 +15007,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v20.8 готов:', S.title);
+        console.log('[HW] HW Engine v21.0 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
