@@ -1,4 +1,4 @@
-// HW Engine v21.3.5 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3.6 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -110,6 +110,17 @@ const WORLDVIEW_ATTR = {
     value: '',
     rule: 'Стойкие черты характера, моральные принципы, взгляд на жизнь и мир, отношение к чужакам, власти и семье, личные границы и причины недоверия. Меняется только после глубоких событий или прямого Аспекта Сознания — не смягчай характер без веской причины.',
 };
+const DEFAULT_CHARACTER_ATTRIBUTES = [
+    { name: 'Описание и возраст', type: 'text', group: 'Профиль', value: '', rule: 'Кто это, происхождение/раса/тип создания, возраст, роль и статус.' },
+    clone(WORLDVIEW_ATTR),
+    { name: 'Внешность и параметры', type: 'text', group: 'Профиль', value: '', rule: 'Рост, телосложение, черты лица/головы, глаза/визор, голос и отличительные детали.' },
+    { name: 'Состояние и место', type: 'text', group: 'Динамика', value: '', rule: 'Где сейчас находится, чем занят и текущее физическое/эмоциональное состояние.' },
+    { name: 'Установки и внушения', type: 'text', group: 'Динамика', value: '', rule: 'Активные внушения, установки, закладки, руны, печати и свойства в ярлыках [ТИП: ...].' },
+    { name: 'Сознание и планы', type: 'text', group: 'Личность', value: '', rule: 'Текущие мысли, цели, отношение к {{user}} и ближайшие намерения.' },
+    { name: 'Информированность', type: 'text', group: 'Динамика', value: '', rule: 'Что персонаж достоверно знает и видел лично (без метагейминга).' },
+    { name: 'Экипировка', type: 'text', group: 'Динамика', value: '', rule: 'Одежда, оружие, украшения и предметы при себе.' },
+    { name: 'Здоровье', type: 'text', group: 'Тело и интим', value: 'Здоров, без травм.', rule: 'Раны, усталость, регенерация и физическое состояние.' },
+];
 const FAMILY_WORLDVIEW = {
     'альберт': 'Прямолинейный, дисциплинированный и жёсткий воин старой закалки. Верит в порядок, закон, честь службы и долг главы семьи; чужаков и просителей держит на дистанции, не терпит фальши, лести и нарушителей. За семью стоит горой, но строг и требователен.',
     'лили': 'Заботливая, терпеливая, но внутренне твёрдая женщина с сильным чувством долга и семейной верности. Ценит спокойный быт, честность и скромность; к посторонним вежлива, но держит строгую дистанцию. Без воздействия закладок или внушений твёрдо придерживается морали, стыдливости и верности мужу.',
@@ -906,6 +917,23 @@ function applyScenario() {
         if (t.target_group === 'Локации' && !/сакральн|памятн/i.test(String(t.trigger || ''))) {
             t.trigger = (t.trigger ? String(t.trigger).trim().replace(/[.;]*$/, '. ') : '') + SACRED_LOC_RULE;
         }
+    }
+    if (!src.creation_templates.some(t => normalizeGroupName(t.target_group) === 'Characters' && Array.isArray(t.attributes) && t.attributes.length >= 3)) {
+        const sampleNpc = Array.isArray(src.entities)
+            ? src.entities.find(e => normalizeGroupName(e.group) === 'Characters' && !e.is_player && Array.isArray(e.attributes) && e.attributes.length >= 4)
+            : null;
+        const charAttrs = sampleNpc
+            ? sampleNpc.attributes.map(a => ({ name: a.name, type: a.type || 'text', group: a.group || defaultAttrGroup({ g: 'Characters' }, a.name) || 'Прочее', value: '', rule: a.rule || '', hidden: !!a.hidden, min: a.min ?? null, max: a.max ?? null }))
+            : clone(DEFAULT_CHARACTER_ATTRIBUTES);
+        if (!charAttrs.some(a => a.name === WORLDVIEW_ATTR.name)) charAttrs.splice(1, 0, clone(WORLDVIEW_ATTR));
+        src.creation_templates.unshift({
+            title: 'Новый персонаж (NPC)',
+            target_group: 'Characters',
+            name_source: 'имя персонажа или существа',
+            trigger: 'Новый персонаж, NPC, спутник, гуманоид, голем или разумное существо, появившееся или созданное в сцене.',
+            delete_trigger: 'Персонаж окончательно погиб или навсегда исчез из истории.',
+            attributes: charAttrs,
+        });
     }
     if (!src.creation_templates.some(t => t.target_group === 'Предметы')) {
         src.creation_templates.push({
@@ -4722,6 +4750,9 @@ function norm(st, force = false) {
         if (manor) migrateManorRooms(manor);
         for (const ent of st.ents) {
             if (!ent?.a || typeof ent.a !== 'object') continue;
+            if (!ent.p && (ent.g === 'Characters' || ent.g === 'Спутники и творения') && ('Описание и свойства' in ent.a || 'Владелец и место' in ent.a) && !('Состояние и место' in ent.a)) {
+                migrateEntityToGroup(ent, ent.g);
+            }
             for (const [ak, av] of Object.entries(ent.a)) {
                 if (typeof av !== 'string' || !av.trim()) continue;
                 let cleaned = stripLeakedRuleMeta(av);
@@ -7561,51 +7592,75 @@ function isAbilityCreatedCharacter(name, summary = '', attrs = null, chatContext
 }
 function findTemplateForGroup(targetGroup, targetTplTitle = '') {
     const normGrp = normalizeGroupName(targetGroup);
-    return (targetTplTitle && S.creation_templates.find(t => t.title === targetTplTitle))
-        || (normGrp && S.creation_templates.find(t => normalizeGroupName(t.target_group) === normGrp))
-        || (targetGroup && S.creation_templates.find(t => t.target_group === targetGroup))
-        || null;
+    if (targetTplTitle && Array.isArray(S?.creation_templates)) {
+        const byTitle = S.creation_templates.find(t => t.title === targetTplTitle);
+        if (byTitle && (!normGrp || normalizeGroupName(byTitle.target_group) === normGrp)) return byTitle;
+    }
+    if (normGrp && Array.isArray(S?.creation_templates)) {
+        const byNorm = S.creation_templates.find(t => normalizeGroupName(t.target_group) === normGrp);
+        if (byNorm) return byNorm;
+    }
+    if (targetGroup && Array.isArray(S?.creation_templates)) {
+        const byRaw = S.creation_templates.find(t => t.target_group === targetGroup);
+        if (byRaw) return byRaw;
+    }
+    return null;
+}
+function getCharacterAttrDefs(preferredTpl = null) {
+    if (preferredTpl && Array.isArray(preferredTpl.attributes) && preferredTpl.attributes.length >= 3) {
+        return preferredTpl.attributes;
+    }
+    const charTpl = findTemplateForGroup('Characters');
+    if (charTpl && Array.isArray(charTpl.attributes) && charTpl.attributes.length >= 3) {
+        return charTpl.attributes;
+    }
+    return DEFAULT_CHARACTER_ATTRIBUTES;
 }
 function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
     if (!ent || ent.p || !targetGroup) return false;
     const normTarget = normalizeGroupName(targetGroup) || targetGroup;
     const prevGroup = ent.g;
     ent.g = normTarget;
+    const isCharLike = normTarget === 'Characters' || normTarget === 'Спутники и творения';
     const tpl = findTemplateForGroup(normTarget, targetTplTitle);
-    const fallbackCharTpl = findTemplateForGroup('Characters') || S.creation_templates[0];
-    const attrSource = tpl || ((normTarget === 'Characters' || normTarget === 'Спутники и творения') ? fallbackCharTpl : null);
-    if (attrSource?.title) ent.tpl = attrSource.title;
-    if (prevGroup === 'Предметы' && (normTarget === 'Characters' || normTarget === 'Спутники и творения')) {
-        if (attrSource && Array.isArray(attrSource.attributes) && attrSource.attributes.length) {
-            const oldDesc = String(ent.a?.['Описание и свойства'] || ent.a?.['Описание'] || '').trim();
-            const oldPlace = String(ent.a?.['Владелец и место'] || ent.a?.['Местоположение'] || '').trim();
-            const nextA = {};
-            for (const a of attrSource.attributes) {
-                nextA[a.name] = (a.name in (ent.a || {})) ? ent.a[a.name] : (a.value ?? '');
-            }
-            for (const [k, v] of Object.entries(ent.a || {})) {
-                if (k !== 'Описание и свойства' && k !== 'Владелец и место' && !(k in nextA)) nextA[k] = v;
-            }
-            const descKey = Object.keys(nextA).find(k => /^(?:описание|внешност)/i.test(k)) || Object.keys(nextA)[0];
-            const placeKey = Object.keys(nextA).find(k => /^(?:состояние|место)/i.test(k));
-            if (oldDesc && descKey && !String(nextA[descKey] || '').trim()) nextA[descKey] = oldDesc;
-            if (oldPlace && placeKey && !String(nextA[placeKey] || '').trim()) nextA[placeKey] = oldPlace;
-            ent.a = nextA;
+    const attrDefs = isCharLike ? getCharacterAttrDefs(tpl) : (tpl?.attributes || []);
+    if (tpl?.title) ent.tpl = tpl.title;
+    else if (isCharLike) ent.tpl = findTemplateForGroup('Characters')?.title || 'Новый персонаж (NPC)';
+
+    const hasItemFields = ('Описание и свойства' in (ent.a || {})) || ('Владелец и место' in (ent.a || {}));
+    const lacksCharFields = isCharLike && attrDefs.some(a => !(a.name in (ent.a || {})));
+    if ((prevGroup === 'Предметы' || hasItemFields || lacksCharFields) && isCharLike && attrDefs.length) {
+        const oldDesc = String(ent.a?.['Описание и свойства'] || ent.a?.['Описание'] || '').trim();
+        const oldPlace = String(ent.a?.['Владелец и место'] || ent.a?.['Местоположение'] || '').trim();
+        const nextA = {};
+        for (const a of attrDefs) {
+            nextA[a.name] = (a.name in (ent.a || {})) ? ent.a[a.name] : (a.value ?? '');
         }
+        for (const [k, v] of Object.entries(ent.a || {})) {
+            if (k !== 'Описание и свойства' && k !== 'Владелец и место' && !(k in nextA)) nextA[k] = v;
+        }
+        const descKey = Object.keys(nextA).find(k => /^(?:описание|внешност)/i.test(k)) || Object.keys(nextA)[0];
+        const placeKey = Object.keys(nextA).find(k => /^(?:состояние|место)/i.test(k));
+        if (oldDesc && descKey && !String(nextA[descKey] || '').trim()) nextA[descKey] = oldDesc;
+        if (oldPlace && placeKey && !String(nextA[placeKey] || '').trim()) nextA[placeKey] = oldPlace;
+        ent.a = nextA;
         delete ent.holder;
         delete ent.locKey;
+        return true;
     }
     return prevGroup !== normTarget;
 }
 function createEnt(st, name, tplName, group) {
     const normGrp = normalizeGroupName(group);
     const tpl = findTemplateForGroup(normGrp || group, tplName);
-    const fallbackCharTpl = findTemplateForGroup('Characters') || S.creation_templates[0];
-    // КРИТИЧНО: если группа явно передана (например Characters или Спутники и творения), никогда не подменяем её группой S.creation_templates[0]
     const finalGroup = normGrp || group || normalizeGroupName(tpl?.target_group) || tpl?.target_group || 'Characters';
-    const attrSource = tpl || ((finalGroup === 'Characters' || finalGroup === 'Спутники и творения') ? fallbackCharTpl : S.creation_templates[0]);
-    const ent = { n: String(name).trim(), g: finalGroup, tpl: attrSource?.title || '', p: false, img: '', a: {} };
-    for (const a of attrSource?.attributes || []) ent.a[a.name] = a.value ?? '';
+    const isCharLike = finalGroup === 'Characters' || finalGroup === 'Спутники и творения';
+    const attrDefs = isCharLike
+        ? getCharacterAttrDefs(tpl)
+        : ((tpl?.attributes && tpl.attributes.length) ? tpl.attributes : (S.creation_templates[0]?.attributes || []));
+    const tplTitle = tpl?.title || (isCharLike ? (findTemplateForGroup('Characters')?.title || 'Новый персонаж (NPC)') : (S.creation_templates[0]?.title || ''));
+    const ent = { n: String(name).trim(), g: finalGroup, tpl: tplTitle, p: false, img: '', a: {} };
+    for (const a of attrDefs) ent.a[a.name] = a.value ?? '';
     st.ents.push(ent);
     return ent;
 }
@@ -10790,7 +10845,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.3.5</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.3.6</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -10834,10 +10889,19 @@ async function scanChatEntitiesDialog() {
                 const ent = createEnt(st2, it.name, targetTplTitle, targetGroup);
                 ent.manual = true;
                 const firstAttr = Object.keys(ent.a || {})[0];
+                const isCharTarget = targetGroup === 'Characters' || targetGroup === 'Спутники и творения';
                 for (const [k, v] of Object.entries(it.attrs || {})) {
-                    if (!String(v ?? '').trim()) continue;
-                    if (k in ent.a) setAttr(ent, k, v);
-                    else if (firstAttr) ent.a[firstAttr] = ent.a[firstAttr] ? `${ent.a[firstAttr]}\n${k}: ${v}` : `${k}: ${v}`;
+                    const valStr = String(v ?? '').trim();
+                    if (!valStr) continue;
+                    if (k in ent.a) {
+                        setAttr(ent, k, valStr);
+                    } else if (isCharTarget && /^(?:описание и свойства|описание)$/i.test(k) && firstAttr) {
+                        if (!String(ent.a[firstAttr] || '').trim()) setAttr(ent, firstAttr, valStr);
+                    } else if (isCharTarget && /^(?:владелец и место|местоположение)$/i.test(k) && ('Состояние и место' in ent.a)) {
+                        if (!String(ent.a['Состояние и место'] || '').trim()) setAttr(ent, 'Состояние и место', valStr);
+                    } else if (firstAttr) {
+                        ent.a[firstAttr] = ent.a[firstAttr] ? `${ent.a[firstAttr]}\n${k}: ${valStr}` : `${k}: ${valStr}`;
+                    }
                 }
                 if (it.summary && firstAttr && !String(ent.a[firstAttr] || '').trim()) ent.a[firstAttr] = it.summary;
                 created++;
@@ -15383,7 +15447,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15402,7 +15466,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16366,6 +16430,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3.5 готов:', S.title);
+        console.log('[HW] HW Engine v21.3.6 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
