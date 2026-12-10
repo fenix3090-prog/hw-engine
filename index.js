@@ -1,4 +1,4 @@
-// HW Engine v21.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -4830,14 +4830,20 @@ function findBaseEnt(ent) {
         || (ent.p ? S.entities.find(e => e.is_player) : S.entities.find(e => !e.is_player && e.group === ent.g && firstWord(e.name).toLowerCase() === firstWord(ent.n).toLowerCase()))
         || null;
 }
+function templateForEnt(ent) {
+    if (!ent || !Array.isArray(S?.creation_templates)) return null;
+    return (ent.tpl && S.creation_templates.find(t => t.title === ent.tpl))
+        || S.creation_templates.find(t => t.target_group === ent.g)
+        || null;
+}
 function metaFor(ent) {
     const base = findBaseEnt(ent);
     if (base) return base.attributes;
-    const tpl = S.creation_templates.find(t => t.target_group === ent.g);
+    const tpl = templateForEnt(ent);
     return tpl ? tpl.attributes : [];
 }
 function mergeAttrMeta(ent, attrName, baseMeta) {
-    const tpl = (!ent?.p && S?.creation_templates) ? S.creation_templates.find(t => t.target_group === ent.g) : null;
+    const tpl = (!ent?.p && S?.creation_templates) ? templateForEnt(ent) : null;
     const tplMeta = tpl?.attributes?.find(a => a.name === attrName) || null;
     const ov = (ent?.m && typeof ent.m === 'object') ? ent.m[attrName] : null;
     const m = { ...(tplMeta || {}), ...(baseMeta || {}), ...(ov && typeof ov === 'object' ? ov : {}) };
@@ -6874,16 +6880,17 @@ function buildSyncLedger(st, onlyEnts = null) {
     }
     return lines.join('\n');
 }
-function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
+function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFullNames = null) {
     const s = cfg();
     const eco = !isImport && !!s.ecoMode;
     const text = (userText + '\n' + narr).toLowerCase() + '\n' + recentText(eco ? 2 : 4);
     const full = [], brief = [];
-    for (const e of st.ents) ((isImport || inScene(e, text, st)) ? full : brief).push(e);
+    const forced = forceFullNames instanceof Set ? forceFullNames : null;
+    for (const e of st.ents) ((isImport || (forced && forced.has(e.n)) || inScene(e, text, st)) ? full : brief).push(e);
 
     // Статичную часть (шаблоны + протокол JSON) выносим в system, чтобы техмодель (DeepSeek/Claude/OpenAI) кэшировала префикс!
     const tpl = S.creation_templates.map(t => eco
-        ? `• «${t.title}» → «${t.target_group}»: ${t.attributes.map(a => a.name).join(', ')}`
+        ? `• «${t.title}» → «${t.target_group}»${t.trigger ? ` (когда создавать: ${String(t.trigger).replace(/\s+/g, ' ').slice(0, 140)})` : ''}: ${t.attributes.map(a => a.name).join(', ')}`
         : `• «${t.title}» → группа «${t.target_group}»${t.name_source ? ` (имя: ${t.name_source})` : ''}\n  Создавать: ${t.trigger}\n  Удалять: ${t.delete_trigger}\n  Поля: ` + t.attributes.map(a => `${a.name} (${a.rule})`).join('; ')
     ).join('\n');
 
@@ -7080,7 +7087,7 @@ function setAttr(ent, name, value, chg) {
 }
 function createEnt(st, name, tplName, group) {
     const tpl = S.creation_templates.find(t => t.title === tplName) || S.creation_templates.find(t => t.target_group === (group || tplName)) || S.creation_templates[0];
-    const ent = { n: String(name).trim(), g: tpl?.target_group || group || 'Characters', p: false, img: '', a: {} };
+    const ent = { n: String(name).trim(), g: tpl?.target_group || group || 'Characters', tpl: tpl?.title || '', p: false, img: '', a: {} };
     for (const a of tpl?.attributes || []) ent.a[a.name] = a.value ?? '';
     st.ents.push(ent);
     return ent;
@@ -7119,14 +7126,18 @@ function applyPatch(st, p, opt = {}) {
         for (const [k, v] of Object.entries(attrs)) setAttr(ent, k, v, fresh.has(ent) ? null : chg);
     }
     const turnTxtLow = String(opt.turnText || recentText(2) || '').toLowerCase();
+    const DESTROY_CUE_RE = /(?:уничтож|сжег|сжёг|сожгл|сожжен|сожжён|сгорел|порвал|разорвал|разорван|сломал|сломан|разбил|разбит|выбросил|выкинул|выброшен|потерял|потерян|утерян|растворил|испарил|испепел|съел|съеден|выпил|выпит|израсходован|истрачен|продан|продал)/i;
     for (const name of Array.isArray(p.delete) ? p.delete : []) {
         const ent = findEnt(st, name);
         if (ent && !ent.p && !/^мир\s*\/\s*время$/i.test(ent.n)) {
-            const keyWord = firstWord(ent.n).toLowerCase();
-            const mentioned = !turnTxtLow || (keyWord.length >= 3 && turnTxtLow.includes(keyWord)) || turnTxtLow.includes(ent.n.toLowerCase());
-            if (!opt.forceDelete && (ent.pin || ent.g === 'Предметы') && !mentioned) {
-                console.warn('[HW] Защита от случайного удаления карточки:', ent.n);
-                continue;
+            if (!opt.forceDelete && (ent.pin || ent.manual || ent.g === 'Предметы')) {
+                const keyWord = firstWord(ent.n).toLowerCase();
+                const mentioned = !!turnTxtLow && ((keyWord.length >= 3 && turnTxtLow.includes(keyWord)) || turnTxtLow.includes(ent.n.toLowerCase()));
+                const destroyed = !!turnTxtLow && DESTROY_CUE_RE.test(turnTxtLow);
+                if (!mentioned || !destroyed) {
+                    console.warn('[HW] Защита от случайного удаления карточки:', ent.n);
+                    continue;
+                }
             }
             st.ents = st.ents.filter(e => e !== ent);
             if (Array.isArray(st.here)) st.here = st.here.filter(x => x !== ent.n);
@@ -7284,7 +7295,7 @@ function extractTags(str) {
     while ((m = re.exec(String(str))) !== null) {
         const tag = m[1].toUpperCase();
         const { short, full } = splitSugBody(m[2]);
-        out.push({ tag, short: short.replace(/^:\s*/, ''), full: full.replace(/^:\s*/, '') });
+        out.push({ tag, short: short.replace(/^:\s*/, ''), full: full.replace(/^:\s*/, ''), raw: m[0] });
     }
     return out;
 }
@@ -7314,12 +7325,23 @@ async function doUpdate(idx) {
     const msg = c.chat[idx];
     if (!msg || msg.is_user || msg.is_system) return;
     const st = norm(clone(findState(idx - 1).state));
+    // Сохраняем карточки, которые игрок добавил вручную / через «Найти в чате (ИИ)» / через OOC-консоль уже после предыдущего хода,
+    // чтобы «Обновить карточки» дополнял их из сцены, а не стирал при откате к findState(idx - 1)!
+    const carriedNames = new Set();
+    const curMsgEnts = Array.isArray(msg.extra?.hw_state?.ents) ? msg.extra.hw_state.ents : [];
+    for (const ce of curMsgEnts) {
+        if (!ce || ce.p) continue;
+        if ((ce.manual || ce.pin || ce.g === 'Предметы') && !findEnt(st, ce.n)) {
+            st.ents.push(clone(ce));
+            carriedNames.add(ce.n);
+        }
+    }
     const prevPend = clone(st.pend || []);
     st.pend = [];
     st.chg = {};
     let userText = '';
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) userText = m.mes || ''; break; }
-    const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend);
+    const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend, carriedNames);
     let patch;
     try { patch = parsePatch(await callTech(pr.system, pr.user)); }
     catch (e) { console.warn('[HW] повторяю запрос учёта', e); patch = parsePatch(await callTech(pr.system, pr.user + '\n\nВАЖНО: ответь строго одним корректным JSON-объектом, без текста вокруг.')); }
@@ -7331,7 +7353,7 @@ async function doUpdate(idx) {
         if (blockedN > 0) toast('warning', `Блок самовольных сил: отклонено навязанных эффектов — ${blockedN} (в ходе не было команды на силу)`);
     }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
-    const info = applyPatch(st, patch, { logIdx: coreIdx });
+    const info = applyPatch(st, patch, { logIdx: coreIdx, turnText: `${userText}\n${stripNarr(msg.mes)}` });
     if (powerAllowed && Array.isArray(patch?.grimoire_add) && patch.grimoire_add.length) ingestGrimoireFromPatch(patch.grimoire_add);
     processEvents(st, true);
     processTimers(st, true);
@@ -9829,6 +9851,7 @@ async function worldSearchDialog() {
         { k: 'лента хроника timeline', icon: 'fa-timeline', title: 'Интерактивная лента хроники', fn: () => timelineDialog() },
         { k: 'мысли телепатия чтение mind read', icon: 'fa-brain', title: 'Переключить пассивное чтение мыслей (Выкл / Поверхностно / Глубоко)', fn: () => togglePassiveMindRead() },
         { k: 'совет советник advisor', icon: 'fa-lightbulb', title: 'Советник перед ходом (Alt+A)', fn: () => advisorDialog() },
+        { k: 'ooc оос консоль отладка вопрос ии debug', icon: 'fa-terminal', title: 'ИИ-консоль отладки (OOC · вне чата)', fn: () => oocDebugDialog() },
         { k: 'дзен чтение zen', icon: 'fa-eye-slash', title: 'Переключить режим чтения (Zen Mode, Alt+V)', fn: () => toggleZenMode() },
         { k: 'бросок кубик roll fate', icon: 'fa-dice-d20', title: 'Честный бросок судьбы (d20/d100)', fn: () => fateRollDialog() },
         { k: 'календарь calendar', icon: 'fa-calendar-days', title: 'Календарь на месяц (Alt+C)', fn: () => calendarDialog() },
@@ -10082,28 +10105,48 @@ async function scanChatEntitiesDialog() {
     toast('info', 'Сканирую последние сообщения чата на предмет персонажей, существ, предметов и локаций…');
     try {
         const existingList = (st.ents || []).map(e => `${e.n} [${e.g}]`).join(', ');
-        const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных существ/големов, важные/обсуждаемые предметы/артефакты и локации, которые:\n'
+        const availTpls = (S.creation_templates || []).filter(t => t && t.target_group !== 'Механики');
+        const tplListStr = availTpls.map(t => `• «${t.title}» (группа: ${t.target_group}; поля: ${(t.attributes || []).map(a => a.name).join(', ')})`).join('\n');
+        const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных существ/големов, важные/обсуждаемые предметы, книги, записки, списки, артефакты и локации, которые:\n'
             + '1) ещё НЕ имеют карточки в списке существующих, ИЛИ\n'
             + '2) уже есть в списке, но лежат в неочевидной категории (например голем/питомец в «Спутники и творения», а игрок может хотеть его в «Characters»).\n'
-            + 'Верни строго ОДИН JSON-объект: {"candidates":[{"name":"Название/Имя","group":"Characters|Предметы|Локации|Спутники и творения|Quests","summary":"1–2 предложения сути из чата","attrs":{"Описание":"..."}}]}. Не более 12 кандидатов. Никакого текста кроме JSON.';
-        const usr = `Существующие карточки: ${existingList || 'нет'}\n\nПоследние сообщения чата:\n${recent}`;
-        const p = parsePatch(await callTech(sys, sub(usr), 1800, 0.25));
+            + 'Подбирай наиболее подходящий шаблон из списка ШАБЛОНОВ ниже и заполняй ВСЕ его ключевые поля максимально подробно по тексту чата (особенно текст списков, записок, книг и свойства предметов!).\n'
+            + 'Верни строго ОДИН JSON-объект: {"candidates":[{"name":"Название/Имя","template":"Точное название шаблона","group":"Группа","summary":"1–2 предложения сути из чата","attrs":{"Имя поля":"полное значение из чата"}}]}. Не более 12 кандидатов. Никакого текста кроме JSON.';
+        const usr = `ДОСТУПНЫЕ ШАБЛОНЫ:\n${tplListStr}\n\nСуществующие карточки: ${existingList || 'нет'}\n\nПоследние сообщения чата:\n${recent}`;
+        const p = parsePatch(await callTech(sys, sub(usr), 2600, 0.2));
         const rawList = Array.isArray(p?.candidates) ? p.candidates.filter(x => x && String(x.name || '').trim()) : [];
         if (!rawList.length) { toast('info', 'Новых неучтённых сущностей в последних сообщениях не найдено'); return; }
 
-        const groups = [
+        const tplOpts = availTpls.map((t, ti) => ({
+            key: `tpl:${ti}`,
+            title: t.title,
+            group: t.target_group,
+            label: `${t.title} → ${GROUP_TITLES[t.target_group] || t.target_group}`,
+        }));
+        const extraGroups = [
             ['Characters', 'Персонажи'],
             ['Предметы', 'Предметы'],
             ['Локации', 'Локации'],
             ['Спутники и творения', 'Спутники и творения (Мир)'],
             ['Quests', 'Задания (Мир)'],
-        ];
+        ].filter(([gk]) => !tplOpts.some(o => o.group === gk));
+        for (const [gk, gl] of extraGroups) tplOpts.push({ key: `grp:${gk}`, title: '', group: gk, label: gl });
+
+        const pickOpt = (x) => {
+            const byTitle = x.template && tplOpts.find(o => o.title.toLowerCase() === String(x.template).trim().toLowerCase());
+            if (byTitle) return byTitle;
+            const byGrp = x.group && tplOpts.find(o => o.group === x.group);
+            return byGrp || tplOpts[0];
+        };
+
         const items = rawList.map(x => {
             const ex = findEnt(st, x.name);
+            const chosen = pickOpt(x);
             return {
                 name: String(x.name).trim().slice(0, 80),
-                group: groups.some(g => g[0] === x.group) ? x.group : 'Characters',
-                summary: String(x.summary || '').trim().slice(0, 260),
+                optKey: chosen?.key || '',
+                group: chosen?.group || 'Characters',
+                summary: String(x.summary || '').trim().slice(0, 420),
                 attrs: (x.attrs && typeof x.attrs === 'object') ? x.attrs : {},
                 existing: ex ? { n: ex.n, g: ex.g } : null,
             };
@@ -10112,7 +10155,7 @@ async function scanChatEntitiesDialog() {
         const root = document.createElement('div');
         root.className = 'hw-ed';
         root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length})</h3>`
-            + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите, в какую вкладку их создать (или перенести, если карточка уже есть в другой категории).</p>`
+            + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
                 `<div class='hw-diff-card'>`
@@ -10120,7 +10163,7 @@ async function scanChatEntitiesDialog() {
                 + `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-scchk='${idx}'> <b>${esc(it.name)}</b>`
                 + (it.existing ? ` <span class='hw-ws-bdg'>уже в «${esc(it.existing.g)}»</span>` : ` <span class='hw-mx-tag scene'>новая</span>`)
                 + `</label>`
-                + `<select class='hw-q-sel' data-scgrp='${idx}'>${groups.map(([gk, gl]) => `<option value='${gk}'${gk === it.group ? ' selected' : ''}>${esc(gl)}</option>`).join('')}</select>`
+                + `<select class='hw-q-sel' data-scgrp='${idx}'>${tplOpts.map(o => `<option value='${esc(o.key)}'${o.key === it.optKey ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`
                 + `</div>`
                 + (it.summary ? `<div class='hw-diff-row'><small>${esc(it.summary)}</small></div>` : '')
                 + `</div>`
@@ -10134,21 +10177,26 @@ async function scanChatEntitiesDialog() {
         await mutate(st2 => {
             items.forEach((it, idx) => {
                 if (!root.querySelector(`[data-scchk='${idx}']`)?.checked) return;
-                const targetGroup = String(root.querySelector(`[data-scgrp='${idx}']`)?.value || it.group);
+                const selKey = String(root.querySelector(`[data-scgrp='${idx}']`)?.value || it.optKey);
+                const optObj = tplOpts.find(o => o.key === selKey) || tplOpts[0];
+                const targetGroup = optObj?.group || it.group;
+                const targetTplTitle = optObj?.title || '';
                 const ex = findEnt(st2, it.name);
                 if (ex) {
                     if (ex.g !== targetGroup && !ex.p) { ex.g = targetGroup; moved++; lastName = ex.n; lastGroup = targetGroup; }
+                    if (targetTplTitle) ex.tpl = targetTplTitle;
+                    ex.manual = true;
                     return;
                 }
-                const tpl = S.creation_templates.find(t => t.target_group === targetGroup) || S.creation_templates[0];
-                const ent = createEnt(st2, it.name, tpl?.title, targetGroup);
+                const ent = createEnt(st2, it.name, targetTplTitle, targetGroup);
+                ent.manual = true;
                 const firstAttr = Object.keys(ent.a || {})[0];
-                if (it.summary && firstAttr && !ent.a[firstAttr]) ent.a[firstAttr] = it.summary;
                 for (const [k, v] of Object.entries(it.attrs || {})) {
                     if (!String(v ?? '').trim()) continue;
                     if (k in ent.a) setAttr(ent, k, v);
                     else if (firstAttr) ent.a[firstAttr] = ent.a[firstAttr] ? `${ent.a[firstAttr]}\n${k}: ${v}` : `${k}: ${v}`;
                 }
+                if (it.summary && firstAttr && !String(ent.a[firstAttr] || '').trim()) ent.a[firstAttr] = it.summary;
                 created++;
                 lastName = ent.n;
                 lastGroup = targetGroup;
@@ -10662,58 +10710,146 @@ async function generateFallbackOptions(silent = false) {
     }
 }
 
-async function crystallizeEntityCore(entName) {
-    const st0 = findState().state;
+function stripBracketTags(str) {
+    return String(str ?? '').replace(/\[[А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
+}
+async function crystallizeEntityCore(entName, opt = {}) {
+    const c = C();
+    const curF = findState();
+    const st0 = curF.state;
     const ent = st0.ents.find(e => e.n === entName);
     if (!ent) return { ok: false, reason: 'карточка не найдена' };
-    const entries = Object.entries(ent.a || {}).filter(([, v]) => String(v ?? '').trim().length >= 520);
+    const entries = Object.entries(ent.a || {}).filter(([, v]) => {
+        const raw = String(v ?? '').trim();
+        const pLen = stripBracketTags(raw).length;
+        return pLen >= 480 || (raw.length >= 900 && pLen >= 260);
+    });
     if (!entries.length) {
-        return { ok: true, skipped: true, beforeChars: 0, afterChars: 0 };
+        return { ok: true, skipped: true, beforeChars: 0, afterChars: 0, restoredTags: 0, guardedFields: 0 };
     }
     const beforeChars = entries.reduce((acc, [, v]) => acc + String(v ?? '').length, 0);
-    const payload = entries.map(([k, v]) => `### ${k} (сейчас ${String(v).length} симв.)\n${v}`).join('\n\n');
-    const sys = 'Ты — точный архивариус-редактор карточек RPG. Твоя задача — сжать переданные длинные поля за ОДИН проход без потери смысла.\n'
-        + 'СТРОГИЕ ПРАВИЛА:\n'
-        + '1) НЕ УДАЛЯЙ факты, имена, числа, договорённости, секреты, предметы, внешние детали и связи — убирай только воду, дубликаты и многословные перефразировки, переписывая в плотный телеграфный стиль.\n'
-        + '2) ВСЕ квадратные ярлыки [ТИП: Название — суть || Подробности] ОБЯЗАНЫ остаться в том же поле целиком и без потерь.\n'
-        + '3) Целевой объём каждого сжатого поля: ~400–750 символов (уложись за 1 проход, чтобы не требовалось повторное сжатие).\n'
-        + '4) Устаревшие хронологические эпизоды (которые уже прошли и не описывают текущее состояние) НЕ удаляй, а переноси в массив "archived_memories" (краткие пункты).\n'
-        + 'Верни строго ОДИН JSON-объект: {"attributes":{"Точное имя поля":"сжатый текст"}, "archived_memories":["факт 1"]}. Никакого текста кроме JSON.';
-    const raw = await callTech(sys, sub(`КАРТОЧКА: ${ent.n}\n\n${payload}`), 3600, 0.15);
-    const p = parsePatch(raw);
-    const attrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
-    if (!attrs) throw new Error('модель не вернула поле attributes');
+
+    const runPass = async (fieldPairs, passNo) => {
+        const payload = fieldPairs.map(([k, v]) => {
+            const raw = String(v ?? '');
+            const pLen = stripBracketTags(raw).length;
+            return `### ${k} (текста без ярлыков: ${pLen} симв., всего: ${raw.length} симв.)\n${raw}`;
+        }).join('\n\n');
+        const sys = passNo === 1
+            ? 'Ты — точный архивариус-редактор карточек RPG. Твоя задача — плотно и качественно сжать переданные поля БЕЗ ПОТЕРИ ИНФОРМАЦИИ.\n'
+              + 'СТРОГИЕ ПРАВИЛА:\n'
+              + '1) ЗАПРЕЩЕНО удалять факты, имена, даты, суммы, договорённости, секреты, предметы, внешние черты, привычки и отношения. Убирай ТОЛЬКО воду, повторы и литературные обороты, переводя текст в сверхплотный телеграфный стиль (через «;»).\n'
+              + '2) ВСЕ квадратные ярлыки [ТИП: Название — суть || Подробности] ОБЯЗАНЫ остаться в том же поле дословно и без потерь.\n'
+              + '3) Целевой объём обычного текста (БЕЗ учёта длины ярлыков [ТИП: ...]): 380–700 символов на поле.\n'
+              + '4) Завершённые хронологические эпизоды прошлого НЕ выкидывай — выноси их краткими тезисами в массив "archived_memories".\n'
+              + 'Верни строго ОДИН JSON-объект: {"attributes":{"Точное имя поля":"сжатый текст"}, "archived_memories":["факт 1"]}. Никакого текста кроме JSON.'
+            : 'Ты — точный архивариус-редактор карточек RPG (дожим слишком длинных полей после 1-го прохода).\n'
+              + 'Переданные поля всё ещё содержат > 850 символов обычного текста (без ярлыков). Сожми формулировки ещё плотнее до 450–700 символов обычного текста:\n'
+              + '1) НЕ выкидывай важные факты, имена, договорённости, секреты и текущее состояние.\n'
+              + '2) Прошлые эпизоды, которые уже не актуальны для текущей сцены, перенеси в "archived_memories".\n'
+              + '3) ВСЕ ярлыки [ТИП: ...] оставь на месте дословно.\n'
+              + 'Верни строго ОДИН JSON-объект: {"attributes":{"Точное имя поля":"сжатый текст"}, "archived_memories":["факт 1"]}. Никакого текста кроме JSON.';
+        const raw = await callTech(sys, sub(`КАРТОЧКА: ${ent.n}\n\n${payload}`), 4000, 0.12);
+        const p = parsePatch(raw);
+        const attrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
+        if (!attrs) throw new Error('модель не вернула поле attributes');
+        const mems = Array.isArray(p.archived_memories) ? p.archived_memories.map(x => String(x || '').trim()).filter(Boolean) : [];
+        return { attrs, mems };
+    };
+
+    const mergePass = (fieldPairs, attrs, mems) => {
+        const nextMap = {};
+        let restored = 0, guarded = 0;
+        for (const [k, origVal] of fieldPairs) {
+            const origStr = String(origVal ?? '');
+            const origProse = stripBracketTags(origStr);
+            const cand = typeof attrs[k] === 'string' ? attrs[k].trim() : '';
+            if (!cand) { nextMap[k] = origStr; continue; }
+            const candProse = stripBracketTags(cand);
+            // Защита от «вырезания» данных: если модель стёрла почти всё поле (<18% текста и <140 симв.) и ничего не перенесла в архив — оставляем исходник
+            if (origProse.length >= 480 && candProse.length < Math.min(140, Math.round(origProse.length * 0.18)) && !mems.length) {
+                console.warn('[HW] Защита кристаллизации от обнуления поля:', entName, k);
+                nextMap[k] = origStr;
+                guarded++;
+                continue;
+            }
+            const origTags = extractTags(normalizeBareTags(origStr));
+            let finalVal = cand;
+            const lowCand = () => finalVal.toLowerCase();
+            for (const tg of origTags) {
+                const rawTag = tg.raw || `[${tg.tag}: ${tg.full || tg.short}]`;
+                const probeA = tg.short.slice(0, 22).toLowerCase();
+                const probeB = tagEffectName(tg.short).slice(0, 18).toLowerCase();
+                const hasTag = (probeA.length >= 5 && lowCand().includes(probeA))
+                    || (probeB.length >= 4 && lowCand().includes(probeB) && lowCand().includes(`[${tg.tag.toLowerCase()}`));
+                if (!hasTag) {
+                    finalVal += (finalVal.endsWith('.') || finalVal.endsWith(']') ? ' ' : '. ') + rawTag;
+                    restored++;
+                }
+            }
+            nextMap[k] = finalVal;
+        }
+        return { nextMap, restored, guarded };
+    };
+
+    const p1 = await runPass(entries, 1);
+    const m1 = mergePass(entries, p1.attrs, p1.mems);
+    const finalAttrs = { ...m1.nextMap };
+    const allMems = [...p1.mems];
+    let restoredTags = m1.restored;
+    let guardedFields = m1.guarded;
+
+    // Авто-дожим (2-й проход) ТОЛЬКО для полей, где обычного текста (без ярлыков) всё ещё > 850 симв.
+    const stillLong = entries.filter(([k, origVal]) => {
+        const beforeP = stripBracketTags(origVal).length;
+        const afterP = stripBracketTags(finalAttrs[k]).length;
+        return afterP > 850 && afterP < beforeP * 0.96;
+    });
+    if (stillLong.length) {
+        try {
+            const p2 = await runPass(stillLong.map(([k]) => [k, finalAttrs[k]]), 2);
+            const m2 = mergePass(stillLong.map(([k]) => [k, finalAttrs[k]]), p2.attrs, p2.mems);
+            for (const [k] of stillLong) {
+                if (m2.nextMap[k]) finalAttrs[k] = m2.nextMap[k];
+            }
+            allMems.push(...p2.mems);
+            restoredTags += m2.restored;
+            guardedFields += m2.guarded;
+        } catch (e2) {
+            console.warn('[HW] 2-й проход кристаллизации пропущен:', e2);
+        }
+    }
+
+    if (!opt.skipUndo) {
+        pushUndoSnapshot(
+            c.getCurrentChatId?.(),
+            curF.idx,
+            curF.state,
+            curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+            `Кристаллизация: ${entName}`
+        );
+    }
 
     let afterChars = beforeChars;
-    let restoredTags = 0;
     await mutate(st => {
         const e = st.ents.find(x => x.n === entName);
         if (!e) return false;
         let newSum = 0;
-        for (const [k, origVal] of entries) {
-            const origStr = String(origVal ?? '');
-            const cand = typeof attrs[k] === 'string' ? attrs[k].trim() : '';
-            if (!cand) { newSum += origStr.length; continue; }
-            const origTags = extractTags(normalizeBareTags(origStr));
-            let finalVal = cand;
-            for (const tg of origTags) {
-                const probe = tg.short.slice(0, 24).toLowerCase();
-                if (probe && !finalVal.toLowerCase().includes(probe)) {
-                    finalVal += (finalVal.endsWith('.') || finalVal.endsWith(']') ? ' ' : '. ') + tg.raw;
-                    restoredTags++;
-                }
+        for (const [k] of entries) {
+            const val = finalAttrs[k];
+            if (typeof val === 'string' && val.trim()) {
+                setAttr(e, k, val.trim());
+                newSum += val.trim().length;
+            } else {
+                newSum += String(e.a[k] ?? '').length;
             }
-            setAttr(e, k, finalVal);
-            newSum += finalVal.length;
         }
         afterChars = newSum;
-        if (Array.isArray(p.archived_memories)) {
-            for (const m of p.archived_memories) {
-                if (String(m || '').trim()) addNpcMemory(e, { t: st.time, s: String(m).trim(), imp: 3, pin: false });
-            }
+        for (const m of allMems) {
+            if (String(m || '').trim()) addNpcMemory(e, { t: st.time, s: String(m).trim(), imp: 3, pin: false });
         }
     });
-    return { ok: true, skipped: false, beforeChars, afterChars, restoredTags };
+    return { ok: true, skipped: false, beforeChars, afterChars, restoredTags, guardedFields, archivedCount: allMems.length };
 }
 async function crystallizeEntityDialog(entName) {
     const c = C();
@@ -10721,7 +10857,7 @@ async function crystallizeEntityDialog(entName) {
     const ent = st0.ents.find(e => e.n === entName);
     if (!ent) return;
     const ok = await c.callGenericPopup(
-        `Кристаллизовать карточку <b>«${esc(ent.n)}»</b>?<br><small>Сжимаются только длинные поля (&ge; 520 симв.) за 1 проход с сохранением 100% фактов и защитой всех ярлыков [ТИП: ...]; прошедшие эпизоды переносятся в «Личную память».</small>`,
+        `Кристаллизовать карточку <b>«${esc(ent.n)}»</b>?<br><small>Сжимаются только длинные поля (с авто-дожимом за 1 клик), сохраняются все факты и все ярлыки [ТИП: ...], а прошедшие эпизоды переносятся в «Личную память». Перед сжатием создаётся точка отката Undo.</small>`,
         c.POPUP_TYPE.CONFIRM
     );
     if (!ok) return;
@@ -10729,7 +10865,13 @@ async function crystallizeEntityDialog(entName) {
     try {
         const res = await crystallizeEntityCore(entName);
         if (res.skipped) toast('info', `Карточка «${ent.n}» уже компактная — сжимать нечего`);
-        else toast('success', `«${ent.n}» сжата: ${res.beforeChars} → ${res.afterChars} симв.${res.restoredTags ? ` (защищено ярлыков: ${res.restoredTags})` : ''}`);
+        else {
+            const notes = [];
+            if (res.restoredTags) notes.push(`защищено ярлыков: ${res.restoredTags}`);
+            if (res.archivedCount) notes.push(`в память: ${res.archivedCount}`);
+            if (res.guardedFields) notes.push(`сохранено от обрезки: ${res.guardedFields}`);
+            toast('success', `«${ent.n}» сжата: ${res.beforeChars} → ${res.afterChars} симв.${notes.length ? ` (${notes.join(', ')})` : ''}`);
+        }
     } catch (e) {
         toast('error', 'Кристаллизация не удалась: ' + (e?.message || e));
     }
@@ -11960,18 +12102,26 @@ async function stateDoctorDialog() {
         stateDoctorDialog();
     } else if (action.type === 'cryst-batch') {
         if (!action.names.length) { toast('info', 'Не отмечено ни одной карточки для кристаллизации'); return; }
+        const curF = findState();
+        pushUndoSnapshot(
+            c.getCurrentChatId?.(),
+            curF.idx,
+            curF.state,
+            curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+            `Пакетная кристаллизация (${action.names.length})`
+        );
         let done = 0, saved = 0;
         for (let i = 0; i < action.names.length; i++) {
             const nm = action.names[i];
             toast('info', `Кристаллизация ${i + 1}/${action.names.length}: «${nm}»…`);
             try {
-                const r = await crystallizeEntityCore(nm);
+                const r = await crystallizeEntityCore(nm, { skipUndo: true });
                 if (r.ok && !r.skipped) { done++; saved += Math.max(0, (r.beforeChars || 0) - (r.afterChars || 0)); }
             } catch (e) {
                 toast('error', `Ошибка сжатия «${nm}»: ` + (e?.message || e));
             }
         }
-        toast('success', `Пакетная кристаллизация завершена: сжато ${done} из ${action.names.length} (сэкономлено ~${saved} симв.)`);
+        toast('success', `Пакетная кристаллизация завершена: сжато ${done} из ${action.names.length} (сэкономлено ~${saved} симв., можно откатить через Undo)`);
         stateDoctorDialog();
     } else if (action.type === 'opt') {
         const opt = await optimizeChatStorage(c, { hydrateArchiveAsync, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
@@ -12290,6 +12440,7 @@ async function newEntity() {
     await mutate(st => {
         if (findEnt(st, nm)) { dup = true; return false; }
         const ent = createEnt(st, nm, curTpl.title, curTpl.target_group);
+        ent.manual = true;
         for (const [k, v] of Object.entries(vals)) setAttr(ent, k, v);
     });
     if (dup) { toast('warning', 'Сущность с таким именем уже есть'); return; }
@@ -13430,17 +13581,22 @@ async function editorDialog() {
             }
             case 'del': {
                 if (!it) return;
-                if (list().length < 2) { toast('warning', 'Нельзя удалить последнюю запись'); return; }
+                const targetList = list();
+                const targetPrefix = sel[0];
+                const targetItem = it;
+                if (targetList.length < 2) { toast('warning', 'Нельзя удалить последнюю запись'); return; }
                 if (!isT() && it.is_player) { toast('warning', 'Сначала отметьте героем игрока другую карточку'); return; }
                 const label = isT() ? `шаблон «${it.title || 'Без названия'}»` : `стартовую карточку «${it.name || 'Без имени'}»`;
                 (async () => {
                     const okDel = await C().callGenericPopup(
-                        `<b>Подтвердите удаление</b><br><br>Вы действительно хотите удалить ${esc(label)}?<br><small>Если вы нажмёте «Сохранить» в редакторе, восстановить этот шаблон можно будет только из пресета или сбросом сценария.</small>`,
+                        `<b>Подтвердите удаление</b><br><br>Вы действительно хотите удалить ${esc(label)}?<br><small>Если вы нажмёте «Сохранить» в редакторе, восстановить эту запись можно будет только из пресета или сбросом сценария.</small>`,
                         C().POPUP_TYPE.CONFIRM, '', { okButton: 'Да, удалить', cancelButton: 'Отмена' }
                     );
                     if (!okDel) return;
-                    list().splice(Number(sel.slice(1)), 1);
-                    sel = sel[0] + '0';
+                    const idxNow = targetList.indexOf(targetItem);
+                    if (idxNow < 0 || targetList.length < 2) return;
+                    targetList.splice(idxNow, 1);
+                    sel = targetPrefix + '0';
                     draw();
                     toast('info', `Удалено: ${label} (нажмите «Сохранить» для фиксации)`);
                 })();
@@ -13821,40 +13977,62 @@ async function runStory(cmd, value) {
     await mod.sendMessageAsUser(text, '');
     await C().executeSlashCommandsWithOptions('/trigger');
 }
-let _oocHistory = [];
+const _oocHistoryByChat = new Map();
 async function oocDebugDialog() {
     const c = C();
+    const chatKey = String(c.getCurrentChatId?.() || '_default');
+    if (!_oocHistoryByChat.has(chatKey)) _oocHistoryByChat.set(chatKey, []);
+    const history = _oocHistoryByChat.get(chatKey);
     const root = document.createElement('div');
     root.className = 'hw-ed hw-ooc-dlg';
     let targetAi = 'tech';
     let allowPatch = true;
 
     const draw = () => {
-        const histHtml = _oocHistory.length
-            ? _oocHistory.slice(-10).map((m, idx) =>
-                `<div class='hw-diff-card' style='margin-bottom:6px'>`
-                + `<div class='hw-diff-hd'><b>${m.role === 'user' ? 'Вы (OOC)' : (m.ai === 'main' ? 'Основной ИИ' : 'Технический ИИ')}</b>`
-                + (m.patch ? `<button type='button' class='hw-cmd-btn' data-ooc-apply='${idx}'><i class='fa-solid fa-check'></i> Применить правки</button>` : '')
-                + `</div><div class='hw-diff-row' style='white-space:pre-wrap'>${esc(m.text)}</div>`
-                + (m.patch ? `<div class='hw-ed-note' style='margin-top:4px'><code>${esc(JSON.stringify(m.patch).slice(0, 260))}${JSON.stringify(m.patch).length > 260 ? '…' : ''}</code></div>` : '')
-                + `</div>`
-            ).join('')
-            : `<p class='hw-ed-note'>Задайте любой вопрос или команду отладки вне сюжета (OOC). Запросы не попадают в общий чат, но при включённой галочке ИИ может предложить правки к карточкам, таймерам и знаниям NPC.</p>`;
+        const view = history.slice(-12);
+        const histHtml = view.length
+            ? view.map((m, idx) => {
+                const patchPreview = m.patch ? JSON.stringify(m.patch) : '';
+                const applyHtml = m.patch
+                    ? (m.applied
+                        ? `<button type='button' class='hw-cmd-btn' disabled><i class='fa-solid fa-check-double'></i> Применено</button>`
+                        : `<button type='button' class='hw-cmd-btn' data-ooc-apply='${idx}'><i class='fa-solid fa-check'></i> Применить правки</button>`)
+                    : '';
+                return `<div class='hw-diff-card' style='margin-bottom:6px'>`
+                    + `<div class='hw-diff-hd'><b>${m.role === 'user' ? 'Вы (OOC)' : (m.ai === 'main' ? 'Основной ИИ' : 'Технический ИИ')}</b>${applyHtml}</div>`
+                    + `<div class='hw-diff-row' style='white-space:pre-wrap'>${esc(m.text)}</div>`
+                    + (patchPreview ? `<div class='hw-ed-note' style='margin-top:4px'><code>${esc(patchPreview.slice(0, 320))}${patchPreview.length > 320 ? '…' : ''}</code></div>` : '')
+                    + `</div>`;
+            }).join('')
+            : `<p class='hw-ed-note'>Задайте любой вопрос или команду отладки вне сюжета (OOC). Запросы не попадают в общий чат, но при включённой галочке ИИ может предложить правки к карточкам, таймерам, Гримуару и знаниям NPC (перед применением создаётся точка Undo).</p>`;
 
         root.innerHTML = `<h3><i class='fa-solid fa-terminal'></i> ИИ-консоль отладки (OOC · вне чата)</h3>`
             + `<div class='flex-container' style='align-items:center;gap:8px;margin-bottom:6px'>`
             + `<div class='flex1'><label>Кому адресовать запрос</label><select class='text_pole' data-ooc='ai'>`
-            + `<option value='tech'${targetAi === 'tech' ? ' selected' : ''}>Техническая модель (карточки, JSON-правки, сверка)</option>`
+            + `<option value='tech'${targetAi === 'tech' ? ' selected' : ''}>Техническая модель (полные карточки, скрытые поля, знания NPC, JSON-правки)</option>`
             + `<option value='main'${targetAi === 'main' ? ' selected' : ''}>Основная модель рассказчика (полный контекст чата и World Info)</option>`
             + `</select></div>`
             + `<button type='button' class='menu_button' data-ooc='clear' style='margin-top:16px'>Очистить</button>`
             + `</div>`
             + `<label class='checkbox_label'><input type='checkbox' data-ooc='patch'${allowPatch ? ' checked' : ''}> Разрешить ИИ предлагать правки к карточкам, таймерам и знаниям NPC (кнопка «Применить правки»)</label>`
             + `<div class='hw-ooc-hist' style='max-height:300px;overflow-y:auto;margin:8px 0'>${histHtml}</div>`
-            + `<textarea class='text_pole' rows='3' data-ooc='q' placeholder='Например: «Почему Роза забыла про список подарков?» или «Добавь предмет Список подарков Лили и обнови знания Розы»…'></textarea>`
+            + `<textarea class='text_pole' rows='3' data-ooc='q' placeholder='Например: «Почему Роза забыла про список подарков?» или «Создай карточку Список подарков Лили и обнови знания Розы» (Ctrl+Enter — отправить)…'></textarea>`
             + `<div class='hw-mb-acts' style='margin-top:6px'><button type='button' class='menu_button hw-mb-primary' data-ooc='send'><i class='fa-solid fa-paper-plane'></i> Отправить (не в чат)</button></div>`;
+        const hb = root.querySelector('.hw-ooc-hist');
+        if (hb) hb.scrollTop = hb.scrollHeight;
     };
 
+    root.addEventListener('keydown', (ev) => {
+        if (ev.target?.dataset?.ooc === 'q') {
+            if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                root.querySelector(`[data-ooc='send']`)?.click();
+            } else if (ev.key === 'Enter') {
+                ev.stopPropagation();
+            }
+        }
+    });
     root.addEventListener('change', (ev) => {
         if (ev.target?.dataset?.ooc === 'ai') targetAi = ev.target.value;
         if (ev.target?.dataset?.ooc === 'patch') allowPatch = !!ev.target.checked;
@@ -13863,35 +14041,65 @@ async function oocDebugDialog() {
         const applyBtn = ev.target.closest('[data-ooc-apply]');
         if (applyBtn) {
             const idx = Number(applyBtn.dataset.oocApply);
-            const rec = _oocHistory.slice(-10)[idx];
-            if (!rec?.patch) return;
-            await mutate(st => { applyPatch(st, rec.patch, { allowBack: true, forceDelete: true }); });
-            toast('success', 'Правки из ИИ-консоли применены к карточкам!');
+            const rec = history.slice(-12)[idx];
+            if (!rec?.patch || rec.applied) return;
+            const curF = findState();
+            pushUndoSnapshot(
+                c.getCurrentChatId?.(),
+                curF.idx,
+                curF.state,
+                curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+                'Правка из OOC-консоли'
+            );
+            let createdNames = [];
+            await mutate(st => {
+                const info = applyPatch(st, rec.patch, { allowBack: true, forceDelete: true });
+                createdNames = info?.created || [];
+                for (const cn of createdNames) {
+                    const ce = findEnt(st, cn);
+                    if (ce) ce.manual = true;
+                }
+                processTimers(st, true);
+            });
+            if (Array.isArray(rec.patch.grimoire_add) && rec.patch.grimoire_add.length) {
+                ingestGrimoireFromPatch(rec.patch.grimoire_add);
+            }
+            rec.applied = true;
+            draw();
+            toast('success', 'Правки из ИИ-консоли применены (можно откатить через Undo)');
             return;
         }
         const btn = ev.target.closest('[data-ooc]');
         if (!btn || btn.tagName === 'SELECT' || btn.tagName === 'INPUT' || btn.tagName === 'TEXTAREA') return;
         const act = btn.dataset.ooc;
-        if (act === 'clear') { _oocHistory = []; draw(); return; }
+        if (act === 'clear') { history.length = 0; draw(); return; }
         if (act === 'send') {
             const q = String(root.querySelector(`[data-ooc='q']`)?.value || '').trim();
             if (!q) { toast('warning', 'Введите вопрос или инструкцию'); return; }
             btn.disabled = true;
             btn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Думаю…`;
-            _oocHistory.push({ role: 'user', text: q });
+            history.push({ role: 'user', text: q });
             try {
                 const st = findState().state;
                 const patchInstr = allowPatch
-                    ? '\nЕсли пользователь просит изменить карточки, создать предмет, поправить таймеры или знания NPC — помимо текстового ответа в конце добавь блок <hw_patch>{"set":{...},"create":[...],"timers":{...},"npc_knows":[{"who":"Имя","fact":"..."}]}</hw_patch> с валидным JSON.'
+                    ? '\nЕсли пользователь просит изменить карточки, создать предмет/записку, поправить таймеры, Гримуар или знания NPC — помимо текстового ответа в конце добавь блок <hw_patch>{"set":{...},"create":[{"name":"...","template":"...","group":"...","attributes":{...}}],"delete":[...],"timers":{"set":[...],"remove":[...]},"npc_knows":[{"who":"Имя","fact":"..."}],"lore_add":[...],"grimoire_add":[...]}</hw_patch> с валидным JSON (включай только нужные ключи).'
                     : '';
                 let raw = '';
                 if (targetAi === 'tech') {
-                    const cards = `Сейчас: ${st.time} (День ${dayNo(st.time)}), локация: ${st.loc}.\n\n` + st.ents.map(e => entBlock(e, false)).join('\n\n') + (st.tm.length ? '\n\n### Таймеры\n' + timersText(st) : '');
-                    const hist = (c.chat || []).filter(m => !m.is_system).slice(-10).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, 700)}`).join('\n\n');
+                    const cards = `Сейчас: ${st.time} (День ${dayNo(st.time)}), локация: ${st.loc}.\n\n`
+                        + st.ents.map(e => {
+                            let blk = entBlock(e, true);
+                            if (Array.isArray(e.knows) && e.knows.length) blk += `\n• [ЗНАНИЯ NPC]: ${e.knows.join('; ')}`;
+                            if (Array.isArray(e.mem) && e.mem.length) blk += `\n• [ЛИЧНАЯ ПАМЯТЬ]: ${e.mem.slice(-6).map(x => x.s).join(' | ')}`;
+                            return blk;
+                        }).join('\n\n')
+                        + (st.tm.length ? '\n\n### Таймеры\n' + timersText(st) : '');
+                    const tplsHint = (S.creation_templates || []).map(t => `• «${t.title}» (${t.target_group}): ${(t.attributes || []).map(a => a.name).join(', ')}`).join('\n');
+                    const hist = (c.chat || []).filter(m => !m.is_system).slice(-12).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, 750)}`).join('\n\n');
                     raw = await callTech(
                         'Ты — технический ассистент и отладчик текстовой RPG (режим OOC вне сюжета). Отвечай по-русски, конкретно и по делу.' + patchInstr,
-                        sub(`КАРТОЧКИ МИРА:\n${cards}\n\nПОСЛЕДНИЕ СООБЩЕНИЯ:\n${hist}\n\nВОПРОС/ЗАДАЧА ИГРОКА (OOC):\n${q}`),
-                        2400, 0.25
+                        sub(`ШАБЛОНЫ КАРТОЧЕК:\n${tplsHint}\n\nКАРТОЧКИ МИРА (включая скрытые поля и знания):\n${cards}\n\nПОСЛЕДНИЕ СООБЩЕНИЯ:\n${hist}\n\nВОПРОС/ЗАДАЧА ИГРОКА (OOC):\n${q}`),
+                        2800, 0.25
                     );
                 } else {
                     const qPrompt = sub(`[СЛУЖЕБНЫЙ OOC-ВОПРОС ИГРОКА ВНЕ СЮЖЕТА. Не продолжай историю, не пиши <options>, ответь напрямую как мастер/отладчик по-русски.${patchInstr}\nЗапрос игрока: ${q}]`);
@@ -13904,7 +14112,8 @@ async function oocDebugDialog() {
                     try { patch = parsePatch(pm[1]); } catch (_) {}
                     text = text.replace(/<hw_patch>[\s\S]*?<\/hw_patch>/i, '').trim();
                 }
-                _oocHistory.push({ role: 'ai', ai: targetAi, text: text || '(пустой ответ)', patch });
+                history.push({ role: 'ai', ai: targetAi, text: text || '(пустой ответ)', patch, applied: false });
+                if (history.length > 30) history.splice(0, history.length - 30);
                 draw();
             } catch (e) {
                 toast('error', 'Ошибка OOC-запроса: ' + (e?.message || e));
@@ -14335,7 +14544,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -14354,7 +14563,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.1.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -15306,6 +15515,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.1 готов:', S.title);
+        console.log('[HW] HW Engine v21.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
