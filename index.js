@@ -1,4 +1,4 @@
-// HW Engine v21.3 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -352,7 +352,6 @@ function allKnownSugTags() {
     for (const a of GRIM_SCHEMA) {
         for (const s of grimSubsFor(a)) {
             if (s?.tag) pushTag(s.tag);
-            if (s?.name) pushTag(s.name.toUpperCase());
         }
     }
     _sugCacheKey = sig;
@@ -461,7 +460,8 @@ function normalizeNaturalEffectsSegment(seg) {
         }
     );
 
-    // 3) Склоняемые формы с названием: «руна Уничтожения (отходы...)», «на руне Создания воды (...)», «руной Создания еды (...)», «руны крепости ограды (...)», «печать сокрытия ауры (...)»
+    // 3) Склоняемые формы с названием: «руна Уничтожения (отходы...)», «на руне Создания воды (...)», «печать сокрытия ауры (...)»
+    // Не превращаем в ярлык фразы без пояснения в скобках, если такого эффекта нет в Гримуаре (например «печать Сильверов»)
     const rxInf = /(?<![А-ЯЁа-яёA-Za-z0-9_\[])(руна|руны|руне|руной|руну|рунах|печати|печать|печатью|зачарование|зачарования|зачарованием|проклятие|проклятием|ритуал|ритуалом|иллюзия|иллюзией)\s+([А-ЯЁ][а-яёA-Za-z0-9-]+(?:\s+[а-яёa-z0-9-]{2,20}){0,2}|[а-яёa-z]{3,20}(?:\s+[а-яёa-z]{2,20}){1,2})(?=\s*[\(\.,;:—–\)\]\n]|$)/g;
     let out = '', pos = 0;
     while (pos < s.length) {
@@ -470,28 +470,48 @@ function normalizeNaturalEffectsSegment(seg) {
         if (!m) { out += s.slice(pos); break; }
         const kindWord = m[1];
         const rawName = m[2].trim();
-        const isTitle = rawName[0] === rawName[0].toUpperCase() && rawName[0] !== rawName[0].toLowerCase();
         const afterIdx = m.index + m[0].length;
         const ws = (/^\s*/.exec(s.slice(afterIdx)) || [''])[0];
         const paren = extractBalancedParen(s, afterIdx + ws.length);
-        if ((!isTitle && !paren) || /^(?:в|на|под|над|у|от|для|без|из|с|со|к|по|и|или|котор\w*|также|уже|ещё|еще)\b/i.test(rawName)) {
+        const grimHit = findGrimByExactTitle(rawName);
+        if ((!paren && !grimHit) || /^(?:в|на|под|над|у|от|для|без|из|с|со|к|по|и|или|котор\w*|также|уже|ещё|еще)\b/i.test(rawName)) {
             out += s.slice(pos, afterIdx);
             pos = afterIdx;
             continue;
         }
-        const tag = mapRussianEffectKind(kindWord);
-        const niceName = cap1(rawName);
+        const tag = grimHit ? grimTagOf(grimHit) : mapRussianEffectKind(kindWord);
+        const niceName = grimHit ? grimHit.name : cap1(rawName);
         out += s.slice(pos, m.index);
         if (paren) {
             out += `[${tag}: ${niceName} — ${paren.desc}]`;
             pos = paren.nextPos;
         } else {
-            out += `[${tag}: ${niceName}]`;
+            out += `[${tag}: ${niceName}${grimHit.short ? ' — ' + grimHit.short : ''}]`;
             pos = afterIdx;
         }
     }
     return out;
 }
+function stripLeakedRuleMeta(str) {
+    const s = String(str ?? '');
+    if (!s || !s.includes('⟦')) return s;
+    return s
+        .replace(/\s*⟦\s*правило\s*:[^⟧\n]*⟧?/gi, '')
+        .replace(/\s*⟦\s*-?\d+\s*\.\.\s*-?\d+\s*⟧/g, '')
+        .replace(/[ \t]{2,}/g, ' ')
+        .trim();
+}
+function isPlaceholderSugBody(body) {
+    const clean = String(body ?? '').replace(/^[:|\s—–-]+/, '').replace(/[\[\]]/g, '').trim();
+    if (!clean) return true;
+    if (/^(?:\.\.\.|…|<[^>]+>|чч:мм|hh:mm)$/i.test(clean)) return true;
+    if (/^(?:до\s+чч:мм|триггер\s*→|или\s+[«"']|название(?:\s+эффекта)?|краткая\s+суть|описание)$/i.test(clean)) return true;
+    if (/(?:чч:мм|hh:mm)/i.test(clean) && clean.length < 36) return true;
+    return false;
+}
+// Общие слова-заголовки разделов в тексте, которые без скобок [...] НЕ должны превращаться в ярлыки
+const GENERIC_HEADER_WORDS = new Set(['ЗНАНИЕ', 'ЗНАНИЯ', 'СВОЙСТВО', 'МАТЕРИЯ', 'ЭФИР', 'ЖИЗНЬ', 'СОЗНАНИЕ', 'ПЛОТЬ', 'ЭФФЕКТ', 'ВРЕМЕННО', 'ТЕНЬ', 'ПОХИЩЕНИЕ', 'ПРОЧИЕ']);
+
 const _normTagsCache = makeLruCache(500);
 const _richCache = makeLruCache(500);
 let _textCacheSig = '';
@@ -501,27 +521,27 @@ function _checkTextCacheSig() {
 }
 function normalizeBareTags(text) {
     _checkTextCacheSig();
-    const rawStr = String(text ?? '');
+    const rawStr = stripLeakedRuleMeta(text);
     if (!rawStr) return '';
     const cached = _normTagsCache.get(rawStr);
     if (cached !== undefined) return cached;
-    const tags = allKnownSugTags().sort((a, b) => b.length - a.length).map(escRe);
-    const knownUpper = new Set(allKnownSugTags().map(t => t.toUpperCase()));
-    const startsWithTagRe = tags.length ? new RegExp(`^[ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?\\[(?:${tags.join('|')})(?=[\\s:|—–\\-\\]])`, 'i') : null;
-    const tagLineRe = tags.length ? new RegExp(`^([ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?)(?:\\*\\*)?(${tags.join('|')})(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$`, 'i') : null;
+    const allTags = allKnownSugTags();
+    const knownUpper = new Set(allTags.map(t => t.toUpperCase()));
+    const lineTags = allTags.filter(t => !GENERIC_HEADER_WORDS.has(t.toUpperCase())).sort((a, b) => b.length - a.length).map(escRe);
+    const startsWithTagRe = allTags.length ? new RegExp(`^[ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?\\[(?:${allTags.map(escRe).join('|')})(?=[\\s:|—–\\-\\]])`, 'i') : null;
+    const tagLineRe = lineTags.length ? new RegExp(`^([ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?)(?:\\*\\*)?(${lineTags.join('|')})(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$`, 'i') : null;
     const bareNameLineRe = /^([ \t]*(?:(?:[-•—*]|\d+[.)])\s*)?)(?:\*\*)?([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z0-9\s«»"'()-]{2,55}?)(?:\*\*)?\s*(?::|[—–])\s*(?:\*\*)?\s*(.+)$/;
     const bracketedRe = /\[([^\[\]\n:]{2,58}?)\s*(?::|[—–])\s*([^\[\]\n]+)\]/g;
-    const bareBracketGrimRe = /\[([^\[\]\n:|]{3,52})\]/g;
     const inlineQuotedEffectRe = /(?:^|(?<=[\s;,(.]))(руна|руны|руне|руной|зачарование|зачарования|печать|печати|проклятие|ритуал|чары|свойство|свойства|физ-свойство|био-свойство|артефакт|метка|внушение|установка|закладка|триггер|приказ|запрет)\s+[«"]([^»"\n\[\]]{2,55})[»"](?:\s*(?:—|–|-|:)\s*([^;\n\[\]]{3,180}))?/gi;
-    const inlineSemiTagRe = tags.length ? new RegExp(`(^|;\\s+)(?:\\*\\*)?(${tags.join('|')})(?:\\*\\*)?\\s*:\\s*([^;\\n\\[\\]]{3,220})`, 'gi') : null;
+    const inlineSemiTagRe = lineTags.length ? new RegExp(`(^|;\\s+)(?:\\*\\*)?(${lineTags.join('|')})(?:\\*\\*)?\\s*:\\s*([^;\\n\\[\\]]{3,220})`, 'gi') : null;
 
     const wrapOutsideBrackets = (line, fn) => {
-        const parts = line.split(/(\[[^\[\]\n]*\])/g);
+        const parts = line.split(/(\[[^\[\]\n]*\]|⟦[^⟦⟧\n]*⟧)/g);
         return parts.map((seg, idx) => (idx % 2 === 1 ? seg : fn(seg))).join('');
     };
 
     const _normOut = rawStr.split('\n').map(line => {
-        // 1) [Название эффекта: описание] -> подставляем тег категории из Гримуара
+        // 1) [Название эффекта из Гримуара: описание] -> подставляем тег категории из Гримуара
         let out = line.replace(bracketedRe, (full, head, body) => {
             const hClean = head.trim();
             if (knownUpper.has(hClean.toUpperCase())) return full;
@@ -530,23 +550,16 @@ function normalizeBareTags(text) {
             const tag = grimTagOf(hit);
             return `[${tag}: ${hit.name} — ${body.trim()}]`;
         });
-        // 1б) [Название эффекта] без двоеточия -> ищем в Гримуаре и разворачиваем в ярлык
-        out = out.replace(bareBracketGrimRe, (full, inner) => {
-            const hClean = inner.trim();
-            if (knownUpper.has(hClean.toUpperCase())) return full;
-            const hit = findGrimByExactTitle(hClean);
-            if (!hit) return full;
-            const tag = grimTagOf(hit);
-            return `[${tag}: ${hit.name}${hit.short ? ' — ' + hit.short : ''}]`;
-        });
 
-        // 2) Строка целиком вида «- РУНА: ...» или «**Свойство:** ...»
+        // 2) Строка целиком вида «- ВНУШЕНИЕ: ...» (без общих заголовков разделов вроде «Знания: ...» / «Свойства: ...»)
         if (!(startsWithTagRe && startsWithTagRe.test(out))) {
             if (tagLineRe) {
                 const m = tagLineRe.exec(out);
                 if (m && !/\[[^\]]+\]/.test(m[3])) {
                     const body = m[3].replace(/[\[\]]/g, '').trim();
-                    if (body) return `${m[1]}[${m[2].toUpperCase()}: ${body}]`;
+                    if (body && !isPlaceholderSugBody(body) && !/^(?:нет|отсутствуют|обычн|без\s)/i.test(body)) {
+                        return `${m[1]}[${m[2].toUpperCase()}: ${body}]`;
+                    }
                 }
             }
             const m2 = bareNameLineRe.exec(out);
@@ -555,12 +568,12 @@ function normalizeBareTags(text) {
                 if (hit) {
                     const tag = grimTagOf(hit);
                     const body = m2[3].replace(/[\[\]]/g, '').trim();
-                    if (body) return `${m2[1]}[${tag}: ${hit.name} — ${body}]`;
+                    if (body && !isPlaceholderSugBody(body)) return `${m2[1]}[${tag}: ${hit.name} — ${body}]`;
                 }
             }
         }
 
-        // 3) Внутри абзацев (в т.ч. без кавычек и в падежах)
+        // 3) Внутри абзацев (в т.ч. в кавычках и в падежах)
         out = wrapOutsideBrackets(out, (seg) => {
             let s = seg.replace(inlineQuotedEffectRe, (_full, kind, title, desc) => {
                 const hit = findGrimByExactTitle(title);
@@ -572,7 +585,7 @@ function normalizeBareTags(text) {
             if (inlineSemiTagRe) {
                 s = s.replace(inlineSemiTagRe, (full, pre, kind, body) => {
                     const clean = body.trim();
-                    if (!clean || clean.length < 3) return full;
+                    if (!clean || clean.length < 3 || isPlaceholderSugBody(clean)) return full;
                     if (/^(?:нет|отсутствуют|обычн|без\s)/i.test(clean)) return full;
                     return `${pre}[${kind.toUpperCase()}: ${clean}]`;
                 });
@@ -605,16 +618,17 @@ function tagEffectName(shortTxt) {
 }
 function rich(text, key) {
     _checkTextCacheSig();
-    const rawStr = String(text ?? '');
+    const rawStr = stripLeakedRuleMeta(text);
     const cacheKey = `${key ?? ''}\u0000${rawStr}`;
     const cached = _richCache.get(cacheKey);
     if (cached !== undefined) return cached;
     let n = 0;
     let h = esc(normalizeBareTags(rawStr)).replace(/(^|[^*])\*(«[^*\n]+?»|“[^*\n]+?”|&quot;[^*\n]+?&quot;)\*(?!\*)/g, `$1<em class='hw-thought'>$2</em>`);
     const re = sugRe();
-    if (re) h = h.replace(re, (_m, tag, body) => {
-        const k = `${key}|${n++}`;
+    if (re) h = h.replace(re, (fullMatch, tag, body) => {
         const { short, full } = splitSugBody(unesc(body));
+        if (isPlaceholderSugBody(short) && isPlaceholderSugBody(full)) return fullMatch;
+        const k = `${key}|${n++}`;
         const cls = tagColorClass(tag);
         const effName = tagEffectName(short);
         const pillLabel = effName ? ` | ${effName}` : '';
@@ -4707,10 +4721,12 @@ function norm(st, force = false) {
         }
         if (manor) migrateManorRooms(manor);
         for (const ent of st.ents) {
-            if ((ent.g === 'Локации' || ent.g === 'Предметы') && ent.a && typeof ent.a === 'object') {
-                for (const [ak, av] of Object.entries(ent.a)) {
-                    if (typeof av === 'string' && av.trim()) ent.a[ak] = normalizeBareTags(av);
-                }
+            if (!ent?.a || typeof ent.a !== 'object') continue;
+            for (const [ak, av] of Object.entries(ent.a)) {
+                if (typeof av !== 'string' || !av.trim()) continue;
+                let cleaned = stripLeakedRuleMeta(av);
+                if (ent.g === 'Локации' || ent.g === 'Предметы') cleaned = normalizeBareTags(cleaned);
+                if (cleaned !== av) ent.a[ak] = cleaned;
             }
         }
         syncCellsFromState(st);
@@ -7016,18 +7032,19 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '') {
         }
         if (!picked.length) picked = allAttrs.slice(0, 4);
     }
+    const ruleHints = [];
     const lines = picked.map(a => {
-        let val = String(a.value ?? '');
+        let val = stripLeakedRuleMeta(String(a.value ?? ''));
         if (!withRules && cfg().ecoStripDetails && val.includes('||')) {
             val = val.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
         }
         if (eco && !withRules && val.length > 1100) val = val.slice(0, 1080) + '…';
-        let l = `- ${a.name}: ${val}`;
-        if (withRules && !eco && a.meta.rule) l += ` ⟦правило: ${a.meta.rule}⟧`;
-        if (withRules && a.meta.type === 'number' && a.meta.max != null) l += ` ⟦${a.meta.min ?? 0}..${a.meta.max}⟧`;
-        return l;
+        if (withRules && !eco && a.meta.rule) ruleHints.push(`${a.name} — ${a.meta.rule}`);
+        if (withRules && a.meta.type === 'number' && a.meta.max != null) ruleHints.push(`${a.name} [${a.meta.min ?? 0}..${a.meta.max}]`);
+        return `- ${a.name}: ${val}`;
     });
     if (omitted.length) lines.push(`- [Прочие разделы локации, сейчас вне сцены]: ${omitted.join(', ')}`);
+    if (ruleHints.length) lines.push(`(Схема полей — НЕ копировать в значения: ${ruleHints.join('; ')})`);
     return `### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n${lines.join('\n')}`;
 }
 function briefOf(e) {
@@ -7491,9 +7508,10 @@ function setAttr(ent, name, value, chg) {
         if (meta.max != null) v = Math.min(meta.max, v);
         ent.a[name] = v;
     } else if (value !== null && typeof value === 'object' && ('append' in value || 'remove' in value)) {
-        ent.a[name] = applyTextAppendRemove(old, value);
+        ent.a[name] = stripLeakedRuleMeta(applyTextAppendRemove(old, value));
     } else {
-        ent.a[name] = (value !== null && typeof value === 'object') ? JSON.stringify(value) : String(value);
+        const rawVal = (value !== null && typeof value === 'object') ? JSON.stringify(value) : String(value);
+        ent.a[name] = stripLeakedRuleMeta(rawVal);
     }
     if (chg && String(old ?? '') !== String(ent.a[name] ?? '')) (chg[ent.n] = chg[ent.n] || {})[name] = String(old ?? '').slice(0, 800);
 }
@@ -9823,12 +9841,19 @@ function decorateExtras(onlyLast = false) {
     decorating = true;
     try {
         markThoughts(scope);
+        const knownChatTags = new Set(allKnownSugTags().map(t => t.toUpperCase()));
         scope.querySelectorAll('.custom-hw-sug:not([data-hw])').forEach(el => {
             el.setAttribute('data-hw', '1');
             const tagEl = el.querySelector('.custom-hw-sug-t');
             const tag = (tagEl?.textContent || '').replace(/[:\s]+$/, '').trim();
             const rawBody = tagEl ? el.textContent.slice(tagEl.textContent.length) : el.textContent;
             const { short, full } = splitSugBody(rawBody);
+            const isKnownTag = !!tag && knownChatTags.has(tag.toUpperCase());
+            if (!isKnownTag || (isPlaceholderSugBody(short) && isPlaceholderSugBody(full))) {
+                const plain = tag ? `[${tag}${rawBody}]` : `[${rawBody}]`;
+                el.replaceWith(document.createTextNode(plain));
+                return;
+            }
             const sTxt = short ? `: ${short}` : '';
             const hasMore = full && full !== short;
             const cls = tagColorClass(tag);
@@ -15216,7 +15241,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15235,7 +15260,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16199,6 +16224,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3 готов:', S.title);
+        console.log('[HW] HW Engine v21.3.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
