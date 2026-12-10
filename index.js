@@ -1,4 +1,4 @@
-// HW Engine v21.0.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.0.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -6079,10 +6079,12 @@ async function grimImportFromCardsDialog() {
     root.className = 'hw-ed';
     root.innerHTML = `<h3>Собрать эффекты из карточек (${candidates.length})</h3>`
         + `<p class='hw-ed-note'>Отметьте эффекты из текущей игры, которые нужно добавить в Гримуар (таймеры и привязки к стадиям автоматически очищены; детали можно поправить позже).</p>`
+        + renderBulkSelectBar('ci', candidates.length)
         + candidates.map((x, i) => {
             const aObj = grimAspectOf(x.aspect) || GRIM_SCHEMA[0];
-            return `<label class='checkbox_label hw-gr-imp-row'><input type='checkbox' data-ci='${i}' checked><span><b>${esc(x.name)}</b> <small>(${esc(aObj.title)} · ${esc(x.sub)})</small><br><small style='opacity:.78'>${esc(x.short)}</small></span></label>`;
+            return `<label class='checkbox_label hw-gr-imp-row'><input type='checkbox' data-ci='${i}'><span><b>${esc(x.name)}</b> <small>(${esc(aObj.title)} · ${esc(x.sub)})</small><br><small style='opacity:.78'>${esc(x.short)}</small></span></label>`;
         }).join('');
+    bindBulkSelect(root);
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Добавить отмеченные', cancelButton: 'Отмена' });
     if (!ok) return;
     let added = 0;
@@ -10102,10 +10104,11 @@ async function scanChatEntitiesDialog() {
         root.className = 'hw-ed';
         root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length})</h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите, в какую вкладку их создать (или перенести, если карточка уже есть в другой категории).</p>`
+            + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
                 `<div class='hw-diff-card'>`
                 + `<div class='hw-diff-hd'>`
-                + `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-scchk='${idx}'${it.existing ? '' : ' checked'}> <b>${esc(it.name)}</b>`
+                + `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-scchk='${idx}'> <b>${esc(it.name)}</b>`
                 + (it.existing ? ` <span class='hw-ws-bdg'>уже в «${esc(it.existing.g)}»</span>` : ` <span class='hw-mx-tag scene'>новая</span>`)
                 + `</label>`
                 + `<select class='hw-q-sel' data-scgrp='${idx}'>${groups.map(([gk, gl]) => `<option value='${gk}'${gk === it.group ? ' selected' : ''}>${esc(gl)}</option>`).join('')}</select>`
@@ -10113,6 +10116,7 @@ async function scanChatEntitiesDialog() {
                 + (it.summary ? `<div class='hw-diff-row'><small>${esc(it.summary)}</small></div>` : '')
                 + `</div>`
             ).join('');
+        bindBulkSelect(root);
 
         const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Создать / перенести выбранные', cancelButton: 'Отмена' });
         if (!ok) return;
@@ -11850,11 +11854,13 @@ async function stateDoctorDialog() {
 
     // Секция 2: Диагностика проблем с индивидуальными галочками
     if (otherIssues.length) {
-        html += `<h4>🔧 Диагностика карточек, таймеров и эффектов</h4><div class='hw-diff-list'>`
+        html += `<h4>🔧 Диагностика карточек, таймеров и эффектов</h4>`
+            + (fixableIssues.length ? renderBulkSelectBar('docfixid', fixableIssues.length) : '')
+            + `<div class='hw-diff-list'>`
             + otherIssues.map(it =>
                 `<div class='hw-diff-card'><div class='hw-diff-hd'>`
                 + (it.fixable
-                    ? `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-docfixid='${esc(it.id)}' checked> <b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b></label>`
+                    ? `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-docfixid='${esc(it.id)}'> <b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b></label>`
                     : `<b>${it.sev === 'warn' ? '⚠️' : 'ℹ️'} ${esc(it.title)}</b>`)
                 + `</div><div class='hw-diff-row'>${esc(it.desc)}</div></div>`
             ).join('')
@@ -11875,6 +11881,7 @@ async function stateDoctorDialog() {
     }
 
     root.innerHTML = html;
+    bindBulkSelect(root);
 
     let action = null;
     root.addEventListener('click', (ev) => {
@@ -12400,6 +12407,46 @@ async function mbSaveBook(bookName, bookData) {
     });
     if (!res.ok) throw new Error(`World Info save API ${res.status}`);
 }
+function renderBulkSelectBar(attrName, total) {
+    return `<div class='hw-selbar' data-selbar='${esc(attrName)}'>`
+        + `<button type='button' class='menu_button hw-selbtn' data-selall='${esc(attrName)}'><i class='fa-regular fa-square-check'></i> Выделить всё</button>`
+        + `<button type='button' class='menu_button hw-selbtn' data-selnone='${esc(attrName)}'><i class='fa-regular fa-square'></i> Снять всё</button>`
+        + `<span class='hw-selcnt' data-selcnt='${esc(attrName)}'>Выбрано: 0 / ${Number(total) || 0}</span>`
+        + `</div>`;
+}
+function bindBulkSelect(root) {
+    const refresh = (attrName) => {
+        if (!attrName) return;
+        const boxes = root.querySelectorAll(`input[type='checkbox'][data-${attrName}]`);
+        let checked = 0;
+        boxes.forEach(cb => { if (cb.checked) checked++; });
+        const cntEl = root.querySelector(`[data-selcnt='${attrName}']`);
+        if (cntEl) cntEl.textContent = `Выбрано: ${checked} / ${boxes.length}`;
+    };
+    root.addEventListener('click', (ev) => {
+        const bAll = ev.target.closest('[data-selall]');
+        if (bAll) {
+            const attr = bAll.dataset.selall;
+            root.querySelectorAll(`input[type='checkbox'][data-${attr}]`).forEach(cb => { cb.checked = true; });
+            refresh(attr);
+            return;
+        }
+        const bNone = ev.target.closest('[data-selnone]');
+        if (bNone) {
+            const attr = bNone.dataset.selnone;
+            root.querySelectorAll(`input[type='checkbox'][data-${attr}]`).forEach(cb => { cb.checked = false; });
+            refresh(attr);
+        }
+    });
+    root.addEventListener('change', (ev) => {
+        const el = ev.target;
+        if (el?.type !== 'checkbox') return;
+        for (const bar of root.querySelectorAll('[data-selbar]')) {
+            const attr = bar.dataset.selbar;
+            if (el.hasAttribute(`data-${attr}`)) refresh(attr);
+        }
+    });
+}
 function mbCompactRanges(ids) {
     const sorted = [...new Set(ids)].filter(n => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
     const out = [];
@@ -12552,6 +12599,7 @@ async function memoryBooksRepairDialog() {
     let bookName = mbDetectBookName();
     const root = document.createElement('div');
     root.className = 'hw-ed hw-mb-dlg';
+    bindBulkSelect(root);
 
     const renderBody = async () => {
         const wiList = getWorldInfoNames();
@@ -12587,7 +12635,8 @@ async function memoryBooksRepairDialog() {
                 if (rep.gaps.length) {
                     h += `<h4>Найдены «дыры» в середине книги (${rep.gaps.length})</h4>`
                         + `<p class='hw-ed-note'>Эти отрезки выпали между главами (например, после удаления записи в World Info). Отметьте нужные для автоматического раскрытия и пересборки:</p>`
-                        + rep.gaps.map((g, i) => `<label class='checkbox_label hw-gr-imp-row'><input type='checkbox' data-mbgap='${i}' checked><span>Сообщения <b>${g.start}–${g.end}</b> (${g.total} шт., скрыто: <b>${g.hidden}</b>)</span></label>`).join('');
+                        + renderBulkSelectBar('mbgap', rep.gaps.length)
+                        + rep.gaps.map((g, i) => `<label class='checkbox_label hw-gr-imp-row'><input type='checkbox' data-mbgap='${i}'><span>Сообщения <b>${g.start}–${g.end}</b> (${g.total} шт., скрыто: <b>${g.hidden}</b>)</span></label>`).join('');
                 }
                 if (rep.hiddenTail.length) {
                     h += `<h4>Скрытые сообщения в хвосте после границы #${rep.maxEnd} (${rep.hiddenTail.length})</h4>`
@@ -14107,7 +14156,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.0.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.0.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -14126,7 +14175,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.0.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.0.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -15078,6 +15127,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.0.1 готов:', S.title);
+        console.log('[HW] HW Engine v21.0.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

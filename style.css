@@ -4786,3 +4786,7 @@ body.hw-on #hw-left > * {
     }
     .hw-studio-body { padding: 10px 12px 18px; }
 }
+
+.hw-selbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:6px 0 8px}
+.hw-selbar .hw-selbtn{padding:4px 10px;font-size:12px;margin:0}
+.hw-selbar .hw-selcnt{margin-left:auto;font-size:12px;color:var(--hw-dim,#b9b1a5)}
