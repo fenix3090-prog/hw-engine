@@ -1,4 +1,4 @@
-// HW Engine v20.7 — глубокая оптимизация (rAF-троттлинг стрима, инкрементальный рендер ленты, diff-кеш панелей, WeakMap DF-кеш Recall v2, быстрый кеш findState, debounce resize) и улучшение существующих модулей (Ctrl+K по лору/тайнам/якорям со стрелками, Матрица+Тайны+Мысли, авто-раунды Тактики, единые формы с ИИ для Базы/Тайн, расширенный Доктор).
+// HW Engine v20.8 — подтверждённые знания NPC (ent.knows), защита от беспочвенных подозрений (Anti-Paranoia), Экономный режим + 90%+ Prompt Caching (перенос hw_mem и кэш system трекера), модульные выключатели, откат последней главы Memory Book в 1 клик и сканер обсуждаемых сущностей из чата.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -31,7 +31,7 @@ import { parseYmd, fmtYmd, collectCalendarEvents, renderCalendarHtml } from './m
 import { buildFloorsFromLocEnt, renderFloorPlanSvg } from './modules/floorplan.js';
 import { syncAudioEngine, stopAllAudio, resolveAutoAmbientUrl } from './modules/ambient.js';
 import { scheduleSaveChat, scheduleSaveMetadata } from './modules/save-queue.js';
-import { ensureMemoryV2, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
+import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
@@ -220,7 +220,7 @@ const DEFAULTS = {
     autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
-    recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', antiSlop: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
+    recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', antiSlop: true, antiParanoia: true, ecoMode: true, cacheFriendly: true, modMap: true, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: true, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
     hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
@@ -6574,13 +6574,33 @@ function startGrimDrag(ev) {
     ev.preventDefault();
 }
 // ---------- тексты для моделей ----------
-function entBlock(e, withRules) {
-    const lines = attrList(e).map(a => {
-        let l = `- ${a.name}: ${a.value}`;
-        if (withRules && a.meta.rule) l += ` ⟦правило: ${a.meta.rule}⟧`;
-        if (withRules && a.meta.type === 'number' && a.meta.max != null) l += ` ⟦число от ${a.meta.min ?? 0} до ${a.meta.max}⟧`;
+function entBlock(e, withRules, st = null, eco = false, sceneHint = '') {
+    const allAttrs = attrList(e);
+    let picked = allAttrs;
+    let omitted = [];
+    // В экономном режиме для больших многокомнатных локаций (>5 разделов) передаём только текущую/упомянутые комнаты и «Облик и устав»
+    if (eco && e.g === 'Локации' && allAttrs.length > 5) {
+        const hay = `${st?.loc || ''}\n${sceneHint || ''}`.toLowerCase();
+        picked = [];
+        for (const a of allAttrs) {
+            const kLow = a.name.toLowerCase();
+            const isCore = /^облик\s+и\s+устав$/i.test(a.name.trim());
+            const segs = kLow.split(/\s+\/\s+/).map(x => x.trim()).filter(x => x.length >= 2);
+            const hit = isCore || (hay && segs.some(seg => hay.includes(seg) || (seg.length >= 4 && hay.includes(seg.slice(0, 4)))));
+            if (hit) picked.push(a);
+            else omitted.push(a.name);
+        }
+        if (!picked.length) picked = allAttrs.slice(0, 4);
+    }
+    const lines = picked.map(a => {
+        let val = String(a.value ?? '');
+        if (eco && !withRules && val.length > 1100) val = val.slice(0, 1080) + '…';
+        let l = `- ${a.name}: ${val}`;
+        if (withRules && !eco && a.meta.rule) l += ` ⟦правило: ${a.meta.rule}⟧`;
+        if (withRules && a.meta.type === 'number' && a.meta.max != null) l += ` ⟦${a.meta.min ?? 0}..${a.meta.max}⟧`;
         return l;
     });
+    if (omitted.length) lines.push(`- [Прочие разделы локации, сейчас вне сцены]: ${omitted.join(', ')}`);
     return `### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n${lines.join('\n')}`;
 }
 function briefOf(e) {
@@ -6617,9 +6637,10 @@ function staticNarratorRules() {
     const custom = String(s.customRules || '').trim();
     return sub('[HW ENGINE — ПРАВИЛА СЦЕНЫ (стабильный блок для кеширования промпта):\n'
         + 'Карточки мира ниже — каноничное состояние на данный момент: опирайся на них и не противоречь им. Карточки ведёт технический модуль — не выводи их в ответе.\n'
-        + '1) Анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали в сцене; скрытые Аспекты, закладки, мысли и события без свидетелей другим NPC неизвестны.\n'
+        + '1) Анти-метагейминг и память диалогов — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали. Всё, что указано в «Подтверждённых знаниях» и «Личной памяти» NPC, персонаж ТВЁРДО ПОМНИТ: никогда не заставляй его повторно удивляться, забывать уточнения или заново сообщать то, о чём его уже поправляли.\n'
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
+        + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ И ДОПРОСОВ — NPC НЕ обвиняют {{user}}, НЕ намекают на его вину и НЕ засыпают вопросами вроде «Это твоих рук дело?», «Ты тут ни при чём?», «Не ты ли это подстроил?», «Что ты скрываешь?», если в сцене нет прямых, наблюдаемых улик против {{user}}. Скрытые силы и действия {{user}} выглядят для остальных естественно: обычные люди и близкие ищут бытовое объяснение или совпадение, а не подозревают {{user}}.\n' : '')
         + (s.mindRead && s.mindRead !== 'off'
             ? '4) ЗАПРЕТ САМОВОЛЬНОГО ПРИМЕНЕНИЯ АКТИВНЫХ СИЛ — {{user}} НИКОГДА не применяет Семь Аспектов, внушения, установки, закладки, импульсы, руны, зачарования, печати, био-свойства, переделку плоти или материи по инициативе рассказчика. Применять любые активные способности разрешено ТОЛЬКО когда игрок прямо указал это в своём ходе (кроме пассивного чтения мыслей ниже).\n'
                 + (s.mindRead === 'deep'
@@ -6635,7 +6656,7 @@ function computePromptStats(st, force = false) {
     try {
         const s = cfg();
         const chatLen = (C().chat || []).length;
-        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}|${s.mindRead || 'off'}|${s.mindReadBarrier ? 1 : 0}`;
+        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}|${s.mindRead || 'off'}|${s.mindReadBarrier ? 1 : 0}|${s.ecoMode ? 1 : 0}|${s.antiParanoia ? 1 : 0}|${s.modMap ? 1 : 0}${s.modSim ? 1 : 0}${s.modBase ? 1 : 0}${s.modCells ? 1 : 0}${s.modLore ? 1 : 0}`;
         if (!force && _promptStatsCache.st === st && _promptStatsCache.chatLen === chatLen && _promptStatsCache.sig === sig && _promptStatsCache.val) {
             return _promptStatsCache.val;
         }
@@ -6665,45 +6686,61 @@ function computePromptStats(st, force = false) {
     }
 }
 function narratorText(st, list, compactLevel = 0) {
-    const text = recentText(6, list);
+    const s = cfg();
+    const eco = !!s.ecoMode;
+    const text = recentText(eco ? 4 : 6, list);
     const full = [], brief = [];
     for (const e of st.ents) (inScene(e, text, st) ? full : brief).push(e);
     let out = `[ПАМЯТЬ МИРА — состояние на ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)})]\n\n`
-        + full.map(e => entBlock(e, false)).join('\n\n');
+        + full.map(e => entBlock(e, false, st, eco, text)).join('\n\n');
     if (brief.length) {
-        if (compactLevel >= 1) {
-            out += '\n\n### Вне сцены (сжато по бюджету): ' + brief.map(e => e.n).join(', ');
+        if (compactLevel >= 1 || eco) {
+            out += '\n\n### Вне сцены: ' + brief.map(e => e.n).join(', ');
         } else {
             out += '\n\n### Вне сцены (кратко)\n' + brief.map(e => `- ${e.n}: ${briefOf(e)}`).join('\n');
         }
     }
     const fxBlock = activeFxPromptForNarrator(st, list);
     if (fxBlock) out += '\n\n' + fxBlock;
-    const cellBlock = cellsPromptForNarrator(st);
-    if (cellBlock) out += '\n\n' + cellBlock;
+    if (s.modCells !== false) {
+        const cellBlock = cellsPromptForNarrator(st);
+        if (cellBlock) out += '\n\n' + cellBlock;
+    }
     const npcMemBlock = npcMemoryPromptForNarrator(st, full, { stamp, sub });
     if (npcMemBlock) out += '\n\n' + npcMemBlock;
-    const ancBlock = anchorsPromptForNarrator(st, { stamp, sub });
-    if (ancBlock) out += '\n\n' + ancBlock;
-    const loreBlock = lorePromptForNarrator(st, text + ' ' + (st.loc || ''), { sub });
-    if (loreBlock) out += '\n\n' + loreBlock;
-    const wBlock = weatherPromptForNarrator(st);
-    if (wBlock) out += '\n\n' + wBlock;
+    if (s.modLore !== false) {
+        const ancBlock = anchorsPromptForNarrator(st, { stamp, sub });
+        if (ancBlock) out += '\n\n' + ancBlock;
+        const loreBlock = lorePromptForNarrator(st, text + ' ' + (st.loc || ''), { sub });
+        if (loreBlock) out += '\n\n' + loreBlock;
+    }
+    if (s.modSim !== false) {
+        const wBlock = weatherPromptForNarrator(st);
+        if (wBlock) out += '\n\n' + wBlock;
+    }
     const stChipsBlock = statusesPromptForNarrator(st);
     if (stChipsBlock) out += '\n\n' + stChipsBlock;
-    const tacBlock = tacticalPromptForNarrator(st);
-    if (tacBlock) out += '\n\n' + tacBlock;
-    const baseBlock = basePromptForNarrator(st);
-    if (baseBlock) out += '\n\n' + baseBlock;
-    const secBlock = secretsPromptForNarrator(st);
-    if (secBlock) out += '\n\n' + secBlock;
-    const ecoBlock = economyPromptForNarrator(st);
-    if (ecoBlock) out += '\n\n' + ecoBlock;
-    const facBlock = factionsPromptForNarrator(st);
-    if (facBlock) out += '\n\n' + facBlock;
-    const schBlock = schedulesPromptForNarrator(st);
-    if (schBlock) out += '\n\n' + schBlock;
-    if (compactLevel < 2) {
+    if (s.modTactical !== false) {
+        const tacBlock = tacticalPromptForNarrator(st);
+        if (tacBlock) out += '\n\n' + tacBlock;
+    }
+    if (s.modBase !== false) {
+        const baseBlock = basePromptForNarrator(st);
+        if (baseBlock) out += '\n\n' + baseBlock;
+    }
+    if (s.modSecrets !== false) {
+        const secBlock = secretsPromptForNarrator(st);
+        if (secBlock) out += '\n\n' + secBlock;
+    }
+    if (s.modSim !== false) {
+        const ecoBlock = economyPromptForNarrator(st);
+        if (ecoBlock) out += '\n\n' + ecoBlock;
+        const facBlock = factionsPromptForNarrator(st);
+        if (facBlock) out += '\n\n' + facBlock;
+        const schBlock = schedulesPromptForNarrator(st);
+        if (schBlock) out += '\n\n' + schBlock;
+    }
+    if (s.modMap !== false && compactLevel < 2) {
         const mapBlock = mapPromptForNarrator(st);
         if (mapBlock) out += '\n\n' + mapBlock;
     } else if (st.loc) {
@@ -6814,31 +6851,52 @@ function commandText(list) {
     if (!lc || lc.cmd.mode !== 'story') return '';
     return sub(`[КОМАНДА ИГРОКА «/${lc.cmd.name}» — выполни её в этом ответе по инструкции ниже.\n${lc.cmd.prompt}${lc.arg ? `\nУточнение игрока: ${lc.arg}` : ''}]`);
 }
-function buildSyncLedger(st) {
+function buildSyncLedger(st, onlyEnts = null) {
     const lines = [];
-    for (const e of st.ents || []) {
+    const list = Array.isArray(onlyEnts) ? onlyEnts : (st.ents || []);
+    for (const e of list) {
         if (e.g === 'Механики') continue;
         for (const [attr, val] of Object.entries(e.a || {})) {
             const tags = extractTags(normalizeBareTags(String(val ?? '')));
             for (const t of tags) {
-                lines.push(`• ${e.n} → поле «${attr}» → [${t.tag}: ${t.short.slice(0, 120)}]`);
+                lines.push(`• ${e.n} → «${attr}» → [${t.tag}: ${t.short.slice(0, 95)}]`);
             }
         }
     }
     return lines.join('\n');
 }
 function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
-    const text = (userText + '\n' + narr).toLowerCase() + '\n' + recentText(4);
+    const s = cfg();
+    const eco = !isImport && !!s.ecoMode;
+    const text = (userText + '\n' + narr).toLowerCase() + '\n' + recentText(eco ? 2 : 4);
     const full = [], brief = [];
     for (const e of st.ents) ((isImport || inScene(e, text, st)) ? full : brief).push(e);
-    const tpl = S.creation_templates.map(t => `• «${t.title}» → группа «${t.target_group}»${t.name_source ? ` (имя: ${t.name_source})` : ''}\n  Создавать: ${t.trigger}\n  Удалять: ${t.delete_trigger}\n  Поля: ` + t.attributes.map(a => `${a.name} (${a.rule})`).join('; ')).join('\n');
-    const system = S.tracker_system + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА:\n' + (S.tracker_notes || []).map(n => `— ${n}`).join('\n');
 
-    let user = `=== 1. ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ ===\n${tpl}`
-        + `\n\n=== 2. ТЕКУЩИЕ КАРТОЧКИ ===\n${full.map(e => entBlock(e, true)).join('\n\n')}`;
+    // Статичную часть (шаблоны + протокол JSON) выносим в system, чтобы техмодель (DeepSeek/Claude/OpenAI) кэшировала префикс!
+    const tpl = S.creation_templates.map(t => eco
+        ? `• «${t.title}» → «${t.target_group}»: ${t.attributes.map(a => a.name).join(', ')}`
+        : `• «${t.title}» → группа «${t.target_group}»${t.name_source ? ` (имя: ${t.name_source})` : ''}\n  Создавать: ${t.trigger}\n  Удалять: ${t.delete_trigger}\n  Поля: ` + t.attributes.map(a => `${a.name} (${a.rule})`).join('; ')
+    ).join('\n');
+
+    const staticProtocol = `\n\n=== ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ ===\n${tpl}`
+        + `\n\n=== ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
+        + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "map":{...}, "grimoire_add":[...], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[...], "log_imp":1-5}. Пустые разделы не включай.`
+        + `\n1) ВРЕМЯ ("time"): сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м).`
+        + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (один = []).`
+        + `\n3) ТАЙМЕРЫ ("timers"): ставь в "set" для [ВРЕМЕННО]/[ЭФФЕКТ], договорённостей, встреч и возвращений (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй этапы из "fx". На КАЖДОМ ходе проверяй АКТИВНЫЕ ТАЙМЕРЫ: если событие уже произошло раньше срока, отменено или перенесено — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Название"]}.`
+        + `\n4) ГРУППЫ: «Предметы» — вещи, артефакты и памятные/личные предметы; для надетых/вставленных/проколотых/носимых передавай "holder":"Имя носителя" и "locKey":"", а "locKey":"Дом / 2-й этаж" ТОЛЬКО если вещь лежит отдельно. Для длинных полей используй {"append":"...","remove":"..."}. «Локации» — разделы через « / ». В «Механики» карточки не создавай.`
+        + `\n5) ЯРЛЫКИ: все влияния, руны, чары, свойства пиши строго [ТИП: Название — краткая суть || Подробности] (ТИП = ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ, БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА, СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ, ЗНАНИЕ, ТЕНЬ, ПОХИЩЕНИЕ).`
+        + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
+        + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests".` : '')
+        + `\n8) ПАМЯТЬ И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели) и "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва). Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
+        + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '');
+
+    const system = S.tracker_system + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА:\n' + (S.tracker_notes || []).map(n => `— ${n}`).join('\n') + staticProtocol;
+
+    let user = `=== 1. ТЕКУЩИЕ КАРТОЧКИ ===\n${full.map(e => entBlock(e, true, st, eco, text)).join('\n\n')}`;
     if (brief.length) user += `\n\nВНЕ СЦЕНЫ (скрыты; меняй только при явной необходимости): ${brief.map(e => e.n).join('; ')}`;
 
-    user += `\n\n=== 3. ЧАСЫ, ЛОКАЦИЯ, ТАЙМЕРЫ И ТРЕКЕРЫ ===`
+    user += `\n\n=== 2. ЧАСЫ, ЛОКАЦИЯ, ТАЙМЕРЫ ===`
         + `\nТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)}; День 1 = ${String(S.start_time).slice(0, 10)})`
         + `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если не уходили — повтори дословно)`
         + `\nАКТИВНЫЕ ТАЙМЕРЫ (timers):\n${timersText(st) || 'нет'}`;
@@ -6847,31 +6905,14 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = []) {
         user += `\n\nСРАБОТАВШИЕ СРОКИ К ЭТОМУ ХОДУ (обнови карточки, убери истёкшие [ВРЕМЕННО]/[ЭФФЕКТ]):\n`
             + prevPend.map(p => `• ${p.t}: ${p.d}`).join('\n');
     }
-    const ledger = buildSyncLedger(st);
-    if (ledger) user += `\n\nАКТИВНЫЕ ЯРЛЫКИ В КАРТОЧКАХ (для сверки):\n${ledger}`;
-    user += activeFxPromptForTracker(st);
-    user += cellsPromptForTracker(st);
-    user += mapPromptForTracker(st, isImport ? '' : `${userText}\n${narr}`);
-
-    user += `\n\n=== 4. ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
-        + `\nФормат ключей: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "map":{...}, "grimoire_add":[...], "log":"1–2 предложения итога хода"}. Пустые разделы не включай.`
-        + `\n1) ВРЕМЯ ("time"): всегда сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м). Без сдвига — только мгновенная мысль.`
-        + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (если {{user}} один — []).`
-        + `\n3) ТАЙМЕРЫ ("timers"):`
-        + `\n   • СОЗДАНИЕ ("set"): ставь для (а) любых временных эффектов [ВРЕМЕННО]/[ЭФФЕКТ] со сроком, (б) ступеней/триггеров без записи в "fx", (в) всех договорённостей, планов, встреч, поездок и возвращений NPC (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй в "timers" этапы механик, которые уже ведутся в "fx", и НЕ пиши таймеры в «Мир / Время».`
-        + `\n   • ОБЯЗАТЕЛЬНАЯ ОТМЕНА И ПЕРЕНОС ("remove"): на КАЖДОМ ходе проверяй список АКТИВНЫХ ТАЙМЕРОВ выше! Если запланированное событие УЖЕ ПРОИЗОШЛО РАНЬШЕ СРОКА (например, договорились пойти на рыбалку через 2 дня, но сходили сегодня), было ОТМЕНЕНО, выполнено досрочно, потеряло смысл или ПЕРЕНЕСЕНО на другую дату — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Точное название таймера"]} (а при переносе дополнительно укажи новую дату в "set")!`
-        + `\n4) ГРУППЫ И ВКЛАДКИ:`
-        + `\n   • «Предметы» — материальные вещи, снаряжение, алхимия, артефакты, а также ЛЮБЫЕ памятные, особо значимые, важные, личные и сакральные вещи для {{user}} и знакомых персонажей (реликвии, дорогие подарки, обереги, письма, знаки клятвы — даже без магии). В «Владелец и место» чётко пиши носителя или комнату; дополнительно передавай точные ключи "holder":"Имя" (на ком надето, вставлено, проколото, закреплено или кто держит при себе — передавай "holder":"Имя носителя" и "locKey":"", НЕ указывай "locKey" комнаты/двора, где стоит этот персонаж!) или "locKey":"Дом / 2-й этаж" (ТОЛЬКО если вещь лежит/хранится отдельно в помещении, не на персонаже).`
-        + `\n   • ДЛЯ ДЛИННЫХ ПОЛЕЙ (установки, экипировка, комнаты): чтобы не потерять старые ярлыки, можно вместо перезаписи передавать {"append":"новый ярлык/строка", "remove":"название снятого"}.`
-        + `\n   • «Локации» — важные места, базы, поселения, а также памятные, особо значимые, тайные и сакральные места для {{user}} и знакомых персонажей (святилища, алтари, родовые места, места клятв и переломных встреч). Вложенные разделы оформляй через « / » (в Усадьбе Сильверов: "Дом / 1-й этаж", "Дом / 2-й этаж", "Дом / Купальня", "Дом / Чердак", "Подвал / Погреб и вход", "Подвал / К1" … "Подвал / К6", "Двор / Ограда и территория", "Двор / Сарай и сад", "Мастерская", "Склад", "Баня", "Облик и устав").`
-        + `\n   • НЕ создавай карточки в группе «Механики» — сложные эффекты хранятся в Гримуаре и ведутся движком в "fx".`
-        + `\n5) ЯРЛЫКИ (ОБЯЗАТЕЛЬНО на ПЕРСОНАЖАХ, ПРЕДМЕТАХ и ЛОКАЦИЯХ/КОМНАТАХ):`
-        + `\n   • Любые внушения, установки, закладки, триггеры, приказы, запреты, руны, зачарования, печати, проклятия, ритуалы, чары, био-свойства, физ-свойства, свойства материи и артефактные эффекты ВСЕГДА пиши в квадратных скобках: [ТИП: Название — краткая суть (1–3 предложения) || Подробности].`
-        + `\n   • До двоеточия — строго КАТЕГОРИЯ/ТЕГ (ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ, БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА, СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ, ЗНАНИЕ, ТЕНЬ, ПОХИЩЕНИЕ), а НЕ название эффекта.`
-        + `\n   • Не пиши руны/чары/свойства на предметах и локациях голым текстом без скобок и не обрезай ярлык до пустого заголовка.`
-        + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные [СВОЙСТВО]/[БИО-СВОЙСТВО]/[УСТАНОВКА]/[ЗАКЛАДКА] — только при прямом указании игрока («свойство», «навсегда», «постоянно», «установка», «закладка»). Разовое действие в карточку не пиши; ограниченное по сроку — как [ВРЕМЕННО: ...] + таймер в "timers.set".`
-        + `\n7) СИМУЛЯЦИЯ МИРА (опционально, только при изменениях в ходе): можно передавать "weather":{"id":"clear|cloudy|rain|storm|fog|snow|heat","note":"..."}, "eco":{"goldDelta":0,"silverDelta":0,"copperDelta":0,"supplies":"..."}, "factions":[{"name":"...","delta":10,"note":"..."}], "rumors":{"add":["новый слух"]}, "quests":[{"name":"...","status":"active|done|failed","doneStep":"...","addStep":"..."}].`
-        + `\n8) МНОГОСЛОЙНАЯ ПАМЯТЬ: к "log" можно дополнительно передавать "log_who":["Имя1","Имя2"] (ТОЛЬКО свидетели события), "log_imp":1-5 (1=быт, 2=обычно, 3=значимо для NPC, 4=важно, 5=несгораемый перелом/клятва) и "lore_add":[{"title":"Факт/закон мира","text":"суть","keys":["ключ1"]}] (если введён новый факт мироустройства).`;
+    const ledger = buildSyncLedger(st, eco ? full : null);
+    if (ledger) user += `\n\nАКТИВНЫЕ ЯРЛЫКИ (для сверки):\n${ledger}`;
+    const powerAllowedPre = isImport || !s.strictPowers || hasPowerTrigger(userText);
+    if (powerAllowedPre || (st.fx || []).some(x => x && x.active !== false)) {
+        user += activeFxPromptForTracker(st);
+    }
+    if (s.modCells !== false) user += cellsPromptForTracker(st);
+    if (s.modMap !== false) user += mapPromptForTracker(st, isImport ? '' : `${userText}\n${narr}`);
 
     const powerAllowed = isImport || !cfg().strictPowers || hasPowerTrigger(userText);
     if (!powerAllowed) {
@@ -7412,9 +7453,15 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         if (budget > 0 && memBase && (estimateTokens(rulesTxt) + estimateTokens(stateTxt) + estimateTokens(memFull) + estimateTokens(styleTxt)) > budget) {
             memFull = memBase; // при превышении бюджета сначала убираем архивный recall
         }
+        const stDepth = Number(cfg().depth) || 1;
         c.setExtensionPrompt('hw_rules', rulesTxt, 0, 0, false, 0);
-        c.setExtensionPrompt('hw_mem', memFull, 0, 0, false, 0);
-        c.setExtensionPrompt('hw_state', stateTxt, 1, Number(cfg().depth) || 1, false, 0);
+        // При cacheFriendly переносим динамическую хронику (hw_mem) в конец истории (depth+1), чтобы НЕ ломать префиксный Prompt Cache рассказчика!
+        if (cfg().cacheFriendly) {
+            c.setExtensionPrompt('hw_mem', memFull, 1, Math.max(2, stDepth + 1), false, 0);
+        } else {
+            c.setExtensionPrompt('hw_mem', memFull, 0, 0, false, 0);
+        }
+        c.setExtensionPrompt('hw_state', stateTxt, 1, stDepth, false, 0);
         c.setExtensionPrompt('hw_cmd', type === 'quiet' ? '' : commandText(list), 1, 0, false, 0);
         c.setExtensionPrompt('hw_style', styleTxt, 1, 0, false, 0);
         const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
@@ -8725,7 +8772,7 @@ function renderRight(st) {
     const tmChg = !!st.chg?.['__tm__'] || !!st.pend?.length || hasChg(timerEnts);
     if (s.tab === 'mechs') s.tab = 'timers';
     const text = recentText(2);
-    const tools = `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='editor'>Шаблоны карточек</button></div>`;
+    const tools = `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='scan-chat' title='Просканировать последние сообщения чата и добавить обсуждаемых персонажей, существ, предметы или локации в нужную вкладку'><i class='fa-solid fa-radar'></i> Найти в чате (ИИ)</button><button data-act='editor'>Шаблоны карточек</button></div>`;
     let body = '';
 
     if (s.tab === 'player') {
@@ -8813,7 +8860,7 @@ function renderRight(st) {
         const order = [];
         for (const e of others) { if (now.includes(e)) continue; let g = order.find(x => x.g === e.g); if (!g) order.push(g = { g: e.g, items: [] }); g.items.push(e); }
         for (const g of order) body += `<div class='hw-sec'>${esc(GROUP_TITLES[g.g] || g.g)} <small>${g.items.length}</small></div>${g.items.map(e => entRow(e, st)).join('')}`;
-        body += `<div class='hw-ent-tools'><button data-act='new-quest'><i class='fa-solid fa-compass'></i> + Новое задание</button><button data-act='new'>+ Новая сущность</button><button data-act='editor'>Шаблоны карточек</button></div>`;
+        body += `<div class='hw-ent-tools'><button data-act='new-quest'><i class='fa-solid fa-compass'></i> + Новое задание</button><button data-act='new'>+ Новая сущность</button><button data-act='scan-chat' title='Найти в чате обсуждаемых персонажей, существ, предметы или локации'><i class='fa-solid fa-radar'></i> Найти в чате (ИИ)</button><button data-act='editor'>Шаблоны карточек</button></div>`;
     }
 
     const worldOn = !['player', 'chars', 'items', 'timers', 'locs'].includes(s.tab);
@@ -9729,6 +9776,7 @@ async function worldSearchDialog() {
         { k: 'world info lorebook экспорт wi', icon: 'fa-file-export', title: 'Экспорт карточек в World Info (Lorebook)', fn: () => exportWorldInfoAction() },
         { k: 'книга главы fb2 html recap', icon: 'fa-bookmark', title: 'Сводка «Ранее в истории» и экспорт книги', fn: () => recapAndChaptersDialog() },
         { k: 'стата статистика stats', icon: 'fa-chart-pie', title: 'Статистика прохождения', fn: () => campaignStatsDialog() },
+        { k: 'найти сканер сущности голем предмет scan', icon: 'fa-radar', title: 'Найти в чате обсуждаемых персонажей / предметы (ИИ)', fn: () => scanChatEntitiesDialog() },
         { k: 'том перенос оптимизация вес volume', icon: 'fa-box-open', title: 'Перенос мира в Том 2 / Оптимизация чата', fn: () => volumeTransferDialog() },
         { k: 'бой тактика tactical', icon: 'fa-shield', title: 'Боевой / Тактический режим (Alt+T)', fn: () => tacticalModeDialog() },
         { k: 'база персонал постройки base', icon: 'fa-fort-awesome', title: 'База, персонал и постройки', fn: () => baseRosterDialog() },
@@ -9948,6 +9996,109 @@ function profileImportDialog() {
 
 
 
+
+
+// ---------- v20.8: Сканер обсуждаемых сущностей в чате + ручное добавление подтверждённых фактов NPC ----------
+async function npcFactAddDialog(entName) {
+    const txt = await ask(`Подтверждённый факт, который «${esc(entName)}» УЖЕ знает и принял (например: «Знает, что Лили уже в курсе способностей героя»):`, '', 2);
+    if (!txt || !txt.trim()) return;
+    await mutate(st => {
+        const e = st.ents.find(x => x.n === entName);
+        if (!e) return false;
+        addNpcFact(e, txt.trim());
+    });
+    toast('success', `Факт закреплён в знаниях «${entName}»`);
+}
+
+async function scanChatEntitiesDialog() {
+    const c = C();
+    const st = findState().state;
+    const recent = recentText(16).slice(-7500);
+    if (!recent.trim()) { toast('warning', 'В чате пока нет сообщений для сканирования'); return; }
+    toast('info', 'Сканирую последние сообщения чата на предмет персонажей, существ, предметов и локаций…');
+    try {
+        const existingList = (st.ents || []).map(e => `${e.n} [${e.g}]`).join(', ');
+        const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных существ/големов, важные/обсуждаемые предметы/артефакты и локации, которые:\n'
+            + '1) ещё НЕ имеют карточки в списке существующих, ИЛИ\n'
+            + '2) уже есть в списке, но лежат в неочевидной категории (например голем/питомец в «Спутники и творения», а игрок может хотеть его в «Characters»).\n'
+            + 'Верни строго ОДИН JSON-объект: {"candidates":[{"name":"Название/Имя","group":"Characters|Предметы|Локации|Спутники и творения|Quests","summary":"1–2 предложения сути из чата","attrs":{"Описание":"..."}}]}. Не более 12 кандидатов. Никакого текста кроме JSON.';
+        const usr = `Существующие карточки: ${existingList || 'нет'}\n\nПоследние сообщения чата:\n${recent}`;
+        const p = parsePatch(await callTech(sys, sub(usr), 1800, 0.25));
+        const rawList = Array.isArray(p?.candidates) ? p.candidates.filter(x => x && String(x.name || '').trim()) : [];
+        if (!rawList.length) { toast('info', 'Новых неучтённых сущностей в последних сообщениях не найдено'); return; }
+
+        const groups = [
+            ['Characters', 'Персонажи'],
+            ['Предметы', 'Предметы'],
+            ['Локации', 'Локации'],
+            ['Спутники и творения', 'Спутники и творения (Мир)'],
+            ['Quests', 'Задания (Мир)'],
+        ];
+        const items = rawList.map(x => {
+            const ex = findEnt(st, x.name);
+            return {
+                name: String(x.name).trim().slice(0, 80),
+                group: groups.some(g => g[0] === x.group) ? x.group : 'Characters',
+                summary: String(x.summary || '').trim().slice(0, 260),
+                attrs: (x.attrs && typeof x.attrs === 'object') ? x.attrs : {},
+                existing: ex ? { n: ex.n, g: ex.g } : null,
+            };
+        });
+
+        const root = document.createElement('div');
+        root.className = 'hw-ed';
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length})</h3>`
+            + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите, в какую вкладку их создать (или перенести, если карточка уже есть в другой категории).</p>`
+            + items.map((it, idx) =>
+                `<div class='hw-diff-card'>`
+                + `<div class='hw-diff-hd'>`
+                + `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-scchk='${idx}'${it.existing ? '' : ' checked'}> <b>${esc(it.name)}</b>`
+                + (it.existing ? ` <span class='hw-ws-bdg'>уже в «${esc(it.existing.g)}»</span>` : ` <span class='hw-mx-tag scene'>новая</span>`)
+                + `</label>`
+                + `<select class='hw-q-sel' data-scgrp='${idx}'>${groups.map(([gk, gl]) => `<option value='${gk}'${gk === it.group ? ' selected' : ''}>${esc(gl)}</option>`).join('')}</select>`
+                + `</div>`
+                + (it.summary ? `<div class='hw-diff-row'><small>${esc(it.summary)}</small></div>` : '')
+                + `</div>`
+            ).join('');
+
+        const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Создать / перенести выбранные', cancelButton: 'Отмена' });
+        if (!ok) return;
+
+        let created = 0, moved = 0, lastName = '', lastGroup = '';
+        await mutate(st2 => {
+            items.forEach((it, idx) => {
+                if (!root.querySelector(`[data-scchk='${idx}']`)?.checked) return;
+                const targetGroup = String(root.querySelector(`[data-scgrp='${idx}']`)?.value || it.group);
+                const ex = findEnt(st2, it.name);
+                if (ex) {
+                    if (ex.g !== targetGroup && !ex.p) { ex.g = targetGroup; moved++; lastName = ex.n; lastGroup = targetGroup; }
+                    return;
+                }
+                const tpl = S.creation_templates.find(t => t.target_group === targetGroup) || S.creation_templates[0];
+                const ent = createEnt(st2, it.name, tpl?.title, targetGroup);
+                const firstAttr = Object.keys(ent.a || {})[0];
+                if (it.summary && firstAttr && !ent.a[firstAttr]) ent.a[firstAttr] = it.summary;
+                for (const [k, v] of Object.entries(it.attrs || {})) {
+                    if (!String(v ?? '').trim()) continue;
+                    if (k in ent.a) setAttr(ent, k, v);
+                    else if (firstAttr) ent.a[firstAttr] = ent.a[firstAttr] ? `${ent.a[firstAttr]}\n${k}: ${v}` : `${k}: ${v}`;
+                }
+                created++;
+                lastName = ent.n;
+                lastGroup = targetGroup;
+            });
+        });
+        if (lastName) {
+            openEnts.add(lastName);
+            cfg().tab = tabForGroup(lastGroup);
+            saveCfg();
+            refreshAll();
+        }
+        toast('success', `Готово: создано карточек — ${created}, перенесено — ${moved}`);
+    } catch (e) {
+        toast('error', 'Сканирование чата не удалось: ' + (e?.message || e));
+    }
+}
 
 // ---------- v20.6: Перенос в Том 2, Оптимизатор веса чата, World Tick, База/Персонал, Журнал тайн, Тактический режим, Проверка канона и Встречи в пути ----------
 async function volumeTransferDialog() {
@@ -12075,6 +12226,16 @@ async function mbFetchBook(bookName) {
     if (!data || typeof data.entries !== 'object') throw new Error('книга пуста или не найдена');
     return data;
 }
+async function mbSaveBook(bookName, bookData) {
+    const c = C();
+    const headers = typeof c.getRequestHeaders === 'function' ? c.getRequestHeaders() : { 'Content-Type': 'application/json' };
+    const res = await fetch('/api/worldinfo/edit', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ name: bookName, data: bookData }),
+    });
+    if (!res.ok) throw new Error(`World Info save API ${res.status}`);
+}
 function mbCompactRanges(ids) {
     const sorted = [...new Set(ids)].filter(n => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);
     const out = [];
@@ -12226,7 +12387,16 @@ async function memoryBooksRepairDialog() {
                 }
             }
 
+            const lastEntry = rep.entries.length ? rep.entries[rep.entries.length - 1] : null;
+            if (rep.entries.length) {
+                const tailEntries = rep.entries.slice(-3).reverse();
+                h += `<h4>Последние записи Memory Book в World Info</h4>`
+                    + tailEntries.map((en, i) => `<div class='hw-mb-tail-row'>${i === 0 ? '<b>Последняя →</b> ' : ''}#${en.uid} «${esc(en.title)}» (сообщения <b>${en.start}–${en.end}</b>)</div>`).join('');
+            }
             h += `<div class='hw-mb-acts'>`;
+            if (lastEntry) {
+                h += `<button type='button' class='menu_button hw-mb-primary' data-mb='pop-last' title='Удалит последнюю запись из World Info и сразу раскроет её сообщения, чтобы их можно было удалить и перегенерировать'><i class='fa-solid fa-rotate-left'></i> Удалить последнюю запись (#${lastEntry.uid}: ${lastEntry.start}–${lastEntry.end}) и раскрыть сообщения</button>`;
+            }
             if (rep.gaps.length || rep.hiddenTail.length) {
                 h += `<button type='button' class='menu_button' data-mb='unhide-bad'><i class='fa-regular fa-eye'></i> Раскрыть дыры и хвост (/unhide)</button>`;
             }
@@ -12239,6 +12409,7 @@ async function memoryBooksRepairDialog() {
             h += `</div><div class='hw-mb-log' data-mb='log'></div>`;
             bodyEl.innerHTML = h;
             bodyEl._rep = rep;
+            bodyEl._bookData = data;
         } catch (e) {
             bodyEl.innerHTML = `<p class='hw-ed-note' style='color:#ff9b9b'>Не удалось загрузить книгу «${esc(bookName)}»: ${esc(e?.message || e)}</p>`;
         }
@@ -12255,6 +12426,27 @@ async function memoryBooksRepairDialog() {
         if (act === 'scan') {
             bookName = String(root.querySelector(`[data-mb='book']`)?.value || '').trim();
             await renderBody();
+        } else if (act === 'pop-last' && rep && bodyEl?._bookData) {
+            const lastEntry = rep.entries[rep.entries.length - 1];
+            if (!lastEntry) return;
+            const ok = await c.callGenericPopup(
+                `Удалить последнюю запись Memory Book <b>«${esc(lastEntry.title)}»</b> (сообщения <b>${lastEntry.start}–${lastEntry.end}</b>) из книги World Info «${esc(bookName)}» и сразу раскрыть эти сообщения в чате?`,
+                c.POPUP_TYPE.CONFIRM
+            );
+            if (!ok) return;
+            btn.disabled = true;
+            try {
+                const freshData = await mbFetchBook(bookName);
+                const keyToDel = Object.keys(freshData.entries || {}).find(k => Number(freshData.entries[k]?.uid) === Number(lastEntry.uid));
+                if (keyToDel !== undefined) delete freshData.entries[keyToDel];
+                await mbSaveBook(bookName, freshData);
+                await mbUnhideRanges([{ start: lastEntry.start, end: Math.max(lastEntry.end, rep.lastId) }]);
+                toast('success', `Запись #${lastEntry.uid} удалена из World Info, сообщения ${lastEntry.start}–${rep.lastId} раскрыты — теперь можно удалять и перегенерировать!`);
+                await renderBody();
+            } catch (e) {
+                toast('error', 'Не удалось удалить запись Memory Book: ' + (e?.message || e));
+                btn.disabled = false;
+            }
         } else if (act === 'unhide-bad' && rep) {
             const targets = [...rep.gaps.filter(g => g.hidden > 0), ...rep.hiddenTail];
             if (!targets.length) { toast('info', 'Скрытых сообщений в дырах и хвосте нет'); return; }
@@ -13297,6 +13489,7 @@ function registerCommands() {
     if (!taken.has('тайны')) add('тайны', 'Открыть журнал тайн и дедукции', async () => { if (guard()) await secretsLedgerDialog(); return ''; });
     if (!taken.has('тик')) add('тик', 'Запустить фоновую симуляцию мира «Пока герой был занят»', async () => { if (guard()) await worldTickDialog(8); return ''; });
     if (!taken.has('дорога')) add('дорога', 'Проверить событие-перекрёсток (встреча в пути)', async () => { if (guard()) await roadEncounterDialog(); return ''; });
+    if (!taken.has('найти')) add('найти', 'Найти в чате обсуждаемых персонажей, существ, предметы или локации и создать карточки', async () => { if (guard()) await scanChatEntitiesDialog(); return ''; });
     if (!taken.has('том')) add('том', 'Перенос мира в Том 2 и оптимизация веса чата', async () => { if (guard()) await volumeTransferDialog(); return ''; });
     add('hw-wi', 'HW Engine: экспорт карточек в World Info (Lorebook)', async () => { if (guard()) exportWorldInfoAction(); return ''; });
     add('hw-zen', 'HW Engine: переключить режим чтения (Zen Mode)', async () => { if (guard()) toggleZenMode(); return ''; });
@@ -13493,6 +13686,9 @@ function onClick(ev) {
         case 'crystallize': crystallizeEntityDialog(entName); break;
         case 'outfit-ai': outfitAiDialog(entName); break;
         case 'opt-gen': generateFallbackOptions(false); break;
+        case 'scan-chat': scanChatEntitiesDialog(); break;
+        case 'nfact-add': npcFactAddDialog(entName); break;
+        case 'nfact-del': { const fi = Number(t.dataset.fi); if (entName && Number.isFinite(fi)) mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e?.knows?.[fi]) return false; e.knows.splice(fi, 1); }); break; }
         case 'nmem-add': npcMemAddDialog(entName); break;
         case 'nmem-pin': { const mi = Number(t.dataset.mi); if (entName && Number.isFinite(mi)) mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e?.mem?.[mi]) return false; e.mem[mi].pin = !e.mem[mi].pin; }); break; }
         case 'nmem-del': { const mi = Number(t.dataset.mi); if (entName && Number.isFinite(mi)) mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e?.mem?.[mi]) return false; e.mem.splice(mi, 1); }); break; }
@@ -13551,7 +13747,7 @@ function onClick(ev) {
 const BINDS = [
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
-    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
+    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
@@ -13618,6 +13814,7 @@ function buildDom() {
     <textarea id='hw_style' class='text_pole' rows='2' placeholder='например: ироничный наблюдатель; больше внимания запахам и звукам'></textarea>
     <h4>Правила мира и Anti-Slop</h4>
     <label class='checkbox_label'><input type='checkbox' id='hw_antislop'> Детектор повторов и штампов (Anti-Slop): автоматически запрещать клише из последних ответов</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_antipara'> Запрет беспочвенных подозрений (Anti-Paranoia): NPC не допрашивают и не обвиняют героя без прямых улик</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_canonguard'> Детектор противоречий (Canon Guard): проверять ответы на отсутствующих NPC, чужие предметы и самовольные силы</label>
     <div class='flex-container'><div class='flex1'><label for='hw_mindread'>Пассивное чтение мыслей NPC (автоматически в каждом ходе)</label><select id='hw_mindread' class='text_pole'><option value='off'>Выкл (только по прямой команде игрока)</option><option value='surface'>Поверхностные мысли в сцене (*«...»*)</option><option value='deep'>Глубокое чтение мотивов и тайн (*«...»*)</option></select></div></div>
     <label class='checkbox_label'><input type='checkbox' id='hw_mindbar'> Учитывать [РУНА: Ментальный барьер] и защиту разума в карточках NPC (закрытые мысли не читаются)</label>
@@ -13631,6 +13828,19 @@ function buildDom() {
     <label class='checkbox_label'><input type='checkbox' id='hw_recall'> Архив подробностей: возвращать рассказчику старые записи хроники, когда в сцене упоминаются их участники, места и вещи</label>
     <label for='hw_recallmax'>Сколько символов архива добавлять в запрос, не больше</label><input type='number' id='hw_recallmax' class='text_pole' min='300' max='8000' step='100'>
     <label for='hw_tokbudget'>Адаптивный бюджет токенов движка (0 = без авто-урезки; например 3500 — при превышении сожмёт дальние карточки и архив)</label><input type='number' id='hw_tokbudget' class='text_pole' min='0' max='32000' step='250'>
+    <h4>Экономия токенов и отключаемые модули</h4>
+    <label class='checkbox_label'><input type='checkbox' id='hw_ecomode'> Экономный режим промпта (сжимает дальние комнаты локаций, убирает лишние правила полей и список дальних карточек — экономит 35–55% токенов трекера)</label>
+    <label class='checkbox_label'><input type='checkbox' id='hw_cachefr'> Максимальный Prompt Caching (переносит динамическую хронику в конец чата, чтобы кэш модели рассказчика попадал на 90–98%)</label>
+    <small>Снимите галочки с подсистем, которыми вы не пользуетесь — они перестанут отправляться моделям и тратить токены:</small>
+    <div class='hw-mod-grid'>
+      <label class='checkbox_label'><input type='checkbox' id='hw_modmap'> Карта мира в промпте</label>
+      <label class='checkbox_label'><input type='checkbox' id='hw_modsim'> Погода, казна, фракции, слухи</label>
+      <label class='checkbox_label'><input type='checkbox' id='hw_modbase'> База и персонал</label>
+      <label class='checkbox_label'><input type='checkbox' id='hw_modtac'> Тактический режим</label>
+      <label class='checkbox_label'><input type='checkbox' id='hw_modsec'> Журнал тайн</label>
+      <label class='checkbox_label'><input type='checkbox' id='hw_modcells'> Условия подвала К1–К6</label>
+      <label class='checkbox_label'><input type='checkbox' id='hw_modlore'> Канон мира и якоря</label>
+    </div>
     <h4>Картинки</h4>
     <label class='checkbox_label'><input type='checkbox' id='hw_autoportrait'> Рисовать портрет нового персонажа, питомца или творения, когда появляется его карточка (он же — аватар в пузырях реплик)</label>
     <label class='checkbox_label'><input type='checkbox' id='hw_autothing'> Рисовать картинку и для новых карточек предметов и локаций</label>
@@ -13702,7 +13912,7 @@ function buildDom() {
             else if (key === 'bgDim') applyBg();
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
             else if (key === 'genericWorld') { applyScenario(); refreshAll(); }
-            else if (key === 'tokenBudget' || key === 'mindRead' || key === 'mindReadBarrier') { _promptStatsCache.st = null; renderLeftOnly(); }
+            else if (['tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'cacheFriendly', 'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
             else if (key === 'optAutoFold') { if (v) { s.optOpen = false; saveCfg(); } renderOptions(); }
             else if (key === 'backGuard' || key === 'hideTopBar' || key === 'fsFloat') { syncMobileUi(); applyLayout(); refreshSoon(); }
             else if (key === 'nameExtra') namesChanged();
@@ -14279,6 +14489,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v20.7.2 готов:', S.title);
+        console.log('[HW] HW Engine v20.8 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
