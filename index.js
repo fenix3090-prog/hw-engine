@@ -1,4 +1,4 @@
-// HW Engine v21.3.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -7329,7 +7329,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n1) ВРЕМЯ ("time"): сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м).`
         + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (один = []).`
         + `\n3) ТАЙМЕРЫ ("timers"): ставь в "set" для [ВРЕМЕННО]/[ЭФФЕКТ], договорённостей, встреч и возвращений (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй этапы из "fx". На КАЖДОМ ходе проверяй АКТИВНЫЕ ТАЙМЕРЫ: если событие уже произошло раньше срока, отменено или перенесено — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Название"]}.`
-        + `\n4) ГРУППЫ И УДАЛЕНИЕ: «Предметы» — вещи, артефакты, книги, записки, списки и памятные предметы; для надетых/носимых передавай "holder":"Имя носителя" и "locKey":"", а "locKey":"Дом / 2-й этаж" ТОЛЬКО если вещь лежит отдельно. Для длинных полей используй {"append":"...","remove":"..."}. «Локации» — разделы через « / ». В «Механики» карточки не создавай. В "delete" передавай карточку ТОЛЬКО если в ЭТОМ ХОДЕ предмет/персонаж был прямо уничтожен, выброшен или навсегда потерян — НИКОГДА не удаляй записки, списки, книги и предметы только потому, что о них не упоминали в последнем сообщении!`
+        + `\n4) ГРУППЫ И УДАЛЕНИЕ: «Предметы» — ТОЛЬКО неодушевлённые вещи, артефакты, книги, записки, списки и памятные предметы; для надетых/носимых передавай "holder":"Имя носителя" и "locKey":"", а "locKey":"Дом / 2-й этаж" ТОЛЬКО если вещь лежит отдельно. ЛЮБОЙ голем, гуманоид, конструкт, фамильяр, прислужник или существо, созданное способностью/магией персонажа — это НЕ предмет: создавай его в «Characters» (если гуманоид/персонаж) или «Спутники и творения», НИКОГДА не в «Предметы»! Для длинных полей используй {"append":"...","remove":"..."}. «Локации» — разделы через « / ». В «Механики» карточки не создавай. В "delete" передавай карточку ТОЛЬКО если в ЭТОМ ХОДЕ предмет/персонаж был прямо уничтожен, выброшен или навсегда потерян — НИКОГДА не удаляй записки, списки, книги и предметы только потому, что о них не упоминали в последнем сообщении!`
         + `\n5) ЯРЛЫКИ: все влияния, руны, чары, свойства пиши строго [ТИП: Название — краткая суть || Подробности] (ТИП = ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ, БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА, СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ, ЗНАНИЕ, ТЕНЬ, ПОХИЩЕНИЕ).`
         + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
         + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests".` : '')
@@ -10608,11 +10608,14 @@ async function scanChatEntitiesDialog() {
         const existingList = (st.ents || []).map(e => `${e.n} [${e.g}]`).join(', ');
         const availTpls = (S.creation_templates || []).filter(t => t && t.target_group !== 'Механики');
         const tplListStr = availTpls.map(t => `• «${t.title}» (группа: ${t.target_group}; поля: ${(t.attributes || []).map(a => a.name).join(', ')})`).join('\n');
-        const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных существ/големов, важные/обсуждаемые предметы, книги, записки, списки, артефакты и локации, которые:\n'
+        const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных способностями/магией существ, големов, конструктов, фамильяров, важные/обсуждаемые предметы, книги, записки, списки, артефакты и локации, которые:\n'
             + '1) ещё НЕ имеют карточки в списке существующих, ИЛИ\n'
-            + '2) уже есть в списке, но лежат в неочевидной категории (например голем/питомец в «Спутники и творения», а игрок может хотеть его в «Characters»).\n'
-            + 'Подбирай наиболее подходящий шаблон из списка ШАБЛОНОВ ниже и заполняй ВСЕ его ключевые поля максимально подробно по тексту чата (особенно текст списков, записок, книг и свойства предметов!).\n'
-            + 'Верни строго ОДИН JSON-объект: {"candidates":[{"name":"Название/Имя","template":"Точное название шаблона","group":"Группа","summary":"1–2 предложения сути из чата","attrs":{"Имя поля":"полное значение из чата"}}]}. Не более 12 кандидатов. Никакого текста кроме JSON.';
+            + '2) уже есть в списке, но лежат в неочевидной категории (например голем/созданный персонаж попал в «Предметы» или «Спутники и творения», а игрок хочет его в «Characters»).\n'
+            + 'КРИТИЧЕСКОЕ ПРАВИЛО КАТЕГОРИЙ:\n'
+            + '• ЛЮБОЙ персонаж, гуманоид, голем, конструкт, гомункул, фамильяр, питомец, дух, слуга или автономное существо, даже если оно создано/вылеплено/оживлено способностью героя из камня, металла, глины или плоти — это ЖИВАЯ/ДЕЙСТВУЮЩАЯ СУЩНОСТЬ («Characters» для гуманоидов и разумных/человекоподобных персонажей/големов, или «Спутники и творения» для зверей/негуманоидных существ). НИКОГДА не ставь им группу «Предметы»!\n'
+            + '• В «Предметы» относи ТОЛЬКО неодушевлённые вещи, оружие, украшения, одежду, книги, записки, списки и артефакты.\n'
+            + 'Подбирай наиболее подходящий шаблон из списка ШАБЛОНОВ ниже и заполняй ВСЕ его ключевые поля максимально подробно по тексту чата.\n'
+            + 'Верни строго ОДИН JSON-объект: {"candidates":[{"name":"Название/Имя","template":"Точное название шаблона","group":"Characters|Спутники и творения|Предметы|Локации|Quests","summary":"1–2 предложения сути из чата","attrs":{"Имя поля":"полное значение из чата"}}]}. Не более 12 кандидатов. Никакого текста кроме JSON.';
         const usr = `ДОСТУПНЫЕ ШАБЛОНЫ:\n${tplListStr}\n\nСуществующие карточки: ${existingList || 'нет'}\n\nПоследние сообщения чата:\n${recent}`;
         const p = parsePatch(await callTech(sys, sub(usr), 2600, 0.2));
         const rawList = Array.isArray(p?.candidates) ? p.candidates.filter(x => x && String(x.name || '').trim()) : [];
@@ -10626,18 +10629,49 @@ async function scanChatEntitiesDialog() {
         }));
         const extraGroups = [
             ['Characters', 'Персонажи'],
+            ['Спутники и творения', 'Спутники и творения (Мир)'],
             ['Предметы', 'Предметы'],
             ['Локации', 'Локации'],
-            ['Спутники и творения', 'Спутники и творения (Мир)'],
             ['Quests', 'Задания (Мир)'],
         ].filter(([gk]) => !tplOpts.some(o => o.group === gk));
         for (const [gk, gl] of extraGroups) tplOpts.push({ key: `grp:${gk}`, title: '', group: gk, label: gl });
 
+        const normScanGroup = (rawGrp) => {
+            const g = String(rawGrp || '').trim().toLowerCase();
+            if (!g) return '';
+            if (/^(?:characters?|персонаж\w*|npc|нпс|геро[йи]\w*|люди)$/i.test(g)) return 'Characters';
+            if (/(?:спутник|творени|существ|питом|фамильяр|голем|companion|creature)/i.test(g)) return 'Спутники и творения';
+            if (/^(?:предмет\w*|вещ\w*|артефакт\w*|items?)$/i.test(g)) return 'Предметы';
+            if (/^(?:локац\w*|мест\w*|locations?)$/i.test(g)) return 'Локации';
+            if (/^(?:quests?|задан\w*|квест\w*)$/i.test(g)) return 'Quests';
+            return String(rawGrp || '').trim();
+        };
+        const isAbilityCreatedBeing = (x) => {
+            const blob = `${x.name || ''} ${x.summary || ''} ${Object.values(x.attrs || {}).join(' ')}`.toLowerCase();
+            const isInanimate = /\b(?:список|записк\w*|книг\w*|письм\w*|свиток|дневник|меч|кинжал|клинок|кольц\w*|ошейник|амулет|зель\w*|флакон|ключ|сундук|плащ|доспех|плать\w*|одежд\w*)\b/i.test(String(x.name || ''));
+            if (isInanimate) return false;
+            return /(?:голем\w*|гуманоид\w*|гомункул\w*|автоматон\w*|конструкт\w*|фамильяр\w*|питом\w*|прислужник\w*|слуг[аиуой]\b|страж\w*|существ[оауом]\b|создан\w*\s+(?:способност|маги|аспект|руной|волей|героем)|оживл[её]н\w*|манекен\w*|рост(?:ом)?\s*\d|выполняет\s+приказ|разумн\w*\s+существ)/i.test(blob);
+        };
+
         const pickOpt = (x) => {
-            const byTitle = x.template && tplOpts.find(o => o.title.toLowerCase() === String(x.template).trim().toLowerCase());
-            if (byTitle) return byTitle;
-            const byGrp = x.group && tplOpts.find(o => o.group === x.group);
-            return byGrp || tplOpts[0];
+            const tRaw = String(x.template || '').trim().toLowerCase();
+            let hit = tRaw ? tplOpts.find(o => o.title && o.title.toLowerCase() === tRaw) : null;
+            if (!hit && tRaw) {
+                hit = tplOpts.find(o => o.title && (o.title.toLowerCase().includes(tRaw) || tRaw.includes(o.title.toLowerCase()))) || null;
+            }
+            const gNorm = normScanGroup(hit ? hit.group : x.group);
+            // Если ИИ по ошибке отнёс созданного способностью голема/персонажа/существо к «Предметам» — перенаправляем в «Персонажи» (Characters)
+            if ((gNorm === 'Предметы' || !gNorm) && isAbilityCreatedBeing(x)) {
+                return tplOpts.find(o => o.group === 'Characters')
+                    || tplOpts.find(o => o.group === 'Спутники и творения')
+                    || tplOpts[0];
+            }
+            if (hit) return hit;
+            if (gNorm) {
+                const byGrp = tplOpts.find(o => o.group === gNorm);
+                if (byGrp) return byGrp;
+            }
+            return tplOpts.find(o => o.group === 'Characters') || tplOpts[0];
         };
 
         const items = rawList.map(x => {
@@ -15241,7 +15275,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15260,7 +15294,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16224,6 +16258,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3.1 готов:', S.title);
+        console.log('[HW] HW Engine v21.3.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
