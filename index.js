@@ -1,4 +1,4 @@
-// HW Engine v21.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -7529,11 +7529,16 @@ function queueImg(job) {
     imgChain = imgChain.then(job).catch(e => { console.error('[HW] картинка', e); toast('error', 'Картинка не получена: ' + (e?.message || e)); }).finally(() => { imgBusy--; refreshSoon(); });
     return imgChain;
 }
-async function uploadImgB64(b64) {
+async function uploadImgB64(b64, explicitFmt = '') {
     const c = C();
     let payloadB64 = b64;
-    let fmt = b64.startsWith('/9j/') ? 'jpeg' : (b64.startsWith('UklGR') ? 'webp' : 'png');
-    if (cfg().webpCompress && fmt !== 'webp') {
+    let fmt = String(explicitFmt || '').toLowerCase().replace(/^jpg$/, 'jpeg');
+    if (!fmt) {
+        fmt = b64.startsWith('/9j/') ? 'jpeg'
+            : (b64.startsWith('UklGR') ? 'webp'
+            : (b64.startsWith('R0lGOD') ? 'gif' : 'png'));
+    }
+    if (cfg().webpCompress && fmt !== 'webp' && fmt !== 'gif') {
         const comp = await compressB64ToWebp(b64, { maxSide: 1280, quality: 0.86 });
         if (comp?.b64) { payloadB64 = comp.b64; fmt = comp.fmt; }
     }
@@ -7550,6 +7555,63 @@ async function uploadImgB64(b64) {
         }
     } catch (e) { console.warn('[HW] upload fallback', e); }
     return `data:image/${fmt};base64,${payloadB64}`;
+}
+async function readImageFileToUrl(file) {
+    if (!file) return '';
+    const isImg = /^image\//i.test(file.type || '') || /\.(?:png|jpe?g|webp|gif|bmp|avif)$/i.test(file.name || '');
+    if (!isImg) throw new Error('Выберите файл изображения (PNG, JPG, WEBP, GIF)');
+    const dataUrl = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result || ''));
+        fr.onerror = () => reject(new Error('Не удалось прочитать файл'));
+        fr.readAsDataURL(file);
+    });
+    const m = /^data:image\/([a-z0-9+.-]+);base64,([\s\S]+)$/i.exec(dataUrl);
+    if (!m) throw new Error('Неподдерживаемый формат изображения');
+    let fmt = m[1].toLowerCase().replace(/^jpg$/, 'jpeg');
+    let b64 = m[2];
+    if (!['png', 'jpeg', 'webp', 'gif'].includes(fmt)) {
+        const conv = await compressB64ToWebp(b64, { maxSide: 1600, quality: 0.9 });
+        if (conv?.b64) { b64 = conv.b64; fmt = conv.fmt; }
+        else fmt = 'png';
+    }
+    return await uploadImgB64(b64, fmt);
+}
+function pickLocalImageFile() {
+    return new Promise((resolve) => {
+        const inp = document.createElement('input');
+        inp.type = 'file';
+        inp.accept = 'image/*';
+        inp.style.display = 'none';
+        let settled = false;
+        const finish = (file) => {
+            if (settled) return;
+            settled = true;
+            window.removeEventListener('focus', onFocus);
+            inp.remove();
+            resolve(file || null);
+        };
+        const onFocus = () => setTimeout(() => finish(inp.files?.[0] || null), 400);
+        inp.addEventListener('change', () => finish(inp.files?.[0] || null), { once: true });
+        inp.addEventListener('cancel', () => finish(null), { once: true });
+        document.body.appendChild(inp);
+        window.addEventListener('focus', onFocus, { once: true });
+        inp.click();
+    });
+}
+async function quickUploadEntImage(imgKey, displayTitle) {
+    if (!imgKey) return;
+    const file = await pickLocalImageFile();
+    if (!file) return;
+    toast('info', `Загружаю изображение для «${displayTitle || imgKey}»…`);
+    try {
+        const url = await readImageFileToUrl(file);
+        if (!url) throw new Error('пустой адрес после загрузки');
+        await setImg(imgKey, url);
+        toast('success', `Картинка для «${displayTitle || imgKey}» загружена`);
+    } catch (e) {
+        toast('error', 'Не удалось загрузить картинку: ' + (e?.message || e));
+    }
 }
 
 async function sdGenerate(prompt, size, extraNeg) {
@@ -8696,7 +8758,7 @@ function renderItemTile(e, st) {
             ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${holders.chars.length ? 'У кого / на ком:' : 'Где лежит:'}</span>${whoHtml}${locPill}${holders.explicit ? `<span class='hw-pin-dot' title='Положение зафиксировано вручную / трекером'>📌</span>` : ''}</div>`
             : '';
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать</button><button data-act='img'>Картинка по ссылке</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
     }
     return h + `</div>`;
 }
@@ -8799,8 +8861,10 @@ function renderLocBody(e, attrs, cm, st) {
     const occStrip = curOcc.length
         ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${curOcc.some(o => o.isCaptive) ? 'В комнате:' : 'Кто здесь:'}</span>${renderWhoChips(curOcc, false)}</div>`
         : '';
+    const roomImg = C().chatMetadata?.hw_img?.[`${e.n}::${a.name}`] || '';
     h += `<div class='hw-attr hw-loc-card${ch ? ' chg' : ''}' data-attr='${esc(a.name)}'>${ch ? `<span class='hw-badge'>Изменено за ход</span>` : ''}`
-        + `<div class='hw-attr-n'><span>${esc(displayTitle)}</span><em class='hw-ic'><i class='fa-solid fa-pen' data-act='edit' title='Изменить описание'></i><i class='fa-solid fa-tag' data-act='attr-ren' title='Переименовать вкладку / подвкладку'></i><i class='fa-solid fa-trash-can' data-act='attr-del' title='Удалить этот раздел'></i></em></div>`
+        + `<div class='hw-attr-n'><span>${esc(displayTitle)}</span><em class='hw-ic'><i class='fa-solid fa-image' data-act='loc-img' title='Фото этой комнаты / зоны (загрузить с ПК или по ссылке)'></i><i class='fa-solid fa-pen' data-act='edit' title='Изменить описание'></i><i class='fa-solid fa-tag' data-act='attr-ren' title='Переименовать вкладку / подвкладку'></i><i class='fa-solid fa-trash-can' data-act='attr-del' title='Удалить этот раздел'></i></em></div>`
+        + (roomImg ? `<div class='hw-ent-img hw-loc-room-img'><img src='${esc(safeUrl(roomImg))}' referrerpolicy='no-referrer' alt=''></div>` : '')
         + occStrip
         + (cellM ? renderCellPanel(st, `К${cellM[1]}`, curOcc.length > 0) : '')
         + `<div class='hw-attr-v full' data-act='more'>${rich(sub(a.value), k)}</div>`
@@ -8830,7 +8894,7 @@ function entRow(e, st) {
         const bodyCharPlace = isChar ? (renderCharPlaceBadges(st, e, false) + renderStatusChipsHtml(e, st, { leftStr }) + renderOutfitsStripHtml(e) + renderNpcMemStripHtml(e, { stamp, sub }) + renderCharCellMini(st, e)) : (isQuest ? renderQuestControlsHtml(e, st, { sub, stamp, leftStr }) : '');
         const bodyFxHtml = renderActiveFxList(st, e.n);
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img'>Картинка по ссылке</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
@@ -8871,7 +8935,7 @@ function renderRight(st) {
         const heroStHtml = renderStatusChipsHtml(p, st, { leftStr });
         const heroOutHtml = renderOutfitsStripHtml(p);
         body += `<div data-ent='${esc(p.n)}'>${heroStHtml}${heroOutHtml}${heroFx ? `<div class='hw-ent-fx'>${heroFx}</div>` : ''}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать портрет</button><button data-act='img'>Картинка по ссылке</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать портрет</button><button data-act='img-up' title='Загрузить портрет с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
     } else if (s.tab === 'chars') {
         const { now, recent, old } = classifyChars(st, chars);
         if (now.length) body += `<div class='hw-sec hw-sec-now'>В сцене сейчас <small>${now.length}</small></div>${now.map(e => entRow(e, st)).join('')}`;
@@ -12363,12 +12427,97 @@ async function editTime() {
     if (!parseT(val)) { toast('error', 'Не понял дату. Пример: 1566-09-02 19:41'); return; }
     await mutate(st => { st.time = fmtT(parseT(val)); st.pend = []; processEvents(st, false); processTimers(st, false); });
 }
-async function editImage(entName) {
-    const cur = findState().state.ents.find(x => x.n === entName);
-    if (!cur) return;
-    const val = await ask(`Адрес картинки для «${esc(entName)}» (http… или /user/images/…). Пустая строка — вернуть исходную.`, imgOf(cur), 1);
-    if (val === null) return;
-    await setImg(entName, val.trim());
+async function editImage(imgKey, displayTitle = '') {
+    const c = C();
+    const isRoom = String(imgKey || '').includes('::');
+    const curEnt = isRoom ? null : findState().state.ents.find(x => x.n === imgKey);
+    if (!isRoom && !curEnt) return;
+    const title = displayTitle || (isRoom ? imgKey.replace('::', ' · ') : imgKey);
+    let curUrl = isRoom ? (c.chatMetadata?.hw_img?.[imgKey] || '') : imgOf(curEnt);
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed hw-img-dlg';
+    root.innerHTML = `<h3><i class='fa-solid fa-image'></i> Картинка для «${esc(title)}»</h3>`
+        + `<div class='hw-img-drop' data-im='drop'>`
+        + `<div class='hw-img-prev' data-im='prev'></div>`
+        + `<div class='hw-img-drop-acts'>`
+        + `<button type='button' class='menu_button hw-mb-primary' data-im='pick'><i class='fa-solid fa-upload'></i> Выбрать файл с ПК</button>`
+        + `<button type='button' class='menu_button' data-im='clear'><i class='fa-solid fa-trash-can'></i> Убрать фото</button>`
+        + `</div>`
+        + `<div class='hw-ed-note' style='margin:4px 0 0'>Можно перетащить файл прямо сюда или вставить картинку из буфера (<b>Ctrl + V</b>). Файл сохранится в папку изображений SillyTavern.</div>`
+        + `</div>`
+        + `<label>Или укажите прямую ссылку / путь (/user/images/…)</label>`
+        + `<input class='text_pole' data-im='url' value='${esc(curUrl)}' placeholder='https://… или /user/images/hw-engine/…'>`;
+
+    const urlInp = root.querySelector(`[data-im='url']`);
+    const prevEl = root.querySelector(`[data-im='prev']`);
+    const dropEl = root.querySelector(`[data-im='drop']`);
+    const pickBtn = root.querySelector(`[data-im='pick']`);
+
+    const syncPrev = () => {
+        const u = String(urlInp.value || '').trim();
+        prevEl.innerHTML = u
+            ? `<img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>`
+            : `<div class='hw-img-empty'><i class='fa-regular fa-image'></i><span>Изображение не задано</span></div>`;
+    };
+    const handleFile = async (file) => {
+        if (!file) return;
+        const orig = pickBtn.innerHTML;
+        pickBtn.disabled = true;
+        pickBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Загружаю…`;
+        try {
+            const uploaded = await readImageFileToUrl(file);
+            if (!uploaded) throw new Error('не получен путь к файлу');
+            urlInp.value = uploaded;
+            syncPrev();
+            toast('success', 'Файл загружен — нажмите «Сохранить»');
+        } catch (e) {
+            toast('error', 'Не удалось загрузить файл: ' + (e?.message || e));
+        } finally {
+            pickBtn.disabled = false;
+            pickBtn.innerHTML = orig;
+        }
+    };
+
+    syncPrev();
+    urlInp.addEventListener('input', syncPrev);
+    root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
+    root.addEventListener('click', async (ev) => {
+        if (ev.target.closest(`[data-im='pick']`)) {
+            const f = await pickLocalImageFile();
+            if (f) await handleFile(f);
+        } else if (ev.target.closest(`[data-im='clear']`)) {
+            urlInp.value = '';
+            syncPrev();
+        }
+    });
+    dropEl.addEventListener('dragover', (ev) => { ev.preventDefault(); dropEl.classList.add('over'); });
+    dropEl.addEventListener('dragleave', () => dropEl.classList.remove('over'));
+    dropEl.addEventListener('drop', async (ev) => {
+        ev.preventDefault();
+        dropEl.classList.remove('over');
+        const f = ev.dataTransfer?.files?.[0];
+        if (f) await handleFile(f);
+    });
+    const onPaste = async (ev) => {
+        const items = ev.clipboardData?.items;
+        if (!items) return;
+        for (const it of items) {
+            if (it.type && it.type.startsWith('image/')) {
+                const f = it.getAsFile();
+                if (f) { ev.preventDefault(); await handleFile(f); break; }
+            }
+        }
+    };
+    document.addEventListener('paste', onPaste);
+    let ok = false;
+    try {
+        ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
+    } finally {
+        document.removeEventListener('paste', onPaste);
+    }
+    if (!ok) return;
+    await setImg(imgKey, String(urlInp.value || '').trim());
 }
 async function newEntity() {
     const c = C();
@@ -12391,12 +12540,39 @@ async function newEntity() {
         + `<button type='button' class='menu_button hw-gr-aibtn' data-ne='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
         + `<div class='flex-container'><div class='flex1'><label>Шаблон</label><select class='text_pole' data-ne='tpl'>${tpls.map((t, i) => `<option value='${i}'>${esc(t.title)} (${esc(t.target_group)})</option>`).join('')}</select></div>`
         + `<div class='flex1'><label>Название / имя карточки</label><input class='text_pole' data-ne='name' placeholder='например: Элара — травница или Кольцо Тени'></div></div>`
+        + `<div class='hw-ne-imgrow'><div class='flex1'><label>Картинка (необязательно — можно загрузить с ПК или указать ссылку)</label><input class='text_pole' data-ne='img' placeholder='оставьте пустым или загрузите файл с ПК'></div>`
+        + `<button type='button' class='menu_button' data-ne='img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button>`
+        + `<div class='hw-ne-thumb' data-ne='img-prev'></div></div>`
         + `<div data-ne='fields'></div>`;
     renderFields();
     root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
     root.querySelector(`[data-ne='tpl']`)?.addEventListener('change', (ev) => {
         curTpl = tpls[Number(ev.target.value)] || tpls[0];
         renderFields();
+    });
+    const neImgInp = root.querySelector(`[data-ne='img']`);
+    const neImgPrev = root.querySelector(`[data-ne='img-prev']`);
+    const syncNeThumb = () => {
+        const u = String(neImgInp?.value || '').trim();
+        if (neImgPrev) neImgPrev.innerHTML = u ? `<img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : '';
+    };
+    neImgInp?.addEventListener('input', syncNeThumb);
+    root.querySelector(`[data-ne='img-up']`)?.addEventListener('click', async (ev) => {
+        const btn = ev.currentTarget;
+        const f = await pickLocalImageFile();
+        if (!f) return;
+        const orig = btn.innerHTML;
+        btn.disabled = true;
+        btn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i>`;
+        try {
+            const url = await readImageFileToUrl(f);
+            if (url && neImgInp) { neImgInp.value = url; syncNeThumb(); toast('success', 'Картинка загружена'); }
+        } catch (e) {
+            toast('error', 'Ошибка загрузки: ' + (e?.message || e));
+        } finally {
+            btn.disabled = false;
+            btn.innerHTML = orig;
+        }
     });
     const aiBtn = root.querySelector(`[data-ne='ai-gen']`);
     aiBtn?.addEventListener('click', async () => {
@@ -12444,6 +12620,8 @@ async function newEntity() {
         for (const [k, v] of Object.entries(vals)) setAttr(ent, k, v);
     });
     if (dup) { toast('warning', 'Сущность с таким именем уже есть'); return; }
+    const initImgUrl = String(neImgInp?.value || '').trim();
+    if (initImgUrl) await setImg(nm, initImgUrl);
     openEnts.add(nm);
     cfg().tab = tabForGroup(curTpl.target_group);
     saveCfg();
@@ -13440,7 +13618,8 @@ async function editorDialog() {
             } else {
                 h += inp('Имя карточки', 'name', it.name)
                     + inp('Группа (Characters = «Персонажи», Quests = «Задания»)', 'group', it.group)
-                    + inp('Картинка — ссылка (можно оставить пустой и нарисовать портрет уже в игре)', 'image', it.image)
+                    + `<div class='hw-ne-imgrow'><div class='flex1'>` + inp('Картинка — ссылка или файл с ПК', 'image', it.image) + `</div>`
+                    + `<button type='button' class='menu_button' data-ed='ent-img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button></div>`
                     + `<label class='checkbox_label'><input type='checkbox' data-f='is_player'${it.is_player ? ' checked' : ''}> Это герой игрока (его карточка — на вкладке «Игрок» и в HUD)</label>`;
             }
             const curGroup = T ? it.target_group : it.group;
@@ -13578,6 +13757,21 @@ async function editorDialog() {
                 list().push(cp);
                 sel = sel[0] + (list().length - 1);
                 break;
+            }
+            case 'ent-img-up': {
+                if (!it || isT()) return;
+                (async () => {
+                    const f = await pickLocalImageFile();
+                    if (!f) return;
+                    toast('info', 'Загружаю картинку…');
+                    try {
+                        const url = await readImageFileToUrl(f);
+                        if (url) { it.image = url; draw(); toast('success', 'Картинка загружена в стартовую карточку'); }
+                    } catch (e) {
+                        toast('error', 'Ошибка загрузки: ' + (e?.message || e));
+                    }
+                })();
+                return;
             }
             case 'del': {
                 if (!it) return;
@@ -14347,6 +14541,12 @@ function onClick(ev) {
         case 'editor': editorDialog(); break;
         case 'edit': editAttr(entName, t.closest('[data-attr]')?.dataset.attr); break;
         case 'img': editImage(entName); break;
+        case 'img-up': quickUploadEntImage(entName, entName); break;
+        case 'loc-img': {
+            const attrName = t.closest('[data-attr]')?.dataset.attr;
+            if (entName && attrName) editImage(`${entName}::${attrName}`, `${entName} · ${attrName.replace(/\s+\/\s+/g, ' · ')}`);
+            break;
+        }
         case 'img-hist': imgHistoryDialog(entName); break;
         case 'gen': queueImg(() => genPortrait(entName, true)); break;
         case 'del': {
@@ -14544,7 +14744,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -14563,7 +14763,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.1.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -15515,6 +15715,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v21.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
