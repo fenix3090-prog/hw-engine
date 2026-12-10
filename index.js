@@ -1,4 +1,4 @@
-// HW Engine v21.0 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.0.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -12410,32 +12410,60 @@ function mbCompactRanges(ids) {
     }
     return out;
 }
+function mbParseRangeFromEntry(e) {
+    let s = Number(e?.STMB_start), en = Number(e?.STMB_end);
+    if (!Number.isFinite(s) || !Number.isFinite(en)) {
+        const m = /\(messages?\s*(\d+)\s*[-–]\s*(\d+)\)/i.exec(`${e?.comment || ''} ${e?.content || ''}`);
+        if (m) { s = Number(m[1]); en = Number(m[2]); }
+    }
+    return { start: s, end: en };
+}
+function mbSubtractIntervals(range, blockers) {
+    let segs = [{ start: range.start, end: range.end }];
+    for (const b of blockers || []) {
+        if (!b || b.end < b.start) continue;
+        const next = [];
+        for (const seg of segs) {
+            if (b.end < seg.start || b.start > seg.end) {
+                next.push(seg);
+            } else {
+                if (b.start > seg.start) next.push({ start: seg.start, end: b.start - 1 });
+                if (b.end < seg.end) next.push({ start: b.end + 1, end: seg.end });
+            }
+        }
+        segs = next;
+    }
+    return segs.filter(x => x.end >= x.start);
+}
 function mbAnalyze(bookData) {
     const c = C();
     const chat = c.chat || [];
     const lastId = Math.max(0, chat.length - 1);
     const curChatId = String(c.getCurrentChatId?.() || '').trim();
     const rawEntries = Object.values(bookData?.entries || {});
-    let mbEntries = rawEntries
-        .filter(e => e && !e.disable && (e.stmemorybooks || (Number.isFinite(Number(e.STMB_start)) && Number.isFinite(Number(e.STMB_end)))))
-        .map(e => ({
-            uid: e.uid,
-            title: String(e.comment || `#${e.uid}`),
-            start: Number(e.STMB_start),
-            end: Number(e.STMB_end),
-            chatId: String(e.STMB_chatId || '').trim(),
-        }))
-        .filter(e => Number.isFinite(e.start) && Number.isFinite(e.end) && e.end >= e.start);
 
-    // Если в одной книге хранятся записи разных чатов, берём записи текущего чата (если они есть)
-    if (curChatId) {
-        const sameChat = mbEntries.filter(e => e.chatId === curChatId);
-        if (sameChat.length) mbEntries = sameChat;
-    }
-    mbEntries = mbEntries
-        .filter(e => e.start <= lastId)
+    // STMemoryBooks проверяет пересечения по ВСЕМ записям книги (включая старые ветки/переименования чата и выключенные записи!)
+    const allParsed = rawEntries
+        .filter(e => e && (e.stmemorybooks || Number.isFinite(Number(e.STMB_start)) || /\(messages?\s*\d+\s*[-–]\s*\d+\)/i.test(String(e.comment || ''))))
+        .map(e => {
+            const { start, end } = mbParseRangeFromEntry(e);
+            return {
+                uid: e.uid,
+                title: String(e.comment || `#${e.uid}`),
+                start,
+                end,
+                disabled: !!e.disable,
+                chatId: String(e.STMB_chatId || '').trim(),
+            };
+        })
+        .filter(e => Number.isFinite(e.start) && Number.isFinite(e.end) && e.end >= e.start && e.start <= lastId)
         .map(e => ({ ...e, end: Math.min(e.end, lastId) }))
         .sort((a, b) => (a.start - b.start) || (a.end - b.end));
+
+    // Активные главы: учитываем все включённые записи книги (и текущего чата, и прежнего имени/ветки до переименования)
+    const mbEntries = allParsed.filter(e => !e.disabled);
+    const otherBranchCount = curChatId ? mbEntries.filter(e => e.chatId && e.chatId !== curChatId).length : 0;
+    const disabledOverlapCount = allParsed.filter(e => e.disabled).length;
 
     // Считаем все скрытые сообщения в чате (в SillyTavern скрытые через /hide имеют is_system === true)
     const hiddenIds = [];
@@ -12444,7 +12472,7 @@ function mbAnalyze(bookData) {
     }
     const hiddenSet = new Set(hiddenIds);
 
-    // Строим объединённые покрытые интервалы
+    // Строим объединённые покрытые интервалы по всем активным записям книги
     const merged = [];
     for (const e of mbEntries) {
         const last = merged[merged.length - 1];
@@ -12453,16 +12481,16 @@ function mbAnalyze(bookData) {
     }
     const maxEnd = merged.length ? merged[merged.length - 1].end : -1;
 
-    // 1) Дыры внутри диапазона 0 .. maxEnd
+    // 1) Реальные дыры внутри диапазона 0 .. maxEnd (с вычетом любых выключенных записей, чтобы не ловить Scene overlaps)
     const gaps = [];
     let cursor = 0;
     for (const iv of merged) {
         if (iv.start > cursor) {
-            const s = cursor, e = Math.min(iv.start - 1, lastId);
-            if (e >= s) {
+            const rawGap = { start: cursor, end: Math.min(iv.start - 1, lastId) };
+            for (const subGap of mbSubtractIntervals(rawGap, allParsed)) {
                 let hid = 0;
-                for (let i = s; i <= e; i++) if (hiddenSet.has(i)) hid++;
-                gaps.push({ start: s, end: e, total: e - s + 1, hidden: hid });
+                for (let i = subGap.start; i <= subGap.end; i++) if (hiddenSet.has(i)) hid++;
+                gaps.push({ start: subGap.start, end: subGap.end, total: subGap.end - subGap.start + 1, hidden: hid });
             }
         }
         cursor = Math.max(cursor, iv.end + 1);
@@ -12472,13 +12500,23 @@ function mbAnalyze(bookData) {
     const tailHiddenIds = hiddenIds.filter(id => id > maxEnd);
     const hiddenTail = mbCompactRanges(tailHiddenIds).map(r => ({ ...r, total: r.end - r.start + 1, hidden: r.end - r.start + 1 }));
 
+    // 3) Нескрытые сообщения внутри уже сжатого диапазона 0 .. maxEnd
+    let unhiddenCovered = 0;
+    for (let i = 0; i <= maxEnd; i++) {
+        if (!hiddenSet.has(i)) unhiddenCovered++;
+    }
+
     return {
         totalMsgs: chat.length,
         lastId,
         entries: mbEntries,
+        allEntries: allParsed,
+        otherBranchCount,
+        disabledOverlapCount,
         maxEnd,
         gaps,
         hiddenTail,
+        unhiddenCovered,
         allHiddenRanges: mbCompactRanges(hiddenIds),
         totalHidden: hiddenIds.length,
     };
@@ -12540,8 +12578,11 @@ async function memoryBooksRepairDialog() {
                 + `<span>Скрыто всего: <b>${rep.totalHidden}</b></span>`
                 + `</div>`;
 
+            if (rep.otherBranchCount > 0) {
+                h += `<div class='hw-ed-note' style='margin:6px 0;padding:6px 9px;border-radius:8px;background:rgba(230,185,92,.1);border:1px solid rgba(230,185,92,.3)'>ℹ️ В книге учтено <b>${rep.otherBranchCount}</b> глав от прежнего имени/ветки этого чата (включая начало с #0) — пересобирать их повторно не нужно.</div>`;
+            }
             if (!rep.gaps.length && !rep.hiddenTail.length) {
-                h += `<div class='hw-mb-ok'><i class='fa-solid fa-circle-check'></i> Проблем не найдено: дыр между главами нет, скрытых хвостов после последней записи нет.</div>`;
+                h += `<div class='hw-mb-ok'><i class='fa-solid fa-circle-check'></i> Проблем не найдено: сплошное покрытие 0–${rep.maxEnd}, дыр между главами нет, скрытых хвостов нет.</div>`;
             } else {
                 if (rep.gaps.length) {
                     h += `<h4>Найдены «дыры» в середине книги (${rep.gaps.length})</h4>`
@@ -12562,6 +12603,9 @@ async function memoryBooksRepairDialog() {
                     + tailEntries.map((en, i) => `<div class='hw-mb-tail-row'>${i === 0 ? '<b>Последняя →</b> ' : ''}#${en.uid} «${esc(en.title)}» (сообщения <b>${en.start}–${en.end}</b>)</div>`).join('');
             }
             h += `<div class='hw-mb-acts'>`;
+            if (rep.maxEnd >= 0 && rep.unhiddenCovered > 0) {
+                h += `<button type='button' class='menu_button hw-mb-primary' data-mb='hide-covered' title='Скроет все уже сжатые в главы сообщения (0–${rep.maxEnd}), чтобы не тратить токены'><i class='fa-regular fa-eye-slash'></i> Скрыть сжатые главы (/hide 0-${rep.maxEnd})</button>`;
+            }
             if (lastEntry) {
                 h += `<button type='button' class='menu_button hw-mb-primary' data-mb='pop-last' title='Удалит последнюю запись из World Info и сразу раскроет её сообщения, чтобы их можно было удалить и перегенерировать'><i class='fa-solid fa-rotate-left'></i> Удалить последнюю запись (#${lastEntry.uid}: ${lastEntry.start}–${lastEntry.end}) и раскрыть сообщения</button>`;
             }
@@ -12637,6 +12681,17 @@ async function memoryBooksRepairDialog() {
         } else if (act === 'reload-chat') {
             root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
             await c.reloadCurrentChat();
+        } else if (act === 'hide-covered' && rep && rep.maxEnd >= 0) {
+            btn.disabled = true;
+            try {
+                await c.executeSlashCommandsWithOptions(`/hide 0-${rep.maxEnd}`);
+                await scheduleSaveChat(C);
+                toast('success', `Скрыты сообщения 0–${rep.maxEnd}, уже записанные в Memory Book`);
+                await renderBody();
+            } catch (e) {
+                toast('error', 'Не удалось скрыть сообщения: ' + (e?.message || e));
+                btn.disabled = false;
+            }
         } else if (act === 'unhide-all' && rep) {
             btn.disabled = true;
             try {
@@ -12658,11 +12713,27 @@ async function memoryBooksRepairDialog() {
             const orig = btn.innerHTML;
             btn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Пересобираю…`;
             try {
-                for (let i = 0; i < picked.length; i++) {
-                    const g = picked[i];
-                    if (logEl) logEl.textContent = `Шаг ${i + 1}/${picked.length}: раскрываю и собираю ${g.start}–${g.end}…`;
-                    await mbUnhideRanges([g]);
-                    await c.executeSlashCommandsWithOptions(`/scenememory ${g.start}-${g.end}`);
+                const freshBook = await mbFetchBook(bookName);
+                const freshRep = mbAnalyze(freshBook);
+                // Вычитаем все существующие записи книги и дробим крупные интервалы по 36 сообщений, чтобы избежать Scene overlaps
+                const chunks = [];
+                for (const g of picked) {
+                    for (const cleanSeg of mbSubtractIntervals(g, freshRep.allEntries)) {
+                        for (let s0 = cleanSeg.start; s0 <= cleanSeg.end; s0 += 36) {
+                            chunks.push({ start: s0, end: Math.min(cleanSeg.end, s0 + 35) });
+                        }
+                    }
+                }
+                if (!chunks.length) {
+                    toast('info', 'Все сообщения в выбранных диапазонах уже покрыты существующими главами книги!');
+                    await renderBody();
+                    return;
+                }
+                for (let i = 0; i < chunks.length; i++) {
+                    const ch = chunks[i];
+                    if (logEl) logEl.textContent = `Шаг ${i + 1}/${chunks.length}: раскрываю и собираю ${ch.start}–${ch.end}…`;
+                    await mbUnhideRanges([ch]);
+                    await c.executeSlashCommandsWithOptions(`/scenememory ${ch.start}-${ch.end}`);
                     await new Promise(r => setTimeout(r, 900));
                 }
                 if (rep.hiddenTail.length) {
@@ -14036,7 +14107,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.0.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -14055,7 +14126,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.0.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -15007,6 +15078,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.0 готов:', S.title);
+        console.log('[HW] HW Engine v21.0.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
