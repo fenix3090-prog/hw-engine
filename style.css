@@ -4837,3 +4837,7 @@ body.hw-on #hw-left > * {
 .hw-loc-room-img img{max-height:240px}
 .hw-hud-btns button.hw-btn-hint{border-color:rgba(242,201,76,.65)!important;color:#f8de9a!important;box-shadow:0 0 0 1px rgba(242,201,76,.22) inset}
 .hw-ooc-sum{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+
+.hw-ooc-briefbox{border:1px solid rgba(230,185,92,.45);background:rgba(230,185,92,.09);border-radius:10px;padding:8px 10px;margin:6px 0}
+.hw-diff-card.hw-ooc-main{border-left:3px solid #9ecbff}
+.hw-diff-card.hw-ooc-tech{border-left:3px solid #e6b95c}
