@@ -154,7 +154,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     return { st, restoredExtCount, prologueUsed: !!(opts.insertPrologue !== false && pkg.prologue?.length && chat.length <= 2) };
 }
 
-export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, keepStates = 5, milestoneEvery = 40 } = {}) {
+export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadDataUrl = null, keepStates = 5, milestoneEvery = 40 } = {}) {
     const chat = ctx?.chat || [];
     const md = ctx?.chatMetadata || {};
     const sizeOf = (o) => { try { return JSON.stringify(o || {}).length; } catch (_) { return 0; } };
@@ -208,6 +208,44 @@ export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, keepStates
         }
     }
 
+    // 5. Выгрузка встроенных base64-картинок (data:image/...) на сервер, чтобы .jsonl не раздувался до десятков МБ
+    let offloadedImgs = 0;
+    if (typeof uploadDataUrl === 'function') {
+        const offloadOne = async (val) => {
+            if (typeof val !== 'string' || !val.startsWith('data:image/')) return val;
+            try {
+                const path = await uploadDataUrl(val);
+                if (path && !path.startsWith('data:image/')) { offloadedImgs++; return path; }
+            } catch (_) {}
+            return val;
+        };
+        if (md.hw_img && typeof md.hw_img === 'object') {
+            for (const k of Object.keys(md.hw_img)) md.hw_img[k] = await offloadOne(md.hw_img[k]);
+        }
+        if (md.hw_img_hist && typeof md.hw_img_hist === 'object') {
+            for (const k of Object.keys(md.hw_img_hist)) {
+                if (Array.isArray(md.hw_img_hist[k])) {
+                    for (let j = 0; j < md.hw_img_hist[k].length; j++) {
+                        md.hw_img_hist[k][j] = await offloadOne(md.hw_img_hist[k][j]);
+                    }
+                }
+            }
+        }
+        if (typeof md.hw_bg === 'string') md.hw_bg = await offloadOne(md.hw_bg);
+        if (md.hw_bg_cache && typeof md.hw_bg_cache === 'object') {
+            for (const k of Object.keys(md.hw_bg_cache)) md.hw_bg_cache[k] = await offloadOne(md.hw_bg_cache[k]);
+        }
+        for (const m of chat) {
+            const ents = m?.extra?.hw_state?.ents;
+            if (!Array.isArray(ents)) continue;
+            for (const e of ents) {
+                if (typeof e?.img === 'string' && e.img.startsWith('data:image/')) {
+                    e.img = await offloadOne(e.img);
+                }
+            }
+        }
+    }
+
     await hydrateArchiveAsync(md);
     const afterBytes = sizeOf(chat) + sizeOf(md);
     return {
@@ -217,5 +255,6 @@ export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, keepStates
         prunedStates,
         prunedSwipes,
         compressedItems,
+        offloadedImgs,
     };
 }
