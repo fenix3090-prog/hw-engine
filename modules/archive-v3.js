@@ -1,6 +1,6 @@
 // HW Engine v22.0 — Архив v3: гибридная семантическая память (Qwen3-Embedding-8B + BM25 + концепт-теги + живые цитаты + анти-метагейминг свидетелей)
 // Все плотные векторы хранятся локально в IndexedDB браузера (0 байт в .jsonl и 0 нагрузки на сервер SillyTavern).
-import { firstWord, parseEntityNameParts, stem, ruStem, clamp } from './utils.js';
+import { firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, ruStem, clamp } from './utils.js';
 
 export const DEFAULT_EMB_URL = 'https://api.nano-gpt.com/api/v1/embeddings';
 export const DEFAULT_EMB_MODEL = 'Qwen/Qwen3-Embedding-8B';
@@ -55,12 +55,17 @@ export function buildCharacterNameMatcher(st = null, extraNames = []) {
     const exactFull = new Set();
     const properStems = new Set();
     const properWords = new Set();
+    const numberedBases = new Set();
 
     const addName = (raw) => {
         const s = String(raw || '').trim();
         if (!s || s.length < 2) return;
         const parts = parseEntityNameParts(s);
         if (parts.full.length >= 2) exactFull.add(parts.full);
+        if (parts.index && parts.base) {
+            numberedBases.add(stem(parts.base));
+            numberedBases.add(ruStem(parts.base));
+        }
         if (parts.base && parts.base.length >= 3 && !GENERIC_ROLE_WORDS.has(parts.base)) {
             exactFull.add(parts.base);
         }
@@ -86,7 +91,7 @@ export function buildCharacterNameMatcher(st = null, extraNames = []) {
     }
     for (const nm of extraNames || []) addName(nm);
 
-    return { exactFull, properStems, properWords };
+    return { exactFull, properStems, properWords, numberedBases };
 }
 
 export function isCharacterNameTag(tag, matcher) {
@@ -95,6 +100,11 @@ export function isCharacterNameTag(tag, matcher) {
     if (HERO_PLACEHOLDER_TAGS.has(clean)) return true;
     if (!matcher) return false;
     if (matcher.exactFull.has(clean)) return true;
+    // Нумерованный тег существа/голема («Титан №1», «Голем 2», «Страж III») — это имя конкретного персонажа, не концепт-тег
+    const tp = parseEntityNameParts(clean);
+    if (tp.index && tp.base && (matcher.numberedBases?.has(stem(tp.base)) || matcher.numberedBases?.has(ruStem(tp.base)))) {
+        return true;
+    }
 
     const words = clean.split(/[\s—–\-\/№#]+/).map(w => w.replace(/[^a-zа-яё0-9]/gi, '')).filter(Boolean);
     if (!words.length) return true;
@@ -139,7 +149,7 @@ export function archiveEntryEmbedText(entry) {
     const parts = [];
     if (entry.t) parts.push(`[${String(entry.t).slice(0, 16)}]`);
     if (entry.loc) parts.push(`Локация: ${entry.loc}.`);
-    if (Array.isArray(entry.who) && entry.who.length) parts.push(`Участники: ${entry.who.map(firstWord).join(', ')}.`);
+    if (Array.isArray(entry.who) && entry.who.length) parts.push(`Участники: ${[...new Set(entry.who.map(shortEntityLabel))].join(', ')}.`);
     if (entry.s) parts.push(String(entry.s).trim());
     if (entry.q) parts.push(`Цитата: ${String(entry.q).trim()}`);
     const cleanTags = sanitizeArchiveTags(entry.tags, { who: entry.who || [] });
@@ -531,7 +541,7 @@ export function buildSceneArchiveQuery(list, st, { stripNarr, sub }) {
     const tail = core.slice(-4);
     const lines = [];
     if (st?.loc) lines.push(`Локация: ${st.loc}`);
-    if (Array.isArray(st?.here) && st.here.length) lines.push(`В сцене: ${st.here.map(firstWord).join(', ')}`);
+    if (Array.isArray(st?.here) && st.here.length) lines.push(`В сцене: ${[...new Set(st.here.map(shortEntityLabel))].join(', ')}`);
     for (let i = 0; i < tail.length; i++) {
         const m = tail[i];
         const txt = sub(stripNarr(m.mes || '')).replace(/\s+/g, ' ').trim();
@@ -578,7 +588,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     if (!qStr) return [];
     const qToks = [...new Set(tokenizeRuV3(qStr))];
 
-    const hereStems = new Set((Array.isArray(st?.here) ? st.here : []).map(n => stem(n)).filter(x => x.length >= 3));
+    const hereKeys = new Set((Array.isArray(st?.here) ? st.here : []).map(n => entityKey(n)).filter(x => x.length >= 2));
     const locStem = stem(st?.loc || '');
 
     const idx = buildBm25Index(arc, sub);
@@ -621,7 +631,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
             if (eVec) vecSim = cosineInt16(qVec, eVec);
         }
 
-        const witnessMatch = hereStems.size > 0 && Array.isArray(y.who) && y.who.some(w => hereStems.has(stem(w)));
+        const witnessMatch = hereKeys.size > 0 && Array.isArray(y.who) && y.who.some(w => hereKeys.has(entityKey(w)));
         const locMatch = locStem.length >= 3 && y.loc && stem(y.loc) === locStem;
         const imp = clamp(Number(y.imp) || 2, 1, 5);
 
@@ -681,7 +691,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
 export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
     if (!Array.isArray(items) || !items.length) return '';
     const hereList = Array.isArray(st?.here) ? st.here : [];
-    const hereMap = new Map(hereList.map(nm => [stem(nm), firstWord(nm)]));
+    const hereMap = new Map(hereList.map(nm => [entityKey(nm), shortEntityLabel(nm)]));
 
     const sharedLines = [];
     const heroOnlyLines = [];
@@ -690,7 +700,7 @@ export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
         const whoArr = Array.isArray(x.who) ? x.who : [];
         const presentWitnesses = [];
         for (const w of whoArr) {
-            const matched = hereMap.get(stem(w));
+            const matched = hereMap.get(entityKey(w));
             if (matched && !presentWitnesses.includes(matched)) presentWitnesses.push(matched);
         }
         const pinMark = x.pin ? ' ★' : '';
@@ -703,7 +713,7 @@ export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
         } else if (!hereList.length) {
             sharedLines.push(`• [${dateStr}${locPart}]${pinMark} ${x.s}${quotePart}`);
         } else {
-            const origWho = whoArr.length ? ` (свидетели тогда: ${whoArr.map(firstWord).join(', ')})` : '';
+            const origWho = whoArr.length ? ` (свидетели тогда: ${[...new Set(whoArr.map(shortEntityLabel))].join(', ')})` : '';
             heroOnlyLines.push(`• [${dateStr}${locPart}]${pinMark} ${x.s}${quotePart}${origWho}`);
         }
     }
@@ -870,4 +880,172 @@ export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parseP
         if (typeof onProgress === 'function') onProgress(Math.min(i + BATCH, entries.length), entries.length);
     }
     return enriched;
+}
+
+// ---------- Безопасное обновление старых записей (дедупликация ТОЛЬКО дублей v2 + восстановление свидетелей/цитат и дообогащение уникальных) ----------
+export function upgradeLegacyArchiveEntries(arc, chat, st, { stripNarr, sub, hasName, extraNames = [] }) {
+    if (!Array.isArray(arc) || !arc.length) {
+        return { nextArc: [], removedDups: 0, restoredMeta: 0, needAiEnrich: [], modifiedEntries: [] };
+    }
+    const nameMatcher = buildCharacterNameMatcher(st, extraNames);
+    const npcs = (st?.ents || []).filter(e => e && !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
+    const tokenSetOf = (txt) => new Set(tokenizeRuV3(sub(txt || '')));
+    const overlapRatio = (aSet, bSet) => {
+        if (!aSet.size || !bSet.size) return 0;
+        let hit = 0;
+        for (const t of aSet) if (bSet.has(t)) hit++;
+        return hit / Math.min(aSet.size, bSet.size);
+    };
+    const sameDayKey = (t) => String(t || '').slice(0, 10);
+    const parseMinDiff = (t1, t2) => {
+        if (!t1 || !t2) return Infinity;
+        const d1 = Date.parse(String(t1).replace(' ', 'T'));
+        const d2 = Date.parse(String(t2).replace(' ', 'T'));
+        if (!Number.isFinite(d1) || !Number.isFinite(d2)) return Infinity;
+        return Math.abs(d1 - d2) / 60000;
+    };
+
+    const chatTurns = [];
+    const rawChat = Array.isArray(chat) ? chat : [];
+    let lastUser = '';
+    for (let rawIdx = 0; rawIdx < rawChat.length; rawIdx++) {
+        const m = rawChat[rawIdx];
+        if (!isStoryMessageForArchive(m)) continue;
+        if (m.is_user) { lastUser = sub(stripNarr(m.mes || '')).trim(); continue; }
+        const narr = sub(stripNarr(m.mes || '')).trim();
+        const uTxt = lastUser;
+        lastUser = '';
+        if (narr.length < 30) continue;
+        chatTurns.push({
+            rawIdx,
+            t: m.extra?.hw_state?.time || '',
+            loc: m.extra?.hw_state?.loc || '',
+            here: Array.isArray(m.extra?.hw_state?.here) ? m.extra.hw_state.here.slice(0, 8) : [],
+            uTxt,
+            narr,
+            toks: tokenSetOf(`${uTxt}\n${narr.slice(0, 900)}`),
+        });
+    }
+
+    const isRichV3 = (e) => !!(e && ((e.q && String(e.q).trim().length >= 10) || (Array.isArray(e.tags) && e.tags.length > 0)));
+
+    const richEntries = arc.filter(isRichV3);
+    const richMeta = richEntries.map(e => ({ e, toks: tokenSetOf(`${e.s || ''} ${e.q || ''}`), day: sameDayKey(e.t) }));
+    const dropSet = new Set();
+    const modifiedSet = new Set();
+    let removedDups = 0;
+
+    for (const entry of arc) {
+        if (!entry || isRichV3(entry)) continue;
+        const eToks = tokenSetOf(entry.s || '');
+        const eDay = sameDayKey(entry.t);
+        let dupOf = null;
+        for (const rm of richMeta) {
+            if (Number.isFinite(entry.chatIdx) && Number.isFinite(rm.e.chatIdx) && entry.chatIdx === rm.e.chatIdx) {
+                dupOf = rm.e; break;
+            }
+            const minDiff = parseMinDiff(entry.t, rm.e.t);
+            const ov = overlapRatio(eToks, rm.toks);
+            if (minDiff <= 3 && ov >= 0.36) { dupOf = rm.e; break; }
+            if ((!eDay || !rm.day || eDay === rm.day) && ov >= 0.62) { dupOf = rm.e; break; }
+        }
+        if (dupOf) {
+            if (entry.pin && !dupOf.pin) { dupOf.pin = true; modifiedSet.add(dupOf); }
+            if ((Number(entry.imp) || 2) > (Number(dupOf.imp) || 2)) { dupOf.imp = Number(entry.imp); modifiedSet.add(dupOf); }
+            if (Array.isArray(entry.who) && entry.who.length) {
+                const curWho = Array.isArray(dupOf.who) ? dupOf.who : [];
+                const curKeys = new Set(curWho.map(entityKey));
+                for (const w of entry.who) {
+                    const k = entityKey(w);
+                    if (k && !curKeys.has(k)) { curWho.push(w); curKeys.add(k); modifiedSet.add(dupOf); }
+                }
+                dupOf.who = curWho.slice(0, 8);
+            }
+            dropSet.add(entry);
+            removedDups++;
+        }
+    }
+
+    const nextArc = arc.filter(e => e && !dropSet.has(e));
+    let restoredMeta = 0;
+    const needAiEnrich = [];
+
+    for (const entry of nextArc) {
+        let changed = false;
+
+        if (Array.isArray(entry.who) && entry.who.length) {
+            const normWho = [];
+            const seenK = new Set();
+            for (const w of entry.who) {
+                const canon = npcs.find(n => sameEntityName(n.n, w))?.n || w;
+                const k = entityKey(canon);
+                if (k && !seenK.has(k)) { seenK.add(k); normWho.push(canon); }
+            }
+            if (normWho.length !== entry.who.length || normWho.some((w, wi) => w !== entry.who[wi])) {
+                entry.who = normWho;
+                changed = true;
+            }
+        }
+
+        const needsQuote = !String(entry.q || '').trim();
+        const needsWho = !Array.isArray(entry.who) || !entry.who.length;
+        if ((needsQuote || needsWho) && chatTurns.length) {
+            let bestTurn = null;
+            if (Number.isFinite(entry.chatIdx)) {
+                bestTurn = chatTurns.find(ct => ct.rawIdx === entry.chatIdx) || null;
+            }
+            if (!bestTurn) {
+                const eToks = tokenSetOf(entry.s || '');
+                let bestScore = 0;
+                for (const ct of chatTurns) {
+                    const mDiff = parseMinDiff(entry.t, ct.t);
+                    const ov = overlapRatio(eToks, ct.toks);
+                    const sc = ov + (mDiff <= 3 ? 0.35 : (mDiff <= 20 ? 0.15 : 0));
+                    if (sc > bestScore && ov >= 0.42) { bestScore = sc; bestTurn = ct; }
+                }
+            }
+            if (bestTurn) {
+                if (needsQuote) {
+                    const qNew = extractLiveQuoteFromTurn(bestTurn.uTxt, bestTurn.narr, 260);
+                    if (qNew) { entry.q = qNew; changed = true; }
+                }
+                if (needsWho) {
+                    const fromTurn = bestTurn.here.length
+                        ? bestTurn.here
+                        : npcs.filter(e => hasName(`${bestTurn.uTxt}\n${bestTurn.narr}`, e.n)).map(e => e.n);
+                    if (fromTurn.length) { entry.who = fromTurn.slice(0, 8); changed = true; }
+                }
+                if (!entry.loc && bestTurn.loc) { entry.loc = bestTurn.loc; changed = true; }
+                if (!Number.isFinite(entry.chatIdx)) { entry.chatIdx = bestTurn.rawIdx; }
+                entry._rawTurn = `${bestTurn.uTxt ? `ИГРОК: ${bestTurn.uTxt.slice(0, 350)}\n` : ''}СЦЕНА: ${bestTurn.narr.slice(0, 850)}`;
+            }
+        }
+
+        if (!Array.isArray(entry.who) || !entry.who.length) {
+            const blob = `${entry.s || ''}\n${entry.q || ''}`;
+            const foundWho = npcs.filter(e => hasName(blob, e.n)).map(e => e.n).slice(0, 8);
+            if (foundWho.length) {
+                entry.who = foundWho;
+                changed = true;
+            }
+        }
+
+        if (Array.isArray(entry.tags) && entry.tags.length) {
+            const cleanT = sanitizeArchiveTags(entry.tags, { who: entry.who || [], matcher: nameMatcher });
+            if (cleanT.length !== entry.tags.length || cleanT.some((t, ti) => t !== entry.tags[ti])) {
+                entry.tags = cleanT;
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            restoredMeta++;
+            modifiedSet.add(entry);
+        }
+        if (!Array.isArray(entry.tags) || !entry.tags.length) {
+            needAiEnrich.push(entry);
+        }
+    }
+
+    return { nextArc, removedDups, restoredMeta, needAiEnrich, modifiedEntries: [...modifiedSet] };
 }

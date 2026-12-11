@@ -1,6 +1,6 @@
 // HW Engine v20.5 — Многослойная память для длинных кампаний (1000+ ходов):
 // личная память NPC со свидетелями, несгораемые якоря, дневные дайджесты без двойного сжатия, Канон мира, Recall v2 и gzip-архив.
-import { esc, firstWord, stem, clamp } from './utils.js';
+import { esc, firstWord, shortEntityLabel, stem, clamp } from './utils.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 export function ensureMemoryV2(st) {
@@ -399,7 +399,7 @@ export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp,
         for (const [dNum, entries] of [...byDay.entries()].sort((a, b) => a[0] - b[0])) {
             const meaningful = entries.filter(x => (x.imp ?? 2) >= 2 || x.pin);
             const src = meaningful.length ? meaningful : entries;
-            const txt = await pack(src.map(x => `${stamp(x.t)}${x.who?.length ? ` [${x.who.map(firstWord).join(', ')}]` : ''} — ${x.s}`).join('\n'), `Записи за День ${dNum}:`);
+            const txt = await pack(src.map(x => `${stamp(x.t)}${x.who?.length ? ` [${[...new Set(x.who.map(shortEntityLabel))].join(', ')}]` : ''} — ${x.s}`).join('\n'), `Записи за День ${dNum}:`);
             if (txt.length > 30) {
                 const exist = st.days.find(dd => dd.day === dNum);
                 const dateStr = String(entries[0]?.t || '').slice(0, 10);

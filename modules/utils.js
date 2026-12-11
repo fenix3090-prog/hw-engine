@@ -83,22 +83,85 @@ export function sameEntityName(entName, queryName) {
     return false;
 }
 
+const INDEX_TO_ROMAN = { '1': 'i', '2': 'ii', '3': 'iii', '4': 'iv', '5': 'v', '6': 'vi', '7': 'vii', '8': 'viii', '9': 'ix', '10': 'x' };
+const INDEX_TO_ORD_STEM = { '1': 'перв', '2': 'втор', '3': 'трет', '4': 'четв[её]рт', '5': 'пят' };
+
+export function shortEntityLabel(name) {
+    const raw = String(name ?? '').trim();
+    if (!raw) return '';
+    const p = parseEntityNameParts(raw);
+    if (p.index && p.base) {
+        const noParen = raw.replace(/\s*\([^)]*\)\s*/g, ' ').trim();
+        const mNum = /^(.+?)\s*(№|#|no\.?|n°)?\s*0*\d+\s*$/i.exec(noParen);
+        if (mNum) {
+            const sign = mNum[2] ? (mNum[2] === '#' ? '#' : '№') : '№';
+            return `${firstWord(mNum[1])} ${sign}${p.index}`;
+        }
+        const mRom = /^(.+?)[\s—–\-]+(i|ii|iii|iv|v|vi|vii|viii|ix|x)$/i.exec(noParen);
+        if (mRom) return `${firstWord(mRom[1])} ${mRom[2].toUpperCase()}`;
+        const mLet = /^(.+?)(?:[\s—–\-]+(?:№|#)?|(?:№|#))\s*([а-яa-z])\s*$/i.exec(noParen);
+        if (mLet) return `${firstWord(mLet[1])}-${mLet[2].toUpperCase()}`;
+        return `${firstWord(raw)} №${p.index}`;
+    }
+    return firstWord(raw);
+}
+
 export function stem(n) {
     const w = firstWord(n).toLowerCase();
     return (w.length >= 4 && 'аяоеёуюыиьй'.includes(w[w.length - 1])) ? w.slice(0, -1) : w;
 }
 
+export function entityKey(name) {
+    const p = parseEntityNameParts(name);
+    if (!p.full) return '';
+    if (p.index) return `${stem(p.base || p.first)}#${p.index}`;
+    return stem(p.first);
+}
+
 const _hasNameReCache = new Map();
 export function hasName(text, name) {
-    const st = stem(name);
-    if (!st || !text) return false;
-    let re = _hasNameReCache.get(st);
-    if (!re) {
+    if (!text || !name) return false;
+    const p = parseEntityNameParts(name);
+    const st = stem(p.index ? (p.base || p.first) : name);
+    if (!st) return false;
+
+    let baseRe = _hasNameReCache.get(st);
+    if (!baseRe) {
         if (_hasNameReCache.size > 500) _hasNameReCache.clear();
-        re = new RegExp(`(?:^|[^а-яёa-z0-9_])${escRe(st)}`, 'i');
-        _hasNameReCache.set(st, re);
+        baseRe = new RegExp(`(?:^|[^а-яёa-z0-9_])${escRe(st)}`, 'i');
+        _hasNameReCache.set(st, baseRe);
     }
-    return re.test(text);
+    if (!baseRe.test(text)) return false;
+
+    // Для нумерованных сущностей («Титан №1», «Голем #2», «Страж III») различаем конкретный номер и множественное число («Титанам»)
+    if (p.index) {
+        const idxEsc = escRe(p.index);
+        const rom = INDEX_TO_ROMAN[p.index] || '';
+        const ord = INDEX_TO_ORD_STEM[p.index] || '';
+        const stEsc = escRe(st);
+        const idxRe = new RegExp(`(?:^|[^а-яёa-z0-9_])${stEsc}[а-яёa-z]{0,5}\\s*(?:№|#|no\\.?|n°|-)?\\s*0*${idxEsc}(?:[^а-яёa-z0-9]|$)`, 'i');
+        if (idxRe.test(text)) return true;
+        if (rom) {
+            const romRe = new RegExp(`(?:^|[^а-яёa-z0-9_])${stEsc}[а-яёa-z]{0,5}[\\s—–-]+${rom}(?:[^а-яёa-z0-9]|$)`, 'i');
+            if (romRe.test(text)) return true;
+        }
+        if (ord) {
+            const ordRe = new RegExp(`(?:(?:^|[^а-яёa-z0-9_])${ord}[а-яё]{1,4}\\s+${stEsc}|${stEsc}[а-яёa-z]{0,5}\\s+${ord}[а-яё]{1,4})`, 'i');
+            if (ordRe.test(text)) return true;
+        }
+        // Перечисление вроде «Титаны №1 и №2» или «Титан №1, №2»
+        const nearSignRe = new RegExp(`${stEsc}[а-яёa-z]{0,5}[^.\\n]{0,36}(?:№|#)\\s*0*${idxEsc}(?:[^0-9]|$)`, 'i');
+        if (nearSignRe.test(text)) return true;
+        // Множественное число («Титаны», «Титанам», «Титанов», «Титанами», «Титанах») без указания конкретных чужих номеров сразу после
+        const pluralRe = new RegExp(`(?:^|[^а-яёa-z0-9_])${stEsc}(?:ы|и|ов|ев|ам|ям|ами|ями|ах|ях)(?:[^а-яёa-z0-9]|$)`, 'i');
+        if (pluralRe.test(text)) {
+            const pluralWithSpecificOther = new RegExp(`${stEsc}(?:ы|и|ов|ев|ам|ям|ами|ями|ах|ях)\\s*(?:№|#|no\\.?|n°)\\s*0*\\d+`, 'i');
+            if (!pluralWithSpecificOther.test(text)) return true;
+        }
+        return false;
+    }
+
+    return true;
 }
 
 const _negMentionReCache = new Map();
