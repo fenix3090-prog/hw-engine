@@ -1,5 +1,5 @@
 // HW Engine v19.2 — Симуляция мира: погода, казна и ресурсы, распорядок NPC, фракции, броски кубиков, Доктор карточек, экспорт книги
-import { esc, firstWord } from './utils.js';
+import { esc, firstWord, parseEntityNameParts } from './utils.js';
 
 export const WEATHER_TYPES = [
     { id: 'clear', label: 'Ясно', icon: 'fa-sun', tempDelta: 0, desc: 'Ясное небо, ровный ветер и хорошая видимость.' },
@@ -152,18 +152,19 @@ export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer })
 
     for (const e of ents) {
         if (e.g === 'Локации' || e.g === 'Предметы') continue;
-        const fw = firstWord(e.n).toLowerCase();
-        if (fw.length >= 3) {
-            if (seenNames.has(fw)) {
+        const parts = parseEntityNameParts(e.n);
+        const key = parts.index ? `${parts.base}#${parts.index}` : parts.first;
+        if (key.length >= 2) {
+            if (seenNames.has(key)) {
                 issues.push({
                     id: `dup_${e.n}`,
                     sev: 'warn',
                     fixable: false,
-                    title: `Возможный дубликат персонажа: «${seenNames.get(fw)}» и «${e.n}»`,
-                    desc: 'Две карточки с одинаковым первым именем могут путать рассказчика. Лишнюю можно удалить вручную.',
+                    title: `Возможный дубликат персонажа: «${seenNames.get(key)}» и «${e.n}»`,
+                    desc: 'Две карточки с одинаковым именем могут путать рассказчика. Лишнюю можно удалить вручную.',
                 });
             } else {
-                seenNames.set(fw, e.n);
+                seenNames.set(key, e.n);
             }
         }
     }

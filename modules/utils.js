@@ -14,6 +14,75 @@ export function clone(o) {
 
 export const firstWord = (n) => String(n).trim().split(/[\s—–\-\/]+/)[0] || String(n);
 
+const ROMAN_IDX_MAP = { i: '1', ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10' };
+const ORD_IDX_MAP = {
+    'первый': '1', 'первая': '1', 'первое': '1',
+    'второй': '2', 'вторая': '2', 'второе': '2',
+    'третий': '3', 'третья': '3', 'третье': '3',
+    'четвертый': '4', 'четвёртый': '4', 'четвертая': '4', 'четвёртая': '4', 'четвертое': '4', 'четвёртое': '4',
+    'пятый': '5', 'пятая': '5', 'пятое': '5',
+};
+
+export function parseEntityNameParts(raw) {
+    const clean = String(raw ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!clean) return { full: '', first: '', base: '', index: '', words: [] };
+    const noParen = clean.replace(/\s*\([^)]*\)\s*/g, ' ').replace(/\s+/g, ' ').trim();
+    const words = noParen.split(/[\s—–\-\/]+/).filter(Boolean);
+    const first = words[0] || clean;
+    let index = '';
+    let base = noParen;
+
+    // 1. Номер в конце: «Голем №1», «Голем #2», «Голем 3», «№1»
+    const mNumEnd = /^(.*?)(?:[\s—–\-\/]*)(?:№|#|no\.?|n°)?\s*0*(\d+)\s*$/i.exec(noParen);
+    if (mNumEnd) {
+        base = mNumEnd[1].trim();
+        index = String(parseInt(mNumEnd[2], 10));
+    } else {
+        // 2. Римская цифра в конце: «Голем II», «Страж III»
+        const mRom = /^(.+?)[\s—–\-]+(i|ii|iii|iv|v|vi|vii|viii|ix|x)$/i.exec(noParen);
+        if (mRom && ROMAN_IDX_MAP[mRom[2].toLowerCase()]) {
+            base = mRom[1].trim();
+            index = ROMAN_IDX_MAP[mRom[2].toLowerCase()];
+        } else {
+            // 3. Порядковое числительное в начале или конце: «Первый голем» / «Голем второй»
+            const wFirst = words[0] || '';
+            const wLast = words[words.length - 1] || '';
+            if (words.length >= 2 && ORD_IDX_MAP[wFirst]) {
+                index = ORD_IDX_MAP[wFirst];
+                base = words.slice(1).join(' ');
+            } else if (words.length >= 2 && ORD_IDX_MAP[wLast]) {
+                index = ORD_IDX_MAP[wLast];
+                base = words.slice(0, -1).join(' ');
+            } else {
+                // 4. Буквенный индекс через №/# или дефис: «Голем-А», «Голем №Б», «№А»
+                const mLet = /^(.*?)(?:[\s—–\-]+(?:№|#)?|(?:№|#))\s*([а-яa-z])\s*$/i.exec(noParen);
+                if (mLet && (!mLet[1].trim() || mLet[1].trim().length >= 2)) {
+                    base = mLet[1].trim();
+                    index = mLet[2].toLowerCase();
+                }
+            }
+        }
+    }
+    return { full: clean, first, base, index, words };
+}
+
+export function sameEntityName(entName, queryName) {
+    const a = parseEntityNameParts(entName);
+    const b = parseEntityNameParts(queryName);
+    if (!a.full || !b.full) return false;
+    if (a.full === b.full) return true;
+    // Если у хотя бы одной из карточек есть порядковый номер/индекс (№1, №2, #3, II, Первый и т.д.) —
+    // совпадение возможно ТОЛЬКО при одинаковом индексе и совпадающей основе имени!
+    if (a.index || b.index) {
+        return a.index === b.index && a.base === b.base;
+    }
+    // Без индексов: сокращение по первому слову («Роза» ↔ «Роза Сильвер») работает только если одно из имён состоит из 1 слова
+    if (a.words.length === 1 || b.words.length === 1) {
+        return a.first === b.first;
+    }
+    return false;
+}
+
 export function stem(n) {
     const w = firstWord(n).toLowerCase();
     return (w.length >= 4 && 'аяоеёуюыиьй'.includes(w[w.length - 1])) ? w.slice(0, -1) : w;
