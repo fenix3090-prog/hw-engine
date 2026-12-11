@@ -1,4 +1,4 @@
-// HW Engine v21.5 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.6 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -5745,8 +5745,8 @@ function updateGrimBadge() {
         badge.remove();
     }
 }
-function ingestGrimoireFromPatch(arr) {
-    if (!cfg().autoGrimoire || !Array.isArray(arr) || !arr.length) return [];
+function ingestGrimoireFromPatch(arr, opt = {}) {
+    if ((!opt.force && !cfg().autoGrimoire) || !Array.isArray(arr) || !arr.length) return [];
     const list = ensureGrimoire();
     const added = [];
     for (const raw of arr) {
@@ -5770,9 +5770,9 @@ function ingestGrimoireFromPatch(arr) {
             name,
             short: short || clampSentences(full, 1, 120),
             full: full || short,
-            fav: false,
-            pending: true,
-            src: 'ai',
+            fav: !!raw.fav,
+            pending: opt.autoApprove ? false : (raw.pending !== false),
+            src: opt.autoApprove ? 'user' : 'ai',
             uses: 0,
             createdAt: Date.now() + added.length,
         };
@@ -11267,7 +11267,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.5</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.6</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -15304,7 +15304,29 @@ async function runStory(cmd, value) {
     await C().executeSlashCommandsWithOptions('/trigger');
 }
 const _oocHistoryByChat = new Map();
-const _oocPrefs = { ai: 'tech', patch: true };
+const _oocUndoStack = [];
+const _oocPrefs = { ai: 'tech', patch: true, autoApply: false };
+const OOC_SAFE_SETTINGS_KEYS = new Set([
+    'customRules', 'mindRead', 'mindReadBarrier', 'strictPowers', 'powerTriggers',
+    'antiParanoia', 'antiSlop', 'canonGuard', 'ruleSycophancy', 'ruleMagic', 'ruleRealism',
+    'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'confirmAutoCreate', 'autoGrimoire',
+    'autoUpdate', 'memory', 'recall', 'keepMsgs', 'recallMax', 'tokenBudget', 'maxTokens',
+    'depth', 'pov', 'heroAct', 'tense', 'len', 'style', 'genericWorld', 'showHidden',
+    'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore',
+    'sugFold', 'sugHover', 'thoughtEm', 'optAutoFold', 'fallbackOpts',
+]);
+const OOC_KNOWN_PATCH_KEYS = new Set([
+    'set', 'create', 'delete', 'rename', 'move', 'del_attr', 'attr_meta', 'entity_flags',
+    'statuses', 'quests_edit', 'time', 'loc', 'mood', 'present', 'timers', 'fx', 'cells', 'map',
+    'weather', 'eco', 'factions', 'rumors', 'quests', 'log', 'log_delete', 'npc_knows',
+    'npc_knows_remove', 'npc_mem_add', 'npc_mem_remove', 'lore_add', 'lore_delete',
+    'anchor_add', 'anchor_delete', 'base', 'secrets', 'tactical', 'notes', 'director_note',
+    'macros_add', 'macros_delete', 'settings', 'actions',
+    'grimoire_add', 'grimoire_edit', 'grimoire_update', 'grimoire_delete', 'grimoire_remove',
+    'grimoire_approve', 'grimoire_sub_add', 'grimoire_sub_delete',
+    'templates_add', 'templates_edit', 'templates_delete',
+]);
+
 function loadOocHistory(chatKey) {
     if (_oocHistoryByChat.has(chatKey)) return _oocHistoryByChat.get(chatKey);
     let arr = [];
@@ -15330,11 +15352,1001 @@ function formatOocDialogueHistory(prevMsgs) {
         let body = String(m.text || '').trim().slice(0, 1800);
         if (m.patch) {
             const stLbl = m.applied ? 'УЖЕ ПРИМЕНЁН' : 'ЧЕРНОВИК, ЕЩЁ НЕ ПРИМЕНЁН';
-            body += `\n[Предложенный блок <hw_patch> — ${stLbl}]: ${JSON.stringify(m.patch).slice(0, 2200)}`;
+            body += `\n[Предложенный блок <hw_patch> — ${stLbl}]: ${JSON.stringify(m.patch).slice(0, 2600)}`;
         }
         return `${who}:\n${body}`;
     }).join('\n\n---\n\n');
 }
+function mergeOocPatches(target, src) {
+    if (!src || typeof src !== 'object') return target;
+    for (const [k, v] of Object.entries(src)) {
+        if (Array.isArray(v)) {
+            target[k] = Array.isArray(target[k]) ? [...target[k], ...v] : [...v];
+        } else if (v && typeof v === 'object' && target[k] && typeof target[k] === 'object' && !Array.isArray(target[k])) {
+            target[k] = { ...target[k], ...v };
+        } else {
+            target[k] = v;
+        }
+    }
+    return target;
+}
+function extractOocPatchFromResponse(rawText) {
+    let text = String(rawText ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+    let patch = null;
+    let rawPatch = '';
+    let patchError = '';
+
+    // 1. Все закрытые блоки <hw_patch>...</hw_patch>
+    const closedRe = /<hw_patch>([\s\S]*?)<\/hw_patch>/gi;
+    const closedBlocks = [];
+    let m;
+    while ((m = closedRe.exec(text)) !== null) closedBlocks.push(m[1]);
+    if (closedBlocks.length) {
+        rawPatch = closedBlocks.join('\n').trim();
+        text = text.replace(/<hw_patch>[\s\S]*?<\/hw_patch>/gi, '').trim();
+        const merged = {};
+        let okAny = false;
+        for (const blk of closedBlocks) {
+            try {
+                const parsed = parsePatch(blk);
+                if (parsed && typeof parsed === 'object') {
+                    mergeOocPatches(merged, parsed);
+                    okAny = true;
+                }
+            } catch (e) {
+                patchError = String(e?.message || e);
+            }
+        }
+        if (okAny) {
+            patch = enrichPatchWithGrimoireTags(merged);
+            patchError = '';
+        }
+    }
+
+    // 2. Незакрытый <hw_patch>{... (если ответ оборвался по лимиту токенов)
+    if (!patch && /<hw_patch>/i.test(text)) {
+        const openM = /<hw_patch>([\s\S]*)$/i.exec(text);
+        if (openM) {
+            rawPatch = openM[1].trim();
+            text = text.slice(0, openM.index).trim();
+            try {
+                const parsed = parsePatch(rawPatch);
+                if (parsed && typeof parsed === 'object') patch = enrichPatchWithGrimoireTags(parsed);
+            } catch (e) {
+                patchError = String(e?.message || e);
+            }
+        }
+    }
+
+    // 3. Резервный поиск fenced ```json ... ``` с известными ключами HW Engine (если ИИ забыл обёртку <hw_patch>)
+    if (!patch && !patchError) {
+        const codeRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+        let cm;
+        while ((cm = codeRe.exec(text)) !== null) {
+            const cand = cm[1].trim();
+            if (!cand.startsWith('{')) continue;
+            try {
+                const parsed = parsePatch(cand);
+                if (parsed && typeof parsed === 'object' && Object.keys(parsed).some(k => OOC_KNOWN_PATCH_KEYS.has(k))) {
+                    patch = enrichPatchWithGrimoireTags(parsed);
+                    rawPatch = cand;
+                    text = (text.slice(0, cm.index) + text.slice(cm.index + cm[0].length)).trim();
+                    break;
+                }
+            } catch (_) {}
+        }
+    }
+
+    return { text, patch, rawPatch, patchError };
+}
+function summarizeOocPatch(p) {
+    if (!p || typeof p !== 'object') return [];
+    const out = [];
+    const len = (v) => (Array.isArray(v) ? v.length : (v && typeof v === 'object' ? Object.keys(v).length : 0));
+    const gAdd = len(p.grimoire_add);
+    const gEd = len(p.grimoire_edit) + len(p.grimoire_update);
+    const gDel = len(p.grimoire_delete) + len(p.grimoire_remove);
+    const gApp = p.grimoire_approve === 'all' ? 'все' : len(p.grimoire_approve);
+    const gSub = len(p.grimoire_sub_add) + len(p.grimoire_sub_delete);
+    if (gAdd || gEd || gDel || gApp || gSub) {
+        const gp = [];
+        if (gAdd) gp.push(`+${gAdd}`);
+        if (gEd) gp.push(`✎${gEd}`);
+        if (gDel) gp.push(`−${gDel}`);
+        if (gApp) gp.push(`✓${gApp}`);
+        if (gSub) gp.push(`разд:${gSub}`);
+        out.push(`Гримуар (${gp.join(', ')})`);
+    }
+    const cAdd = len(p.create), cEd = len(p.set), cDel = len(p.delete), cMv = len(p.move), cRn = len(p.rename);
+    if (cAdd || cEd || cDel || cMv || cRn || len(p.del_attr) || len(p.attr_meta) || len(p.entity_flags)) {
+        const cp = [];
+        if (cAdd) cp.push(`+${cAdd}`);
+        if (cEd) cp.push(`✎${cEd}`);
+        if (cMv) cp.push(`перенос:${cMv}`);
+        if (cRn) cp.push(`имя:${cRn}`);
+        if (cDel) cp.push(`−${cDel}`);
+        if (len(p.del_attr)) cp.push(`−поля:${len(p.del_attr)}`);
+        if (len(p.attr_meta)) cp.push(`мета:${len(p.attr_meta)}`);
+        out.push(`Карточки (${cp.join(', ') || 'правки'})`);
+    }
+    if (len(p.fx)) out.push(`Трекер эффектов (${len(p.fx)})`);
+    if (p.timers) out.push('Таймеры');
+    if (len(p.npc_knows) || len(p.npc_knows_remove) || len(p.npc_mem_add) || len(p.npc_mem_remove)) out.push('Память/Знания NPC');
+    if (len(p.lore_add) || len(p.lore_delete) || len(p.anchor_add) || len(p.anchor_delete) || p.log || len(p.log_delete)) out.push('Канон/Хроника');
+    if (len(p.templates_add) || len(p.templates_edit) || len(p.templates_delete)) out.push('Шаблоны карточек');
+    if (p.cells) out.push('Подвал К1–К6');
+    if (p.map) out.push('Карта мира');
+    if (p.base) out.push('База/Персонал');
+    if (p.secrets) out.push('Журнал тайн');
+    if (p.tactical) out.push('Тактика');
+    if (p.weather || p.eco || p.factions || p.rumors || p.quests || len(p.quests_edit)) out.push('Симуляция/Задания');
+    if (len(p.statuses)) out.push('Статусы');
+    if (p.notes || p.director_note || len(p.macros_add) || len(p.macros_delete)) out.push('Заметки/Макросы');
+    if (p.settings && typeof p.settings === 'object' && Object.keys(p.settings).length) out.push(`Настройки (${Object.keys(p.settings).length})`);
+    if (p.time || p.loc || p.mood || Array.isArray(p.present)) out.push('Время/Сцена');
+    if (len(p.actions)) out.push(`Действия (${len(p.actions)})`);
+    return out;
+}
+function findGrimEntryForOoc(list, ref) {
+    if (!Array.isArray(list) || !ref) return null;
+    if (typeof ref === 'string') {
+        const q = ref.trim();
+        if (!q) return null;
+        return list.find(x => x.id === q)
+            || list.find(x => String(x.name || '').trim().toLowerCase() === q.toLowerCase())
+            || list.find(x => grimNameSimilar(x.name, q))
+            || null;
+    }
+    const id = String(ref.id || '').trim();
+    const nm = String(ref.name || ref.old_name || '').trim();
+    if (id) {
+        const byId = list.find(x => x.id === id);
+        if (byId) return byId;
+    }
+    if (nm) {
+        return list.find(x => String(x.name || '').trim().toLowerCase() === nm.toLowerCase())
+            || list.find(x => grimNameSimilar(x.name, nm))
+            || null;
+    }
+    return null;
+}
+function applyOocGrimoirePatch(p) {
+    const stats = { added: 0, edited: 0, deleted: 0, approved: 0, subs: 0 };
+    if (!p || typeof p !== 'object') return stats;
+    const list = ensureGrimoire();
+    let changed = false;
+    let tagsChanged = false;
+
+    // 1. Пользовательские подвкладки Гримуара
+    if (Array.isArray(p.grimoire_sub_add)) {
+        const cs = cfg().grimCustomSubs = (cfg().grimCustomSubs && typeof cfg().grimCustomSubs === 'object') ? cfg().grimCustomSubs : {};
+        for (const raw of p.grimoire_sub_add) {
+            if (!raw || typeof raw !== 'object') continue;
+            const aObj = grimAspectOf(raw.aspect) || GRIM_SCHEMA[0];
+            const nm = String(raw.name || '').trim().slice(0, 40);
+            if (!nm || grimSubsFor(aObj).some(s => s.name.toLowerCase() === nm.toLowerCase())) continue;
+            const tag = (String(raw.tag || '').trim() || nm).toUpperCase().slice(0, 24);
+            const desc = String(raw.desc || '').trim() || `${nm} — пользовательская категория эффектов.`;
+            cs[aObj.id] = Array.isArray(cs[aObj.id]) ? cs[aObj.id] : [];
+            cs[aObj.id].push({ name: nm, tag, desc, custom: true });
+            stats.subs++;
+            changed = true;
+            tagsChanged = true;
+        }
+    }
+    if (Array.isArray(p.grimoire_sub_delete)) {
+        for (const raw of p.grimoire_sub_delete) {
+            const nm = String(typeof raw === 'string' ? raw : (raw?.name || '')).trim();
+            if (!nm) continue;
+            const aObj = (typeof raw === 'object' && raw?.aspect) ? grimAspectOf(raw.aspect) : null;
+            const aspects = aObj ? [aObj] : GRIM_SCHEMA;
+            for (const a of aspects) {
+                const arr = cfg().grimCustomSubs?.[a.id];
+                if (!Array.isArray(arr)) continue;
+                const before = arr.length;
+                cfg().grimCustomSubs[a.id] = arr.filter(s => s.name.toLowerCase() !== nm.toLowerCase());
+                if (cfg().grimCustomSubs[a.id].length !== before) {
+                    for (const it of list) {
+                        if (it.aspect === a.id && String(it.sub || '').toLowerCase() === nm.toLowerCase()) it.sub = a.subs[0].name;
+                    }
+                    stats.subs++;
+                    changed = true;
+                    tagsChanged = true;
+                }
+            }
+        }
+    }
+
+    // 2. Добавление новых эффектов в Гримуар (ВСЕГДА работает из OOC, независимо от autoGrimoire; если уже есть — обновляет!)
+    if (Array.isArray(p.grimoire_add)) {
+        for (const raw of p.grimoire_add) {
+            if (!raw || typeof raw !== 'object') continue;
+            const name = String(raw.name ?? '').trim().replace(/^[«"']+|[»"']+$/g, '').slice(0, 80);
+            if (!name) continue;
+            const short = String(raw.short ?? '').trim().slice(0, 180);
+            const full = String(raw.full ?? '').trim().slice(0, 1800);
+            let aObj = grimAspectOf(raw.aspect);
+            let sObj = aObj ? grimSubOf(aObj, raw.sub) : null;
+            if (!aObj) {
+                const across = grimFindSubAcross(raw.sub);
+                if (across) { aObj = across.aspect; sObj = across.sub; }
+                else { aObj = GRIM_SCHEMA[0]; sObj = grimSubsFor(aObj)[0]; }
+            }
+            const existing = findGrimEntryForOoc(list, { id: raw.id, name });
+            if (existing) {
+                if (raw.aspect) existing.aspect = aObj.id;
+                if (raw.sub) existing.sub = sObj.name;
+                if (short) existing.short = short;
+                if (full) existing.full = full;
+                if (raw.fav !== undefined) existing.fav = !!raw.fav;
+                if (raw.pending === true) existing.pending = true; else delete existing.pending;
+                if (raw.mech === null) delete existing.mech;
+                else if (raw.mech && typeof raw.mech === 'object') {
+                    const mObj = sanitizeMechObj(raw.mech);
+                    if (mObj) existing.mech = mObj;
+                }
+                stats.edited++;
+                changed = true;
+            } else {
+                const entry = {
+                    id: 'gooc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+                    aspect: aObj.id,
+                    sub: sObj.name,
+                    name,
+                    short: short || clampSentences(full, 1, 140) || name,
+                    full: full || short || name,
+                    fav: !!raw.fav,
+                    src: 'user',
+                    uses: 0,
+                    createdAt: Date.now() + stats.added,
+                };
+                if (raw.pending === true) entry.pending = true;
+                if (raw.mech && typeof raw.mech === 'object') {
+                    const mObj = sanitizeMechObj(raw.mech);
+                    if (mObj) entry.mech = mObj;
+                }
+                list.push(entry);
+                stats.added++;
+                changed = true;
+            }
+        }
+    }
+
+    // 3. Редактирование существующих эффектов (включая сложную многоступенчатую механику mech, фазы 0, ветки, этапы, счётчики!)
+    const edits = [
+        ...(Array.isArray(p.grimoire_edit) ? p.grimoire_edit : []),
+        ...(Array.isArray(p.grimoire_update) ? p.grimoire_update : []),
+    ];
+    for (const raw of edits) {
+        if (!raw || typeof raw !== 'object') continue;
+        const hit = findGrimEntryForOoc(list, raw);
+        if (!hit) continue;
+        if (raw.aspect !== undefined) {
+            const aObj = grimAspectOf(raw.aspect);
+            if (aObj) {
+                hit.aspect = aObj.id;
+                if (raw.sub === undefined) hit.sub = grimSubOf(aObj, hit.sub)?.name || grimSubsFor(aObj)[0].name;
+            }
+        }
+        if (raw.sub !== undefined) {
+            const aObj = grimAspectOf(hit.aspect) || GRIM_SCHEMA[0];
+            const sObj = grimSubOf(aObj, raw.sub);
+            if (sObj) hit.sub = sObj.name;
+        }
+        const newNm = String(raw.new_name ?? '').trim().replace(/^[«"']+|[»"']+$/g, '').slice(0, 80);
+        if (newNm) hit.name = newNm;
+        if (raw.short !== undefined) hit.short = String(raw.short ?? '').trim().slice(0, 180) || hit.short;
+        if (raw.full !== undefined) hit.full = String(raw.full ?? '').trim().slice(0, 1800) || hit.full;
+        if (raw.fav !== undefined) hit.fav = !!raw.fav;
+        if (raw.pending === false) delete hit.pending;
+        else if (raw.pending === true) hit.pending = true;
+        if (raw.mech === null) delete hit.mech;
+        else if (raw.mech && typeof raw.mech === 'object') {
+            const mObj = sanitizeMechObj(raw.mech);
+            if (mObj) hit.mech = mObj; else delete hit.mech;
+        }
+        stats.edited++;
+        changed = true;
+    }
+
+    // 4. Подтверждение ожидающих эффектов
+    if (p.grimoire_approve === 'all') {
+        for (const it of list) {
+            if (it.pending) { delete it.pending; stats.approved++; changed = true; }
+        }
+    } else if (Array.isArray(p.grimoire_approve)) {
+        for (const ref of p.grimoire_approve) {
+            const hit = findGrimEntryForOoc(list, ref);
+            if (hit && hit.pending) { delete hit.pending; stats.approved++; changed = true; }
+        }
+    }
+
+    // 5. Удаление эффектов из Гримуара
+    const dels = [
+        ...(Array.isArray(p.grimoire_delete) ? p.grimoire_delete : []),
+        ...(Array.isArray(p.grimoire_remove) ? p.grimoire_remove : []),
+    ];
+    for (const ref of dels) {
+        const hit = findGrimEntryForOoc(list, ref);
+        if (!hit) continue;
+        const idx = list.indexOf(hit);
+        if (idx >= 0) {
+            list.splice(idx, 1);
+            openGrimIds.delete(hit.id);
+            grimCombo = grimCombo.filter(id => id !== hit.id);
+            stats.deleted++;
+            changed = true;
+        }
+    }
+
+    if (changed) {
+        if (tagsChanged) syncGrimTags(true);
+        grimSaveNow();
+        updateGrimBadge();
+        if (openGrim) renderGrim();
+    }
+    return stats;
+}
+async function applyOocTemplatesPatch(p) {
+    const hasAdd = Array.isArray(p?.templates_add) && p.templates_add.length;
+    const hasEd = Array.isArray(p?.templates_edit) && p.templates_edit.length;
+    const hasDel = Array.isArray(p?.templates_delete) && p.templates_delete.length;
+    if (!hasAdd && !hasEd && !hasDel) return 0;
+
+    const W = { templates: clone(S.creation_templates), entities: clone(S.entities) };
+    let changes = 0;
+    const ren = [], grp = [];
+
+    if (hasAdd) {
+        for (const t of p.templates_add) {
+            if (!t || !String(t.title || '').trim()) continue;
+            const title = String(t.title).trim();
+            if (W.templates.some(x => x.title.toLowerCase() === title.toLowerCase())) continue;
+            const tg = normalizeGroupName(t.target_group) || String(t.target_group || '').trim() || 'Characters';
+            const attrs = Array.isArray(t.attributes) && t.attributes.length
+                ? t.attributes.map(a => ({
+                    name: String(a?.name || '').trim(),
+                    group: String(a?.group || '').trim() || defaultAttrGroup({ g: tg }, a?.name) || 'Профиль',
+                    type: a?.type === 'number' ? 'number' : 'text',
+                    min: a?.type === 'number' ? (Number(a.min) || 0) : null,
+                    max: a?.type === 'number' ? (Number(a.max) || 10) : null,
+                    value: a?.value ?? '',
+                    rule: String(a?.rule ?? ''),
+                    hidden: !!a?.hidden,
+                })).filter(a => a.name)
+                : [{ name: 'Описание', group: 'Профиль', type: 'text', min: null, max: null, value: '', rule: '', hidden: false }];
+            W.templates.push({
+                title,
+                target_group: tg,
+                name_source: String(t.name_source ?? 'название'),
+                trigger: String(t.trigger ?? ''),
+                delete_trigger: String(t.delete_trigger ?? ''),
+                attributes: attrs,
+            });
+            changes++;
+        }
+    }
+
+    if (hasEd) {
+        for (const ed of p.templates_edit) {
+            if (!ed || typeof ed !== 'object') continue;
+            const qTitle = String(ed.title || '').trim().toLowerCase();
+            const tpl = W.templates.find(x => x.title.toLowerCase() === qTitle)
+                || W.templates.find(x => normalizeGroupName(x.target_group).toLowerCase() === qTitle);
+            if (!tpl) continue;
+            const oldGroup = tpl.target_group;
+            if (ed.new_title && String(ed.new_title).trim()) tpl.title = String(ed.new_title).trim();
+            if (ed.target_group && String(ed.target_group).trim()) {
+                const ng = normalizeGroupName(ed.target_group) || String(ed.target_group).trim();
+                if (ng !== oldGroup) {
+                    tpl.target_group = ng;
+                    grp.push({ from: oldGroup, to: ng });
+                }
+            }
+            if (ed.name_source !== undefined) tpl.name_source = String(ed.name_source ?? '');
+            if (ed.trigger !== undefined) tpl.trigger = String(ed.trigger ?? '');
+            if (ed.delete_trigger !== undefined) tpl.delete_trigger = String(ed.delete_trigger ?? '');
+            if (Array.isArray(ed.attributes_replace) && ed.attributes_replace.length) {
+                tpl.attributes = ed.attributes_replace.map(a => ({
+                    name: String(a?.name || '').trim(),
+                    group: String(a?.group || '').trim() || defaultAttrGroup({ g: tpl.target_group }, a?.name) || 'Прочее',
+                    type: a?.type === 'number' ? 'number' : 'text',
+                    min: a?.type === 'number' ? (Number(a.min) || 0) : null,
+                    max: a?.type === 'number' ? (Number(a.max) || 10) : null,
+                    value: a?.value ?? '',
+                    rule: String(a?.rule ?? ''),
+                    hidden: !!a?.hidden,
+                })).filter(a => a.name);
+            }
+            if (Array.isArray(ed.attributes_set)) {
+                for (const a of ed.attributes_set) {
+                    const nm = String(a?.name || '').trim();
+                    if (!nm) continue;
+                    const hit = tpl.attributes.find(x => x.name.toLowerCase() === nm.toLowerCase());
+                    if (hit) {
+                        if (a.new_name && String(a.new_name).trim() && a.new_name !== hit.name) {
+                            ren.push({ group: tpl.target_group, from: hit.name, to: String(a.new_name).trim() });
+                            hit.name = String(a.new_name).trim();
+                        }
+                        if (a.group !== undefined) hit.group = String(a.group ?? '');
+                        if (a.type !== undefined) hit.type = a.type === 'number' ? 'number' : 'text';
+                        if (a.min !== undefined) hit.min = a.min === null ? null : Number(a.min);
+                        if (a.max !== undefined) hit.max = a.max === null ? null : Number(a.max);
+                        if (a.value !== undefined) hit.value = a.value;
+                        if (a.rule !== undefined) hit.rule = String(a.rule ?? '');
+                        if (a.hidden !== undefined) hit.hidden = !!a.hidden;
+                    } else {
+                        tpl.attributes.push({
+                            name: nm,
+                            group: String(a?.group || '').trim() || defaultAttrGroup({ g: tpl.target_group }, nm) || 'Прочее',
+                            type: a?.type === 'number' ? 'number' : 'text',
+                            min: a?.type === 'number' ? (Number(a.min) || 0) : null,
+                            max: a?.type === 'number' ? (Number(a.max) || 10) : null,
+                            value: a?.value ?? '',
+                            rule: String(a?.rule ?? ''),
+                            hidden: !!a?.hidden,
+                        });
+                    }
+                }
+            }
+            if (Array.isArray(ed.attributes_remove)) {
+                const remLow = new Set(ed.attributes_remove.map(x => String(x || '').trim().toLowerCase()));
+                const next = tpl.attributes.filter(a => !remLow.has(a.name.toLowerCase()));
+                if (next.length) tpl.attributes = next;
+            }
+            syncTemplateToStarters(W, tpl);
+            changes++;
+        }
+    }
+
+    if (hasDel) {
+        for (const nm of p.templates_delete) {
+            if (W.templates.length < 2) break;
+            const low = String(nm || '').trim().toLowerCase();
+            const idx = W.templates.findIndex(x => x.title.toLowerCase() === low);
+            if (idx >= 0) { W.templates.splice(idx, 1); changes++; }
+        }
+    }
+
+    if (changes > 0) {
+        const clean = cleanScn(W);
+        await saveScn(clean, ren, grp);
+    }
+    return changes;
+}
+function applyOocExtendedStatePatch(st, p) {
+    const c = C();
+    // 1. Переименование карточек
+    if (Array.isArray(p.rename)) {
+        for (const rn of p.rename) {
+            const fromNm = String(rn?.from || '').trim();
+            const toNm = String(rn?.to || '').trim().slice(0, 80);
+            if (!fromNm || !toNm || fromNm === toNm) continue;
+            const ent = findEnt(st, fromNm);
+            if (!ent || ent.p || st.ents.some(x => x !== ent && x.n.toLowerCase() === toNm.toLowerCase())) continue;
+            const oldN = ent.n;
+            ent.n = toNm;
+            if (Array.isArray(st.here)) st.here = st.here.map(x => x === oldN ? toNm : x);
+            if (Array.isArray(st.fx)) st.fx.forEach(fx => { if (fx && fx.target === oldN) fx.target = toNm; });
+            if (st.map?.pins && oldN in st.map.pins) { st.map.pins[toNm] = st.map.pins[oldN]; delete st.map.pins[oldN]; }
+            if (st.seen && oldN in st.seen) { st.seen[toNm] = st.seen[oldN]; delete st.seen[oldN]; }
+            if (c.chatMetadata?.hw_img && oldN in c.chatMetadata.hw_img) { c.chatMetadata.hw_img[toNm] = c.chatMetadata.hw_img[oldN]; delete c.chatMetadata.hw_img[oldN]; }
+            if (openEnts.has(oldN)) { openEnts.delete(oldN); openEnts.add(toNm); }
+        }
+    }
+    // 2. Перенос карточек между категориями/шаблонами
+    if (Array.isArray(p.move)) {
+        for (const mv of p.move) {
+            const ent = findEnt(st, mv?.name);
+            const targetGrp = normalizeGroupName(mv?.group) || String(mv?.group || '').trim();
+            if (ent && !ent.p && targetGrp) {
+                migrateEntityToGroup(ent, targetGrp, String(mv?.template || '').trim());
+                ent.manual = true;
+            }
+        }
+    }
+    // 3. Удаление отдельных полей из карточек
+    if (p.del_attr && typeof p.del_attr === 'object') {
+        for (const [entNm, fields] of Object.entries(p.del_attr)) {
+            const ent = findEnt(st, entNm);
+            if (!ent || !ent.a) continue;
+            const list = Array.isArray(fields) ? fields : [fields];
+            for (const f of list) {
+                const exact = Object.keys(ent.a).find(k => k.toLowerCase() === String(f || '').trim().toLowerCase());
+                if (exact) { delete ent.a[exact]; if (ent.m) delete ent.m[exact]; }
+            }
+        }
+    }
+    // 4. Редактирование метаданных полей на карточке (hidden, group, rule, type, min, max)
+    if (p.attr_meta && typeof p.attr_meta === 'object') {
+        for (const [entNm, mapObj] of Object.entries(p.attr_meta)) {
+            const ent = findEnt(st, entNm);
+            if (!ent || !mapObj || typeof mapObj !== 'object') continue;
+            ent.m = (ent.m && typeof ent.m === 'object') ? ent.m : {};
+            for (const [fNm, mVal] of Object.entries(mapObj)) {
+                if (!mVal || typeof mVal !== 'object') continue;
+                const exact = Object.keys(ent.a || {}).find(k => k.toLowerCase() === fNm.toLowerCase()) || fNm;
+                ent.m[exact] = { ...(ent.m[exact] || {}), ...mVal };
+            }
+        }
+    }
+    // 5. Флаги карточки (pin, manual, holder, locKey)
+    if (p.entity_flags && typeof p.entity_flags === 'object') {
+        for (const [entNm, fl] of Object.entries(p.entity_flags)) {
+            const ent = findEnt(st, entNm);
+            if (!ent || !fl || typeof fl !== 'object') continue;
+            if (fl.pin !== undefined) ent.pin = !!fl.pin;
+            if (fl.manual !== undefined) ent.manual = !!fl.manual;
+            if (fl.holder !== undefined) setAttr(ent, 'holder', fl.holder);
+            if (fl.locKey !== undefined) setAttr(ent, 'locKey', fl.locKey);
+        }
+    }
+    // 6. Статусы персонажей
+    if (p.statuses && typeof p.statuses === 'object') {
+        const d0 = parseT(st.time);
+        for (const [entNm, cmd] of Object.entries(p.statuses)) {
+            const ent = findEnt(st, entNm);
+            if (!ent || !cmd || typeof cmd !== 'object') continue;
+            ent.statuses = Array.isArray(ent.statuses) ? ent.statuses : [];
+            if (Array.isArray(cmd.remove)) {
+                const rems = cmd.remove.map(x => String(x || '').trim().toLowerCase());
+                ent.statuses = ent.statuses.filter(x => !rems.some(r => r && String(x.name || '').toLowerCase().includes(r)));
+            }
+            if (Array.isArray(cmd.add)) {
+                for (const a of cmd.add) {
+                    const nm = String(a?.name || '').trim().slice(0, 40);
+                    if (!nm) continue;
+                    const hrs = Math.max(0, Number(a.hours) || 0);
+                    const until = a.until ? (parseT(a.until) ? fmtT(parseT(a.until)) : '') : ((hrs > 0 && d0) ? fmtT(new Date(d0.getTime() + hrs * 3600000)) : '');
+                    ent.statuses = ent.statuses.filter(x => x.name.toLowerCase() !== nm.toLowerCase());
+                    ent.statuses.push({
+                        name: nm,
+                        mod: Number(a.mod) || 0,
+                        until,
+                        icon: String(a.icon || 'fa-circle-info'),
+                        color: String(a.color || '#e6b95c'),
+                    });
+                }
+            }
+        }
+    }
+    // 7. Удаление знаний и добавление/удаление личной памяти NPC
+    if (Array.isArray(p.npc_knows_remove)) {
+        for (const it of p.npc_knows_remove) {
+            const ent = findEnt(st, it?.who);
+            const q = String(it?.fact || '').trim().toLowerCase();
+            if (!ent || !Array.isArray(ent.knows) || !q) continue;
+            ent.knows = ent.knows.filter(f => !String(f || '').toLowerCase().includes(q));
+        }
+    }
+    if (Array.isArray(p.npc_mem_add)) {
+        for (const it of p.npc_mem_add) {
+            const ent = findEnt(st, it?.who);
+            const txt = String(it?.text || it?.s || '').trim();
+            if (!ent || !txt) continue;
+            addNpcMemory(ent, { t: it.time || st.time, s: txt, imp: Number(it.imp) || 4, pin: !!it.pin });
+        }
+    }
+    if (Array.isArray(p.npc_mem_remove)) {
+        for (const it of p.npc_mem_remove) {
+            const ent = findEnt(st, it?.who);
+            const q = String(it?.text || it?.s || '').trim().toLowerCase();
+            if (!ent || !Array.isArray(ent.mem) || !q) continue;
+            ent.mem = ent.mem.filter(m => !String(m?.s || '').toLowerCase().includes(q));
+        }
+    }
+    // 8. Правка заданий (шаги, статус, дедлайн)
+    if (Array.isArray(p.quests_edit)) {
+        for (const qe of p.quests_edit) {
+            const ent = findEnt(st, qe?.name);
+            if (!ent) continue;
+            if (qe.status) ent.qStatus = String(qe.status).trim();
+            if (qe.due !== undefined) ent.qDue = qe.due ? (parseT(qe.due) ? fmtT(parseT(qe.due)) : String(qe.due)) : '';
+            if (Array.isArray(qe.steps)) {
+                ent.qSteps = qe.steps.map(s => (typeof s === 'string' ? { text: s, done: false } : { text: String(s?.text || '').trim(), done: !!s?.done })).filter(s => s.text);
+            }
+        }
+    }
+    // 9. Канон мира, Якоря, Хроника (удаление/добавление)
+    ensureMemoryV2(st);
+    if (Array.isArray(p.lore_delete)) {
+        for (const ref of p.lore_delete) {
+            const q = String(ref || '').trim().toLowerCase();
+            if (!q) continue;
+            st.lore = st.lore.filter(f => String(f.id || '').toLowerCase() !== q && String(f.title || '').toLowerCase() !== q && !String(f.title || '').toLowerCase().includes(q));
+        }
+    }
+    if (Array.isArray(p.anchor_add)) {
+        for (const an of p.anchor_add) {
+            const txt = String(typeof an === 'string' ? an : (an?.text || an?.s || '')).trim();
+            if (!txt) continue;
+            addAnchor(st, { t: an?.time || st.time, s: txt, who: Array.isArray(an?.who) ? an.who : [] });
+        }
+    }
+    if (Array.isArray(p.anchor_delete)) {
+        for (const ref of p.anchor_delete) {
+            if (typeof ref === 'number' && Number.isInteger(ref) && ref >= 0 && ref < st.anchors.length) {
+                st.anchors.splice(ref, 1);
+            } else {
+                const q = String(ref || '').trim().toLowerCase();
+                if (q) st.anchors = st.anchors.filter(a => !String(a?.s || '').toLowerCase().includes(q));
+            }
+        }
+    }
+    if (Array.isArray(p.log_delete)) {
+        for (const ref of p.log_delete) {
+            const q = String(ref || '').trim().toLowerCase();
+            if (!q) continue;
+            st.log = st.log.filter(x => !String(x?.s || '').toLowerCase().includes(q));
+        }
+    }
+    // 10. База и персонал
+    if (p.base && typeof p.base === 'object') {
+        const b = ensureBaseData(st);
+        if (p.base.name) b.name = String(p.base.name).trim().slice(0, 60);
+        if (Array.isArray(p.base.roster_remove)) {
+            const rems = p.base.roster_remove.map(x => String(x || '').trim().toLowerCase());
+            b.roster = b.roster.filter(r => !rems.includes(String(r.name || '').toLowerCase()));
+        }
+        if (Array.isArray(p.base.roster_set)) {
+            for (const r of p.base.roster_set) {
+                const nm = String(r?.name || '').trim();
+                if (!nm) continue;
+                const ex = b.roster.find(x => x.name.toLowerCase() === nm.toLowerCase());
+                const rec = { name: nm, role: String(r.role || ex?.role || 'Охрана'), task: String(r.task ?? ex?.task ?? ''), dailyCost: Math.max(0, Number(r.dailyCost ?? ex?.dailyCost ?? 0) || 0) };
+                if (ex) Object.assign(ex, rec); else b.roster.push(rec);
+            }
+        }
+        if (Array.isArray(p.base.buildings_remove)) {
+            const rems = p.base.buildings_remove.map(x => String(x || '').trim().toLowerCase());
+            b.buildings = b.buildings.filter(bl => !rems.includes(String(bl.name || '').toLowerCase()));
+        }
+        if (Array.isArray(p.base.buildings_set)) {
+            for (const bl of p.base.buildings_set) {
+                const nm = String(bl?.name || '').trim();
+                if (!nm) continue;
+                const ex = b.buildings.find(x => x.name.toLowerCase() === nm.toLowerCase());
+                const rec = {
+                    name: nm,
+                    level: Math.max(1, Number(bl.level ?? ex?.level ?? 1) || 1),
+                    bonus: String(bl.bonus ?? ex?.bonus ?? ''),
+                    dailyIncome: Math.max(0, Number(bl.dailyIncome ?? ex?.dailyIncome ?? 0) || 0),
+                    dailyCost: Math.max(0, Number(bl.dailyCost ?? ex?.dailyCost ?? 0) || 0),
+                };
+                if (ex) Object.assign(ex, rec); else b.buildings.push(rec);
+            }
+        }
+    }
+    // 11. Журнал тайн
+    if (p.secrets && typeof p.secrets === 'object') {
+        const list = ensureSecrets(st);
+        if (Array.isArray(p.secrets.remove)) {
+            const rems = p.secrets.remove.map(x => String(x || '').trim().toLowerCase());
+            st.secrets = list.filter(s => !rems.some(r => r && String(s.title || '').toLowerCase().includes(r)));
+        }
+        if (Array.isArray(p.secrets.set)) {
+            for (const s of p.secrets.set) {
+                const title = String(s?.title || '').trim().slice(0, 90);
+                if (!title) continue;
+                const ex = st.secrets.find(x => x.title.toLowerCase() === title.toLowerCase());
+                const rec = {
+                    title,
+                    desc: String(s.desc ?? ex?.desc ?? ''),
+                    status: ['hidden', 'suspected', 'revealed'].includes(s.status) ? s.status : (ex?.status || 'hidden'),
+                    knowers: Array.isArray(s.knowers) ? s.knowers.map(String) : (ex?.knowers || []),
+                    suspects: Array.isArray(s.suspects) ? s.suspects.map(String) : (ex?.suspects || []),
+                    clues: Array.isArray(s.clues) ? s.clues.map(String) : (ex?.clues || []),
+                };
+                if (ex) Object.assign(ex, rec); else st.secrets.push(rec);
+            }
+        }
+    }
+    // 12. Тактический режим
+    if (p.tactical && typeof p.tactical === 'object') {
+        const tac = ensureTactical(st);
+        if (p.tactical.active !== undefined) tac.active = !!p.tactical.active;
+        if (p.tactical.mode && TACTICAL_MODES.some(m => m.id === p.tactical.mode)) tac.mode = p.tactical.mode;
+        if (p.tactical.round !== undefined) tac.round = Math.max(1, Number(p.tactical.round) || 1);
+        if (p.tactical.stepSec !== undefined) tac.stepSec = Math.max(5, Number(p.tactical.stepSec) || 15);
+        if (Array.isArray(p.tactical.units)) tac.units = clone(p.tactical.units);
+    }
+}
+async function applyOocFullPatch(rawPatch) {
+    const c = C();
+    const s = cfg();
+    const curF = findState();
+    const chatId = c.getCurrentChatId?.();
+
+    // Сохраняем полный снимок Undo (карточки + Гримуар + шаблоны + настройки + заметки)
+    pushUndoSnapshot(
+        chatId,
+        curF.idx,
+        curF.state,
+        curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+        'Правка из OOC-консоли'
+    );
+    const prevNotes = clone(ensurePlayerNotes(c.chatMetadata));
+    const prevSettings = {};
+    for (const k of OOC_SAFE_SETTINGS_KEYS) prevSettings[k] = clone(s[k]);
+    _oocUndoStack.push({
+        chatId,
+        msgIdx: curF.idx,
+        at: Date.now(),
+        st: clone(curF.state),
+        grimoire: clone(ensureGrimoire()),
+        grimCustomSubs: clone(s.grimCustomSubs || {}),
+        sugTags: String(s.sugTags || ''),
+        scn: clone(s.scn),
+        notes: prevNotes,
+        directorNote: clone(directorNote),
+        macros: clone(s.macros),
+        settings: prevSettings,
+    });
+    if (_oocUndoStack.length > 6) _oocUndoStack.shift();
+
+    const p = clone(rawPatch);
+
+    // 1. Сначала применяем правки Гримуара (чтобы новые/обновлённые ярлыки сразу подтянулись в карточки!)
+    applyOocGrimoirePatch(p);
+
+    // 2. Шаблоны карточек (добавление/правка/удаление)
+    await applyOocTemplatesPatch(p);
+
+    // 3. Обогащаем ссылки на эффекты в полях карточек из актуального Гримуара
+    enrichPatchWithGrimoireTags(p);
+
+    // 4. Применяем правки состояния мира (карточки, переименования, переносы, таймеры, трекер fx, подвал, карта, база, тайны, тактика, память)
+    let createdNames = [];
+    await mutate(st => {
+        const info = applyPatch(st, p, { allowBack: true, forceDelete: true });
+        createdNames = info?.created || [];
+        for (const cn of createdNames) {
+            const ce = findEnt(st, cn);
+            if (ce) ce.manual = true;
+        }
+        applyOocExtendedStatePatch(st, p);
+        processTimers(st, true);
+    });
+
+    // 5. Заметки игрока, режиссёрская заметка, макросы
+    if (p.notes && typeof p.notes === 'object') {
+        const nt = ensurePlayerNotes(c.chatMetadata);
+        if (typeof p.notes.text === 'string') nt.text = p.notes.text;
+        else if (typeof p.notes.append === 'string') nt.text = nt.text ? `${nt.text}\n${p.notes.append}` : p.notes.append;
+        if (p.notes.inject !== undefined) nt.inject = !!p.notes.inject;
+        nt.updatedAt = new Date().toISOString();
+        await scheduleSaveMetadata(C);
+    }
+    if (p.director_note && typeof p.director_note === 'object') {
+        if (p.director_note.text !== undefined) directorNote.text = String(p.director_note.text || '').trim();
+        if (p.director_note.pin !== undefined) directorNote.pin = !!p.director_note.pin;
+    }
+    if (Array.isArray(p.macros_add) || Array.isArray(p.macros_delete)) {
+        s.macros = Array.isArray(s.macros) ? s.macros : clone(DEFAULT_MACROS);
+        if (Array.isArray(p.macros_delete)) {
+            const rems = p.macros_delete.map(x => String(x || '').trim().toLowerCase());
+            s.macros = s.macros.filter(m => !rems.includes(String(m.title || '').toLowerCase()));
+        }
+        if (Array.isArray(p.macros_add)) {
+            for (const mc of p.macros_add) {
+                const title = String(mc?.title || '').trim().slice(0, 60);
+                const text = String(mc?.text || '').trim();
+                if (!title || !text) continue;
+                const ex = s.macros.find(x => x.title.toLowerCase() === title.toLowerCase());
+                if (ex) { ex.text = text; if (mc.autoSend !== undefined) ex.autoSend = !!mc.autoSend; }
+                else s.macros.push({ id: 'mc_' + Date.now().toString(36), title, text, autoSend: !!mc.autoSend });
+            }
+        }
+        saveCfg();
+    }
+
+    // 6. Безопасные настройки движка
+    if (p.settings && typeof p.settings === 'object') {
+        let sChanged = false;
+        for (const [k, v] of Object.entries(p.settings)) {
+            if (!OOC_SAFE_SETTINGS_KEYS.has(k)) continue;
+            s[k] = v;
+            sChanged = true;
+        }
+        if (sChanged) {
+            saveCfg();
+            applyLook();
+            syncSettingsUi();
+        }
+    }
+
+    // 7. Исполняемые действия движка
+    if (Array.isArray(p.actions)) {
+        for (const act of p.actions) {
+            const type = typeof act === 'string' ? act : String(act?.type || '');
+            if (type === 'sync_all') await syncAllNow();
+            else if (type === 'refresh_memory_book') await refreshMemoryBookCache(true);
+            else if (type === 'crystallize' && act?.name) await crystallizeEntityCore(String(act.name), { skipUndo: true });
+            else if (type === 'open_grimoire') {
+                if (act?.tab) grimTab = String(act.tab);
+                openGrim = true;
+                renderGrim();
+                applyLayout();
+            }
+        }
+    }
+
+    _promptStatsCache.st = null;
+    refreshAll();
+    if (openGrim) renderGrim();
+    return summarizeOocPatch(p);
+}
+async function undoLastOocPatch() {
+    const c = C();
+    const chatId = c.getCurrentChatId?.();
+    let idx = -1;
+    for (let i = _oocUndoStack.length - 1; i >= 0; i--) {
+        if (_oocUndoStack[i].chatId === chatId) { idx = i; break; }
+    }
+    if (idx < 0) { toast('info', 'Нет OOC-правок для отката в этом чате'); return false; }
+    const snap = _oocUndoStack.splice(idx, 1)[0];
+    const s = cfg();
+    s.grimoire = clone(snap.grimoire);
+    s.grimCustomSubs = clone(snap.grimCustomSubs);
+    s.sugTags = snap.sugTags;
+    s.scn = clone(snap.scn);
+    s.macros = clone(snap.macros);
+    for (const [k, v] of Object.entries(snap.settings || {})) s[k] = clone(v);
+    directorNote = clone(snap.directorNote || { text: '', pin: false });
+    if (c.chatMetadata) c.chatMetadata.hw_notes = clone(snap.notes);
+    saveCfg();
+    applyScenario();
+    applyLook();
+    syncSettingsUi();
+    updateGrimBadge();
+    await writeState(clone(snap.st));
+    await scheduleSaveMetadata(C);
+    if (openGrim) renderGrim();
+    refreshAll();
+    toast('success', 'Последняя OOC-правка полностью отменена (карточки, Гримуар, шаблоны и настройки восстановлены)');
+    return true;
+}
+function buildOocFullContext(st, c) {
+    const s = cfg();
+    // 1. Полная схема + все записи Гримуара (включая ID, аспекты, подвкладки, статусы и ПОЛНУЮ механику mech!)
+    const grimSchemaTxt = GRIM_SCHEMA.map(a =>
+        `• ${a.title} (id="${a.id}"): ` + grimSubsFor(a).map(sb => `${sb.name} [${sb.tag}]${sb.custom ? '(польз.)' : ''}`).join(', ')
+    ).join('\n');
+    const grimEntries = ensureGrimoire();
+    const grimListTxt = grimEntries.map(g => {
+        const t = grimTagOf(g);
+        const flags = [g.fav ? '★' : '', g.pending ? 'PENDING' : ''].filter(Boolean).join(',');
+        let line = `• {id:"${g.id}", aspect:"${g.aspect}", sub:"${g.sub}", tag:"${t}"${flags ? `, flags:"${flags}"` : ''}} ${g.name} — ${g.short} || ${g.full}`;
+        if (isComplexGrim(g)) line += `\n  MECH: ${JSON.stringify(g.mech)}`;
+        return line;
+    }).join('\n');
+    const unsavedMagic = collectUnsavedActiveMagic(st);
+    const unsavedTxt = unsavedMagic.length
+        ? unsavedMagic.map(u => `• [${u.tag}: ${u.name}] (${u.aspect}/${u.sub}) на: ${u.carriers.join(', ') || 'ожидает'} — ${u.short}`).join('\n')
+        : 'нет';
+
+    // 2. Все карточки мира (полные, со скрытыми полями, знаниями, памятью, статусами, метаданными)
+    const cardsTxt = `Время: ${st.time} (День ${dayNo(st.time)}) | Локация: ${st.loc || 'не задана'} | Настроение: ${st.mood || 'calm'} | В сцене: ${(st.here || []).join(', ') || 'никого'}\n\n`
+        + (st.ents || []).map(e => {
+            let blk = entBlock(e, true);
+            const metaFlags = [
+                e.tpl ? `шаблон="${e.tpl}"` : '',
+                e.pin ? 'pin' : '',
+                e.holder ? `holder="${e.holder}"` : '',
+                e.locKey ? `locKey="${e.locKey}"` : '',
+                e.qStatus ? `quest=${e.qStatus}${e.qDue ? ` до ${e.qDue}` : ''}` : '',
+            ].filter(Boolean);
+            if (metaFlags.length) blk += `\n• [МЕТА]: ${metaFlags.join(', ')}`;
+            if (Array.isArray(e.statuses) && e.statuses.length) blk += `\n• [СТАТУСЫ]: ${e.statuses.map(x => `${x.name} (${x.mod >= 0 ? `+${x.mod}` : x.mod}${x.until ? `, до ${x.until}` : ''})`).join('; ')}`;
+            if (Array.isArray(e.qSteps) && e.qSteps.length) blk += `\n• [ШАГИ ЗАДАНИЯ]: ${e.qSteps.map(x => `${x.done ? '[x]' : '[ ]'} ${x.text}`).join('; ')}`;
+            if (Array.isArray(e.knows) && e.knows.length) blk += `\n• [ЗНАНИЯ NPC]: ${e.knows.join('; ')}`;
+            if (Array.isArray(e.mem) && e.mem.length) blk += `\n• [ЛИЧНАЯ ПАМЯТЬ]: ${e.mem.slice(-8).map(x => `[${stamp(x.t)}] ${x.s}`).join(' | ')}`;
+            return blk;
+        }).join('\n\n');
+
+    // 3. Трекер многоступенчатых эффектов, таймеры, подвал, карта
+    const fxTxt = (st.fx || []).length
+        ? st.fx.map(fx => `• id="${fx.id}" | ${fx.name} [${fx.tag}] на ${fx.target} | active=${fx.active !== false} | stage=${fx.stage} | count=${fx.count} | phase0=${!!fx.inPhase0} | branch=${fx.branchId || 'auto'} | until=${fx.stageUntil || 'нет'}${fx.note ? ` | note: ${fx.note}` : ''}`).join('\n')
+        : 'нет';
+    const tmTxt = timersText(st) || 'нет';
+    const cellsTxt = st.cells && Object.keys(st.cells).length ? JSON.stringify(st.cells) : 'нет';
+    const mapTxt = st.map ? `Узлов: ${(st.map.nodes || []).length}, пинов: ${Object.keys(st.map.pins || {}).length}` : 'нет';
+
+    // 4. Память, Канон, Якоря, Memory_Chat
+    const loreTxt = (st.lore || []).length
+        ? st.lore.map(f => `• [${f.id}] ${f.title}${f.always ? ' (всегда)' : ''}: ${f.text}`).join('\n')
+        : 'нет';
+    const ancTxt = (st.anchors || []).length
+        ? st.anchors.map((a, i) => `• #${i} [${stamp(a.t)}] (${(a.who || []).join(', ')}): ${a.s}`).join('\n')
+        : 'нет';
+    const logTxt = (st.log || []).slice(-10).map(x => `• [${stamp(x.t)}] (imp=${x.imp || 2}, who=${(x.who || []).join(',')}): ${x.s}`).join('\n') || 'нет';
+    const mbBook = mbDetectBookName();
+    const mbTxt = (mbBook && _mbPromptCache.book === mbBook && _mbPromptCache.entries.length)
+        ? `Книга «${mbBook}» (глав: ${_mbPromptCache.entries.length}):\n` + _mbPromptCache.entries.slice(-4).map(en => `• ${en.title}: ${en.body.slice(0, 320)}`).join('\n')
+        : (mbBook ? `Книга «${mbBook}» (кэш пуст)` : 'не подключена');
+
+    // 5. База, Тайны, Симуляция, Тактика, Заметки, Шаблоны, Настройки
+    const baseData = ensureBaseData(st);
+    const baseTxt = (baseData.roster.length || baseData.buildings.length)
+        ? `${baseData.name} | Персонал: ${JSON.stringify(baseData.roster)} | Постройки: ${JSON.stringify(baseData.buildings)}`
+        : 'пусто';
+    const secTxt = (st.secrets || []).length ? JSON.stringify(st.secrets) : 'нет';
+    const simTxt = JSON.stringify({ weather: st.weather, eco: st.eco, factions: st.factions, rumors: st.rumors });
+    const tacTxt = st.tac?.active ? JSON.stringify(st.tac) : 'выкл';
+    const notesData = ensurePlayerNotes(c.chatMetadata);
+    const notesTxt = notesData.text ? `(inject=${!!notesData.inject}) ${notesData.text}` : 'пусто';
+    const dirTxt = directorNote.text ? `(pin=${!!directorNote.pin}) ${directorNote.text}` : 'нет';
+    const tplsTxt = (S.creation_templates || []).map(t =>
+        `• «${t.title}» → группа «${t.target_group}» (имя: ${t.name_source || '—'})\n  trigger: ${t.trigger || '—'}\n  delete: ${t.delete_trigger || '—'}\n  поля: ${(t.attributes || []).map(a => `${a.name}[${a.type === 'number' ? `${a.min ?? 0}..${a.max ?? 10}` : 'text'}${a.hidden ? ',скр' : ''}]: ${a.rule || '—'}`).join('; ')}`
+    ).join('\n');
+    const safeCfg = {};
+    for (const k of OOC_SAFE_SETTINGS_KEYS) safeCfg[k] = s[k];
+    const histTxt = (c.chat || []).filter(m => !m.is_system).slice(-14).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, 800)}`).join('\n\n');
+
+    return `=== 1. СХЕМА И ПОЛНЫЙ ГРИМУАР ВЛАДЫКИ (${grimEntries.length} записей) ===\nРАЗДЕЛЫ:\n${grimSchemaTxt}\n\nЗАПИСИ ГРИМУАРА:\n${grimListTxt}\n\nНЕСОХРАНЁННАЯ МАГИЯ НА КАРТОЧКАХ:\n${unsavedTxt}`
+        + `\n\n=== 2. ШАБЛОНЫ КАРТОЧЕК ===\n${tplsTxt}`
+        + `\n\n=== 3. КАРТОЧКИ МИРА (ПОЛНЫЕ + СКРЫТЫЕ ПОЛЯ + ЗНАНИЯ) ===\n${cardsTxt}`
+        + `\n\n=== 4. ТРЕКЕР ЭФФЕКТОВ (fx), ТАЙМЕРЫ, ПОДВАЛ, КАРТА ===\nАКТИВНЫЕ FX:\n${fxTxt}\n\nТАЙМЕРЫ:\n${tmTxt}\n\nПОДВАЛ (cells): ${cellsTxt}\nКАРТА: ${mapTxt}`
+        + `\n\n=== 5. БАЗА, ТАЙНЫ, СИМУЛЯЦИЯ, ТАКТИКА ===\nБАЗА: ${baseTxt}\nТАЙНЫ: ${secTxt}\nСИМУЛЯЦИЯ: ${simTxt}\nТАКТИКА: ${tacTxt}`
+        + `\n\n=== 6. ПАМЯТЬ, КАНОН, ЯКОРЯ, MEMORY_CHAT ===\nКАНОН МИРА:\n${loreTxt}\n\nЯКОРЯ:\n${ancTxt}\n\nПОСЛЕДНИЙ ЛОГ:\n${logTxt}\n\nMEMORY_CHAT:\n${mbTxt}`
+        + `\n\n=== 7. ЗАМЕТКИ, РЕЖИССЁР, НАСТРОЙКИ ДВИЖКА ===\nБЛОКНОТ ИГРОКА: ${notesTxt}\nРЕЖИССЁРСКАЯ ЗАМЕТКА: ${dirTxt}\nНАСТРОЙКИ: ${JSON.stringify(safeCfg)}`
+        + `\n\n=== 8. ПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА ===\n${histTxt}`;
+}
+const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ ФУНКЦИЯМ HW ENGINE (<hw_patch>) ===
+У тебя ПОЛНЫЙ доступ на чтение и редактирование ВСЕХ систем HW Engine: Гримуар (включая сложные многоступенчатые механики mech, фазы 0, ветки, этапы, счётчики и свои подвкладки), карточки, шаблоны, трекер fx, таймеры, подвал К1–К6, карта, база, тайны, тактика, симуляция, память/знания NPC, канон, якоря, блокнот, макросы и настройки.
+НИКОГДА не говори, что у тебя нет доступа к Гримуару или функциям расширения — у тебя есть полный доступ через блок <hw_patch>{...}</hw_patch>!
+
+ПРАВИЛА ОТВЕТА:
+1) Если игрок только задаёт вопрос или обсуждает идею БЕЗ просьбы внести/подготовить правку — отвечай обычным текстом БЕЗ <hw_patch>.
+2) Если игрок просит внести, исправить, удалить, добавить, пересобрать или доработать черновик — объясни изменения кратко и в конце добавь ОДИН валидный JSON внутри <hw_patch>{...}</hw_patch> (включай ТОЛЬКО нужные ключи!).
+3) В полях карточек ВСЕ влияния/руны/свойства/закладки пиши полным ярлыком [ТИП: Название — суть || Подробности] из Гримуара (или добавляй новый эффект в grimoire_add).
+
+ДОСТУПНЫЕ КЛЮЧИ В <hw_patch>:
+• ГРИМУАР:
+  - "grimoire_add": [{"aspect":"mind|ether|life|matter|other","sub":"Подвкладка","name":"Название","short":"суть","full":"полное описание","fav":false,"mech":{...}}] (добавляет сразу в Гримуар; если эффект уже есть — обновляет!)
+  - "grimoire_edit": [{"id":"...","name":"Текущее имя","new_name":"...","aspect":"...","sub":"...","short":"...","full":"...","fav":true,"pending":false,"mech":{"trigger":"...","counterName":"...","counterThreshold":0,"beforeThreshold":"...","afterThreshold":"...","rules":"...","phase0s":[{"name":"...","when":"always|before|after|counter|trigger|custom","cond":"...","desc":"...","nextStage":""}],"branches":[{"id":"br_1","name":"Основная ветка","when":"default","cond":"","stages":[{"name":"...","dur":"30м","vars":"...","desc":"...","variants":[{"when":"with_hero|no_hero|before|after|counter|refusal|captive|always|custom","cond":"...","desc":"..."}]}]}]}}] (mech:null — убрать механику)
+  - "grimoire_delete": ["id или Название"]
+  - "grimoire_approve": "all" | ["id или Название"]
+  - "grimoire_sub_add": [{"aspect":"mind|ether|life|matter|other","name":"Название","tag":"ТЕГ","desc":"..."}]
+  - "grimoire_sub_delete": [{"aspect":"...","name":"Название"}]
+• КАРТОЧКИ:
+  - "set": {"Карточка":{"Поле":"значение или {\"append\":\"...\",\"remove\":\"...\"}"}}
+  - "create": [{"name":"...","template":"...","group":"Characters|Предметы|Локации|Спутники и творения|Quests","attributes":{...}}]
+  - "delete": ["Имя"]
+  - "rename": [{"from":"Старое","to":"Новое"}]
+  - "move": [{"name":"Имя","group":"Characters|Предметы|Локации|Спутники и творения|Quests","template":"..."}]
+  - "del_attr": {"Карточка":["Поле1"]}
+  - "attr_meta": {"Карточка":{"Поле":{"hidden":false,"group":"Раздел","rule":"...","type":"text|number","min":0,"max":10}}}
+  - "entity_flags": {"Карточка":{"pin":true,"holder":"...","locKey":"..."}}
+  - "statuses": {"Карточка":{"add":[{"name":"...","mod":-1,"hours":6}],"remove":["..."]}}
+  - "quests_edit": [{"name":"...","status":"active|done|failed|paused","due":"ГГГГ-ММ-ДД ЧЧ:ММ","steps":[{"text":"...","done":false}]}]
+• ТРЕКЕР, ТАЙМЕРЫ, СЦЕНА, ПОДВАЛ, КАРТА:
+  - "time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя"]
+  - "timers": {"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":["..."]}
+  - "fx": [{"action":"apply|trigger|phase0_done|set_stage|set_counter|set_branch|remove","name":"...","target":"...","stage":1,"count":1,"branch":"...","note":"..."}]
+  - "cells": {"К1":{"food":...,"water":...,"temp":...,"comfort":...}}
+  - "map": {"add":[...],"edge":[...],"pin":{...}}
+• ПАМЯТЬ, КАНОН, ЯКОРЯ:
+  - "npc_knows":[{"who":"Имя","fact":"..."}], "npc_knows_remove":[{"who":"Имя","fact":"подстрока"}]
+  - "npc_mem_add":[{"who":"Имя","text":"...","imp":4,"pin":true}], "npc_mem_remove":[{"who":"Имя","text":"подстрока"}]
+  - "lore_add":[{"title":"...","text":"...","keys":[...],"always":false}], "lore_delete":["id или название"]
+  - "anchor_add":[{"text":"...","who":["Имя"]}], "anchor_delete":["фрагмент"]
+  - "log":"...", "log_who":[...], "log_imp":3, "log_delete":["фрагмент"]
+• БАЗА, ТАЙНЫ, СИМУЛЯЦИЯ, ТАКТИКА:
+  - "base":{"name":"...","roster_set":[{"name":"...","role":"...","task":"...","dailyCost":0}],"roster_remove":[...],"buildings_set":[{"name":"...","level":1,"bonus":"...","dailyIncome":0,"dailyCost":0}],"buildings_remove":[...]}
+  - "secrets":{"set":[{"title":"...","desc":"...","status":"hidden|suspected|revealed","knowers":[...],"suspects":[...],"clues":[...]}],"remove":[...]}
+  - "tactical":{"active":true,"mode":"combat|stealth|social","round":1,"stepSec":15,"units":[...]}
+  - "weather":..., "eco":..., "factions":..., "rumors":..., "quests":...
+• ШАБЛОНЫ КАРТОЧЕК:
+  - "templates_add":[{"title":"...","target_group":"...","name_source":"...","trigger":"...","delete_trigger":"...","attributes":[{"name":"...","group":"...","type":"text","rule":"...","value":""}]}]
+  - "templates_edit":[{"title":"Текущее название","new_title":"...","target_group":"...","trigger":"...","attributes_set":[{"name":"...","new_name":"...","rule":"...","group":"...","hidden":false}],"attributes_remove":["..."]}]
+  - "templates_delete":["Название"]
+• ЗАМЕТКИ, РЕЖИССЁР, МАКРОСЫ, НАСТРОЙКИ, ДЕЙСТВИЯ:
+  - "notes":{"text":"...","append":"...","inject":true}, "director_note":{"text":"...","pin":false}
+  - "macros_add":[{"title":"...","text":"...","autoSend":false}], "macros_delete":["Название"]
+  - "settings":{"customRules":"...","mindRead":"off|surface|deep","strictPowers":true,"antiParanoia":true,"maxTokens":5000,...}
+  - "actions":["sync_all","refresh_memory_book",{"type":"crystallize","name":"Имя"},{"type":"open_grimoire","tab":"mind"}]`;
+
 async function oocDebugDialog() {
     const c = C();
     const chatKey = String(c.getCurrentChatId?.() || '_default');
@@ -15343,6 +16355,9 @@ async function oocDebugDialog() {
     root.className = 'hw-ed hw-ooc-dlg';
     let targetAi = _oocPrefs.ai;
     let allowPatch = _oocPrefs.patch;
+    let autoApply = _oocPrefs.autoApply;
+
+    const hasUndoForChat = () => _oocUndoStack.some(x => x.chatId === c.getCurrentChatId?.());
 
     const draw = (keepDraft = '') => {
         const prevDraft = keepDraft || String(root.querySelector(`[data-ooc='q']`)?.value || '');
@@ -15351,10 +16366,19 @@ async function oocDebugDialog() {
             ? view.map((m, idx) => {
                 const patchPreview = m.patch ? JSON.stringify(m.patch, null, 2) : '';
                 const patchShort = m.patch ? JSON.stringify(m.patch) : '';
+                const summaryChips = m.patch ? summarizeOocPatch(m.patch) : [];
                 const applyHtml = m.patch
                     ? (m.applied
-                        ? `<button type='button' class='hw-cmd-btn' disabled><i class='fa-solid fa-check-double'></i> Применено</button>`
-                        : `<button type='button' class='hw-cmd-btn' data-ooc-apply='${idx}'><i class='fa-solid fa-check'></i> Применить правки</button>`)
+                        ? `<span class='hw-sv-btns'><button type='button' class='hw-cmd-btn' disabled><i class='fa-solid fa-check-double'></i> Применено</button></span>`
+                        : `<span class='hw-sv-btns'><button type='button' class='hw-cmd-fill' data-ooc-editjson='${idx}' title='Посмотреть и при желании отредактировать JSON перед применением'><i class='fa-solid fa-code'></i> JSON</button><button type='button' class='hw-cmd-btn' data-ooc-apply='${idx}'><i class='fa-solid fa-check'></i> Применить правки</button></span>`)
+                    : (m.patchError
+                        ? `<span class='hw-sv-btns'><button type='button' class='hw-cmd-btn' data-ooc-fixjson='${idx}' title='Попросить техмодель исправить синтаксис JSON и создать кнопку применения'><i class='fa-solid fa-wrench'></i> Починить JSON</button></span>`
+                        : '');
+                const summaryHtml = summaryChips.length
+                    ? `<div class='hw-ooc-sum'>${summaryChips.map(x => `<span class='hw-ws-bdg'>${esc(x)}</span>`).join(' ')}</div>`
+                    : '';
+                const errHtml = m.patchError
+                    ? `<div class='hw-ed-note' style='color:#ff9b9b;margin-top:4px'><i class='fa-solid fa-triangle-exclamation'></i> Ошибка разбора JSON-правки: ${esc(m.patchError)}</div>`
                     : '';
                 const patchBox = patchPreview
                     ? (patchShort.length > 260
@@ -15364,22 +16388,26 @@ async function oocDebugDialog() {
                 return `<div class='hw-diff-card' style='margin-bottom:6px'>`
                     + `<div class='hw-diff-hd'><b>${m.role === 'user' ? 'Вы (OOC)' : (m.ai === 'main' ? 'Основной ИИ' : 'Технический ИИ')}</b>${applyHtml}</div>`
                     + `<div class='hw-diff-row' style='white-space:pre-wrap'>${esc(m.text)}</div>`
-                    + patchBox
+                    + summaryHtml + errHtml + patchBox
                     + `</div>`;
             }).join('')
-            : `<p class='hw-ed-note'>Ведите свободный диалог и отладку вне сюжета (OOC). ИИ помнит всю текущую переписку в этом окне (включая черновики правок) — можно сначала обсудить изменения, доработать их в несколько сообщений, а затем нажать «Применить правки».</p>`;
+            : `<p class='hw-ed-note'><b>Полный доступ ко всем функциям HW Engine:</b> Гримуар (включая многоступенчатые механики <code>mech</code>, этапы, фазы 0 и подвкладки), карточки, шаблоны, трекер <code>fx</code>, таймеры, подвал, карта, база, тайны, тактика, память NPC, канон, блокнот и настройки. Все правки сохраняют полный откат Undo.</p>`;
 
-        root.innerHTML = `<h3><i class='fa-solid fa-terminal'></i> ИИ-консоль отладки (OOC · вне чата)${history.length ? ` <small style='opacity:.7'>· в памяти ${Math.min(history.length, 14)} сообщ.</small>` : ''}</h3>`
-            + `<div class='flex-container' style='align-items:center;gap:8px;margin-bottom:6px'>`
-            + `<div class='flex1'><label>Кому адресовать запрос</label><select class='text_pole' data-ooc='ai'>`
-            + `<option value='tech'${targetAi === 'tech' ? ' selected' : ''}>Техническая модель (полные карточки, скрытые поля, знания NPC, JSON-правки)</option>`
-            + `<option value='main'${targetAi === 'main' ? ' selected' : ''}>Основная модель рассказчика (полный контекст чата и World Info)</option>`
+        root.innerHTML = `<h3><i class='fa-solid fa-terminal'></i> ИИ-консоль отладки (OOC · Полный доступ)${history.length ? ` <small style='opacity:.7'>· в памяти ${Math.min(history.length, 14)} сообщ.</small>` : ''}</h3>`
+            + `<div class='flex-container' style='align-items:center;gap:8px;margin-bottom:6px;flex-wrap:wrap'>`
+            + `<div class='flex1' style='min-width:220px'><label>Кому адресовать запрос</label><select class='text_pole' data-ooc='ai'>`
+            + `<option value='tech'${targetAi === 'tech' ? ' selected' : ''}>Техническая модель (полный доступ: Гримуар, карточки, шаблоны, все модули)</option>`
+            + `<option value='main'${targetAi === 'main' ? ' selected' : ''}>Основная модель рассказчика (полный доступ + контекст чата и World Info)</option>`
             + `</select></div>`
+            + (hasUndoForChat() ? `<button type='button' class='menu_button' data-ooc='undo' style='margin-top:16px' title='Полностью отменить последнюю применённую OOC-правку (карточки, Гримуар, шаблоны, настройки)'><i class='fa-solid fa-rotate-left'></i> Откатить OOC</button>` : '')
             + `<button type='button' class='menu_button' data-ooc='clear' style='margin-top:16px' title='Сбросить память диалога OOC и начать новую тему'>Новая тема</button>`
             + `</div>`
-            + `<label class='checkbox_label'><input type='checkbox' data-ooc='patch'${allowPatch ? ' checked' : ''}> Разрешить ИИ предлагать правки к карточкам, таймерам и знаниям NPC (кнопка «Применить правки»)</label>`
-            + `<div class='hw-ooc-hist' style='max-height:320px;overflow-y:auto;margin:8px 0'>${histHtml}</div>`
-            + `<textarea class='text_pole' rows='3' data-ooc='q' placeholder='Задайте вопрос, обсудите правку или уточните прошлый черновик ИИ (Ctrl+Enter — отправить)…'>${esc(prevDraft)}</textarea>`
+            + `<div style='display:flex;flex-wrap:wrap;gap:10px;margin-bottom:4px'>`
+            + `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-ooc='patch'${allowPatch ? ' checked' : ''}> Разрешить ИИ вносить правки во все модули (Гримуар, карточки, шаблоны, настройки…)</label>`
+            + `<label class='checkbox_label' style='margin:0' title='Если включено — предложенные ИИ правки применяются автоматически сразу после ответа (всегда можно откатить кнопкой «Откатить OOC»)'><input type='checkbox' data-ooc='autoapply'${autoApply ? ' checked' : ''}> Применять правки автоматически</label>`
+            + `</div>`
+            + `<div class='hw-ooc-hist' style='max-height:330px;overflow-y:auto;margin:8px 0'>${histHtml}</div>`
+            + `<textarea class='text_pole' rows='3' data-ooc='q' placeholder='Например: «Отредактируй в Гримуаре эффект X — добавь 3-ю стадию», «Создай шаблон для книг», «Пересобери поле Установки у Альберта» (Ctrl+Enter — отправить)…'>${esc(prevDraft)}</textarea>`
             + `<div class='hw-mb-acts' style='margin-top:6px'><button type='button' class='menu_button hw-mb-primary' data-ooc='send'><i class='fa-solid fa-paper-plane'></i> Отправить (не в чат)</button></div>`;
         const hb = root.querySelector('.hw-ooc-hist');
         if (hb) hb.scrollTop = hb.scrollHeight;
@@ -15399,45 +16427,83 @@ async function oocDebugDialog() {
     root.addEventListener('change', (ev) => {
         if (ev.target?.dataset?.ooc === 'ai') { targetAi = ev.target.value; _oocPrefs.ai = targetAi; }
         if (ev.target?.dataset?.ooc === 'patch') { allowPatch = !!ev.target.checked; _oocPrefs.patch = allowPatch; }
+        if (ev.target?.dataset?.ooc === 'autoapply') { autoApply = !!ev.target.checked; _oocPrefs.autoApply = autoApply; }
     });
     root.addEventListener('click', async (ev) => {
+        const editJsonBtn = ev.target.closest('[data-ooc-editjson]');
+        if (editJsonBtn) {
+            const idx = Number(editJsonBtn.dataset.oocEditjson);
+            const rec = history.slice(-16)[idx];
+            if (!rec?.patch || rec.applied) return;
+            const val = await ask('<b>Редактирование JSON-правки OOC</b><br><small>Проверьте или скорректируйте правку перед применением:</small>', JSON.stringify(rec.patch, null, 2), 18);
+            if (val === null) return;
+            try {
+                const parsed = parsePatch(val);
+                if (!parsed || typeof parsed !== 'object') throw new Error('ожидается JSON-объект');
+                rec.patch = enrichPatchWithGrimoireTags(parsed);
+                rec.patchError = '';
+                saveOocHistory(chatKey, history);
+                draw();
+                toast('success', 'JSON-правка обновлена — можно нажать «Применить правки»');
+            } catch (e) {
+                toast('error', 'Некорректный JSON: ' + (e?.message || e));
+            }
+            return;
+        }
+        const fixJsonBtn = ev.target.closest('[data-ooc-fixjson]');
+        if (fixJsonBtn) {
+            const idx = Number(fixJsonBtn.dataset.oocFixjson);
+            const rec = history.slice(-16)[idx];
+            if (!rec?.rawPatch) return;
+            fixJsonBtn.disabled = true;
+            fixJsonBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Чиню…`;
+            try {
+                const fixedRaw = await callTech(
+                    'Ты — валидатор JSON. Исправь синтаксическую ошибку в переданном JSON, замени внутренние двойные кавычки на «ёлочки», закрой все скобки и верни ТОЛЬКО валидный JSON-объект без текста вокруг.',
+                    `Ошибка: ${rec.patchError}\n\nИсходный JSON:\n${rec.rawPatch.slice(0, 14000)}`,
+                    Math.max(5000, Number(cfg().maxTokens) || 4800),
+                    0.1
+                );
+                const parsed = parsePatch(fixedRaw);
+                if (!parsed || typeof parsed !== 'object') throw new Error('не удалось получить JSON-объект');
+                rec.patch = enrichPatchWithGrimoireTags(parsed);
+                rec.patchError = '';
+                saveOocHistory(chatKey, history);
+                draw();
+                toast('success', 'JSON восстановлен — нажмите «Применить правки»');
+            } catch (e) {
+                toast('error', 'Не удалось починить JSON: ' + (e?.message || e));
+                draw();
+            }
+            return;
+        }
         const applyBtn = ev.target.closest('[data-ooc-apply]');
         if (applyBtn) {
             const idx = Number(applyBtn.dataset.oocApply);
             const rec = history.slice(-16)[idx];
             if (!rec?.patch || rec.applied) return;
-            const curF = findState();
-            pushUndoSnapshot(
-                c.getCurrentChatId?.(),
-                curF.idx,
-                curF.state,
-                curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
-                'Правка из OOC-консоли'
-            );
-            const patchToApply = clone(rec.patch);
-            if (Array.isArray(patchToApply.grimoire_add) && patchToApply.grimoire_add.length) {
-                ingestGrimoireFromPatch(patchToApply.grimoire_add);
+            applyBtn.disabled = true;
+            applyBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Применяю…`;
+            try {
+                const appliedSummary = await applyOocFullPatch(rec.patch);
+                rec.applied = true;
+                saveOocHistory(chatKey, history);
+                draw();
+                toast('success', `Правки применены${appliedSummary.length ? ': ' + appliedSummary.join(' · ') : ''} (доступен откат «Откатить OOC»)`);
+            } catch (e) {
+                toast('error', 'Ошибка применения правок: ' + (e?.message || e));
+                draw();
             }
-            enrichPatchWithGrimoireTags(patchToApply);
-            let createdNames = [];
-            await mutate(st => {
-                const info = applyPatch(st, patchToApply, { allowBack: true, forceDelete: true });
-                createdNames = info?.created || [];
-                for (const cn of createdNames) {
-                    const ce = findEnt(st, cn);
-                    if (ce) ce.manual = true;
-                }
-                processTimers(st, true);
-            });
-            rec.applied = true;
-            saveOocHistory(chatKey, history);
-            draw();
-            toast('success', 'Правки из ИИ-консоли применены со всеми ярлыками (можно откатить через Undo)');
             return;
         }
         const btn = ev.target.closest('[data-ooc]');
         if (!btn || btn.tagName === 'SELECT' || btn.tagName === 'INPUT' || btn.tagName === 'TEXTAREA') return;
         const act = btn.dataset.ooc;
+        if (act === 'undo') {
+            await undoLastOocPatch();
+            draw();
+            return;
+        }
         if (act === 'clear') {
             history.length = 0;
             saveOocHistory(chatKey, history);
@@ -15454,49 +16520,45 @@ async function oocDebugDialog() {
             history.push({ role: 'user', text: q });
             if (ta) ta.value = '';
             try {
+                await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2000))]);
                 const st = findState().state;
-                const grimCatalog = ensureGrimoire().map(g => {
-                    const t = grimTagOf(g);
-                    return `• [${t}: ${g.name} — ${g.short} || ${g.full}]`;
-                }).join('\n');
-                const dlgRule = '\nТы ведёшь непрерывный многошаговый диалог с игроком в приватной OOC-консоли. ОБЯЗАТЕЛЬНО опирайся на блок «ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ» (если он есть) и продолжай обсуждение с учётом всех прошлых уточнений, а не начинай с нуля.';
-                const patchInstr = allowPatch
-                    ? '\nПРАВИЛА ПРАВОК (<hw_patch>):'
-                      + '\n• Если игрок только задаёт вопрос, уточняет детали или обсуждает варианты БЕЗ команды внести/подготовить правку — ответь обычным текстом БЕЗ блока <hw_patch>.'
-                      + '\n• Если игрок просит внести изменения ИЛИ доработать ранее предложенный черновик <hw_patch> — в конце ответа добавь ПОЛНЫЙ обновлённый блок <hw_patch>{"set":{...},"create":[{"name":"...","template":"...","group":"...","attributes":{...}}],"delete":[...],"timers":{"set":[...],"remove":[...]},"npc_knows":[{"who":"Имя","fact":"..."}],"lore_add":[...],"grimoire_add":[{"aspect":"Сознание|Эфир|Жизнь|Материя|Прочие","sub":"Подвкладка","name":"Название","short":"краткая суть","full":"полное описание"}]}</hw_patch> с валидным JSON.'
-                      + '\n• КРИТИЧНО ДЛЯ ВНУШЕНИЙ, РУН, СВОЙСТВ И ЗАКЛАДОК: НИКОГДА не пиши в поля карточки голое название вроде «Послушание»! Любое внушение, установку, руну, зачарование, свойство или закладку ВСЕГДА записывай полным кликабельным ярлыком формата [ТИП: Название — краткая суть || Полное описание], беря точный текст из «КАТАЛОГА ГРИМУАРА» (если эффект уже есть там) или составляя полное описание + добавляя его в "grimoire_add" (если это новый эффект). Для дополнения существующего поля используй {"append":"\\n[ТИП: ...]"}.'
-                    : '';
+                const fullCtx = buildOocFullContext(st, c);
+                const dlgRule = '\nТы ведёшь непрерывный многошаговый диалог с игроком в приватной OOC-консоли администратора HW Engine. ОБЯЗАТЕЛЬНО опирайся на «ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ» (если он есть) и продолжай обсуждение с учётом всех прошлых уточнений.';
+                const patchInstr = allowPatch ? OOC_FULL_PATCH_PROTOCOL : '\nРежим правок сейчас отключён игроком — отвечай только текстом без <hw_patch>.';
+                const dlgSection = prevDlg ? `\n\n=== ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ (ПРОДОЛЖАЙ ЕГО) ===\n${prevDlg}` : '';
+                const oocMaxTok = Math.max(6000, Number(cfg().maxTokens) || 4800);
                 let raw = '';
                 if (targetAi === 'tech') {
-                    const cards = `Сейчас: ${st.time} (День ${dayNo(st.time)}), локация: ${st.loc}.\n\n`
-                        + st.ents.map(e => {
-                            let blk = entBlock(e, true);
-                            if (Array.isArray(e.knows) && e.knows.length) blk += `\n• [ЗНАНИЯ NPC]: ${e.knows.join('; ')}`;
-                            if (Array.isArray(e.mem) && e.mem.length) blk += `\n• [ЛИЧНАЯ ПАМЯТЬ]: ${e.mem.slice(-6).map(x => x.s).join(' | ')}`;
-                            return blk;
-                        }).join('\n\n')
-                        + (st.tm.length ? '\n\n### Таймеры\n' + timersText(st) : '');
-                    const tplsHint = (S.creation_templates || []).map(t => `• «${t.title}» (${t.target_group}): ${(t.attributes || []).map(a => a.name).join(', ')}`).join('\n');
-                    const hist = (c.chat || []).filter(m => !m.is_system).slice(-12).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, 750)}`).join('\n\n');
-                    const dlgSection = prevDlg ? `\n\n=== ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ (ПРОДОЛЖАЙ ЕГО) ===\n${prevDlg}` : '';
                     raw = await callTech(
-                        'Ты — технический ассистент и отладчик текстовой RPG (режим OOC вне сюжета). Отвечай по-русски, конкретно и по делу.' + dlgRule + patchInstr,
-                        sub(`КАТАЛОГ ГРИМУАРА (используй точные ярлыки отсюда при восстановлении):\n${grimCatalog}\n\nШАБЛОНЫ КАРТОЧЕК:\n${tplsHint}\n\nКАРТОЧКИ МИРА (включая скрытые поля и знания):\n${cards}\n\nПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА:\n${hist}${dlgSection}\n\nТЕКУЩЕЕ СООБЩЕНИЕ ИГРОКА (OOC):\n${q}`),
-                        3200, 0.2
+                        'Ты — главный технический администратор и отладчик расширения HW Engine для текстовой RPG (режим OOC вне сюжета). Отвечай по-русски, конкретно и точно.' + dlgRule + patchInstr,
+                        sub(`${fullCtx}${dlgSection}\n\nТЕКУЩЕЕ СООБЩЕНИЕ ИГРОКА (OOC):\n${q}`),
+                        oocMaxTok,
+                        0.2
                     );
                 } else {
-                    const dlgSection = prevDlg ? `\n\nПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ (обязательно учитывай и продолжай его):\n${prevDlg}\n` : '\n';
-                    const qPrompt = sub(`[СЛУЖЕБНЫЙ OOC-ДИАЛОГ ИГРОКА ВНЕ СЮЖЕТА. Не продолжай художественный сюжет, не пиши <options>, отвечай напрямую как мастер/отладчик по-русски.${dlgRule}${patchInstr}\n\nКАТАЛОГ ГРИМУАРА:\n${grimCatalog}${dlgSection}\nТекущее сообщение игрока (OOC): ${q}]`);
+                    const qPrompt = sub(`[СЛУЖЕБНЫЙ OOC-ДИАЛОГ АДМИНИСТРАТОРА HW ENGINE ВНЕ СЮЖЕТА. Не продолжай художественный сюжет, не пиши <options>, отвечай напрямую по-русски.${dlgRule}${patchInstr}\n\n${fullCtx}${dlgSection}\n\nТекущее сообщение игрока (OOC): ${q}]`);
                     raw = await c.generateQuietPrompt({ quietPrompt: qPrompt, removeReasoning: true });
                 }
-                let text = String(raw ?? '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-                let patch = null;
-                const pm = /<hw_patch>([\s\S]*?)<\/hw_patch>/i.exec(text);
-                if (pm) {
-                    try { patch = enrichPatchWithGrimoireTags(parsePatch(pm[1])); } catch (_) {}
-                    text = text.replace(/<hw_patch>[\s\S]*?<\/hw_patch>/i, '').trim();
+                const parsedRes = extractOocPatchFromResponse(raw);
+                const rec = {
+                    role: 'ai',
+                    ai: targetAi,
+                    text: parsedRes.text || (parsedRes.patch ? 'Подготовлена правка (см. детали ниже).' : '(пустой ответ)'),
+                    patch: parsedRes.patch,
+                    rawPatch: parsedRes.rawPatch || '',
+                    patchError: parsedRes.patchError || '',
+                    applied: false,
+                };
+                if (autoApply && allowPatch && rec.patch) {
+                    try {
+                        const appliedSummary = await applyOocFullPatch(rec.patch);
+                        rec.applied = true;
+                        toast('success', `Автоприменено${appliedSummary.length ? ': ' + appliedSummary.join(' · ') : ''}`);
+                    } catch (ae) {
+                        toast('error', 'Ошибка автоприменения: ' + (ae?.message || ae));
+                    }
                 }
-                history.push({ role: 'ai', ai: targetAi, text: text || '(пустой ответ)', patch, applied: false });
+                history.push(rec);
                 if (history.length > 30) history.splice(0, history.length - 30);
                 saveOocHistory(chatKey, history);
                 draw('');
@@ -15936,7 +16998,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15955,7 +17017,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16920,6 +17982,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.5 готов:', S.title);
+        console.log('[HW] HW Engine v21.6 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
