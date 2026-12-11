@@ -1,4 +1,4 @@
-// HW Engine v22.0.2.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.0.3.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -32,7 +32,7 @@ import { buildFloorsFromLocEnt, renderFloorPlanSvg } from './modules/floorplan.j
 import { syncAudioEngine, stopAllAudio, resolveAutoAmbientUrl } from './modules/ambient.js';
 import { scheduleSaveChat, scheduleSaveMetadata } from './modules/save-queue.js';
 import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, archiveSaveAllV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
-import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI } from './modules/archive-v3.js';
+import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, detachArchiveForTransfer, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
@@ -7767,7 +7767,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n   СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n${grimoireClassificationGuide()}`
         + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
         + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests".` : '')
-        + `\n8) ПАМЯТЬ, АРХИВ v3 И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели), "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва)${s.embAiTags !== false ? ' и "log_tags" (3–6 смысловых тегов/синонимов в начальной форме для семантического Архива v3, например ["кинжал","клятва","подвал","сделка"])' : ''}. Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
+        + `\n8) ПАМЯТЬ, АРХИВ v3 И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели), "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва)${s.embAiTags !== false ? ' и "log_tags" (3–6 смысловых тегов/синонимов в начальной форме для Архива v3 — ТОЛЬКО темы, предметы, силы, тайны и действия, например ["кинжал","клятва","подвал","сделка"]; СТРОГО БЕЗ имён персонажей и {{user}}, они уже в log_who!)' : ''}. Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
         + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '')
         + `\n9) ТОЧНОСТЬ ПОЛЕЙ И ШАБЛОНОВ (ОБЯЗАТЕЛЬНО): меняй и заполняй ТОЛЬКО точные названия полей из карточки/шаблона, строго соблюдая инструкцию в скобках каждого поля (формат, стиль, шкалы [min..max]). В накопительных полях («Установки и внушения», «Информированность», «Сознание и планы», «Экипировка», списки) добавляй новое через {"append":"..."} — НЕ перезаписывай и НЕ стирай старые записи!`
         + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"): на каждом ходе проверяй «ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ». Если в сцене появился новый названный персонаж, созданный способностью голем/существо, новая посещённая/упомянутая локация или значимый предмет/записка/книга/список, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», ОБЯЗАТЕЛЬНО создай его в "create":[{"name":"...","template":"Точное название шаблона","group":"Точная группа шаблона","attributes":{...}}], заполнив ВСЕ поля шаблона по тексту хода.`;
@@ -8349,10 +8349,29 @@ function sameWord(a, b) {
     while (k < m && a[k] === b[k]) k++;
     return k >= Math.max(3, m - 2);
 }
+function getArchiveExtraNames() {
+    const c = C();
+    const s = cfg();
+    const out = [];
+    if (c.name1) out.push(c.name1);
+    if (s.names && typeof s.names === 'object') {
+        for (const [k, v] of Object.entries(s.names)) {
+            if (k) out.push(k);
+            if (v) out.push(v);
+        }
+    }
+    return out;
+}
 async function archiveAdd(entries, opt = {}) {
     const c = C();
     if (!c.chatMetadata || !Array.isArray(entries) || !entries.length) return [];
-    const added = await archiveAddV2(c.chatMetadata, entries, opt);
+    const stNow = opt.st || findState().state;
+    const matcher = buildCharacterNameMatcher(stNow, getArchiveExtraNames());
+    const cleanedEntries = entries.map(e => (e && Array.isArray(e.tags) && e.tags.length)
+        ? { ...e, tags: sanitizeArchiveTags(e.tags, { who: e.who || [], matcher }) }
+        : e
+    );
+    const added = await archiveAddV2(c.chatMetadata, cleanedEntries, opt);
     scheduleSaveMetadata(C);
     const ec = resolveEmbConfig(cfg());
     if (ec.ready && added.length && !opt.skipEmbed) {
@@ -11670,7 +11689,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.2</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.3</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -15408,6 +15427,7 @@ async function memoryDialog(initTab = 'days') {
                 + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-idx-mb' title='Импортировать все главы подключённой книги Memory_Chat в Архив v3 и векторизовать'><i class='fa-solid fa-book'></i> Импорт Memory_Chat</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-embed-all' title='Посчитать недостающие векторы (${esc(ec.model)}) в IndexedDB'><i class='fa-solid fa-brain'></i> Досчитать векторы (${Math.max(0, arc.length - vecCount)})</button>`
+                + `<button type='button' class='menu_button' data-mact2='arc-clean-names' title='Удалить имена персонажей и героя из тегов всех записей (участники останутся в who) и пересчитать изменившиеся векторы'><i class='fa-solid fa-filter-circle-xmark'></i> Убрать имена из тегов</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-export' title='Сохранить только Архив v3 в файл .hwarc.json для переноса в другой чат'><i class='fa-solid fa-file-export'></i> Экспорт</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-import' title='Импортировать и объединить Архив v3 из файла .hwarc.json или .hwvol.json (без сброса текущего чата)'><i class='fa-solid fa-file-import'></i> Импорт / Слияние</button>`
                 + `</div>`
@@ -15516,7 +15536,7 @@ async function memoryDialog(initTab = 'days') {
             try {
                 const stNow = findState().state;
                 const curArc = await hydrateArchiveAsync(c.chatMetadata);
-                const fresh = buildEntriesFromChatHistory(c.chat || [], stNow, curArc, { stripNarr, sub, hasName });
+                const fresh = buildEntriesFromChatHistory(c.chat || [], stNow, curArc, { stripNarr, sub, hasName, extraNames: getArchiveExtraNames() });
                 if (!fresh.length) {
                     toast('info', 'Все сообщения чата уже есть в Архиве v3');
                 } else {
@@ -15525,7 +15545,7 @@ async function memoryDialog(initTab = 'days') {
                         toast('info', `Найдено ${fresh.length} ходов${hidCnt ? ` (в т.ч. скрытых /hide: ${hidCnt})` : ''}. Обогащаю через техмодель (пачками по 10)…`);
                         let batchSaved = 0;
                         await enrichArchiveEntriesWithTechAI(fresh, {
-                            callTech, parsePatch, sub,
+                            callTech, parsePatch, sub, st: stNow, extraNames: getArchiveExtraNames(),
                             onProgress: (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> ИИ ${d}/${tot}…`; },
                             onBatchDone: async (chunk) => {
                                 batchSaved += chunk.length;
@@ -15557,7 +15577,7 @@ async function memoryDialog(initTab = 'days') {
                 if (!mbList.length) { toast('warning', 'Подключённая книга Memory_Chat пуста или не выбрана'); draw(); return; }
                 const stNow = findState().state;
                 const curArc = await hydrateArchiveAsync(c.chatMetadata);
-                const fresh = buildEntriesFromMemoryBook(mbList, curArc, stNow, { hasName });
+                const fresh = buildEntriesFromMemoryBook(mbList, curArc, stNow, { hasName, extraNames: getArchiveExtraNames() });
                 if (!fresh.length) {
                     toast('info', 'Все главы Memory_Chat уже проиндексированы в Архиве v3');
                 } else {
@@ -15591,6 +15611,48 @@ async function memoryDialog(initTab = 'days') {
                 toast('error', 'Ошибка векторизации: ' + (e?.message || e));
                 draw();
             }
+        } else if (act === 'arc-clean-names') {
+            b.disabled = true;
+            b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Чищу…`;
+            try {
+                const stNow = findState().state;
+                const curArc = await hydrateArchiveAsync(c.chatMetadata);
+                if (!curArc.length) { toast('info', 'Архив пуст'); draw(); return; }
+                const matcher = buildCharacterNameMatcher(stNow, getArchiveExtraNames());
+                const changed = [];
+                let removedTagsTotal = 0;
+                for (const entry of curArc) {
+                    if (!entry || !Array.isArray(entry.tags) || !entry.tags.length) continue;
+                    const beforeLen = entry.tags.length;
+                    const nextTags = sanitizeArchiveTags(entry.tags, { who: entry.who || [], matcher });
+                    if (nextTags.length !== beforeLen || nextTags.some((t, ti) => t !== entry.tags[ti])) {
+                        removedTagsTotal += Math.max(0, beforeLen - nextTags.length);
+                        entry.tags = nextTags;
+                        changed.push(entry);
+                    }
+                }
+                if (!changed.length) {
+                    toast('info', 'В тегах архива не найдено имён персонажей — всё уже чисто');
+                    draw();
+                    return;
+                }
+                await archiveSaveAllV2(c.chatMetadata, curArc);
+                scheduleSaveMetadata(C);
+                const ec = resolveEmbConfig(cfg());
+                let reEmb = 0;
+                if (ec.ready) {
+                    toast('info', `Удалено имён из тегов: ${removedTagsTotal} (в ${changed.length} зап.). Пересчитываю векторы только для изменившихся записей…`);
+                    const rEmb = await ensureEmbeddingsForEntries(changed, cfg(), (d, tot) => {
+                        b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Векторы ${d}/${tot}…`;
+                    });
+                    reEmb = rEmb.embedded;
+                }
+                toast('success', `Теги очищены: удалено имён — ${removedTagsTotal} (затронуто записей: ${changed.length})${ec.ready ? `, пересчитано векторов: ${reEmb}` : ''}`);
+                draw();
+            } catch (e) {
+                toast('error', 'Ошибка очистки тегов: ' + (e?.message || e));
+                draw();
+            }
         } else if (act === 'arc-export') {
             const curArc = await hydrateArchiveAsync(c.chatMetadata);
             if (!curArc.length) { toast('warning', 'Архив пуст — сначала нажмите «Проиндексировать чат»'); return; }
@@ -15598,7 +15660,7 @@ async function memoryDialog(initTab = 'days') {
             const chName = String(c.characters?.[c.characterId]?.name || S?.title || 'hw-archive').replace(/[^a-zA-Zа-яА-ЯёЁ0-9_-]+/g, '_').slice(0, 36);
             const payload = {
                 format: 'hw-engine-archive',
-                version: '22.0.1',
+                version: '22.0.3',
                 exportedAt: new Date().toISOString(),
                 sourceChat: String(c.getCurrentChatId?.() || ''),
                 count: detached.length,
@@ -18398,7 +18460,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.2.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.3.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -18417,7 +18479,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -19457,6 +19519,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.0.2.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.0.3.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
