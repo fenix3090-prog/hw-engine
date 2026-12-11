@@ -1,4 +1,4 @@
-// HW Engine v21.8.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.9.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -235,7 +235,7 @@ const DEFAULTS = {
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: true, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: true, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
-    hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, вкладываю, вшиваю, вешаю, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способность, способностью, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
+    hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, наложить, наложил, вкладываю, вложить, вложил, вшиваю, вшить, вшил, вешаю, повесить, наделяю, наделить, наделил, закладываю, заложить, вплетаю, вплести, дарую, даровать, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способност, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, зачаровать, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
 const IMG_SYS = {
@@ -452,6 +452,97 @@ function mapRussianEffectKind(word) {
     if (/^метк\w*$/.test(w)) return 'МЕТКА';
     return w.toUpperCase();
 }
+function inferAbilityClassFromText(title, desc = '', entGroup = '') {
+    const hay = `${title || ''} ${desc || ''}`.toLowerCase();
+    // 1. Сначала проверяем точное совпадение в Гримуаре
+    const hit = findGrimByExactTitle(title);
+    if (hit) {
+        return { aspect: hit.aspect, sub: hit.sub, tag: grimTagOf(hit), grim: hit };
+    }
+    // 2. Прочие (Тень / Знания / Похищение)
+    if (/(?:невидим|скрытн|скры[вт]|тень|тенев|маскировк|исчезновен|стиран\w*\s+след|бесшумн\w*\s+передвиж|отвод\w*\s+взгляд)/i.test(hay)) {
+        return { aspect: 'other', sub: 'Тень', tag: 'ТЕНЬ', grim: null };
+    }
+    if (/(?:сканир|чтени\w*\s+(?:содержим|аур|мысл|след)|оценк\w*\s+(?:дар|ранг)|зрен\w*\s+(?:сквозь|в\s+темнот|эфир|маги)|ночн\w*\s+зрен|распознав|видеть\s+(?:аур|маги|сквозь)|поиск\w*\s+(?:тайн|ловуш|враг)|сенсор|обнаруж)/i.test(hay)) {
+        return { aspect: 'other', sub: 'Знания', tag: 'ЗНАНИЕ', grim: null };
+    }
+    if (/(?:похищ|изъят\w*\s+дар|отним\w*\s+(?:дар|сил|талант)|передач\w*\s+(?:потенциал|дар)|подавлен\w*\s+талант|вытягив\w*\s+сил)/i.test(hay)) {
+        return { aspect: 'other', sub: 'Похищение', tag: 'ПОХИЩЕНИЕ', grim: null };
+    }
+    // 3. Сознание (разум, воля, команды, программы поведения, триггеры, запреты)
+    if (/(?:запрет|не\s+может\s+(?:рассказа|преда|ослуша|навред|удари)|блок\w*\s+(?:речи|памяти|сопротивлен)|пелен\w*\s+молчан|слеп\w*\s+пятн)/i.test(hay)) {
+        return { aspect: 'mind', sub: 'Запрет', tag: 'ЗАПРЕТ', grim: null };
+    }
+    if (/(?:триггер|кодов\w*\s+слов|якорь|спусков|при\s+произнесен|по\s+щелчк|по\s+сигнал)/i.test(hay)) {
+        return { aspect: 'mind', sub: 'Триггер', tag: 'ТРИГГЕР', grim: null };
+    }
+    if (/(?:закладк|накопительн|по\s+стади|зависимост|ступен\w*\s+перестройк)/i.test(hay)) {
+        return { aspect: 'mind', sub: 'Закладка', tag: 'ЗАКЛАДКА', grim: null };
+    }
+    if (/(?:приказ|повелен|абсолютн\w*\s+подчинен|беспрекословн|исполнен\w*\s+приказ)/i.test(hay)) {
+        return { aspect: 'mind', sub: 'Приказ', tag: 'ПРИКАЗ', grim: null };
+    }
+    if (/(?:установк|ментальн\w*\s+программ|преданност|верност|лояльност|покорност|подчинен|страх|стыд|воля|сознан|разум|память|интеллект|поведен|устав|протокол\s+поведен)/i.test(hay)) {
+        return { aspect: 'mind', sub: 'Установка', tag: 'УСТАНОВКА', grim: null };
+    }
+    if (/(?:внушен|импульс|гипноз|очарован)/i.test(hay)) {
+        return { aspect: 'mind', sub: 'Внушение', tag: 'ВНУШЕНИЕ', grim: null };
+    }
+    // 4. Жизнь (живая биология, плоть, регенерация, исцеление, метки, временные состояния)
+    if (/(?:временн|на\s+\d+\s*(?:мин|ч|дн)|до\s+\d|действует\s+\d)/i.test(hay)) {
+        return { aspect: 'life', sub: 'Временно', tag: 'ВРЕМЕННО', grim: null };
+    }
+    if (/(?:исцелен|лечен|заживлен|хил|реставрац\w*\s+плот|омоложен|скульптур\w*\s+тел)/i.test(hay)) {
+        return { aspect: 'life', sub: 'Плоть', tag: 'ПЛОТЬ', grim: null };
+    }
+    if (/(?:феромон|маяк|след\s+на\s+коже|нить\s+пульс|клеймо\s+на\s+тел)/i.test(hay)) {
+        return { aspect: 'life', sub: 'Метка', tag: 'МЕТКА', grim: null };
+    }
+    if (/(?:био|регенерац|выносливост|живучест|чувствительност|кров|мышц|кост|иммунитет|яд|зачат|беременн|организм|плот)/i.test(hay)) {
+        return { aspect: 'life', sub: 'Био-свойство', tag: 'БИО-СВОЙСТВО', grim: null };
+    }
+    // 5. Эфир (руны, печати, барьеры, энергия, стихии, телепатия/связь, иллюзии, проклятия)
+    if (/(?:проклят|кара\s+за|неудач|ослаблен\w*\s+враг|усталост\w*\s+враг)/i.test(hay)) {
+        return { aspect: 'ether', sub: 'Проклятие', tag: 'ПРОКЛЯТИЕ', grim: null };
+    }
+    if (/(?:печать|клейм|сокрыт\w*\s+аур|немот\w*\s+маг|запира\w*\s+маг)/i.test(hay)) {
+        return { aspect: 'ether', sub: 'Печать', tag: 'ПЕЧАТЬ', grim: null };
+    }
+    if (/(?:ритуал|клятв|обет|круг\s+уединен)/i.test(hay)) {
+        return { aspect: 'ether', sub: 'Ритуал', tag: 'РИТУАЛ', grim: null };
+    }
+    if (/(?:иллюзи|отвод\s+глаз|сенсорн\w*\s+паутин|аромат|воздух|мираж|обман\s+зрен)/i.test(hay)) {
+        return { aspect: 'ether', sub: 'Чары', tag: 'ЧАРЫ', grim: null };
+    }
+    if (/(?:рун[аыеуой]|контур|барьер|щит|защит\w*\s+от\s+маг|тишин|сохранност|телепат|связь|передач\w*\s+мысл|канал)/i.test(hay)) {
+        return { aspect: 'ether', sub: 'Руна', tag: 'РУНА', grim: null };
+    }
+    if (/(?:эфир|магич|ман[ауеы]|огонь|огнен|молн|лёд|ледян|плазмен|лазер|луч|энерг|телепорт|левитац|подогрев|зачарован|визор|излучен|импульс\w*\s+энерг)/i.test(hay)) {
+        return { aspect: 'ether', sub: 'Зачарование', tag: 'ЗАЧАРОВАНИЕ', grim: null };
+    }
+    // 6. Материя (физические свойства вещей, конструктов, големов: прочность, сила, металл, ремонт, форма, бесшумность)
+    if (/(?:бесшумн|посадк|температур|вес|гибкост|эластичн|амортиз|баланс|скорост\w*\s+движен|прыжок|удар|мощ|силов|гидравлик|шарнир|привод)/i.test(hay)) {
+        return { aspect: 'matter', sub: 'Физ-свойство', tag: 'ФИЗ-СВОЙСТВО', grim: null };
+    }
+    if (/(?:самоочищ|прочност|несокрушим|брон[яию]|сталь|металл|графит|камен|памят\w*\s+форм|самовосстановлен|ремонт|перековк|реставрац|трансформац|смен\w*\s+форм|монолит|корпус|конструкт|голем)/i.test(hay)) {
+        return { aspect: 'matter', sub: 'Свойство', tag: 'СВОЙСТВО', grim: null };
+    }
+    if (entGroup === 'Предметы') return { aspect: 'matter', sub: 'Свойство', tag: 'СВОЙСТВО', grim: null };
+    return { aspect: 'ether', sub: 'Зачарование', tag: 'ЗАЧАРОВАНИЕ', grim: null };
+}
+function grimoireClassificationGuide() {
+    const hints = {
+        mind: 'разум, воля, память, эмоции, приказы, программы поведения и запреты',
+        ether: 'руны, эфирные чары, барьеры, телепатия/связь, иллюзии, стихии, визоры и энергия',
+        life: 'живая биология, плоть, регенерация, исцеление, метки и временные состояния тела',
+        matter: 'физика неживой материи, вещи и конструкты/големы (прочность, броня, форма, бесшумность, самовосстановление металла/камня)',
+        other: 'скрытое считывание/сканирование/зрение (ЗНАНИЕ), скрытность/невидимость/тень (ТЕНЬ), изъятие/передача даров (ПОХИЩЕНИЕ)',
+    };
+    return GRIM_SCHEMA.map(a => {
+        const subs = grimSubsFor(a).map(s => `${s.name}→[${s.tag}]`).join(', ');
+        return `• ${a.title} (aspect="${a.id}"): ${subs} — ${hints[a.id] || ''}`;
+    }).join('\n');
+}
 function normalizeNaturalEffectsSegment(seg) {
     const cap1 = (x) => { const t = String(x || '').trim(); return t ? (t[0].toUpperCase() + t.slice(1)) : t; };
     let s = String(seg ?? '');
@@ -560,7 +651,7 @@ function normalizeBareTags(text) {
     const tagLineRe = lineTags.length ? new RegExp(`^([ \\t]*(?:(?:[-•—*]|\\d+[.)])\\s*)?)(?:\\*\\*)?(${lineTags.join('|')})(?:\\*\\*)?\\s*:\\s*(?:\\*\\*)?\\s*(.+)$`, 'i') : null;
     const bareNameLineRe = /^([ \t]*(?:(?:[-•—*]|\d+[.)])\s*)?)(?:\*\*)?([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z0-9\s«»"'()-]{2,55}?)(?:\*\*)?\s*(?::|[—–])\s*(?:\*\*)?\s*(.+)$/;
     const bracketedRe = /\[([^\[\]\n:]{2,58}?)\s*(?::|[—–])\s*([^\[\]\n]+)\]/g;
-    const inlineQuotedEffectRe = /(?:^|(?<=[\s;,(.]))(руна|руны|руне|руной|зачарование|зачарования|печать|печати|проклятие|ритуал|чары|свойство|свойства|физ-свойство|био-свойство|артефакт|метка|внушение|установка|закладка|триггер|приказ|запрет)\s+[«"]([^»"\n\[\]]{2,55})[»"](?:\s*(?:—|–|-|:)\s*([^;\n\[\]]{3,180}))?/gi;
+    const inlineQuotedEffectRe = /(?:^|(?<=[\s;,(.]))(руна|руны|руне|руной|зачарование|зачарования|печать|печати|проклятие|ритуал|чары|свойство|свойства|физ-свойство|био-свойство|артефакт|метка|внушение|установка|закладка|триггер|приказ|запрет|способность|способности|способностью|умение|умения|умением)\s+[«"]([^»"\n\[\]]{2,55})[»"](?:\s*(?:—|–|-|:)\s*([^;\n\[\]]{3,180}))?/gi;
     const inlineSemiTagRe = lineTags.length ? new RegExp(`(^|;\\s+)(?:\\*\\*)?(${lineTags.join('|')})(?:\\*\\*)?\\s*:\\s*([^;\\n\\[\\]]{3,220})`, 'gi') : null;
 
     const wrapOutsideBrackets = (line, fn) => {
@@ -605,7 +696,9 @@ function normalizeBareTags(text) {
         out = wrapOutsideBrackets(out, (seg) => {
             let s = seg.replace(inlineQuotedEffectRe, (_full, kind, title, desc) => {
                 const hit = findGrimByExactTitle(title);
-                const tag = hit ? grimTagOf(hit) : mapRussianEffectKind(kind);
+                const isGenericKind = /^(?:способност|умени)/i.test(String(kind || ''));
+                const inferred = (!hit && isGenericKind) ? inferAbilityClassFromText(title, desc || '') : null;
+                const tag = hit ? grimTagOf(hit) : (inferred ? inferred.tag : mapRussianEffectKind(kind));
                 const d = (desc || '').replace(/[.;,\s]+$/, '').trim() || hit?.short || '';
                 const f = hit?.full && hit.full !== d ? ` || ${hit.full}` : '';
                 return `[${tag}: ${title.trim()}${d ? ' — ' + d : ''}${f}]`;
@@ -1162,6 +1255,15 @@ function cfg() {
     if (!es[EXT]._maxTokV215) {
         if (Number(es[EXT].maxTokens) === 3500) es[EXT].maxTokens = 4800;
         es[EXT]._maxTokV215 = true;
+    }
+    if (!es[EXT]._powV219) {
+        const curTr = String(es[EXT].powerTriggers || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+        const lowSet = new Set(curTr.map(x => x.toLowerCase()));
+        for (const extra of ['вложить', 'вложил', 'вшить', 'вшил', 'наложить', 'наложил', 'наделить', 'наделяю', 'наделил', 'заложить', 'вплести', 'даровать', 'зачаровать', 'способност']) {
+            if (!lowSet.has(extra)) { curTr.push(extra); lowSet.add(extra); }
+        }
+        es[EXT].powerTriggers = curTr.join(', ');
+        es[EXT]._powV219 = true;
     }
     return es[EXT];
 }
@@ -5347,7 +5449,23 @@ function enrichTextWithGrimoireTags(rawText, fieldName = '') {
         });
     }
 
-    // 2. Если в поле установок/свойств/магии ИИ написал просто название эффекта из Гримуара без квадратных скобок — оборачиваем в полный ярлык
+    // 2. Явные упоминания «способность «Название» — описание» / «умение «Название» — описание» в ЛЮБОМ поле карточки
+    //    автоматически классифицируются по Аспекту/Гримуару в кликабельный ярлык [ТИП: ...]
+    const partsByBracket = txt.split(/(\[[^\[\]\n]*\])/g);
+    txt = partsByBracket.map((seg, idx) => {
+        if (idx % 2 === 1) return seg;
+        return seg.replace(
+            /(?:(?:вложен\w*|вшит\w*|добавлен\w*|надел[её]н\w*|дарован\w*|наложен\w*)\s+)?(?:способност[ьиью]|умени[еяю]|магическ\w+\s+способност[ьиью])\s+[«"]([^»"\n\[\]]{2,55})[»"](?:\s*(?:—|–|-|:)\s*([^;\n\[\]]{3,200}))?/gi,
+            (_full, title, desc) => {
+                const inf = inferAbilityClassFromText(title, desc || '');
+                if (inf.grim) return formatFullTag(inf.tag, inf.grim);
+                const d = String(desc || '').replace(/[.;,\s]+$/, '').trim();
+                return `[${inf.tag}: ${title.trim()}${d ? ' — ' + d : ''}]`;
+            }
+        );
+    }).join('');
+
+    // 3. Если в поле установок/свойств/магии ИИ написал просто название эффекта из Гримуара без квадратных скобок — оборачиваем в полный ярлык
     const isMagicField = /(?:установ|внушен|влиян|свойств|рун|заклад|эффект|маги|чар|особен|артефакт)/i.test(String(fieldName || ''));
     if (isMagicField && !txt.includes('[')) {
         const parts = txt.split(/\s*[;\n]+\s*/).map(x => x.trim()).filter(Boolean);
@@ -5365,7 +5483,7 @@ function enrichTextWithGrimoireTags(rawText, fieldName = '') {
     }
     return txt;
 }
-function enrichPatchWithGrimoireTags(patch) {
+function enrichPatchWithGrimoireTags(patch, newlyAddedGrim = null) {
     if (!patch || typeof patch !== 'object') return patch;
     const processObj = (obj) => {
         if (!obj || typeof obj !== 'object') return;
@@ -5377,12 +5495,45 @@ function enrichPatchWithGrimoireTags(patch) {
             }
         }
     };
+    const ensureNewGrimTaggedOnAttrs = (attrs, targetGroupHint = '') => {
+        if (!attrs || typeof attrs !== 'object' || !Array.isArray(newlyAddedGrim) || !newlyAddedGrim.length) return;
+        const allText = Object.values(attrs).map(v => typeof v === 'object' ? `${v?.append || ''}` : String(v || '')).join('\n');
+        const allLow = allText.toLowerCase();
+        if (!allLow.trim()) return;
+        for (const g of newlyAddedGrim) {
+            if (!g?.name) continue;
+            const nmLow = g.name.toLowerCase();
+            if (!allLow.includes(nmLow) && !grimNameMatches(allLow, g.name)) continue;
+            // Проверяем, есть ли уже квадратный ярлык для этого эффекта
+            const hasBracketed = new RegExp(`\\[[^\\]\\n]{2,24}:\\s*[«"']?${escRe(g.name.slice(0, 18))}`, 'i').test(allText);
+            if (hasBracketed) continue;
+            const tag = grimTagOf(g);
+            const fullTag = `[${tag}: ${g.name} — ${g.short || g.name} || ${g.full || g.short || g.name}]`;
+            const magicKey = Object.keys(attrs).find(k => /^(?:установки и внушения|описание и свойства|облик и устав)$/i.test(k))
+                || (targetGroupHint === 'Предметы' ? 'Описание и свойства' : (targetGroupHint === 'Локации' ? null : 'Установки и внушения'));
+            if (!magicKey) continue;
+            const curV = attrs[magicKey];
+            if (curV && typeof curV === 'object' && ('append' in curV || 'remove' in curV)) {
+                curV.append = curV.append ? `${curV.append}\n${fullTag}` : fullTag;
+            } else if (typeof curV === 'string' && curV.trim()) {
+                attrs[magicKey] = `${curV.trim()}\n${fullTag}`;
+            } else {
+                attrs[magicKey] = { append: fullTag };
+            }
+        }
+    };
     if (patch.set && typeof patch.set === 'object') {
-        for (const attrs of Object.values(patch.set)) processObj(attrs);
+        for (const attrs of Object.values(patch.set)) {
+            processObj(attrs);
+            ensureNewGrimTaggedOnAttrs(attrs, '');
+        }
     }
     if (Array.isArray(patch.create)) {
         for (const cr of patch.create) {
-            if (cr?.attributes) processObj(cr.attributes);
+            if (cr?.attributes) {
+                processObj(cr.attributes);
+                ensureNewGrimTaggedOnAttrs(cr.attributes, normalizeGroupName(cr.group) || cr.group || '');
+            }
         }
     }
     return patch;
@@ -5511,11 +5662,15 @@ function lastUserTextOf(list) {
     }
     return '';
 }
+const INFUSE_POWER_INTENT_RE = /(?:(?:влож|вкладыва|вши[вт]|вшива|налож|накладыва|надел[ия]|впле[ст]|вплета|залож|закладыва|пове[сш]|дару|дарова|зачаров|насыт|насыща|примен[ия]|активир|направ[ия]|пропис|встро[ие]|переда[тлв])\w*\s+[^.,;\n]{0,34}(?:способност|сил[ауеой]|аспект|свойств|дар[ауом]?|умени[еяю]|функци|рун[ауеы]|печат|чар[аыу]?|зачарован|закладк|внушен|установк|триггер|приказ|запрет|метк|проклят|ритуал|эффект|маги[июяей]|эфир|плоть|матери|невидимост|регенерац|телепат|барьер|щит)|(?:способност|свойств|аспект|рун[ауеы]|печат|закладк|внушен|установк|зачарован|дар\b)[^.,;\n]{0,30}(?:влож|вкладыва|вши[вт]|вшива|налож|надел|впле|залож|пове[сш]|переда[тлв]|встро[ие]|добав))/i;
+
 function hasPowerTrigger(userText) {
     const txt = String(userText || '').trim();
     if (!txt) return false;
     // Явный ярлык [ТИП: ...] из Гримуара или вручную всегда разрешает силу
     if (/\[[А-ЯЁA-Z-]{3,20}\s*:/i.test(txt)) return true;
+    // Явное намерение вложить/вшить/наделить/применить способность или эффект (любая грамматическая форма)
+    if (INFUSE_POWER_INTENT_RE.test(txt)) return true;
     const rawList = String(cfg().powerTriggers ?? DEFAULTS.powerTriggers);
     const triggers = rawList.split(/[,;\n]+/).map(x => x.trim().toLowerCase()).filter(Boolean);
     const low = txt.toLowerCase();
@@ -7604,7 +7759,10 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (один = []).`
         + `\n3) ТАЙМЕРЫ ("timers"): ставь в "set" для [ВРЕМЕННО]/[ЭФФЕКТ], договорённостей, встреч и возвращений (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй этапы из "fx". На КАЖДОМ ходе проверяй АКТИВНЫЕ ТАЙМЕРЫ: если событие уже произошло раньше срока, отменено или перенесено — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Название"]}.`
         + `\n4) ГРУППЫ И УДАЛЕНИЕ: «Предметы» — ТОЛЬКО неодушевлённые вещи, артефакты, книги, записки, списки и памятные предметы; для надетых/носимых передавай "holder":"Имя носителя" и "locKey":"", а "locKey":"Дом / 2-й этаж" ТОЛЬКО если вещь лежит отдельно. ЛЮБОЙ голем, гуманоид, конструкт, фамильяр, прислужник или существо, созданное способностью/магией персонажа — это НЕ предмет: создавай его в «Characters» (если гуманоид/персонаж) или «Спутники и творения», НИКОГДА не в «Предметы»! Для длинных полей используй {"append":"...","remove":"..."}. «Локации» — разделы через « / ». В «Механики» карточки не создавай. В "delete" передавай карточку ТОЛЬКО если в ЭТОМ ХОДЕ предмет/персонаж был прямо уничтожен, выброшен или навсегда потерян — НИКОГДА не удаляй записки, списки, книги и предметы только потому, что о них не упоминали в последнем сообщении!`
-        + `\n5) ЯРЛЫКИ: все влияния, руны, чары, свойства пиши строго [ТИП: Название — краткая суть || Подробности] (ТИП = ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ, БИО-СВОЙСТВО, ВРЕМЕННО, ЭФФЕКТ, МЕТКА, СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ, ЗНАНИЕ, ТЕНЬ, ПОХИЩЕНИЕ).`
+        + `\n5) ЯРЛЫКИ И АВТОКЛАССИФИКАЦИЯ СПОСОБНОСТЕЙ (КРИТИЧНО):`
+        + `\n   • ВСЕ вложенные способности, умения, функции, усиления, влияния, руны, чары и свойства в персонажах, големах, существах, предметах и локациях оформляй СТРОГО полным ярлыком [ТИП: Название — краткая суть || Подробности].`
+        + `\n   • Даже если игрок НЕ назвал Аспект и категорию (просто написал «вложить способность ... в голема» / «наделить ...» / «вшить функцию ...») — ТЫ ОБЯЗАН САМ выбрать наиболее подходящий Аспект, подвкладку и [ТИП] из таблицы ниже, записать способность ярлыком в поле «Установки и внушения» (для персонажей/големов, через {"append":"..."}) или «Описание и свойства» (для предметов) — НИКОГДА не оставляй вложенную способность обычным текстом без ярлыка в «Описании и возрасте»! Если такого эффекта ещё нет в Гримуаре — обязательно добавь его в "grimoire_add".`
+        + `\n   СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n${grimoireClassificationGuide()}`
         + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
         + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests".` : '')
         + `\n8) ПАМЯТЬ И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели) и "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва). Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
@@ -7665,7 +7823,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         if (grimRef) user += `\n\n${grimRef}`;
         if (!isImport && cfg().autoGrimoire && shouldPromptGrimoireAdd(userText, narr)) {
             user += `\n\nПОПОЛНЕНИЕ ГРИМУАРА ("grimoire_add"):`
-                + `\n— Если игрок применил НОВЫЙ многоразовый эффект без совпадения выше — добавь в "grimoire_add": [{"aspect":"Сознание|Эфир|Жизнь|Материя|Прочие","sub":"подвкладка","name":"название","short":"суть 5–12 слов","full":"чистое описание БЕЗ имён целей и одноразовых сроков"}].`
+                + `\n— Если игрок применил, вложил или вшил НОВУЮ способность/свойство/эффект без совпадения выше — САМ подбери подходящие "aspect" и "sub" из «СХЕМЫ АСПЕКТОВ» и добавь в "grimoire_add": [{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка из схемы","name":"Короткое название","short":"суть 5–12 слов","full":"чистое описание БЕЗ имён целей и одноразовых сроков"}], а в карточку цели запиши его полным ярлыком [ТИП: Название — суть || Подробности]!`
                 + `\n— Уже в Гримуаре (не дублируй): ${grimoireCatalogNames().slice(0, 2200)}`;
         }
     }
@@ -8496,11 +8654,15 @@ async function doUpdate(idx) {
     const stale = () => C().getCurrentChatId() !== chatId || C().chat[idx] !== msg;
     if (stale()) return;
     const powerAllowed = !cfg().strictPowers || hasPowerTrigger(userText);
+    let newlyAddedGrim = [];
     if (!powerAllowed) {
         const blockedN = filterUnauthorizedPowers(st, patch);
         if (blockedN > 0) toast('warning', `Блок самовольных сил: отклонено навязанных эффектов — ${blockedN} (в ходе не было команды на силу)`);
     } else if (patch && typeof patch === 'object') {
-        enrichPatchWithGrimoireTags(patch);
+        if (Array.isArray(patch.grimoire_add) && patch.grimoire_add.length) {
+            newlyAddedGrim = ingestGrimoireFromPatch(patch.grimoire_add);
+        }
+        enrichPatchWithGrimoireTags(patch, newlyAddedGrim);
     }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
     const info = applyPatch(st, patch, {
@@ -8509,7 +8671,6 @@ async function doUpdate(idx) {
         guardCumulative: true,
         hasExpired: prevPend.length > 0,
     });
-    if (powerAllowed && Array.isArray(patch?.grimoire_add) && patch.grimoire_add.length) ingestGrimoireFromPatch(patch.grimoire_add);
     const autoFxHits = autoDetectActiveFxTriggers(st, patch, userText, stripNarr(msg.mes), info.touchedFxIds);
     if (autoFxHits.length) {
         toast('info', 'Авто-сброс трекера: ' + autoFxHits.map(x => `«${x.name}» (${firstWord(x.target)}, #${x.count})`).join(', '));
@@ -11444,7 +11605,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.8</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.9</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -12181,11 +12342,12 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + '1) НУЛЕВАЯ ПОТЕРЯ ДАННЫХ: 100% фактов, имён, дат, чисел, предметов, договоров, секретов, отношений, травм/беременности/физиологии и ВСЕ квадратные ярлыки [ТИП: Название — суть || Подробности] из текущей карточки ОБЯЗАНЫ сохраниться! Если какой-то факт раньше лежал не в том поле — перенеси его в правильное поле шаблона, не удаляя его.\n'
         + '2) ПОЛНОЕ СООТВЕТСТВИЕ ШАБЛОНУ: заполни ВСЕ поля из «СХЕМЫ ШАБЛОНА» (включая ранее отсутствовавшие, пустые и СКРЫТЫЕ поля/механики, такие как беременность, физиология, информированность, характер и мировоззрение, сознание и планы).\n'
         + '3) АКТУАЛИЗАЦИЯ ПО ИСТОРИИ: сверься с Memory_Chat, хроникой, активными эффектами fx и последними сообщениями чата — допиши пропущенные события, механики и изменения, которые уже произошли в игре. Если по какому-то полю событий ещё НЕ было (например, беременность не наступала), укажи честный текущий базовый статус по правилу поля (НЕ выдумывай несуществующих событий!).\n'
-        + '4) ЯРЛЫКИ И ГРИМУАР: все влияния, внушения, установки, закладки, руны, печати, чары, био-свойства, свойства материи пиши строго в полных ярлыках [ТИП: Название — краткая суть || Подробности] (сверяйся с каталогом Гримуара).\n'
+        + '4) ЯРЛЫКИ, АВТОКЛАССИФИКАЦИЯ И ГРИМУАР: все вложенные способности, функции големов, влияния, внушения, установки, закладки, руны, печати, чары, био-свойства, физ-свойства и свойства материи, которые раньше были записаны обычным текстом без ярлыка — ОБЯЗАТЕЛЬНО классифицируй по подходящему Аспекту и подвкладке из «СХЕМЫ АСПЕКТОВ», перенеси/оформи полными ярлыками [ТИП: Название — краткая суть || Подробности] в «Установки и внушения» (или «Описание и свойства» для предметов) и при отсутствии в Гримуаре добавь в "grimoire_add".\n'
         + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей.\n'
+        + 'СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n' + grimoireClassificationGuide() + '\n'
         + 'Верни строго ОДИН валидный JSON-объект:\n'
-        + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
-        + '(поля "npc_knows" и "fx" включай только если действительно нужно добавить/синхронизировать). Никакого текста кроме JSON.';
+        + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
+        + '(поля "grimoire_add", "npc_knows" и "fx" включай только если нужно добавить/синхронизировать). Никакого текста кроме JSON.';
 
     const usr = `КАРТОЧКА: ${ent.n}${ent.p ? ' (герой игрока)' : ''} | Группа: ${ent.g} | Текущее время мира: ${st0.time} (День ${dayNo(st0.time)}), локация сцены: ${st0.loc || 'не задана'}`
         + (missingFields.length ? `\nОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА: ${missingFields.join(', ')}` : '')
@@ -12204,6 +12366,9 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     const attrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
     if (!attrs) throw new Error('модель не вернула поле attributes');
 
+    if (Array.isArray(p?.grimoire_add) && p.grimoire_add.length) {
+        ingestGrimoireFromPatch(p.grimoire_add, { force: true });
+    }
     // Обогащаем неполные теги из Гримуара
     for (const [k, v] of Object.entries(attrs)) {
         if (typeof v === 'string') attrs[k] = enrichTextWithGrimoireTags(v, k);
@@ -17939,7 +18104,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.8.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.9.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -17958,7 +18123,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.8</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.9</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -18950,6 +19115,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.8.1 готов:', S.title);
+        console.log('[HW] HW Engine v21.9.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
