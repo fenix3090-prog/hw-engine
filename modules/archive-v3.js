@@ -1,6 +1,6 @@
 // HW Engine v22.0 — Архив v3: гибридная семантическая память (Qwen3-Embedding-8B + BM25 + концепт-теги + живые цитаты + анти-метагейминг свидетелей)
 // Все плотные векторы хранятся локально в IndexedDB браузера (0 байт в .jsonl и 0 нагрузки на сервер SillyTavern).
-import { firstWord, stem, ruStem, clamp } from './utils.js';
+import { firstWord, parseEntityNameParts, stem, ruStem, clamp } from './utils.js';
 
 export const DEFAULT_EMB_URL = 'https://api.nano-gpt.com/api/v1/embeddings';
 export const DEFAULT_EMB_MODEL = 'Qwen/Qwen3-Embedding-8B';
@@ -41,6 +41,99 @@ export function hashArchiveText(str) {
     return ((h1 >>> 0).toString(36) + '_' + (h2 >>> 0).toString(36));
 }
 
+const GENERIC_ROLE_WORDS = new Set((
+    'голем страж стражник гвардеец служанка слуга горничная кухарка конюх маг волшебник чародей ведьма лекарь целитель алхимик торговец купец кузнец трактирщик барон баронесса лорд леди герцог герцогиня граф графиня маркиз рыцарь паладин капитан командир мастер господин госпожа наставник учитель ученик мать мама отец папа сестра брат дочь сын жена муж невеста девушка женщина мужчина старик старуха мальчик девочка ребёнок ребенок волк кот пёс пес конь лошадь птица ворон фамильяр конструкт прислужник охранник разведчик шпион наёмник наемник бандит разбойник вор убийца жрец жрица монах принц принцесса король королева император императрица крестьянин горожанин житель солдат воин лучник дворянин знать'
+).split(' '));
+
+const HERO_PLACEHOLDER_TAGS = new Set([
+    '{{user}}', 'user', 'игрок', 'герой', 'гг', 'главный герой', 'владыка', 'хозяин', 'персонаж', 'npc', 'нпс',
+]);
+
+const NAME_PARTICLES = new Set(['фон', 'де', 'ван', 'ди', 'ла', 'ле', 'эль', 'аль', 'бен', 'ибн', 'о', 'мак', 'и']);
+
+export function buildCharacterNameMatcher(st = null, extraNames = []) {
+    const exactFull = new Set();
+    const properStems = new Set();
+    const properWords = new Set();
+
+    const addName = (raw) => {
+        const s = String(raw || '').trim();
+        if (!s || s.length < 2) return;
+        const parts = parseEntityNameParts(s);
+        if (parts.full.length >= 2) exactFull.add(parts.full);
+        if (parts.base && parts.base.length >= 3 && !GENERIC_ROLE_WORDS.has(parts.base)) {
+            exactFull.add(parts.base);
+        }
+        for (const wRaw of parts.words) {
+            const w = wRaw.replace(/[^a-zа-яё0-9-]/gi, '').toLowerCase();
+            if (w.length < 3 || /^\d+$/.test(w)) continue;
+            if (GENERIC_ROLE_WORDS.has(w) || NAME_PARTICLES.has(w)) continue;
+            properWords.add(w);
+            const st1 = stem(w);
+            if (st1.length >= 3) properStems.add(st1);
+            const st2 = ruStem(w);
+            if (st2.length >= 3) properStems.add(st2);
+        }
+    };
+
+    if (Array.isArray(st?.ents)) {
+        for (const e of st.ents) {
+            if (!e?.n) continue;
+            if (e.p || e.g === 'Characters' || e.g === 'Спутники и творения') {
+                addName(e.n);
+            }
+        }
+    }
+    for (const nm of extraNames || []) addName(nm);
+
+    return { exactFull, properStems, properWords };
+}
+
+export function isCharacterNameTag(tag, matcher) {
+    const clean = String(tag || '').replace(/^#+/, '').trim().toLowerCase().replace(/\s+/g, ' ');
+    if (!clean || clean.length < 2) return true;
+    if (HERO_PLACEHOLDER_TAGS.has(clean)) return true;
+    if (!matcher) return false;
+    if (matcher.exactFull.has(clean)) return true;
+
+    const words = clean.split(/[\s—–\-\/№#]+/).map(w => w.replace(/[^a-zа-яё0-9]/gi, '')).filter(Boolean);
+    if (!words.length) return true;
+
+    const isWordProper = (w) => {
+        if (w.length < 2) return false;
+        if (NAME_PARTICLES.has(w) || /^\d+$/.test(w)) return true;
+        if (HERO_PLACEHOLDER_TAGS.has(w)) return true;
+        if (matcher.properWords.has(w)) return true;
+        const st1 = stem(w);
+        if (st1.length >= 3 && matcher.properStems.has(st1)) return true;
+        const st2 = ruStem(w);
+        if (st2.length >= 3 && matcher.properStems.has(st2)) return true;
+        return false;
+    };
+
+    if (words.length === 1) return isWordProper(words[0]);
+    // Многословный тег считаем именем, только если КАЖДОЕ значимое слово — имя/частица/номер (напр. «Роза Сильвер», «Альберт фон ...»)
+    const sigWords = words.filter(w => !NAME_PARTICLES.has(w) && !/^\d+$/.test(w));
+    if (!sigWords.length) return true;
+    return sigWords.every(isWordProper);
+}
+
+export function sanitizeArchiveTags(tags, { who = [], st = null, extraNames = [], matcher = null } = {}) {
+    if (!Array.isArray(tags) || !tags.length) return [];
+    const m = matcher || buildCharacterNameMatcher(st, [...(who || []), ...(extraNames || [])]);
+    const out = [];
+    const seen = new Set();
+    for (const raw of tags) {
+        const clean = String(raw || '').replace(/^#+/, '').trim().toLowerCase().replace(/\s+/g, ' ');
+        if (!clean || clean.length < 2 || seen.has(clean)) continue;
+        if (isCharacterNameTag(clean, m)) continue;
+        seen.add(clean);
+        out.push(clean);
+        if (out.length >= 8) break;
+    }
+    return out;
+}
+
 export function archiveEntryEmbedText(entry) {
     if (!entry) return '';
     const parts = [];
@@ -49,7 +142,8 @@ export function archiveEntryEmbedText(entry) {
     if (Array.isArray(entry.who) && entry.who.length) parts.push(`Участники: ${entry.who.map(firstWord).join(', ')}.`);
     if (entry.s) parts.push(String(entry.s).trim());
     if (entry.q) parts.push(`Цитата: ${String(entry.q).trim()}`);
-    if (Array.isArray(entry.tags) && entry.tags.length) parts.push(`Теги: ${entry.tags.join(', ')}.`);
+    const cleanTags = sanitizeArchiveTags(entry.tags, { who: entry.who || [] });
+    if (cleanTags.length) parts.push(`Теги: ${cleanTags.join(', ')}.`);
     return parts.join(' ').trim().slice(0, 1400);
 }
 
@@ -406,8 +500,9 @@ function buildBm25Index(arc, sub) {
         addToks(sub(y.s), 1.4);
         if (y.q) addToks(sub(y.q), 1.0);
         const tagSet = new Set();
-        if (Array.isArray(y.tags)) {
-            for (const tg of y.tags) {
+        const cleanTags = sanitizeArchiveTags(y.tags, { who: y.who || [] });
+        if (cleanTags.length) {
+            for (const tg of cleanTags) {
                 for (const tok of tokenizeRuV3(tg)) {
                     tf.set(tok, (tf.get(tok) || 0) + 2.2);
                     tagSet.add(tok);
@@ -624,7 +719,8 @@ export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
 }
 
 // ---------- Chat & Memory_Chat Indexing Helpers ----------
-export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, sub, hasName }) {
+export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, sub, hasName, extraNames = [] }) {
+    const nameMatcher = buildCharacterNameMatcher(st, extraNames);
     const rawChat = Array.isArray(chat) ? chat : [];
     if (!rawChat.length) return [];
 
@@ -693,7 +789,7 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
             s: summary.slice(0, 500),
             q: liveQ,
             who,
-            tags: Array.isArray(matchedLog?.tags) ? matchedLog.tags.slice(0, 8) : [],
+            tags: sanitizeArchiveTags(matchedLog?.tags, { who, matcher: nameMatcher }),
             imp: clamp(Number(matchedLog?.imp) || 2, 1, 5),
             pin: !!matchedLog?.pin,
             loc: m.extra?.hw_state?.loc || lastKnownLoc || '',
@@ -705,7 +801,8 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
     return out;
 }
 
-export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName }) {
+export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName, extraNames = [] }) {
+    const nameMatcher = buildCharacterNameMatcher(st, extraNames);
     if (!Array.isArray(mbEntries) || !mbEntries.length) return [];
     const existingIds = new Set((existingArc || []).map(x => String(x?.id || '')).filter(Boolean));
     const existingSigs = new Set((existingArc || []).map(x => String(x?.s || '').slice(0, 42).toLowerCase()));
@@ -723,7 +820,7 @@ export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName
         existingSigs.add(sig);
 
         const who = npcs.filter(e => hasName(body, e.n)).map(e => e.n).slice(0, 8);
-        const tags = Array.isArray(en.keys) ? en.keys.slice(0, 8) : [];
+        const tags = sanitizeArchiveTags(en.keys, { who, matcher: nameMatcher });
         out.push({
             id,
             t: '',
@@ -741,11 +838,13 @@ export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName
     return out;
 }
 
-export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parsePatch, sub, onProgress, onBatchDone }) {
+export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parsePatch, sub, st = null, extraNames = [], onProgress, onBatchDone }) {
     if (!Array.isArray(entries) || !entries.length) return 0;
+    const nameMatcher = buildCharacterNameMatcher(st, extraNames);
     const BATCH = 10;
     let enriched = 0;
-    const sys = 'Ты — индексатор семантического архива текстовой RPG. Для каждой записи сожми суть в 1–2 чётких фактических предложения (кто, что сделал, о чём договорились, какие предметы/силы/тайны затронуты), подбери 4–6 смысловых концепт-тегов (существительные и синонимы в начальной форме, по которым это событие легко найти позже) и оцени важность 1..5.\n'
+    const sys = 'Ты — индексатор семантического архива текстовой RPG. Для каждой записи сожми суть в 1–2 чётких фактических предложения (кто, что сделал, о чём договорились, какие предметы/силы/тайны затронуты), подбери 4–6 смысловых концепт-тегов в начальной форме и оцени важность 1..5.\n'
+        + 'КРИТИЧНОЕ ПРАВИЛО ДЛЯ "tags": включай ТОЛЬКО темы, предметы, способности, заклинания, локации, тайны, отношения и действия (например: ["клятва","подвал","кинжал","допрос","закладка","лечение"]). СТРОГО ЗАПРЕЩЕНО писать в "tags" имена персонажей, NPC, спутников и героя (участники уже хранятся отдельно в поле who и размывают векторный поиск!).\n'
         + 'Верни строго ОДИН JSON-объект: {"items":[{"id":"...","s":"чёткий факт","tags":["тег1","тег2","тег3","тег4"],"imp":3}]}. Никакого текста кроме JSON.';
 
     for (let i = 0; i < entries.length; i += BATCH) {
@@ -759,7 +858,7 @@ export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parseP
                     const hit = chunk.find(x => x.id === it?.id);
                     if (!hit) continue;
                     if (typeof it.s === 'string' && it.s.trim().length >= 12) hit.s = it.s.trim().slice(0, 500);
-                    if (Array.isArray(it.tags)) hit.tags = it.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean).slice(0, 8);
+                    if (Array.isArray(it.tags)) hit.tags = sanitizeArchiveTags(it.tags, { who: hit.who || [], matcher: nameMatcher });
                     if (Number.isFinite(Number(it.imp))) hit.imp = clamp(Number(it.imp), 1, 5);
                     enriched++;
                 }
