@@ -447,10 +447,36 @@ export function buildSceneArchiveQuery(list, st, { stripNarr, sub }) {
     return lines.join('\n').trim();
 }
 
-export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, queryText = '', queryVec = null, isManualSearch = false }) {
+export function isStoryMessageForArchive(m) {
+    if (!m || typeof m !== 'object') return false;
+    if (m.is_user) return true;
+    if (m.extra?.isSmallSys) return false;
+    const tp = String(m.extra?.type || '').toLowerCase();
+    if (tp === 'system' || tp === 'narrator' || tp === 'comment') return false;
+    if (m.is_system && /^(?:system|sillytavern|система)$/i.test(String(m.name || '').trim())) return false;
+    return true;
+}
+
+export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat = null, queryText = '', queryVec = null, isManualSearch = false }) {
     if (!Array.isArray(arc) || !arc.length) return [];
     const ec = resolveEmbConfig(cfgObj);
     const core = (list || []).filter(m => m && !m.is_system);
+    const fc = Array.isArray(fullChat) && fullChat.length ? fullChat : (Array.isArray(list) ? list : []);
+    const fullLen = fc.length;
+
+    // Индексы последних 6 НЕ скрытых сообщений в полном массиве чата — только их исключаем,
+    // чтобы скрытые через /hide (STMemoryBooks) старые сообщения ВСЕГДА участвовали в поиске!
+    const lastVisibleChatIdxs = new Set();
+    if (!isManualSearch && fullLen > 0) {
+        let foundVis = 0;
+        for (let k = fullLen - 1; k >= 0 && foundVis < 6; k--) {
+            const m = fc[k];
+            if (m && !m.is_system) {
+                lastVisibleChatIdxs.add(k);
+                foundVis++;
+            }
+        }
+    }
     const recentCutoff = isManualSearch ? Infinity : Math.max(0, core.length - 6);
 
     const qStr = String(queryText || '').trim() || buildSceneArchiveQuery(core, st, { stripNarr, sub });
@@ -469,7 +495,15 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, queryTex
     for (let i = 0; i < arc.length; i++) {
         const y = arc[i];
         if (!y || !y.s) continue;
-        if (!isManualSearch && Number.isFinite(y.i) && y.i >= recentCutoff) continue;
+        if (!isManualSearch && y.src !== 'prev_vol' && y.src !== 'mb' && y.src !== 'chat_hid') {
+            if (Number.isFinite(y.chatIdx)) {
+                if (fullLen > 0 && y.chatIdx >= fullLen) continue;
+                if (lastVisibleChatIdxs.has(y.chatIdx)) continue;
+            } else if (Number.isFinite(y.i)) {
+                if (fullLen > 0 && y.i >= fullLen) continue;
+                if (y.i < core.length && y.i >= recentCutoff) continue;
+            }
+        }
 
         const doc = idx.docs[i];
         let lexScore = 0;
@@ -591,32 +625,45 @@ export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
 
 // ---------- Chat & Memory_Chat Indexing Helpers ----------
 export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, sub, hasName }) {
-    const core = (chat || []).filter(m => m && !m.is_system);
-    if (!core.length) return [];
+    const rawChat = Array.isArray(chat) ? chat : [];
+    if (!rawChat.length) return [];
 
-    const existingIdxs = new Set();
+    const existingChatIdxs = new Set();
+    const existingIds = new Set();
     const existingSigs = new Set();
+    const existingQuotes = new Set();
     for (const a of existingArc || []) {
-        if (Number.isFinite(a?.i)) existingIdxs.add(a.i);
+        if (Number.isFinite(a?.chatIdx)) existingChatIdxs.add(a.chatIdx);
+        if (a?.id) existingIds.add(String(a.id));
         if (a?.s) existingSigs.add(String(a.s).slice(0, 42).toLowerCase());
+        if (a?.q && String(a.q).length >= 24) existingQuotes.add(String(a.q).slice(0, 48).toLowerCase());
     }
 
     const npcs = (st?.ents || []).filter(e => e && !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
     const out = [];
-    let lastKnownTime = st?.time || '';
-    let lastKnownLoc = st?.loc || '';
+    let lastKnownTime = '';
+    let lastKnownLoc = '';
+    let lastUserTxt = '';
 
-    for (let i = 0; i < core.length; i++) {
-        const m = core[i];
+    for (let rawIdx = 0; rawIdx < rawChat.length; rawIdx++) {
+        const m = rawChat[rawIdx];
+        if (!isStoryMessageForArchive(m)) continue;
         if (m.extra?.hw_state?.time) lastKnownTime = m.extra.hw_state.time;
         if (m.extra?.hw_state?.loc) lastKnownLoc = m.extra.hw_state.loc;
-        if (m.is_user) continue;
-        if (existingIdxs.has(i)) continue;
+
+        if (m.is_user) {
+            lastUserTxt = sub(stripNarr(m.mes || '')).trim();
+            continue;
+        }
+
+        const userTxt = lastUserTxt;
+        lastUserTxt = '';
+
+        const id = `arc_c${rawIdx}`;
+        if (existingChatIdxs.has(rawIdx) || existingIds.has(id)) continue;
 
         const narrTxt = sub(stripNarr(m.mes || '')).trim();
         if (narrTxt.length < 35) continue;
-        let userTxt = '';
-        if (i > 0 && core[i - 1]?.is_user) userTxt = sub(stripNarr(core[i - 1].mes || '')).trim();
 
         const turnBlob = `${userTxt}\n${narrTxt}`;
         const stHere = Array.isArray(m.extra?.hw_state?.here) ? m.extra.hw_state.here : [];
@@ -625,27 +672,34 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
             : npcs.filter(e => hasName(turnBlob, e.n)).map(e => e.n).slice(0, 6);
 
         const stateLogs = Array.isArray(m.extra?.hw_state?.log) ? m.extra.hw_state.log : [];
-        const matchedLog = stateLogs.find(x => x && x.i === i) || stateLogs[stateLogs.length - 1];
-        const summary = (matchedLog && matchedLog.i === i && matchedLog.s)
+        const matchedLog = stateLogs.find(x => x && (x.chatIdx === rawIdx || x.i === rawIdx)) || null;
+        const summary = (matchedLog && matchedLog.s)
             ? String(matchedLog.s).trim()
             : `${userTxt ? `Игрок: ${userTxt.slice(0, 140)}. ` : ''}${narrTxt.replace(/\s+/g, ' ').slice(0, 260)}`;
 
+        const liveQ = extractLiveQuoteFromTurn(userTxt, narrTxt, 260);
         const sig = summary.slice(0, 42).toLowerCase();
-        if (existingSigs.has(sig)) continue;
+        const qSig = liveQ.length >= 24 ? liveQ.slice(0, 48).toLowerCase() : '';
+        if (existingSigs.has(sig) || (qSig && existingQuotes.has(qSig))) continue;
         existingSigs.add(sig);
+        if (qSig) existingQuotes.add(qSig);
 
+        const isHidden = !!m.is_system;
         out.push({
-            id: `arc_m${i}`,
+            id,
             t: m.extra?.hw_state?.time || lastKnownTime || '',
-            i,
+            i: null,
+            chatIdx: rawIdx,
             s: summary.slice(0, 500),
-            q: extractLiveQuoteFromTurn(userTxt, narrTxt, 260),
+            q: liveQ,
             who,
             tags: Array.isArray(matchedLog?.tags) ? matchedLog.tags.slice(0, 8) : [],
             imp: clamp(Number(matchedLog?.imp) || 2, 1, 5),
             pin: !!matchedLog?.pin,
             loc: m.extra?.hw_state?.loc || lastKnownLoc || '',
-            src: 'chat',
+            src: isHidden ? 'chat_hid' : 'chat',
+            // Временное полное содержимое хода для качественной обработки техмоделью (не сохраняется в .jsonl)
+            _rawTurn: `${userTxt ? `ИГРОК: ${userTxt.slice(0, 350)}\n` : ''}СЦЕНА: ${narrTxt.slice(0, 850)}`,
         });
     }
     return out;
@@ -687,7 +741,7 @@ export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName
     return out;
 }
 
-export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parsePatch, sub, onProgress }) {
+export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parsePatch, sub, onProgress, onBatchDone }) {
     if (!Array.isArray(entries) || !entries.length) return 0;
     const BATCH = 10;
     let enriched = 0;
@@ -696,7 +750,7 @@ export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parseP
 
     for (let i = 0; i < entries.length; i += BATCH) {
         const chunk = entries.slice(i, i + BATCH);
-        const usr = chunk.map(e => `ID: ${e.id} | Время: ${e.t || '—'} | Локация: ${e.loc || '—'} | Участники: ${(e.who || []).join(', ') || '—'}\nТекст: ${e.s}${e.q ? `\nЦитата: ${e.q}` : ''}`).join('\n\n---\n\n');
+        const usr = chunk.map(e => `ID: ${e.id} | Время: ${e.t || '—'} | Локация: ${e.loc || '—'} | Участники: ${(e.who || []).join(', ') || '—'}\n${e._rawTurn ? e._rawTurn : (`Текст: ${e.s}${e.q ? `\nЦитата: ${e.q}` : ''}`)}`).join('\n\n---\n\n');
         try {
             const raw = await callTech(sys, sub(usr), 2600, 0.15);
             const p = parsePatch(raw);
@@ -713,6 +767,7 @@ export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parseP
         } catch (e) {
             console.warn('[HW] Archive v3 AI enrich batch failed:', e?.message || e);
         }
+        if (typeof onBatchDone === 'function') await onBatchDone(chunk);
         if (typeof onProgress === 'function') onProgress(Math.min(i + BATCH, entries.length), entries.length);
     }
     return enriched;

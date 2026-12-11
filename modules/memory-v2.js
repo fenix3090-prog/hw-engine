@@ -250,6 +250,7 @@ export async function archiveAddV2(chatMetadata, entries, opt = {}) {
             id: String(x.id || (Number.isFinite(x.i) ? `arc_m${x.i}` : ('arc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)))),
             t: String(x.t || ''),
             i: Number.isFinite(x.i) ? x.i : null,
+            chatIdx: Number.isFinite(x.chatIdx) ? x.chatIdx : null,
             s: String(x.s).trim().slice(0, 500),
             q: String(x.q || '').trim().slice(0, 280),
             who: Array.isArray(x.who) ? x.who.slice(0, 8) : [],
@@ -261,6 +262,7 @@ export async function archiveAddV2(chatMetadata, entries, opt = {}) {
         };
         const exIdx = arc.findIndex(y =>
             (rec.id && y?.id === rec.id)
+            || (Number.isFinite(rec.chatIdx) && Number.isFinite(y?.chatIdx) && y.chatIdx === rec.chatIdx)
             || (Number.isFinite(rec.i) && Number.isFinite(y?.i) && y.i === rec.i)
             || (y?.s && String(y.s).slice(0, 48).toLowerCase() === rec.s.slice(0, 48).toLowerCase())
         );

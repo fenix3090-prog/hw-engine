@@ -23,11 +23,12 @@ export function detachArchiveForTransfer(entries, volTag = '') {
         const origId = String(rec.id || '');
         if (!origId) {
             rec.id = `arc_pv_${tag}_${idx}`;
-        } else if (/^arc_m\d+$/i.test(origId)) {
+        } else if (/^arc_[mc]\d+$/i.test(origId)) {
             rec.id = `arc_pv_${tag}_${origId.slice(4)}`;
         }
         rec.i = null;
-        if (!rec.src || rec.src === 'turn' || rec.src === 'chat') rec.src = 'prev_vol';
+        rec.chatIdx = null;
+        if (!rec.src || rec.src === 'turn' || rec.src === 'chat' || rec.src === 'chat_hid') rec.src = 'prev_vol';
         return rec;
     });
 }
