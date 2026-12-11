@@ -105,16 +105,23 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
         if (e && !e.p && !witnesses.includes(e.n)) witnesses.push(e.n);
     }
 
+    const rawTags = Array.isArray(p?.log_tags) ? p.log_tags : (Array.isArray(p?.log?.tags) ? p.log.tags : []);
+    const tags = [...new Set(rawTags.map(x => String(x || '').trim().toLowerCase()).filter(x => x.length >= 2))].slice(0, 8);
+    let createdEntry = null;
     if (lgText && opt?.logIdx !== undefined) {
         const entry = {
+            id: `arc_m${opt.logIdx}`,
             t: st.time,
             s: lgText.slice(0, 700),
             i: opt.logIdx,
             who: witnesses,
+            tags,
             imp,
             pin,
             loc: st.loc || '',
+            src: 'turn',
         };
+        createdEntry = entry;
         st.log.push(entry);
         if (imp >= 2 || pin) {
             for (const nm of witnesses) {
@@ -137,6 +144,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     if (Array.isArray(p?.lore_add)) {
         for (const lf of p.lore_add) addLoreFact(st, lf);
     }
+    return createdEntry;
 }
 
 export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub }) {
@@ -225,25 +233,52 @@ export function getArchiveSync(chatMetadata) {
     return Array.isArray(chatMetadata.hw_arc) ? chatMetadata.hw_arc : [];
 }
 
-export async function archiveAddV2(chatMetadata, entries) {
+export async function archiveAddV2(chatMetadata, entries, opt = {}) {
     const list = (entries || []).filter(x => x && String(x.s || '').trim());
-    if (!list.length || !chatMetadata) return;
+    if (!list.length || !chatMetadata) return [];
     let arc = await hydrateArchiveAsync(chatMetadata);
-    const nums = list.map(x => x.i).filter(Number.isFinite);
-    if (nums.length) {
-        const lo = Math.min(...nums);
-        arc = arc.filter(y => !(Number.isFinite(y.i) && y.i >= lo));
+    if (opt.truncateFromMinIdx) {
+        const nums = list.map(x => x.i).filter(Number.isFinite);
+        if (nums.length) {
+            const lo = Math.min(...nums);
+            arc = arc.filter(y => !(Number.isFinite(y.i) && y.i >= lo));
+        }
     }
+    const added = [];
     for (const x of list) {
-        arc.push({
-            t: x.t,
+        const rec = {
+            id: String(x.id || (Number.isFinite(x.i) ? `arc_m${x.i}` : ('arc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)))),
+            t: String(x.t || ''),
             i: Number.isFinite(x.i) ? x.i : null,
             s: String(x.s).trim().slice(0, 500),
-            who: Array.isArray(x.who) ? x.who.slice(0, 6) : [],
+            q: String(x.q || '').trim().slice(0, 280),
+            who: Array.isArray(x.who) ? x.who.slice(0, 8) : [],
+            tags: Array.isArray(x.tags) ? [...new Set(x.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean))].slice(0, 8) : [],
             imp: clamp(Number(x.imp) || 2, 1, 5),
             pin: !!x.pin,
             loc: String(x.loc || '').slice(0, 60),
-        });
+            src: String(x.src || 'turn'),
+        };
+        const exIdx = arc.findIndex(y =>
+            (rec.id && y?.id === rec.id)
+            || (Number.isFinite(rec.i) && Number.isFinite(y?.i) && y.i === rec.i)
+            || (y?.s && String(y.s).slice(0, 48).toLowerCase() === rec.s.slice(0, 48).toLowerCase())
+        );
+        if (exIdx >= 0) {
+            const prev = arc[exIdx];
+            arc[exIdx] = {
+                ...prev,
+                ...rec,
+                q: rec.q || prev.q || '',
+                tags: [...new Set([...(prev.tags || []), ...(rec.tags || [])])].slice(0, 8),
+                pin: !!(prev.pin || rec.pin),
+                imp: Math.max(Number(prev.imp) || 2, rec.imp),
+            };
+            added.push(arc[exIdx]);
+        } else {
+            arc.push(rec);
+            added.push(rec);
+        }
     }
     if (arc.length > 15000) arc = arc.slice(-15000);
     arc = [...arc];
@@ -254,6 +289,21 @@ export async function archiveAddV2(chatMetadata, entries) {
         delete chatMetadata.hw_arc;
     } else {
         chatMetadata.hw_arc = arc;
+        delete chatMetadata.hw_arc_gz;
+    }
+    return added;
+}
+
+export async function archiveSaveAllV2(chatMetadata, arcArr) {
+    if (!chatMetadata || !Array.isArray(arcArr)) return;
+    const next = [...arcArr].slice(-15000);
+    _arcMemCache.set(chatMetadata, next);
+    const gz = await compressJsonObj(next);
+    if (gz) {
+        chatMetadata.hw_arc_gz = gz;
+        delete chatMetadata.hw_arc;
+    } else {
+        chatMetadata.hw_arc = next;
         delete chatMetadata.hw_arc_gz;
     }
 }

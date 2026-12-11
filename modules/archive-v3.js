@@ -1,0 +1,719 @@
+// HW Engine v22.0 — Архив v3: гибридная семантическая память (Qwen3-Embedding-8B + BM25 + концепт-теги + живые цитаты + анти-метагейминг свидетелей)
+// Все плотные векторы хранятся локально в IndexedDB браузера (0 байт в .jsonl и 0 нагрузки на сервер SillyTavern).
+import { firstWord, stem, ruStem, clamp } from './utils.js';
+
+export const DEFAULT_EMB_URL = 'https://api.nano-gpt.com/api/v1/embeddings';
+export const DEFAULT_EMB_MODEL = 'Qwen/Qwen3-Embedding-8B';
+export const EMBEDDING_MODELS = [
+    'Qwen/Qwen3-Embedding-8B',
+    'Qwen/Qwen3-Embedding-4B',
+    'Qwen/Qwen3-Embedding-0.6B',
+    'BAAI/bge-m3',
+    'text-embedding-3-large',
+    'text-embedding-3-small',
+    'gemini-embedding-001',
+];
+
+const IDB_NAME = 'hw_engine_vec_v3';
+const IDB_STORE = 'vecs';
+const IDB_VER = 1;
+
+let _dbPromise = null;
+const _vecMem = new Map(); // key -> Int16Array (L2-normalized * 32767)
+const _queryVecCache = new Map(); // qKey -> { vec: Int16Array, at: number }
+const _bm25Cache = new WeakMap(); // arc array ref -> { len, docs, df, avgLen }
+
+const RU_STOP_V3 = new Set(
+    'чтобы когда потом после перед будет было были была быть этот этого этой этом свою свой своей своего себя тоже только очень если него ними более также через который которая которые которого сейчас теперь снова пока затем здесь туда сюда просто даже лишь почти вдруг словно будто между около возле них неё нему меня тебя тебе мной нами вами они она оно его ему ими'.split(' ')
+);
+
+// ---------- Content hashing & vector quantization ----------
+export function hashArchiveText(str) {
+    const s = String(str || '');
+    let h1 = 0x811c9dc5, h2 = 0x01000193;
+    for (let i = 0; i < s.length; i++) {
+        const ch = s.charCodeAt(i);
+        h1 ^= ch;
+        h1 = Math.imul(h1, 0x01000193);
+        h2 ^= (ch + (i & 255));
+        h2 = Math.imul(h2, 0x85ebca6b);
+    }
+    return ((h1 >>> 0).toString(36) + '_' + (h2 >>> 0).toString(36));
+}
+
+export function archiveEntryEmbedText(entry) {
+    if (!entry) return '';
+    const parts = [];
+    if (entry.t) parts.push(`[${String(entry.t).slice(0, 16)}]`);
+    if (entry.loc) parts.push(`Локация: ${entry.loc}.`);
+    if (Array.isArray(entry.who) && entry.who.length) parts.push(`Участники: ${entry.who.map(firstWord).join(', ')}.`);
+    if (entry.s) parts.push(String(entry.s).trim());
+    if (entry.q) parts.push(`Цитата: ${String(entry.q).trim()}`);
+    if (Array.isArray(entry.tags) && entry.tags.length) parts.push(`Теги: ${entry.tags.join(', ')}.`);
+    return parts.join(' ').trim().slice(0, 1400);
+}
+
+export function vectorKeyForEntry(entry, model) {
+    const m = String(model || DEFAULT_EMB_MODEL).trim();
+    const txt = archiveEntryEmbedText(entry);
+    if (!txt) return '';
+    return `${m}::${hashArchiveText(txt)}`;
+}
+
+function quantizeL2(arr) {
+    if (!arr || !arr.length) return null;
+    const n = arr.length;
+    let sumSq = 0;
+    for (let i = 0; i < n; i++) {
+        const v = Number(arr[i]) || 0;
+        sumSq += v * v;
+    }
+    const norm = Math.sqrt(sumSq);
+    if (!Number.isFinite(norm) || norm <= 1e-12) return null;
+    const out = new Int16Array(n);
+    const inv = 32767 / norm;
+    for (let i = 0; i < n; i++) {
+        const q = Math.round((Number(arr[i]) || 0) * inv);
+        out[i] = q > 32767 ? 32767 : (q < -32767 ? -32767 : q);
+    }
+    return out;
+}
+
+export function cosineInt16(a, b) {
+    if (!a || !b || a.length !== b.length || !a.length) return 0;
+    let dot = 0;
+    for (let i = 0; i < a.length; i++) dot += a[i] * b[i];
+    return dot / (32767 * 32767);
+}
+
+// ---------- IndexedDB vector store ----------
+function openVecDb() {
+    if (_dbPromise) return _dbPromise;
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    _dbPromise = new Promise((resolve) => {
+        try {
+            const req = indexedDB.open(IDB_NAME, IDB_VER);
+            req.onupgradeneeded = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains(IDB_STORE)) {
+                    db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+                }
+            };
+            req.onsuccess = () => resolve(req.result);
+            req.onerror = () => resolve(null);
+        } catch (_) {
+            resolve(null);
+        }
+    });
+    return _dbPromise;
+}
+
+async function idbGetMany(keys) {
+    const uniq = [...new Set((keys || []).filter(k => k && !_vecMem.has(k)))];
+    if (!uniq.length) return 0;
+    const db = await openVecDb();
+    if (!db) return 0;
+    return new Promise((resolve) => {
+        let loaded = 0;
+        try {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const st = tx.objectStore(IDB_STORE);
+            for (const key of uniq) {
+                const req = st.get(key);
+                req.onsuccess = () => {
+                    const rec = req.result;
+                    if (rec?.q) {
+                        const arr = rec.q instanceof Int16Array ? rec.q : new Int16Array(rec.q);
+                        if (arr.length) { _vecMem.set(key, arr); loaded++; }
+                    }
+                };
+            }
+            tx.oncomplete = () => resolve(loaded);
+            tx.onerror = () => resolve(loaded);
+            tx.onabort = () => resolve(loaded);
+        } catch (_) {
+            resolve(loaded);
+        }
+    });
+}
+
+async function idbPutMany(records) {
+    if (!records || !records.length) return;
+    for (const r of records) {
+        if (r?.key && r?.q) _vecMem.set(r.key, r.q);
+    }
+    const db = await openVecDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            const st = tx.objectStore(IDB_STORE);
+            for (const r of records) {
+                if (r?.key && r?.q) st.put({ key: r.key, model: r.model, dim: r.q.length, q: r.q, at: Date.now() });
+            }
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+        } catch (_) {
+            resolve();
+        }
+    });
+}
+
+export async function clearVectorDb() {
+    _vecMem.clear();
+    _queryVecCache.clear();
+    const db = await openVecDb();
+    if (!db) return;
+    return new Promise((resolve) => {
+        try {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).clear();
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+        } catch (_) {
+            resolve();
+        }
+    });
+}
+
+export async function hydrateVectorsForEntries(entries, model) {
+    if (!Array.isArray(entries) || !entries.length) return 0;
+    const keys = entries.map(e => vectorKeyForEntry(e, model)).filter(Boolean);
+    return await idbGetMany(keys);
+}
+
+export function countVectorsInMem(entries, model) {
+    if (!Array.isArray(entries) || !entries.length) return 0;
+    let n = 0;
+    for (const e of entries) {
+        const k = vectorKeyForEntry(e, model);
+        if (k && _vecMem.has(k)) n++;
+    }
+    return n;
+}
+
+// ---------- OpenAI-compatible / NanoGPT Embeddings API ----------
+export function resolveEmbConfig(cfgObj) {
+    const enabled = cfgObj?.embEnabled !== false;
+    const url = String(cfgObj?.embUrl || DEFAULT_EMB_URL).trim() || DEFAULT_EMB_URL;
+    const model = String(cfgObj?.embModel || DEFAULT_EMB_MODEL).trim() || DEFAULT_EMB_MODEL;
+    const apiKey = String(cfgObj?.embKey || cfgObj?.nanoKey || '').trim();
+    const minSim = clamp(Number(cfgObj?.embMinSim) || 0.36, 0.12, 0.85);
+    const topK = clamp(Math.round(Number(cfgObj?.embTopK) || 8), 2, 20);
+    return { enabled, url, model, apiKey, minSim, topK, ready: !!(enabled && apiKey && url && model) };
+}
+
+export async function fetchEmbeddingModelsList(embUrl, apiKey) {
+    const base = String(embUrl || DEFAULT_EMB_URL).trim().replace(/\/embeddings\/?$/i, '');
+    const listUrl = `${base}/embedding-models`;
+    const headers = apiKey ? { Authorization: `Bearer ${apiKey}`, 'x-api-key': apiKey } : {};
+    const res = await fetch(listUrl, { headers });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
+    const arr = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : []);
+    const ids = arr.map(x => (typeof x === 'string' ? x : (x?.id || x?.model || ''))).filter(Boolean);
+    return [...new Set([...EMBEDDING_MODELS, ...ids])];
+}
+
+export async function fetchEmbeddingsBatch(texts, { url, model, apiKey, isQuery = false, timeoutMs = 25000 }) {
+    if (!Array.isArray(texts) || !texts.length) return [];
+    if (!apiKey) throw new Error('Не задан API-ключ для эмбеддингов');
+    const cleanUrl = String(url || DEFAULT_EMB_URL).trim();
+    const cleanModel = String(model || DEFAULT_EMB_MODEL).trim();
+    const isQwen3 = /qwen3-embedding/i.test(cleanModel);
+    const inputs = texts.map(t => {
+        const s = String(t || '').trim().slice(0, 2400) || '.';
+        if (isQuery && isQwen3) {
+            return `Instruct: Given a roleplay scene, retrieve relevant past story events, dialogue quotes, promises, secrets, items, and character memories\nQuery: ${s}`;
+        }
+        return s;
+    });
+
+    const body = JSON.stringify({ model: cleanModel, input: inputs.length === 1 ? inputs[0] : inputs });
+    const headers = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+    };
+
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+        try {
+            const res = await fetch(cleanUrl, { method: 'POST', headers, body, signal: ctrl.signal });
+            clearTimeout(timer);
+            if (!res.ok) {
+                const errTxt = await res.text().catch(() => '');
+                const err = new Error(`Embeddings API HTTP ${res.status}${errTxt ? `: ${errTxt.slice(0, 140)}` : ''}`);
+                if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+                    lastErr = err;
+                    await new Promise(r => setTimeout(r, 900));
+                    continue;
+                }
+                throw err;
+            }
+            const json = await res.json();
+            const rows = Array.isArray(json?.data) ? json.data : [];
+            if (!rows.length) throw new Error('Пустой ответ от Embeddings API');
+            rows.sort((a, b) => (Number(a.index) || 0) - (Number(b.index) || 0));
+            return rows.map(r => quantizeL2(r.embedding));
+        } catch (e) {
+            clearTimeout(timer);
+            lastErr = e;
+            if (attempt === 0 && !String(e?.name || '').includes('Abort')) {
+                await new Promise(r => setTimeout(r, 700));
+                continue;
+            }
+            throw lastErr;
+        }
+    }
+    throw lastErr || new Error('Не удалось получить эмбеддинги');
+}
+
+export async function ensureEmbeddingsForEntries(entries, cfgObj, onProgress = null) {
+    const ec = resolveEmbConfig(cfgObj);
+    if (!ec.ready || !Array.isArray(entries) || !entries.length) {
+        return { embedded: 0, skipped: entries?.length || 0, total: entries?.length || 0 };
+    }
+    await hydrateVectorsForEntries(entries, ec.model);
+    const missing = [];
+    const seenKeys = new Set();
+    for (const e of entries) {
+        const key = vectorKeyForEntry(e, ec.model);
+        const text = archiveEntryEmbedText(e);
+        if (!key || !text || _vecMem.has(key) || seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        missing.push({ key, text });
+    }
+    if (!missing.length) return { embedded: 0, skipped: entries.length, total: entries.length };
+
+    const BATCH = 24;
+    let done = 0;
+    for (let i = 0; i < missing.length; i += BATCH) {
+        const chunk = missing.slice(i, i + BATCH);
+        const vecs = await fetchEmbeddingsBatch(chunk.map(x => x.text), {
+            url: ec.url,
+            model: ec.model,
+            apiKey: ec.apiKey,
+            isQuery: false,
+            timeoutMs: 35000,
+        });
+        const toSave = [];
+        for (let j = 0; j < chunk.length; j++) {
+            if (vecs[j]) {
+                toSave.push({ key: chunk[j].key, model: ec.model, q: vecs[j] });
+                done++;
+            }
+        }
+        if (toSave.length) await idbPutMany(toSave);
+        if (typeof onProgress === 'function') onProgress(done, missing.length);
+    }
+    return { embedded: done, skipped: entries.length - missing.length, total: entries.length };
+}
+
+export async function getQueryEmbeddingCached(queryText, cfgObj, timeoutMs = 3200) {
+    const ec = resolveEmbConfig(cfgObj);
+    const q = String(queryText || '').trim();
+    if (!ec.ready || q.length < 4) return null;
+    const cacheKey = `${ec.model}::${hashArchiveText(q)}`;
+    const hit = _queryVecCache.get(cacheKey);
+    if (hit && (Date.now() - hit.at) < 300000) return hit.vec;
+    try {
+        const vecs = await fetchEmbeddingsBatch([q], {
+            url: ec.url,
+            model: ec.model,
+            apiKey: ec.apiKey,
+            isQuery: true,
+            timeoutMs,
+        });
+        const v = vecs[0] || null;
+        if (v) {
+            if (_queryVecCache.size > 24) {
+                const firstK = _queryVecCache.keys().next().value;
+                _queryVecCache.delete(firstK);
+            }
+            _queryVecCache.set(cacheKey, { vec: v, at: Date.now() });
+        }
+        return v;
+    } catch (e) {
+        console.warn('[HW] Archive v3 query embedding fallback to BM25:', e?.message || e);
+        return null;
+    }
+}
+
+export function peekCachedQueryVector(queryText, cfgObj) {
+    const ec = resolveEmbConfig(cfgObj);
+    const q = String(queryText || '').trim();
+    if (!ec.ready || q.length < 4) return null;
+    const hit = _queryVecCache.get(`${ec.model}::${hashArchiveText(q)}`);
+    return hit ? hit.vec : null;
+}
+
+// ---------- Live Quote Extractor & Lexical Tokenization ----------
+export function extractLiveQuoteFromTurn(userText, narrText, maxLen = 260) {
+    const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim();
+    const u = clean(userText);
+    const n = clean(narrText);
+    const picked = [];
+
+    const quotes = [...n.matchAll(/[«"]([^»"\n]{14,160})[»"]/g)].map(m => m[1].trim());
+    if (quotes.length) {
+        picked.push(`«${quotes[0]}»`);
+        if (quotes.length > 1 && (picked[0].length + quotes[1].length) < maxLen - 14) {
+            picked.push(`«${quotes[1]}»`);
+        }
+    }
+    if (!picked.length) {
+        if (u.length >= 12) picked.push(u.slice(0, 120));
+        const sents = n.split(/(?<=[.!?])\s+/).map(x => x.trim()).filter(x => x.length >= 20);
+        if (sents.length) picked.push(sents[0].slice(0, 140));
+    } else if (u.length >= 10 && picked.join(' ').length < maxLen - 90) {
+        picked.unshift(u.slice(0, 80));
+    }
+
+    const joined = picked.join(' / ').trim();
+    return joined.length > maxLen ? (joined.slice(0, maxLen - 1).replace(/\s+\S*$/, '') + '…') : joined;
+}
+
+function tokenizeRuV3(text) {
+    const raw = String(text || '').toLowerCase().match(/[a-zа-яё0-9]{3,}/g) || [];
+    const out = [];
+    for (const w of raw) {
+        if (w.length < 3 || RU_STOP_V3.has(w)) continue;
+        const stw = ruStem(w);
+        if (stw.length >= 2) out.push(stw);
+    }
+    return out;
+}
+
+function buildBm25Index(arc, sub) {
+    let cached = _bm25Cache.get(arc);
+    if (cached && cached.len === arc.length) return cached;
+    const docs = [];
+    const df = new Map();
+    let totalLen = 0;
+
+    for (let i = 0; i < arc.length; i++) {
+        const y = arc[i];
+        if (!y || !y.s) { docs.push({ tf: new Map(), len: 0, tagSet: new Set() }); continue; }
+        const tf = new Map();
+        const addToks = (txt, weight) => {
+            for (const tok of tokenizeRuV3(txt)) {
+                tf.set(tok, (tf.get(tok) || 0) + weight);
+            }
+        };
+        addToks(sub(y.s), 1.4);
+        if (y.q) addToks(sub(y.q), 1.0);
+        const tagSet = new Set();
+        if (Array.isArray(y.tags)) {
+            for (const tg of y.tags) {
+                for (const tok of tokenizeRuV3(tg)) {
+                    tf.set(tok, (tf.get(tok) || 0) + 2.2);
+                    tagSet.add(tok);
+                }
+            }
+        }
+        if (y.loc) addToks(y.loc, 0.9);
+        if (Array.isArray(y.who)) addToks(y.who.join(' '), 1.0);
+
+        let dLen = 0;
+        for (const [tok, cnt] of tf.entries()) {
+            dLen += cnt;
+            df.set(tok, (df.get(tok) || 0) + 1);
+        }
+        totalLen += dLen;
+        docs.push({ tf, len: dLen, tagSet });
+    }
+    cached = { len: arc.length, docs, df, avgLen: totalLen / Math.max(1, arc.length) };
+    _bm25Cache.set(arc, cached);
+    return cached;
+}
+
+// ---------- Query Builder & Hybrid RRF Retrieval ----------
+export function buildSceneArchiveQuery(list, st, { stripNarr, sub }) {
+    const core = (list || []).filter(m => m && !m.is_system);
+    const tail = core.slice(-4);
+    const lines = [];
+    if (st?.loc) lines.push(`Локация: ${st.loc}`);
+    if (Array.isArray(st?.here) && st.here.length) lines.push(`В сцене: ${st.here.map(firstWord).join(', ')}`);
+    for (let i = 0; i < tail.length; i++) {
+        const m = tail[i];
+        const txt = sub(stripNarr(m.mes || '')).replace(/\s+/g, ' ').trim();
+        if (!txt) continue;
+        const lim = (i === tail.length - 1) ? 620 : 320;
+        lines.push(`${m.is_user ? 'Игрок' : 'Сцена'}: ${txt.slice(0, lim)}`);
+    }
+    return lines.join('\n').trim();
+}
+
+export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, queryText = '', queryVec = null, isManualSearch = false }) {
+    if (!Array.isArray(arc) || !arc.length) return [];
+    const ec = resolveEmbConfig(cfgObj);
+    const core = (list || []).filter(m => m && !m.is_system);
+    const recentCutoff = isManualSearch ? Infinity : Math.max(0, core.length - 6);
+
+    const qStr = String(queryText || '').trim() || buildSceneArchiveQuery(core, st, { stripNarr, sub });
+    if (!qStr) return [];
+    const qToks = [...new Set(tokenizeRuV3(qStr))];
+
+    const hereStems = new Set((Array.isArray(st?.here) ? st.here : []).map(n => stem(n)).filter(x => x.length >= 3));
+    const locStem = stem(st?.loc || '');
+
+    const idx = buildBm25Index(arc, sub);
+    const N = Math.max(1, arc.length);
+    const k1 = 1.4, b = 0.65;
+    const qVec = queryVec || peekCachedQueryVector(qStr, cfgObj);
+
+    const cands = [];
+    for (let i = 0; i < arc.length; i++) {
+        const y = arc[i];
+        if (!y || !y.s) continue;
+        if (!isManualSearch && Number.isFinite(y.i) && y.i >= recentCutoff) continue;
+
+        const doc = idx.docs[i];
+        let lexScore = 0;
+        let tagHits = 0;
+        if (doc && doc.len > 0) {
+            for (const qt of qToks) {
+                const tf = doc.tf.get(qt) || 0;
+                if (tf <= 0) continue;
+                const dfVal = idx.df.get(qt) || 1;
+                const idf = Math.log(1 + (N - dfVal + 0.5) / (dfVal + 0.5));
+                lexScore += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (doc.len / Math.max(1, idx.avgLen)))));
+                if (doc.tagSet.has(qt)) tagHits++;
+            }
+        }
+
+        let vecSim = 0;
+        if (qVec) {
+            const vKey = vectorKeyForEntry(y, ec.model);
+            const eVec = vKey ? _vecMem.get(vKey) : null;
+            if (eVec) vecSim = cosineInt16(qVec, eVec);
+        }
+
+        const witnessMatch = hereStems.size > 0 && Array.isArray(y.who) && y.who.some(w => hereStems.has(stem(w)));
+        const locMatch = locStem.length >= 3 && y.loc && stem(y.loc) === locStem;
+        const imp = clamp(Number(y.imp) || 2, 1, 5);
+
+        const passesVec = qVec && vecSim >= (isManualSearch ? Math.max(0.24, ec.minSim - 0.1) : ec.minSim);
+        const passesLex = lexScore >= (isManualSearch ? 0.65 : 1.55) || (tagHits >= 1 && lexScore >= 0.9);
+        const passesWitnessPin = !isManualSearch && witnessMatch && (y.pin || (imp >= 4 && (lexScore >= 0.5 || vecSim >= ec.minSim - 0.06)));
+
+        if (!passesVec && !passesLex && !passesWitnessPin) continue;
+
+        cands.push({ y, i, lexScore, vecSim, witnessMatch, locMatch, imp, tagHits });
+    }
+
+    if (!cands.length) return [];
+
+    const byLex = [...cands].filter(c => c.lexScore > 0).sort((a, b2) => b2.lexScore - a.lexScore);
+    const byVec = [...cands].filter(c => c.vecSim > 0).sort((a, b2) => b2.vecSim - a.vecSim);
+    const lexRank = new Map(byLex.map((c, r) => [c, r + 1]));
+    const vecRank = new Map(byVec.map((c, r) => [c, r + 1]));
+
+    for (const c of cands) {
+        const lr = lexRank.get(c);
+        const vr = vecRank.get(c);
+        let score = 0;
+        if (lr) score += 1.0 / (28 + lr);
+        if (vr) score += 1.85 / (22 + vr);
+        if (c.vecSim >= ec.minSim) score += (c.vecSim - ec.minSim) * 0.22;
+        if (c.witnessMatch) score += 0.016;
+        if (c.locMatch && c.imp >= 3) score += 0.008;
+        if (c.y.pin) score += 0.025;
+        else if (c.imp >= 4) score += 0.01;
+        c.finalScore = score;
+    }
+
+    cands.sort((a, b2) => b2.finalScore - a.finalScore);
+
+    const maxChars = clamp(Number(cfgObj?.recallMax) || 2600, 400, 10000);
+    const topK = isManualSearch ? Math.max(12, ec.topK) : ec.topK;
+    const out = [];
+    const seenSig = new Set();
+    let used = 0;
+
+    for (const c of cands) {
+        const sig = String(c.y.s || '').slice(0, 44).toLowerCase();
+        if (seenSig.has(sig)) continue;
+        const estLen = (c.y.s?.length || 0) + (c.y.q?.length || 0) + 52;
+        if (!isManualSearch && out.length > 0 && (used + estLen) > maxChars) continue;
+        seenSig.add(sig);
+        out.push({ ...c.y, _sim: c.vecSim, _lex: c.lexScore, _score: c.finalScore, _witnessMatch: c.witnessMatch });
+        used += estLen;
+        if (out.length >= topK) break;
+    }
+
+    return isManualSearch ? out : out.sort((a, b2) => (a.t < b2.t ? -1 : a.t > b2.t ? 1 : 0));
+}
+
+// ---------- Anti-Metagaming Witness-Aware Prompt Formatter ----------
+export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
+    if (!Array.isArray(items) || !items.length) return '';
+    const hereList = Array.isArray(st?.here) ? st.here : [];
+    const hereMap = new Map(hereList.map(nm => [stem(nm), firstWord(nm)]));
+
+    const sharedLines = [];
+    const heroOnlyLines = [];
+
+    for (const x of items) {
+        const whoArr = Array.isArray(x.who) ? x.who : [];
+        const presentWitnesses = [];
+        for (const w of whoArr) {
+            const matched = hereMap.get(stem(w));
+            if (matched && !presentWitnesses.includes(matched)) presentWitnesses.push(matched);
+        }
+        const pinMark = x.pin ? ' ★' : '';
+        const locPart = x.loc ? ` · ${x.loc}` : '';
+        const quotePart = x.q ? ` | Цитата: ${x.q}` : '';
+        const dateStr = x.t ? stamp(x.t) : (x.src === 'mb' ? 'Глава' : 'Архив');
+
+        if (presentWitnesses.length > 0) {
+            sharedLines.push(`• [${dateStr}${locPart} | Помнят: ${presentWitnesses.join(', ')}]${pinMark} ${x.s}${quotePart}`);
+        } else if (!hereList.length) {
+            sharedLines.push(`• [${dateStr}${locPart}]${pinMark} ${x.s}${quotePart}`);
+        } else {
+            const origWho = whoArr.length ? ` (свидетели тогда: ${whoArr.map(firstWord).join(', ')})` : '';
+            heroOnlyLines.push(`• [${dateStr}${locPart}]${pinMark} ${x.s}${quotePart}${origWho}`);
+        }
+    }
+
+    const blocks = [];
+    if (sharedLines.length) {
+        blocks.push('[АРХИВ ПАМЯТИ v3 — события прошлого, которые ПОМНЯТ присутствующие участники сцены. Это БЫЛО; опирайся естественно, не пересказывая механически:]\n' + sharedLines.join('\n'));
+    }
+    if (heroOnlyLines.length) {
+        blocks.push('[ЛИЧНЫЕ ВОСПОМИНАНИЯ {{user}} ИЗ АРХИВА v3 — присутствующие сейчас NPC НЕ были свидетелями этих событий (строгий анти-метагейминг: помнит только {{user}}, остальные NPC этого НЕ знают):]\n' + heroOnlyLines.join('\n'));
+    }
+    return sub('\n' + blocks.join('\n\n'));
+}
+
+// ---------- Chat & Memory_Chat Indexing Helpers ----------
+export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, sub, hasName }) {
+    const core = (chat || []).filter(m => m && !m.is_system);
+    if (!core.length) return [];
+
+    const existingIdxs = new Set();
+    const existingSigs = new Set();
+    for (const a of existingArc || []) {
+        if (Number.isFinite(a?.i)) existingIdxs.add(a.i);
+        if (a?.s) existingSigs.add(String(a.s).slice(0, 42).toLowerCase());
+    }
+
+    const npcs = (st?.ents || []).filter(e => e && !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
+    const out = [];
+    let lastKnownTime = st?.time || '';
+    let lastKnownLoc = st?.loc || '';
+
+    for (let i = 0; i < core.length; i++) {
+        const m = core[i];
+        if (m.extra?.hw_state?.time) lastKnownTime = m.extra.hw_state.time;
+        if (m.extra?.hw_state?.loc) lastKnownLoc = m.extra.hw_state.loc;
+        if (m.is_user) continue;
+        if (existingIdxs.has(i)) continue;
+
+        const narrTxt = sub(stripNarr(m.mes || '')).trim();
+        if (narrTxt.length < 35) continue;
+        let userTxt = '';
+        if (i > 0 && core[i - 1]?.is_user) userTxt = sub(stripNarr(core[i - 1].mes || '')).trim();
+
+        const turnBlob = `${userTxt}\n${narrTxt}`;
+        const stHere = Array.isArray(m.extra?.hw_state?.here) ? m.extra.hw_state.here : [];
+        const who = stHere.length
+            ? stHere.slice(0, 6)
+            : npcs.filter(e => hasName(turnBlob, e.n)).map(e => e.n).slice(0, 6);
+
+        const stateLogs = Array.isArray(m.extra?.hw_state?.log) ? m.extra.hw_state.log : [];
+        const matchedLog = stateLogs.find(x => x && x.i === i) || stateLogs[stateLogs.length - 1];
+        const summary = (matchedLog && matchedLog.i === i && matchedLog.s)
+            ? String(matchedLog.s).trim()
+            : `${userTxt ? `Игрок: ${userTxt.slice(0, 140)}. ` : ''}${narrTxt.replace(/\s+/g, ' ').slice(0, 260)}`;
+
+        const sig = summary.slice(0, 42).toLowerCase();
+        if (existingSigs.has(sig)) continue;
+        existingSigs.add(sig);
+
+        out.push({
+            id: `arc_m${i}`,
+            t: m.extra?.hw_state?.time || lastKnownTime || '',
+            i,
+            s: summary.slice(0, 500),
+            q: extractLiveQuoteFromTurn(userTxt, narrTxt, 260),
+            who,
+            tags: Array.isArray(matchedLog?.tags) ? matchedLog.tags.slice(0, 8) : [],
+            imp: clamp(Number(matchedLog?.imp) || 2, 1, 5),
+            pin: !!matchedLog?.pin,
+            loc: m.extra?.hw_state?.loc || lastKnownLoc || '',
+            src: 'chat',
+        });
+    }
+    return out;
+}
+
+export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName }) {
+    if (!Array.isArray(mbEntries) || !mbEntries.length) return [];
+    const existingIds = new Set((existingArc || []).map(x => String(x?.id || '')).filter(Boolean));
+    const existingSigs = new Set((existingArc || []).map(x => String(x?.s || '').slice(0, 42).toLowerCase()));
+    const npcs = (st?.ents || []).filter(e => e && !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
+    const out = [];
+
+    for (const en of mbEntries) {
+        const body = String(en?.body || '').trim();
+        if (body.length < 25) continue;
+        const id = `arc_mb_${en.uid ?? hashArchiveText(en.title + body.slice(0, 60))}`;
+        const summary = `[${en.title}] ${body.slice(0, 460)}`;
+        const sig = summary.slice(0, 42).toLowerCase();
+        if (existingIds.has(id) || existingSigs.has(sig)) continue;
+        existingIds.add(id);
+        existingSigs.add(sig);
+
+        const who = npcs.filter(e => hasName(body, e.n)).map(e => e.n).slice(0, 8);
+        const tags = Array.isArray(en.keys) ? en.keys.slice(0, 8) : [];
+        out.push({
+            id,
+            t: '',
+            i: null,
+            s: summary.slice(0, 500),
+            q: body.length > 460 ? body.slice(460, 720).trim() : '',
+            who,
+            tags,
+            imp: 4,
+            pin: false,
+            loc: '',
+            src: 'mb',
+        });
+    }
+    return out;
+}
+
+export async function enrichArchiveEntriesWithTechAI(entries, { callTech, parsePatch, sub, onProgress }) {
+    if (!Array.isArray(entries) || !entries.length) return 0;
+    const BATCH = 10;
+    let enriched = 0;
+    const sys = 'Ты — индексатор семантического архива текстовой RPG. Для каждой записи сожми суть в 1–2 чётких фактических предложения (кто, что сделал, о чём договорились, какие предметы/силы/тайны затронуты), подбери 4–6 смысловых концепт-тегов (существительные и синонимы в начальной форме, по которым это событие легко найти позже) и оцени важность 1..5.\n'
+        + 'Верни строго ОДИН JSON-объект: {"items":[{"id":"...","s":"чёткий факт","tags":["тег1","тег2","тег3","тег4"],"imp":3}]}. Никакого текста кроме JSON.';
+
+    for (let i = 0; i < entries.length; i += BATCH) {
+        const chunk = entries.slice(i, i + BATCH);
+        const usr = chunk.map(e => `ID: ${e.id} | Время: ${e.t || '—'} | Локация: ${e.loc || '—'} | Участники: ${(e.who || []).join(', ') || '—'}\nТекст: ${e.s}${e.q ? `\nЦитата: ${e.q}` : ''}`).join('\n\n---\n\n');
+        try {
+            const raw = await callTech(sys, sub(usr), 2600, 0.15);
+            const p = parsePatch(raw);
+            if (Array.isArray(p?.items)) {
+                for (const it of p.items) {
+                    const hit = chunk.find(x => x.id === it?.id);
+                    if (!hit) continue;
+                    if (typeof it.s === 'string' && it.s.trim().length >= 12) hit.s = it.s.trim().slice(0, 500);
+                    if (Array.isArray(it.tags)) hit.tags = it.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean).slice(0, 8);
+                    if (Number.isFinite(Number(it.imp))) hit.imp = clamp(Number(it.imp), 1, 5);
+                    enriched++;
+                }
+            }
+        } catch (e) {
+            console.warn('[HW] Archive v3 AI enrich batch failed:', e?.message || e);
+        }
+        if (typeof onProgress === 'function') onProgress(Math.min(i + BATCH, entries.length), entries.length);
+    }
+    return enriched;
+}

@@ -6,7 +6,7 @@ export const PROFILE_FIELDS = [
     'asideTech', 'maxTokens', 'depth', 'pov', 'tense', 'len', 'style',
     'antiSlop', 'antiParanoia', 'canonGuard', 'mindRead', 'mindReadBarrier',
     'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'customRules',
-    'memory', 'autoRecap', 'keepMsgs', 'recall', 'recallMax', 'tokenBudget',
+    'memory', 'autoRecap', 'keepMsgs', 'recall', 'recallMax', 'embEnabled', 'embUrl', 'embModel', 'embMinSim', 'embTopK', 'embAiTags', 'tokenBudget',
     'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore',
     'autoPortrait', 'autoThing', 'autoBg', 'bgCache', 'webpCompress', 'imgLLM', 'imgAsk',
     'imgProfileId', 'imgCleanNonChar', 'imgTypes', 'imgStyle', 'imgPortrait', 'imgScene', 'imgBg', 'imgWish', 'imgNeg',
@@ -74,7 +74,7 @@ export const GAME_PRESETS = [
         tag: 'Рекомендуем',
         desc: 'Оптимальная связка с STMemoryBooks: отключает дубль хроники, оставляет полные подробности ярлыков, 5000 ток. техмодели, строгий контроль NPC и подтверждение автосоздания.',
         patch: {
-            memory: false, recall: false, keepMsgs: 0, maxTokens: 5000, depth: 1,
+            memory: false, recall: true, embEnabled: true, embAiTags: true, keepMsgs: 0, maxTokens: 5000, depth: 1,
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, confirmAutoCreate: true,
             strictPowers: true, antiSlop: true, antiParanoia: true, canonGuard: true,
             ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced',

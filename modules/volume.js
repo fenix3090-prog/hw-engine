@@ -68,6 +68,7 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
             hw_bg: md.hw_bg || '',
             hw_bg_loc: md.hw_bg_loc || '',
             hw_bg_cache: clone(md.hw_bg_cache || {}),
+            hw_bgs: clone(md.hw_bgs || {}),
             hw_chapters: clone(md.hw_chapters || {}),
             hw_notes: clone(md.hw_notes || null),
             hw_names: clone(md.hw_names || null),
@@ -108,6 +109,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     if (pkg.hw.hw_bg) md.hw_bg = pkg.hw.hw_bg;
     if (pkg.hw.hw_bg_loc) md.hw_bg_loc = pkg.hw.hw_bg_loc;
     if (pkg.hw.hw_bg_cache) md.hw_bg_cache = clone(pkg.hw.hw_bg_cache);
+    if (pkg.hw.hw_bgs) md.hw_bgs = clone(pkg.hw.hw_bgs);
     if (pkg.hw.hw_chapters) md.hw_chapters = clone(pkg.hw.hw_chapters);
     if (pkg.hw.hw_notes) md.hw_notes = clone(pkg.hw.hw_notes);
     if (pkg.hw.hw_names) md.hw_names = clone(pkg.hw.hw_names);
@@ -234,6 +236,9 @@ export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadData
         if (typeof md.hw_bg === 'string') md.hw_bg = await offloadOne(md.hw_bg);
         if (md.hw_bg_cache && typeof md.hw_bg_cache === 'object') {
             for (const k of Object.keys(md.hw_bg_cache)) md.hw_bg_cache[k] = await offloadOne(md.hw_bg_cache[k]);
+        }
+        if (md.hw_bgs && typeof md.hw_bgs === 'object') {
+            for (const k of Object.keys(md.hw_bgs)) md.hw_bgs[k] = await offloadOne(md.hw_bgs[k]);
         }
         for (const m of chat) {
             const ents = m?.extra?.hw_state?.ents;
