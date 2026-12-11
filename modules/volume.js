@@ -15,9 +15,27 @@ export function collectExternalMetaKeys(chatMetadata) {
     return Object.keys(chatMetadata).filter(k => !SKIP_EXT_META_KEYS.has(k) && chatMetadata[k] !== undefined && chatMetadata[k] !== null);
 }
 
+export function detachArchiveForTransfer(entries, volTag = '') {
+    if (!Array.isArray(entries)) return [];
+    const tag = String(volTag || Date.now().toString(36)).replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'v1';
+    return entries.filter(x => x && String(x.s || '').trim()).map((x, idx) => {
+        const rec = clone(x);
+        const origId = String(rec.id || '');
+        if (!origId) {
+            rec.id = `arc_pv_${tag}_${idx}`;
+        } else if (/^arc_m\d+$/i.test(origId)) {
+            rec.id = `arc_pv_${tag}_${origId.slice(4)}`;
+        }
+        rec.i = null;
+        if (!rec.src || rec.src === 'turn' || rec.src === 'chat') rec.src = 'prev_vol';
+        return rec;
+    });
+}
+
 export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsync, stripNarr, sub }) {
     const md = ctx?.chatMetadata || {};
-    const arc = await hydrateArchiveAsync(md);
+    const arcRaw = await hydrateArchiveAsync(md);
+    const arc = detachArchiveForTransfer(arcRaw, 'v1');
     const arcGz = arc.length ? await compressJsonObj(arc) : null;
     const cleanSt = clone(st);
     const stGz = await compressJsonObj(cleanSt);
@@ -114,8 +132,15 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     if (pkg.hw.hw_notes) md.hw_notes = clone(pkg.hw.hw_notes);
     if (pkg.hw.hw_names) md.hw_names = clone(pkg.hw.hw_names);
     if (pkg.hw.hw_force !== undefined) md.hw_force = pkg.hw.hw_force;
-    if (pkg.hw.hw_arc_gz) { md.hw_arc_gz = pkg.hw.hw_arc_gz; delete md.hw_arc; }
-    else if (Array.isArray(pkg.hw.hw_arc)) { md.hw_arc = clone(pkg.hw.hw_arc); delete md.hw_arc_gz; }
+    let importedArc = null;
+    if (pkg.hw.hw_arc_gz) importedArc = await decompressJsonObj(pkg.hw.hw_arc_gz);
+    else if (Array.isArray(pkg.hw.hw_arc)) importedArc = pkg.hw.hw_arc;
+    if (Array.isArray(importedArc)) {
+        const detached = detachArchiveForTransfer(importedArc, 'imp');
+        const gz = detached.length ? await compressJsonObj(detached) : null;
+        if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
+        else { md.hw_arc = detached; delete md.hw_arc_gz; }
+    }
 
     let restoredExtCount = 0;
     if (opts.applyStMeta !== false && pkg.stMeta && typeof pkg.stMeta === 'object') {
