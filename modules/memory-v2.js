@@ -116,7 +116,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
             loc: st.loc || '',
         };
         st.log.push(entry);
-        if (imp >= 3 || pin) {
+        if (imp >= 2 || pin) {
             for (const nm of witnesses) {
                 const ent = st.ents.find(e => e.n === nm);
                 if (ent) addNpcMemory(ent, entry);
@@ -148,10 +148,13 @@ export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub }) {
             factBlocks.push(`• ${e.n}: ` + e.knows.slice(-10).join('; '));
         }
         if (Array.isArray(e.mem) && e.mem.length) {
-            const picked = [...e.mem]
+            const recentMems = e.mem.slice(-4);
+            const seenMem = new Set(recentMems);
+            const topImportant = [...e.mem]
+                .filter(m => !seenMem.has(m))
                 .sort((a, b) => (Number(!!b.pin) - Number(!!a.pin)) || (b.imp - a.imp) || (a.t < b.t ? 1 : -1))
-                .slice(0, 6)
-                .sort((a, b) => (a.t < b.t ? -1 : 1));
+                .slice(0, 4);
+            const picked = [...recentMems, ...topImportant].sort((a, b) => (a.t < b.t ? -1 : 1));
             memBlocks.push(`• ${e.n}: ` + picked.map(m => `[${stamp(m.t)}] ${m.s}`).join(' | '));
         }
     }

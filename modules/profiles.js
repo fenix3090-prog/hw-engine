@@ -2,7 +2,7 @@
 import { esc, clone } from './utils.js';
 
 export const PROFILE_FIELDS = [
-    'genericWorld', 'heroAct', 'autoUpdate', 'autoGrimoire', 'strictPowers', 'powerTriggers',
+    'genericWorld', 'heroAct', 'autoUpdate', 'confirmAutoCreate', 'autoGrimoire', 'strictPowers', 'powerTriggers',
     'asideTech', 'maxTokens', 'depth', 'pov', 'tense', 'len', 'style',
     'antiSlop', 'antiParanoia', 'canonGuard', 'mindRead', 'mindReadBarrier',
     'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'customRules',
@@ -65,6 +65,20 @@ export const GAME_PRESETS = [
             ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced',
             ecoMode: true, cacheFriendly: true, keepMsgs: 24, maxTokens: 2200, mindRead: 'off',
             modMap: false, modSim: false, modBase: false, modTactical: false, modSecrets: true, modCells: false, modLore: false,
+        },
+    },
+    {
+        id: 'high_fidelity_mb',
+        icon: 'fa-brain',
+        title: 'Максимум памяти и точности (с Memory_Chat)',
+        tag: 'Рекомендуем',
+        desc: 'Оптимальная связка с STMemoryBooks: отключает дубль хроники, оставляет полные подробности ярлыков, 5000 ток. техмодели, строгий контроль NPC и подтверждение автосоздания.',
+        patch: {
+            memory: false, recall: false, keepMsgs: 0, maxTokens: 5000, depth: 1,
+            ecoMode: true, ecoStripDetails: false, cacheFriendly: true, confirmAutoCreate: true,
+            strictPowers: true, antiSlop: true, antiParanoia: true, canonGuard: true,
+            ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced',
+            modMap: true, modSim: true, modBase: true, modSecrets: true, modCells: true, modLore: true,
         },
     },
     {
