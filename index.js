@@ -1,6 +1,6 @@
-// HW Engine v21.3.6 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.3.7 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
-    esc, unesc, clamp, escRe, clone, firstWord, stem, hasName, isNegatedMention, ruStem,
+    esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
     estimateTokens, makeLruCache, nameType, nameEnds, nameForm, compileNames, rnWith, deepRn, invertNames, namesDelta,
 } from './modules/utils.js';
@@ -296,10 +296,14 @@ function syncSayCache(st) {
     for (const e of st.ents) {
         const u = safeUrl(imgOf(e));
         if (u) preloadAva(u);
-        const full = e.n.toLowerCase();
-        const first = firstWord(e.n).toLowerCase();
-        sayLookup.push({ name: e.n, full, first, isHero: !!e.p, url: u });
-        const names = [...new Set([e.n, firstWord(e.n)].map(x => String(x || '').trim()).filter(Boolean))];
+        const parts = parseEntityNameParts(e.n);
+        const full = parts.full;
+        const first = parts.first;
+        sayLookup.push({ name: e.n, full, first, hasIndex: !!parts.index, isHero: !!e.p, url: u });
+        const rawNames = parts.index
+            ? [e.n, parts.base && parts.index ? `${parts.base} №${parts.index}` : '', parts.base && parts.index ? `${parts.base} #${parts.index}` : '', parts.base && parts.index ? `${parts.base} ${parts.index}` : '']
+            : [e.n, firstWord(e.n)];
+        const names = [...new Set(rawNames.map(x => String(x || '').trim()).filter(Boolean))];
         if (!names.length) continue;
         if (e.p) {
             const saySel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i], body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i]`).join(', ');
@@ -327,8 +331,7 @@ function syncSayCache(st) {
 function lookupSayEnt(rawName) {
     const n = String(rawName ?? '').trim().toLowerCase();
     if (!n) return null;
-    const fw = firstWord(n).toLowerCase();
-    return sayLookup.find(x => x.full === n) || sayLookup.find(x => x.first === fw) || null;
+    return sayLookup.find(x => x.full === n) || sayLookup.find(x => sameEntityName(x.name, n)) || null;
 }
 let BASE = null;                    // исходные шаблоны и стартовые карточки из scenario.json
 let tipEl = null;
@@ -5001,9 +5004,9 @@ function classifyChars(st, chars) {
 }
 function findEnt(st, name) {
     const n = String(name ?? '').trim().toLowerCase();
-    if (!n) return null;
+    if (!n || !Array.isArray(st?.ents)) return null;
     return st.ents.find(e => e.n.toLowerCase() === n)
-        || st.ents.find(e => firstWord(e.n).toLowerCase() === firstWord(n).toLowerCase())
+        || st.ents.find(e => sameEntityName(e.n, n))
         || null;
 }
 const stripOptions = (t) => String(t ?? '').replace(/<options>[\s\S]*?(?:<\/options>|$)/gi, '').trim();
@@ -10759,7 +10762,7 @@ async function scanChatEntitiesDialog() {
         const existingList = (st.ents || []).map(e => `${e.n} [${e.g}]`).join(', ');
         const availTpls = (S.creation_templates || []).filter(t => t && t.target_group !== 'Механики');
         const tplListStr = availTpls.map(t => `• «${t.title}» (группа: ${normalizeGroupName(t.target_group) || t.target_group}; поля: ${(t.attributes || []).map(a => a.name).join(', ')})`).join('\n');
-        const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных способностями/магией существ, големов, конструктов, фамильяров, важные/обсуждаемые предметы, книги, записки, списки, артефакты и локации, которые:\n'
+        const sys = 'Ты — аналитик текстовой RPG. Найди в последних сообщениях чата всех персонажей, созданных способностями/магией существ, големов, конструктов, фамильяров, важные/обсуждаемые предметы, книги, записки, списки, артефакты и локации (если создано или действует несколько пронумерованных/разных существ, например «Голем №1», «Голем №2», «Голем №3» — выводи КАЖДОГО отдельной записью со своим точным номером!), которые:\n'
             + '1) ещё НЕ имеют карточки в списке существующих, ИЛИ\n'
             + '2) уже есть в списке, но лежат в неочевидной категории (например голем/созданный персонаж попал в «Предметы» или «Спутники и творения», а игрок хочет его в «Characters»).\n'
             + 'КРИТИЧЕСКОЕ ПРАВИЛО КАТЕГОРИЙ:\n'
@@ -10845,7 +10848,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.3.6</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.3.7</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -15447,7 +15450,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15466,7 +15469,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -16430,6 +16433,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3.6 готов:', S.title);
+        console.log('[HW] HW Engine v21.3.7 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
