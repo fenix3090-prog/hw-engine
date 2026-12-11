@@ -1,4 +1,4 @@
-// HW Engine v21.9.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.9.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -8871,18 +8871,27 @@ async function uploadImgB64(b64, explicitFmt = '') {
         if (comp?.b64) { payloadB64 = comp.b64; fmt = comp.fmt; }
     }
     const headers = typeof c.getRequestHeaders === 'function' ? c.getRequestHeaders() : { 'Content-Type': 'application/json' };
-    try {
-        const up = await fetch('/api/images/upload', {
-            method: 'POST',
-            headers,
-            body: JSON.stringify({ image: payloadB64, format: fmt, ch_name: 'hw-engine' }),
-        });
-        if (up.ok) {
-            const d = await up.json();
-            if (d?.path) return d.path;
-        }
-    } catch (e) { console.warn('[HW] upload fallback', e); }
+    for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+            const up = await fetch('/api/images/upload', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({ image: payloadB64, format: fmt, ch_name: 'hw-engine' }),
+            });
+            if (up.ok) {
+                const d = await up.json();
+                if (d?.path) return d.path;
+            }
+        } catch (e) { console.warn('[HW] upload attempt ' + (attempt + 1), e); }
+        if (attempt === 0) await new Promise(r => setTimeout(r, 400));
+    }
     return `data:image/${fmt};base64,${payloadB64}`;
+}
+async function uploadDataUrlToServer(dataUrl) {
+    const m = /^data:image\/([a-z0-9+.-]+);base64,([\s\S]+)$/i.exec(String(dataUrl || ''));
+    if (!m) return dataUrl;
+    const fmt = m[1].toLowerCase().replace(/^jpg$/, 'jpeg');
+    return await uploadImgB64(m[2], fmt);
 }
 async function readImageFileToUrl(file) {
     if (!file) return '';
@@ -11605,7 +11614,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.9</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.9.1</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -11730,10 +11739,9 @@ async function volumeTransferDialog() {
     if (!action) return;
 
     if (action.type === 'opt') {
-        const res = await optimizeChatStorage(c, { hydrateArchiveAsync, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
-        await scheduleSaveMetadata(C, true);
+        const res = await optimizeChatStorage(c, { hydrateArchiveAsync, uploadDataUrl: uploadDataUrlToServer, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
         await scheduleSaveChat(C, true);
-        toast('success', `Оптимизировано! Снято старых снимков: ${res.prunedStates}, свайпов: ${res.prunedSwipes}, сжато: ${res.compressedItems}. Вес: ${res.beforeKb} КБ → ${res.afterKb} КБ (сэкономлено ${res.savedKb} КБ)`);
+        toast('success', `Оптимизировано! Снято снимков: ${res.prunedStates}, свайпов: ${res.prunedSwipes}, сжато: ${res.compressedItems}${res.offloadedImgs ? `, выгружено картинок: ${res.offloadedImgs}` : ''}. Вес: ${res.beforeKb} КБ → ${res.afterKb} КБ (сэкономлено ${res.savedKb} КБ)`);
     } else if (action.type === 'exp') {
         toast('info', 'Собираю и сжимаю пакет «Том 2»…');
         const pkg = await buildVolumePackage(c, st, action.opts, { hydrateArchiveAsync, stripNarr, sub });
@@ -14111,10 +14119,9 @@ async function stateDoctorDialog() {
         toast('success', `Пакетная кристаллизация завершена: сжато ${done} из ${action.names.length} (сэкономлено ~${saved} симв., можно откатить через Undo)`);
         stateDoctorDialog();
     } else if (action.type === 'opt') {
-        const opt = await optimizeChatStorage(c, { hydrateArchiveAsync, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
-        await scheduleSaveMetadata(C, true);
+        const opt = await optimizeChatStorage(c, { hydrateArchiveAsync, uploadDataUrl: uploadDataUrlToServer, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
         await scheduleSaveChat(C, true);
-        toast('success', `Память чата сжата: ${opt.beforeKb} КБ → ${opt.afterKb} КБ (сэкономлено ${opt.savedKb} КБ). Карточки и эффекты не изменены.`);
+        toast('success', `Память чата сжата: ${opt.beforeKb} КБ → ${opt.afterKb} КБ (сэкономлено ${opt.savedKb} КБ${opt.offloadedImgs ? `, выгружено base64-картинок: ${opt.offloadedImgs}` : ''}). Карточки и эффекты не изменены.`);
         stateDoctorDialog();
     } else if (action.type === 'fix') {
         if (!action.ids.size) { toast('info', 'Не выбрано ни одной проблемы для исправления'); return; }
@@ -18104,7 +18111,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.9.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.9.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -18123,7 +18130,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.9</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.9.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -19115,6 +19122,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.9.1 готов:', S.title);
+        console.log('[HW] HW Engine v21.9.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
