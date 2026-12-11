@@ -487,3 +487,291 @@ export function claimBestSlotForNode(lvl, anchorX, anchorY, dirCode, kind, level
     return best;
 }
 
+
+// ---------- v22.1: Расширенный двор Усадьбы (свободные участки под застройку) и динамические архитектурные чертежи построек ----------
+export const MANOR_YARD_BOUNDS = { x: -160, y: -120, w: 960, h: 660 };
+
+export const MANOR_YARD_PLOTS = [
+    { id: 'plot_w1', label: 'Западный участок 1', x: -134, y: 18, w: 150, h: 96, pathTo: [46, 66] },
+    { id: 'plot_w2', label: 'Западный участок 2', x: -134, y: 152, w: 150, h: 112, pathTo: [46, 208] },
+    { id: 'plot_w3', label: 'Юго-западный участок', x: -134, y: 312, w: 158, h: 102, pathTo: [46, 363] },
+    { id: 'plot_sw', label: 'Южный двор · запад', x: 52, y: 312, w: 162, h: 102, pathTo: [298, 363] },
+    { id: 'plot_se', label: 'Южный двор · восток', x: 426, y: 312, w: 162, h: 102, pathTo: [342, 363] },
+    { id: 'plot_e1', label: 'Восточный участок 1', x: 624, y: 18, w: 150, h: 96, pathTo: [594, 66] },
+    { id: 'plot_e2', label: 'Восточный участок 2', x: 624, y: 152, w: 150, h: 112, pathTo: [594, 208] },
+    { id: 'plot_e3', label: 'Юго-восточный участок', x: 616, y: 312, w: 158, h: 102, pathTo: [594, 363] },
+    { id: 'plot_n1', label: 'Северный участок · запад', x: -134, y: -98, w: 184, h: 86, pathTo: [120, -55] },
+    { id: 'plot_n2', label: 'Северный участок · восток', x: 590, y: -98, w: 184, h: 86, pathTo: [520, -55] },
+];
+
+export const BUILDING_TYPE_PRESETS = [
+    { id: 'living', label: 'Жилой флигель / Дом', glyph: '⌂', roof: 'h', mapKind: 'building' },
+    { id: 'barracks', label: 'Казарма / Пост охраны', glyph: '⚔', roof: 'h', mapKind: 'guard' },
+    { id: 'workshop', label: 'Мастерская / Кузница / Лаборатория', glyph: '⚒', roof: 'v', mapKind: 'building' },
+    { id: 'storage', label: 'Склад / Хранилище / Арсенал', glyph: '▣', roof: 'h', mapKind: 'building' },
+    { id: 'bath', label: 'Баня / Купальня / Лечебница', glyph: '♨', roof: 'h', mapKind: 'building' },
+    { id: 'tower', label: 'Башня / Обсерватория', glyph: '♖', roof: 'v', mapKind: 'tower' },
+    { id: 'garden', label: 'Теплица / Сад / Конюшня', glyph: '🌿', roof: 'shed', mapKind: 'building' },
+    { id: 'hall', label: 'Зал / Библиотека / Храм', glyph: '✦', roof: 'h', mapKind: 'temple' },
+];
+
+export function inferRoomDecor(name, desc = '') {
+    const h = `${name || ''} ${desc || ''}`.toLowerCase();
+    if (/камер|клетк|темниц|пыточ|карцер|узник|оков/.test(h)) return { glyph: '⛓', prop: 'cell' };
+    if (/купальн|ванн|душ|уборн|баня|парн|бадь|мыльн|источник/.test(h)) return { glyph: '♨', prop: 'tub' };
+    if (/кухн|столов|трапезн|очаг|камин|печ[ьи]|гостин|общ\w*\s+зал/.test(h)) return { glyph: '🔥', prop: 'hearth_table' };
+    if (/спальн|жиль|жилая|жилой|покои|койк|кроват|кель|казарм|комнат/.test(h)) {
+        const isDouble = /супруж|двуспальн|хозяйск|господ|главн/.test(h);
+        return { glyph: '🛏', prop: isDouble ? 'bed2' : 'bed1_desk' };
+    }
+    if (/мастерск|кузн|лаборатор|алхим|верстак|голем/.test(h)) return { glyph: '⚒', prop: 'desk_crate' };
+    if (/библиотек|кабинет|архив|учебн|штаб|канцеляр/.test(h)) return { glyph: '📜', prop: 'desk_table' };
+    if (/склад|кладов|хранилищ|погреб|арсенал|оружейн|чулан|припас/.test(h)) return { glyph: '▣', prop: 'crate_barrel' };
+    if (/лестниц|чердак|2-?й\s+этаж|спуск|подвал/.test(h)) return { glyph: '▲', prop: 'stairs' };
+    if (/коридор|прихож|холл|тамбур|вход/.test(h)) return { glyph: '·', prop: 'none' };
+    return { glyph: '🚪', prop: 'table' };
+}
+
+function buildPropsForRoomRect(rm, propKind) {
+    const out = [];
+    const { x, y, w, h } = rm;
+    if (w < 84 || h < 64) return out;
+    if (propKind === 'bed2') {
+        out.push({ kind: 'bed2', x: x + 10, y: y + h - 42, w: Math.min(46, Math.round(w * 0.34)), h: 32 });
+        if (w >= 120) out.push({ kind: 'desk', x: x + w - 46, y: y + h - 28, w: 36, h: 18 });
+    } else if (propKind === 'bed1_desk') {
+        out.push({ kind: 'bed1', x: x + 10, y: y + h - 34, w: Math.min(42, Math.round(w * 0.34)), h: 24 });
+        if (w >= 118) out.push({ kind: 'desk', x: x + w - 42, y: y + h - 28, w: 32, h: 18 });
+    } else if (propKind === 'hearth_table') {
+        out.push({ kind: 'hearth', x: x + Math.round(w / 2) - 22, y: y + 6, w: 44, h: 14 });
+        out.push({ kind: 'table', x: x + Math.round(w / 2) - 28, y: y + h - 34, w: 56, h: 22 });
+    } else if (propKind === 'tub') {
+        const r = Math.min(24, Math.floor(Math.min(w, h) * 0.22));
+        out.push({ kind: 'tub', x: x + w - r - 12, y: y + h - r - 10, r });
+    } else if (propKind === 'desk_crate') {
+        out.push({ kind: 'desk', x: x + 10, y: y + h - 28, w: Math.min(48, Math.round(w * 0.36)), h: 18 });
+        if (w >= 116) out.push({ kind: 'crate', x: x + w - 36, y: y + h - 28, w: 26, h: 18 });
+    } else if (propKind === 'desk_table') {
+        out.push({ kind: 'table', x: x + 12, y: y + h - 30, w: Math.min(54, Math.round(w * 0.42)), h: 20 });
+    } else if (propKind === 'crate_barrel') {
+        out.push({ kind: 'crate', x: x + 10, y: y + h - 28, w: 30, h: 18 });
+        if (w >= 110) out.push({ kind: 'barrel', x: x + w - 22, y: y + h - 20, r: 9 });
+    } else if (propKind === 'stairs') {
+        out.push({ kind: 'stairs', x: x + w - 62, y: y + h - 34, w: 52, h: 24 });
+    } else if (propKind === 'cell') {
+        out.push({ kind: 'bed1', x: x + 10, y: y + h - 30, w: 36, h: 20 });
+        if (w >= 110) out.push({ kind: 'table', x: x + w - 34, y: y + h - 26, w: 24, h: 16 });
+    } else if (propKind === 'table') {
+        out.push({ kind: 'table', x: x + Math.round(w / 2) - 24, y: y + h - 30, w: 48, h: 18 });
+    }
+    return out;
+}
+
+export function buildCustomBuildingBlueprint({
+    title,
+    bldPrefix,
+    locName,
+    baseDesc = '',
+    roomsData = [],
+    exitJump = 'yard',
+    exitLabel = 'Выход во двор',
+}) {
+    const cleanRooms = (Array.isArray(roomsData) ? roomsData : []).filter(r => r && r.name);
+    const list = cleanRooms.length
+        ? cleanRooms
+        : [{ attrKey: bldPrefix, name: 'Общий зал', desc: baseDesc || 'Единое внутреннее помещение постройки.' }];
+
+    const shellX = 36, shellY = 34, shellW = 568;
+    const innerX = 48, innerW = 544;
+    const gap = 8;
+    const rooms = [];
+    const doors = [];
+    const props = [];
+
+    const makeId = (k, i) => `cb_${mapHashStr(`${bldPrefix}|${k}|${i}`).toString(36)}`;
+
+    const explicitHallIdx = list.length >= 2
+        ? list.findIndex(r => /^(?:коридор|общий коридор|прихожая|холл|тамбур)$/i.test(String(r.name || '').trim()))
+        : -1;
+    const hallItem = explicitHallIdx >= 0 ? list[explicitHallIdx] : null;
+    const bodyRooms = explicitHallIdx >= 0 ? list.filter((_, idx) => idx !== explicitHallIdx) : list;
+    const total = bodyRooms.length;
+
+    let shellH = 352;
+
+    if (total <= 3) {
+        const cols = Math.max(1, total);
+        const rmW = Math.floor((innerW - gap * (cols - 1)) / cols);
+        const rmY = 46, rmH = 196;
+        bodyRooms.forEach((r, idx) => {
+            const rx = innerX + idx * (rmW + gap);
+            const dec = inferRoomDecor(r.name, r.desc);
+            const rm = {
+                id: makeId(r.attrKey || r.name, idx),
+                name: r.name,
+                x: rx, y: rmY, w: rmW, h: rmH,
+                attrKey: r.attrKey,
+                locName,
+                desc: r.desc,
+                glyph: dec.glyph,
+            };
+            rooms.push(rm);
+            props.push(...buildPropsForRoomRect(rm, dec.prop));
+            const dx = Math.round(rx + rmW / 2);
+            doors.push({ x1: dx - 16, y1: rmY + rmH + 4, x2: dx + 16, y2: rmY + rmH + 4 });
+        });
+
+        const botY = rmY + rmH + gap;
+        const botH = 124;
+        const exitW = 186;
+        const hallW = innerW - exitW - gap;
+        rooms.push({
+            id: makeId('__hall__', 0),
+            name: hallItem ? hallItem.name : 'Коридор и входная зона',
+            x: innerX, y: botY, w: hallW, h: botH,
+            attrKey: hallItem ? hallItem.attrKey : bldPrefix,
+            locName,
+            desc: (hallItem?.desc || baseDesc || `Внутренний коридор постройки «${bldPrefix}», соединяющий комнаты с выходом.`),
+            glyph: '·',
+        });
+        rooms.push({
+            id: makeId('__exit__', 0),
+            name: exitLabel,
+            x: innerX + hallW + gap, y: botY, w: exitW, h: botH,
+            jumpSub: exitJump,
+            desc: `Выход из постройки «${bldPrefix}».`,
+            glyph: '🚪',
+            portal: true,
+        });
+        doors.push({ x1: innerX + hallW + 4, y1: botY + 42, x2: innerX + hallW + 4, y2: botY + 82 });
+        doors.push({ x1: innerX + hallW + gap + Math.round(exitW / 2) - 22, y1: botY + botH + 2, x2: innerX + hallW + gap + Math.round(exitW / 2) + 22, y2: botY + botH + 2 });
+    } else if (total <= 8) {
+        const topCnt = Math.ceil(total / 2);
+        const botCnt = total - topCnt;
+        const topW = Math.floor((innerW - gap * (topCnt - 1)) / topCnt);
+        const botW = Math.floor((innerW - gap * (Math.max(1, botCnt) - 1)) / Math.max(1, botCnt));
+        const topY = 46, topH = 128;
+        const corrY = topY + topH + gap, corrH = 56;
+        const botY = corrY + corrH + gap, botH = 128;
+
+        for (let idx = 0; idx < topCnt; idx++) {
+            const r = bodyRooms[idx];
+            const rx = innerX + idx * (topW + gap);
+            const dec = inferRoomDecor(r.name, r.desc);
+            const rm = {
+                id: makeId(r.attrKey || r.name, idx),
+                name: r.name,
+                x: rx, y: topY, w: topW, h: topH,
+                attrKey: r.attrKey,
+                locName,
+                desc: r.desc,
+                glyph: dec.glyph,
+            };
+            rooms.push(rm);
+            props.push(...buildPropsForRoomRect(rm, dec.prop));
+            const dx = Math.round(rx + topW / 2);
+            doors.push({ x1: dx - 14, y1: topY + topH + 4, x2: dx + 14, y2: topY + topH + 4 });
+        }
+
+        const exitW = 148;
+        const hallW = innerW - exitW - gap;
+        rooms.push({
+            id: makeId('__exit__', 0),
+            name: exitLabel,
+            x: innerX, y: corrY, w: exitW, h: corrH,
+            jumpSub: exitJump,
+            desc: `Выход из постройки «${bldPrefix}».`,
+            glyph: '🚪',
+            portal: true,
+        });
+        rooms.push({
+            id: makeId('__hall__', 0),
+            name: hallItem ? hallItem.name : 'Общий коридор',
+            x: innerX + exitW + gap, y: corrY, w: hallW, h: corrH,
+            attrKey: hallItem ? hallItem.attrKey : bldPrefix,
+            locName,
+            desc: (hallItem?.desc || baseDesc || `Общий коридор постройки «${bldPrefix}» со входами во все комнаты.`),
+            glyph: '═',
+        });
+        doors.push({ x1: innerX + exitW + 4, y1: corrY + 14, x2: innerX + exitW + 4, y2: corrY + corrH - 14 });
+        doors.push({ x1: shellX, y1: corrY + 14, x2: shellX, y2: corrY + corrH - 14 });
+
+        for (let idx = 0; idx < botCnt; idx++) {
+            const r = bodyRooms[topCnt + idx];
+            const rx = innerX + idx * (botW + gap);
+            const dec = inferRoomDecor(r.name, r.desc);
+            const rm = {
+                id: makeId(r.attrKey || r.name, topCnt + idx),
+                name: r.name,
+                x: rx, y: botY, w: botW, h: botH,
+                attrKey: r.attrKey,
+                locName,
+                desc: r.desc,
+                glyph: dec.glyph,
+            };
+            rooms.push(rm);
+            props.push(...buildPropsForRoomRect(rm, dec.prop));
+            const dx = Math.round(rx + botW / 2);
+            doors.push({ x1: dx - 14, y1: botY - 4, x2: dx + 14, y2: botY - 4 });
+        }
+    } else {
+        const cols = 4;
+        const rmW = Math.floor((innerW - gap * (cols - 1)) / cols);
+        const rmH = 112;
+        const corrY = 46, corrH = 54;
+        const exitW = 152, hallW = innerW - exitW - gap;
+        rooms.push({
+            id: makeId('__exit__', 0),
+            name: exitLabel,
+            x: innerX, y: corrY, w: exitW, h: corrH,
+            jumpSub: exitJump,
+            desc: `Выход из постройки «${bldPrefix}».`,
+            glyph: '🚪',
+            portal: true,
+        });
+        rooms.push({
+            id: makeId('__hall__', 0),
+            name: hallItem ? hallItem.name : 'Общий коридор',
+            x: innerX + exitW + gap, y: corrY, w: hallW, h: corrH,
+            attrKey: hallItem ? hallItem.attrKey : bldPrefix,
+            locName,
+            desc: (hallItem?.desc || baseDesc || `Общий коридор постройки «${bldPrefix}».`),
+            glyph: '═',
+        });
+        doors.push({ x1: innerX + exitW + 4, y1: corrY + 12, x2: innerX + exitW + 4, y2: corrY + corrH - 12 });
+
+        const rowsCnt = Math.ceil(total / cols);
+        bodyRooms.forEach((r, idx) => {
+            const row = Math.floor(idx / cols);
+            const col = idx % cols;
+            const rx = innerX + col * (rmW + gap);
+            const ry = corrY + corrH + gap + row * (rmH + gap);
+            const dec = inferRoomDecor(r.name, r.desc);
+            const rm = {
+                id: makeId(r.attrKey || r.name, idx),
+                name: r.name,
+                x: rx, y: ry, w: rmW, h: rmH,
+                attrKey: r.attrKey,
+                locName,
+                desc: r.desc,
+                glyph: dec.glyph,
+            };
+            rooms.push(rm);
+            props.push(...buildPropsForRoomRect(rm, dec.prop));
+            const dx = Math.round(rx + rmW / 2);
+            doors.push({ x1: dx - 12, y1: ry - 4, x2: dx + 12, y2: ry - 4 });
+        });
+        shellH = Math.max(352, (corrY + corrH + gap + rowsCnt * (rmH + gap)) - shellY + 16);
+    }
+
+    return {
+        title: title || `${bldPrefix} · Планировка`,
+        bldPrefix,
+        locName,
+        isCustomInterior: true,
+        walls: [{ x: shellX, y: shellY, w: shellW, h: shellH, cls: 'house-shell' }],
+        doors,
+        props,
+        rooms,
+    };
+}
