@@ -1,4 +1,4 @@
-// HW Engine v21.6 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.7 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -1765,8 +1765,9 @@ function applyFxAction(st, raw) {
                 fx.stageUntil = calcStageUntil(st.time, stgs[fx.stage - 1]);
             }
         }
-    } else if (act === 'set' || act === 'apply') {
+    } else if (act === 'set' || act === 'apply' || act === 'set_stage' || act === 'set_counter') {
         if (Number.isFinite(Number(raw.count))) fx.count = Math.max(0, Number(raw.count));
+        else if (Number.isFinite(Number(raw.deltaCount ?? raw.addCount))) fx.count = Math.max(0, (Number(fx.count) || 0) + Number(raw.deltaCount ?? raw.addCount));
         if (raw.phase0 !== undefined) fx.phase0Name = String(raw.phase0 || '').trim().slice(0, 60);
         const br = activeBr();
         const stgs = br?.stages || [];
@@ -1892,9 +1893,10 @@ function activeFxPromptForTracker(st, includeCatalog = true) {
         out += 'Сейчас действуют:\n' + active.map(fx => {
             const info = fxCurrentSummary(st, fx);
             const trig = info.mc?.trigger ? ` | триггер: ${info.mc.trigger}` : '';
+            const rules = info.mc?.rules ? ` | правила: ${String(info.mc.rules).replace(/\s+/g, ' ').trim().slice(0, 260)}` : '';
             const ph0 = info.activeP0s.length ? ` | Фаза 0: ${info.activeP0s.map(x => x.p0.name).join('/')}` : '';
             const brs = info.branches.length > 1 ? ` | ветки: ${info.branches.map(b => b.name).join('/')}` : '';
-            return `• ${fx.name} → ${fx.target}: ${info.cStr ? info.cStr + ', ' : ''}${info.phaseStr}${trig}${ph0}${brs}`;
+            return `• ${fx.name} → ${fx.target}: ${info.cStr ? info.cStr + ', ' : ''}${info.phaseStr}${trig}${rules}${ph0}${brs}`;
         }).join('\n');
     } else {
         out += 'Сейчас активных многоступенчатых эффектов нет.';
@@ -1908,10 +1910,10 @@ function activeFxPromptForTracker(st, includeCatalog = true) {
     }
     out += '\nКоманды в поле "fx" (передавай только если в ходе что-то произошло с механикой):'
         + '\n  - {"action":"apply","effect":"Название","target":"Имя","triggerNow":false,"branch":"...","note":"..."} — наложить механику из Гримуара;'
-        + '\n  - {"action":"trigger","effect":"Название","target":"Имя","phase0":"...","skipPhase0":false} — сработал триггер (движок САМ сделает счётчик +1, выберет нужную ветку и запустит Фазу 0 или Этап 1 с таймером! Если за один этот ход и триггер сработал, и мгновенная Фаза 0 уже завершилась — передай "skipPhase0":true, чтобы сразу пошёл таймер Этапа 1!);'
-        + '\n  - {"action":"phase0_done","effect":"Название","target":"Имя"} — ОБЯЗАТЕЛЬНО передавай, как только мгновенная реакция Фазы 0 завершилась → движок переведёт эффект в Этап 1 и запустит таймер ступени;'
+        + '\n  - {"action":"trigger","effect":"Название","target":"Имя","phase0":"...","skipPhase0":false} — КРИТИЧНО: вызывай при КАЖДОМ срабатывании триггера (в т.ч. повторная доза/поглощение на ЛЮБОЙ активной ступени 1, 2, 3… Срыв!). Движок САМ сделает count + 1 (счётчик НЕ сбрасывается!), пересчитает ветку и СБРОСИТ текущую ступень назад в Фазу 0 (или сразу в Этап 1 с новым таймером при "skipPhase0":true или если Фазы 0 нет);'
+        + '\n  - {"action":"phase0_done","effect":"Название","target":"Имя"} — ТОЛЬКО когда уже активная Фаза 0 завершилась → движок переведёт в Этап 1 и запустит таймер ступени (НЕ прибавляет count и НЕ используется вместо trigger при новой дозе!);'
         + '\n  - {"action":"set_branch","effect":"Название","target":"Имя","branch":"Название ветки"} — переключить ветку вручную (или "auto");'
-        + '\n  - {"action":"set","effect":"Название","target":"Имя","count":2,"stage":3} — поправка счётчика/этапа;'
+        + '\n  - {"action":"set","effect":"Название","target":"Имя","count":2,"stage":3} — прямая поправка счётчика/этапа;'
         + '\n  - {"action":"remove","effect":"Название","target":"Имя"} — механика снята.';
     return out;
 }
@@ -7550,7 +7552,9 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n9) ТОЧНОСТЬ ПОЛЕЙ И ШАБЛОНОВ (ОБЯЗАТЕЛЬНО): меняй и заполняй ТОЛЬКО точные названия полей из карточки/шаблона, строго соблюдая инструкцию в скобках каждого поля (формат, стиль, шкалы [min..max]). В накопительных полях («Установки и внушения», «Информированность», «Сознание и планы», «Экипировка», списки) добавляй новое через {"append":"..."} — НЕ перезаписывай и НЕ стирай старые записи!`
         + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"): на каждом ходе проверяй «ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ». Если в сцене появился новый названный персонаж, созданный способностью голем/существо, новая посещённая/упомянутая локация или значимый предмет/записка/книга/список, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», ОБЯЗАТЕЛЬНО создай его в "create":[{"name":"...","template":"Точное название шаблона","group":"Точная группа шаблона","attributes":{...}}], заполнив ВСЕ поля шаблона по тексту хода.`;
 
-    const system = S.tracker_system + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА:\n' + (S.tracker_notes || []).map(n => `— ${n}`).join('\n') + staticProtocol;
+    const customWorldRules = String(s.customRules || '').trim();
+    const customRulesBlock = customWorldRules ? `\n\n=== ПОСТОЯННЫЕ ЗАКОНЫ МИРА И ПРАВИЛА ИГРОКА (УЧИТЫВАЙ ПРИ ОБНОВЛЕНИИ КАРТОЧЕК И МЕХАНИК) ===\n${customWorldRules}` : '';
+    const system = S.tracker_system + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА:\n' + (S.tracker_notes || []).map(n => `— ${n}`).join('\n') + customRulesBlock + staticProtocol;
 
     let user = `=== 1. ТЕКУЩИЕ КАРТОЧКИ ===\n${full.map(e => entBlock(e, true, st, eco, text)).join('\n\n')}`;
     if (brief.length) user += `\n\nВНЕ СЦЕНЫ (скрыты; меняй только при явной необходимости): ${brief.map(e => e.n).join('; ')}`;
@@ -9761,7 +9765,7 @@ function renderItemTile(e, st) {
             ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${holders.chars.length ? 'У кого / на ком:' : 'Где лежит:'}</span>${whoHtml}${locPill}${holders.explicit ? `<span class='hw-pin-dot' title='Положение зафиксировано вручную / трекером'>📌</span>` : ''}</div>`
             : '';
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='rebuild' title='Пересобрать предмет по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
     }
     return h + `</div>`;
 }
@@ -9897,7 +9901,7 @@ function entRow(e, st) {
         const bodyCharPlace = isChar ? (renderCharPlaceBadges(st, e, false) + renderStatusChipsHtml(e, st, { leftStr }) + renderOutfitsStripHtml(e) + renderNpcMemStripHtml(e, { stamp, sub }) + renderCharCellMini(st, e)) : (isQuest ? renderQuestControlsHtml(e, st, { sub, stamp, leftStr }) : '');
         const bodyFxHtml = renderActiveFxList(st, e.n);
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
@@ -9938,7 +9942,7 @@ function renderRight(st) {
         const heroStHtml = renderStatusChipsHtml(p, st, { leftStr });
         const heroOutHtml = renderOutfitsStripHtml(p);
         body += `<div data-ent='${esc(p.n)}'>${heroStHtml}${heroOutHtml}${heroFx ? `<div class='hw-ent-fx'>${heroFx}</div>` : ''}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать портрет</button><button data-act='img-up' title='Загрузить портрет с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать портрет</button><button data-act='img-up' title='Загрузить портрет с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='rebuild' title='Пересобрать и дозаполнить все поля героя по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
     } else if (s.tab === 'chars') {
         const { now, recent, old } = classifyChars(st, chars);
         if (now.length) body += `<div class='hw-sec hw-sec-now'>В сцене сейчас <small>${now.length}</small></div>${now.map(e => entRow(e, st)).join('')}`;
@@ -10931,6 +10935,7 @@ async function worldSearchDialog() {
         { k: 'календарь calendar', icon: 'fa-calendar-days', title: 'Календарь на месяц (Alt+C)', fn: () => calendarDialog() },
         { k: 'карта map', icon: 'fa-map-location-dot', title: 'Тактическая карта мира (Alt+M)', fn: () => { openMap = true; renderMapModal(); applyLayout(); } },
         { k: 'доктор аудит doctor', icon: 'fa-stethoscope', title: 'Доктор карточек (аудит мира)', fn: () => stateDoctorDialog() },
+        { k: 'пересобрать шаблон обновить карточки rebuild беременность механики', icon: 'fa-screwdriver-wrench', title: 'Пересобрать и обновить карточки по шаблонам (без потерь)', fn: () => rebuildCardsDialog('all') },
         { k: 'блокнот заметки notes', icon: 'fa-note-sticky', title: 'Блокнот игрока (Alt+N)', fn: () => playerNotesDialog() },
         { k: 'матрица знания matrix', icon: 'fa-diagram-project', title: 'Матрица отношений и знаний NPC (Alt+R)', fn: () => matrixDialog() },
         { k: 'world info lorebook экспорт wi', icon: 'fa-file-export', title: 'Экспорт карточек в World Info (Lorebook)', fn: () => exportWorldInfoAction() },
@@ -11267,7 +11272,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.6</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.7</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -11839,6 +11844,512 @@ async function generateFallbackOptions(silent = false) {
     }
 }
 
+function getEffectiveSchemaForEnt(ent) {
+    if (!ent) return [];
+    const seen = new Set();
+    const out = [];
+    const pushAttr = (a) => {
+        const nm = String(a?.name ?? '').trim();
+        if (!nm) return;
+        const low = nm.toLowerCase();
+        if (seen.has(low)) return;
+        seen.add(low);
+        out.push({
+            name: nm,
+            type: a.type === 'number' ? 'number' : 'text',
+            min: a.min ?? null,
+            max: a.max ?? null,
+            group: a.group || defaultAttrGroup(ent, nm) || 'Прочее',
+            rule: String(a.rule ?? '').trim(),
+            value: a.value ?? '',
+            hidden: !!a.hidden,
+        });
+    };
+    const base = findBaseEnt(ent);
+    const tpl = !ent.p ? templateForEnt(ent) : null;
+    if (base && Array.isArray(base.attributes)) {
+        for (const a of base.attributes) pushAttr(a);
+    }
+    if (tpl && Array.isArray(tpl.attributes)) {
+        for (const a of tpl.attributes) pushAttr(a);
+    }
+    if (!ent.p && (ent.g === 'Characters' || ent.g === 'Спутники и творения') && out.length < 3) {
+        for (const a of DEFAULT_CHARACTER_ATTRIBUTES) pushAttr(a);
+    }
+    // Если есть поле с тем же именем в шаблоне и стартовой карточке, дополняем пустое правило из шаблона
+    if (tpl && Array.isArray(tpl.attributes)) {
+        for (const item of out) {
+            if (!item.rule) {
+                const ta = tpl.attributes.find(x => String(x?.name || '').trim().toLowerCase() === item.name.toLowerCase());
+                if (ta?.rule) item.rule = String(ta.rule).trim();
+            }
+        }
+    }
+    return out;
+}
+function entitySchemaStats(ent) {
+    const schema = getEffectiveSchemaForEnt(ent);
+    const curKeysLow = new Set(Object.keys(ent?.a || {}).map(k => k.toLowerCase()));
+    const missingFields = schema.filter(a => !curKeysLow.has(a.name.toLowerCase())).map(a => a.name);
+    const emptyFields = schema.filter(a => {
+        const exact = Object.keys(ent?.a || {}).find(k => k.toLowerCase() === a.name.toLowerCase());
+        return exact !== undefined && !String(ent.a[exact] ?? '').trim();
+    }).map(a => a.name);
+    return { schema, missingFields, emptyFields, totalSchemaFields: schema.length };
+}
+function gatherEntityRebuildHistory(st, ent) {
+    const c = C();
+    const parts = [];
+    const nameLow = String(ent.n || '').toLowerCase();
+    const fw = firstWord(ent.n).toLowerCase();
+    const stw = fw.length >= 3 ? stem(fw) : fw;
+    const mentionsEnt = (txt) => {
+        const low = String(txt || '').toLowerCase();
+        if (!low) return false;
+        if (low.includes(nameLow)) return true;
+        if (stw.length >= 3 && low.includes(stw)) return true;
+        return false;
+    };
+
+    // 1. Активные эффекты трекера fx, статусы, знания и личная память этой карточки
+    const fxList = (st.fx || []).filter(f => f && f.active !== false && (sameEntityName(f.target, ent.n) || firstWord(f.target).toLowerCase() === fw));
+    if (fxList.length) {
+        parts.push('АКТИВНЫЕ ЭФФЕКТЫ ТРЕКЕРА (fx) НА ЭТОЙ КАРТОЧКЕ:\n' + fxList.map(f => {
+            const info = fxCurrentSummary(st, f);
+            return `• ${f.name} [${f.tag}]: ${info.cStr ? info.cStr + ', ' : ''}${info.phaseStr}${info.mc?.rules ? ` | правила: ${info.mc.rules.slice(0, 220)}` : ''}${f.note ? ` | заметка: ${f.note}` : ''}`;
+        }).join('\n'));
+    }
+    if (Array.isArray(ent.statuses) && ent.statuses.length) {
+        parts.push('СТАТУСЫ: ' + ent.statuses.map(s => `${s.name} (${s.mod >= 0 ? `+${s.mod}` : s.mod}${s.until ? `, до ${s.until}` : ''})`).join('; '));
+    }
+    if (Array.isArray(ent.knows) && ent.knows.length) {
+        parts.push('ПОДТВЕРЖДЁННЫЕ ЗНАНИЯ (knows): ' + ent.knows.join('; '));
+    }
+    if (Array.isArray(ent.mem) && ent.mem.length) {
+        parts.push('ЛИЧНАЯ ПАМЯТЬ (mem):\n' + ent.mem.slice(-14).map(m => `• [${stamp(m.t)}] ${m.s}`).join('\n'));
+    }
+    if (ent.g === 'Characters' || ent.p) {
+        const held = (st.ents || []).filter(it => it.g === 'Предметы' && it.holder && (sameEntityName(it.holder, ent.n) || firstWord(it.holder).toLowerCase() === fw));
+        if (held.length) {
+            parts.push('ПРЕДМЕТЫ У ЭТОГО ПЕРСОНАЖА:\n' + held.map(it => `• ${it.n}: ${String(it.a?.['Описание и свойства'] || Object.values(it.a || {})[0] || '').slice(0, 180)}`).join('\n'));
+        }
+    }
+
+    // 2. Главы Memory_Chat, где упоминается эта карточка + последняя глава
+    const book = mbDetectBookName();
+    if (book && _mbPromptCache.book === book && _mbPromptCache.entries.length) {
+        const matchedChaps = _mbPromptCache.entries.filter(en => mentionsEnt(en.body) || en.keys.some(k => mentionsEnt(k)));
+        const pickedChaps = matchedChaps.slice(-4);
+        const lastChap = _mbPromptCache.entries[_mbPromptCache.entries.length - 1];
+        if (lastChap && !pickedChaps.includes(lastChap)) pickedChaps.push(lastChap);
+        if (pickedChaps.length) {
+            parts.push(`ГЛАВЫ ИЗ MEMORY_CHAT («${book}»):\n` + pickedChaps.map(en => `• ${en.title}: ${en.body.slice(0, 680)}`).join('\n'));
+        }
+    }
+
+    // 3. Хроника, якоря, итоги дней и записи лога
+    const relAnchors = (st.anchors || []).filter(a => mentionsEnt(a.s) || (a.who || []).some(w => mentionsEnt(w))).slice(-8);
+    if (relAnchors.length) {
+        parts.push('ЯКОРЯ ИСТОРИИ:\n' + relAnchors.map(a => `• [${stamp(a.t)}] ${a.s}`).join('\n'));
+    }
+    const relDays = (st.days || []).filter(d => mentionsEnt(d.s)).slice(-5);
+    if (relDays.length) {
+        parts.push('ИТОГИ ДНЕЙ:\n' + relDays.map(d => `• День ${d.day}: ${d.s.slice(0, 320)}`).join('\n'));
+    }
+    const relLogs = (st.log || []).filter(x => mentionsEnt(x.s) || (x.who || []).some(w => mentionsEnt(w))).slice(-14);
+    if (relLogs.length) {
+        parts.push('ЗАПИСИ ХРОНИКИ:\n' + relLogs.map(x => `• [${stamp(x.t)}] ${x.s}`).join('\n'));
+    }
+
+    // 4. Сообщения чата с упоминанием карточки (из последних 45 сообщений) + 6 самых свежих сообщений
+    const chatMsgs = (c.chat || []).filter(m => m && !m.is_system);
+    const tail45 = chatMsgs.slice(-45);
+    const mentionedMsgs = [];
+    for (let i = 0; i < tail45.length; i++) {
+        const clean = stripNarr(tail45[i].mes || '');
+        if (!clean) continue;
+        if (i >= tail45.length - 6 || mentionsEnt(clean)) {
+            mentionedMsgs.push(`${tail45[i].is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${clean.slice(0, 620)}`);
+        }
+    }
+    if (mentionedMsgs.length) {
+        parts.push('РЕЛЕВАНТНЫЕ И ПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА:\n' + mentionedMsgs.slice(-14).join('\n\n'));
+    }
+    return parts.join('\n\n');
+}
+async function rebuildEntityByTemplateCore(entName, opt = {}) {
+    const c = C();
+    await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2000))]);
+    const curF = findState();
+    const st0 = curF.state;
+    const ent = st0.ents.find(e => e.n === entName);
+    if (!ent) return { ok: false, reason: 'карточка не найдена' };
+
+    const { schema, missingFields, emptyFields } = entitySchemaStats(ent);
+    const curAttrsText = Object.entries(ent.a || {}).map(([k, v]) => `### ${k}\n${stripLeakedRuleMeta(String(v ?? '')) || '(пусто)'}`).join('\n\n');
+    const schemaText = schema.length
+        ? schema.map((a, idx) => {
+            const metaParts = [];
+            if (a.type === 'number') metaParts.push(`числовая шкала ${a.min ?? 0}..${a.max ?? 10}`);
+            if (a.hidden) metaParts.push('СКРЫТОЕ ПОЛЕ');
+            if (a.group) metaParts.push(`раздел: ${a.group}`);
+            return `${idx + 1}. «${a.name}»${metaParts.length ? ` [${metaParts.join(', ')}]` : ''}\n   Правило: ${a.rule || 'Заполнить конкретными фактами строго из истории и карточки.'}`;
+        }).join('\n')
+        : '(шаблон не задан — упорядочи существующие поля без потерь)';
+
+    const historyCtx = gatherEntityRebuildHistory(st0, ent);
+    const grimList = ensureGrimoire();
+    const grimHint = grimList.map(g => `[${grimTagOf(g)}: ${g.name} — ${g.short} || ${g.full}]`).join('\n').slice(0, 7500);
+    const customRules = String(cfg().customRules || '').trim();
+    const trackerNotes = (S.tracker_notes || []).map(n => `— ${n}`).join('\n');
+    const extraHint = String(opt.hint || '').trim();
+
+    const sys = 'Ты — точный редактор-архивариус карточек RPG. Твоя задача — ПЕРЕСОБРАТЬ И ОБНОВИТЬ ОДНУ карточку строго по схеме шаблона, правилам полей, законам мира и реальным событиям истории БЕЗ МАЛЕЙШЕЙ ПОТЕРИ УЖЕ ВНЕСЁННЫХ ДАННЫХ.\n'
+        + 'ЖЕЛЕЗНЫЕ ПРАВИЛА:\n'
+        + '1) НУЛЕВАЯ ПОТЕРЯ ДАННЫХ: 100% фактов, имён, дат, чисел, предметов, договоров, секретов, отношений, травм/беременности/физиологии и ВСЕ квадратные ярлыки [ТИП: Название — суть || Подробности] из текущей карточки ОБЯЗАНЫ сохраниться! Если какой-то факт раньше лежал не в том поле — перенеси его в правильное поле шаблона, не удаляя его.\n'
+        + '2) ПОЛНОЕ СООТВЕТСТВИЕ ШАБЛОНУ: заполни ВСЕ поля из «СХЕМЫ ШАБЛОНА» (включая ранее отсутствовавшие, пустые и СКРЫТЫЕ поля/механики, такие как беременность, физиология, информированность, характер и мировоззрение, сознание и планы).\n'
+        + '3) АКТУАЛИЗАЦИЯ ПО ИСТОРИИ: сверься с Memory_Chat, хроникой, активными эффектами fx и последними сообщениями чата — допиши пропущенные события, механики и изменения, которые уже произошли в игре. Если по какому-то полю событий ещё НЕ было (например, беременность не наступала), укажи честный текущий базовый статус по правилу поля (НЕ выдумывай несуществующих событий!).\n'
+        + '4) ЯРЛЫКИ И ГРИМУАР: все влияния, внушения, установки, закладки, руны, печати, чары, био-свойства, свойства материи пиши строго в полных ярлыках [ТИП: Название — краткая суть || Подробности] (сверяйся с каталогом Гримуара).\n'
+        + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей.\n'
+        + 'Верни строго ОДИН валидный JSON-объект:\n'
+        + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
+        + '(поля "npc_knows" и "fx" включай только если действительно нужно добавить/синхронизировать). Никакого текста кроме JSON.';
+
+    const usr = `КАРТОЧКА: ${ent.n}${ent.p ? ' (герой игрока)' : ''} | Группа: ${ent.g} | Текущее время мира: ${st0.time} (День ${dayNo(st0.time)}), локация сцены: ${st0.loc || 'не задана'}`
+        + (missingFields.length ? `\nОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА: ${missingFields.join(', ')}` : '')
+        + (emptyFields.length ? `\nПУСТЫЕ ПОЛЯ ШАБЛОНА: ${emptyFields.join(', ')}` : '')
+        + (extraHint ? `\n\n=== ОСОБОЕ УКАЗАНИЕ ИГРОКА ДЛЯ ЭТОЙ ПЕРЕСБОРКИ ===\n${extraHint}` : '')
+        + `\n\n=== СХЕМА ШАБЛОНА И ПРАВИЛА КАЖДОГО ПОЛЯ ===\n${schemaText}`
+        + `\n\n=== ТЕКУЩИЕ ДАННЫЕ КАРТОЧКИ (СОХРАНИТЬ 100% ФАКТОВ И ЯРЛЫКОВ!) ===\n${curAttrsText || '(пусто)'}`
+        + (customRules ? `\n\n=== ПОСТОЯННЫЕ ЗАКОНЫ МИРА И МЕХАНИКИ ===\n${customRules}` : '')
+        + (trackerNotes ? `\n\n=== ПРАВИЛА УЧЁТА СЦЕНАРИЯ ===\n${trackerNotes}` : '')
+        + (historyCtx ? `\n\n=== ИСТОРИЯ, MEMORY_CHAT И АКТИВНЫЕ МЕХАНИКИ ПО ЭТОЙ КАРТОЧКЕ ===\n${historyCtx}` : '')
+        + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
+
+    const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
+    const raw = await callTech(sys, sub(usr), tokLim, 0.15);
+    const p = parsePatch(raw);
+    const attrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
+    if (!attrs) throw new Error('модель не вернула поле attributes');
+
+    // Обогащаем неполные теги из Гримуара
+    for (const [k, v] of Object.entries(attrs)) {
+        if (typeof v === 'string') attrs[k] = enrichTextWithGrimoireTags(v, k);
+    }
+
+    if (!opt.skipUndo) {
+        pushUndoSnapshot(
+            c.getCurrentChatId?.(),
+            curF.idx,
+            curF.state,
+            curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+            `Пересборка по шаблону: ${entName}`
+        );
+    }
+
+    let fieldsUpdated = 0;
+    let addedFields = 0;
+    let restoredTags = 0;
+    let guardedFields = 0;
+
+    await mutate(st => {
+        const e = st.ents.find(x => x.n === entName);
+        if (!e) return false;
+        const oldA = clone(e.a || {});
+        const oldAllTags = [];
+        for (const [ok, ov] of Object.entries(oldA)) {
+            for (const tg of extractTags(normalizeBareTags(String(ov ?? '')))) {
+                oldAllTags.push({ field: ok, tg });
+            }
+        }
+        const oldTotalProse = Object.values(oldA).reduce((acc, v) => acc + stripBracketTags(v).length, 0);
+
+        const nextA = {};
+        const schemaKeysLow = new Map();
+        for (const a of schema) schemaKeysLow.set(a.name.toLowerCase(), a.name);
+
+        // 1. Сначала раскладываем все поля схемы шаблона в правильном порядке
+        for (const a of schema) {
+            const origKey = Object.keys(oldA).find(k => k.toLowerCase() === a.name.toLowerCase());
+            const aiKey = Object.keys(attrs).find(k => k.toLowerCase() === a.name.toLowerCase());
+            const origVal = origKey !== undefined ? oldA[origKey] : undefined;
+            if (origKey === undefined) addedFields++;
+
+            if (aiKey !== undefined && attrs[aiKey] !== null && attrs[aiKey] !== undefined) {
+                if (a.type === 'number') {
+                    const numM = String(attrs[aiKey]).replace(',', '.').match(/-?\d+(\.\d+)?/);
+                    if (numM) {
+                        let nv = Number(numM[0]);
+                        if (a.min != null) nv = Math.max(a.min, nv);
+                        if (a.max != null) nv = Math.min(a.max, nv);
+                        nextA[a.name] = nv;
+                    } else {
+                        nextA[a.name] = origVal !== undefined ? origVal : (a.value ?? a.min ?? 0);
+                    }
+                } else {
+                    const candStr = stripLeakedRuleMeta(String(attrs[aiKey])).trim();
+                    const origStr = String(origVal ?? '').trim();
+                    if (!candStr && origStr) {
+                        nextA[a.name] = origStr;
+                        guardedFields++;
+                    } else {
+                        nextA[a.name] = candStr || origStr || String(a.value ?? '');
+                    }
+                }
+            } else {
+                nextA[a.name] = origVal !== undefined ? origVal : (a.value ?? '');
+            }
+        }
+
+        // 2. Сохраняем существующие пользовательские поля (и разделы локаций «Вкладка / Подвкладка»), не вошедшие в схему
+        for (const [k, v] of Object.entries(oldA)) {
+            if (schemaKeysLow.has(k.toLowerCase())) continue;
+            const aiKey = Object.keys(attrs).find(ak => ak.toLowerCase() === k.toLowerCase());
+            const sv = String(v ?? '').trim();
+            if (aiKey !== undefined && String(attrs[aiKey] ?? '').trim()) {
+                nextA[k] = stripLeakedRuleMeta(String(attrs[aiKey])).trim();
+            } else if (sv) {
+                nextA[k] = v;
+            }
+        }
+        // Для локаций добавляем и новые разделы формата «Вкладка / Подвкладка», если модель их вернула
+        if (e.g === 'Локации') {
+            for (const [k, v] of Object.entries(attrs)) {
+                if (!Object.keys(nextA).some(nk => nk.toLowerCase() === k.toLowerCase()) && /\s+\/\s+/.test(k) && String(v ?? '').trim()) {
+                    nextA[k] = stripLeakedRuleMeta(String(v)).trim();
+                    addedFields++;
+                }
+            }
+        }
+
+        // 3. Анти-обнуление: если общий объём текста карточки подозрительно просел (<60%), защищаем резко урезанные поля
+        const newTotalProse = Object.values(nextA).reduce((acc, v) => acc + stripBracketTags(v).length, 0);
+        if (oldTotalProse >= 220 && newTotalProse < Math.round(oldTotalProse * 0.6)) {
+            for (const [ok, ov] of Object.entries(oldA)) {
+                const targetK = schemaKeysLow.get(ok.toLowerCase()) || ok;
+                const oldP = stripBracketTags(ov).length;
+                const newP = stripBracketTags(nextA[targetK]).length;
+                if (oldP >= 120 && newP < Math.round(oldP * 0.4)) {
+                    nextA[targetK] = ov;
+                    guardedFields++;
+                }
+            }
+        }
+
+        // 4. Защита всех ярлыков [ТИП: ...] по всей карточке (даже если ярлык перенесли в другое поле — проверяем по всей карточке!)
+        const allNewTextLow = () => Object.values(nextA).map(v => String(v ?? '')).join('\n').toLowerCase();
+        const fallbackTagField = Object.keys(nextA).find(k => /^(?:установки и внушения|описание и свойства|облик и устав)/i.test(k)) || Object.keys(nextA)[0];
+        for (const { field, tg } of oldAllTags) {
+            const lowAll = allNewTextLow();
+            const probeA = tg.short.slice(0, 22).toLowerCase();
+            const probeB = tagEffectName(tg.short).slice(0, 18).toLowerCase();
+            const kept = (probeA.length >= 5 && lowAll.includes(probeA))
+                || (probeB.length >= 4 && lowAll.includes(probeB) && lowAll.includes(`[${tg.tag.toLowerCase()}`));
+            if (!kept) {
+                const rawTag = tg.raw || `[${tg.tag}: ${tg.full || tg.short}]`;
+                const destK = (field in nextA) ? field : (schemaKeysLow.get(field.toLowerCase()) || fallbackTagField);
+                if (destK) {
+                    const curD = String(nextA[destK] ?? '').trim();
+                    nextA[destK] = curD ? `${curD}\n${rawTag}` : rawTag;
+                    restoredTags++;
+                }
+            }
+        }
+
+        // 5. Фиксируем дифф для Undo / Изменений и записываем пересобранную карточку
+        st.chg = st.chg || {};
+        for (const [k, v] of Object.entries(nextA)) {
+            if (String(oldA[k] ?? '') !== String(v ?? '')) {
+                (st.chg[e.n] = st.chg[e.n] || {})[k] = String(oldA[k] ?? '').slice(0, 800);
+                fieldsUpdated++;
+            }
+        }
+        e.a = nextA;
+
+        // 6. Дополнительные подтверждённые знания и синхронизация fx (если модель их вернула)
+        if (Array.isArray(p.npc_knows) && !e.p) {
+            for (const f of p.npc_knows) {
+                const txt = typeof f === 'string' ? f : (f?.fact || f?.text || '');
+                if (String(txt).trim()) addNpcFact(e, String(txt).trim());
+            }
+        }
+        if (Array.isArray(p.fx)) {
+            for (const fxc of p.fx) {
+                if (fxc && typeof fxc === 'object') applyFxAction(st, { target: e.n, ...fxc });
+            }
+        }
+    });
+
+    return { ok: true, fieldsUpdated, addedFields, restoredTags, guardedFields };
+}
+async function rebuildEntityDialog(entName) {
+    const c = C();
+    const st0 = findState().state;
+    const ent = st0.ents.find(e => e.n === entName);
+    if (!ent) return;
+    const stats = entitySchemaStats(ent);
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать «${esc(ent.n)}» по шаблону</h3>`
+        + `<p class='hw-ed-note'>Техмодель пересоберёт и дозаполнит все поля карточки строго по правилам шаблона, законам мира, <b>Memory_Chat</b>, хронике и активным механикам <b>без потери существующих фактов и ярлыков [ТИП: ...]</b>. Перед изменением создаётся точка отката Undo.</p>`
+        + (stats.missingFields.length ? `<div class='hw-ed-note'><b>Не хватает полей шаблона (${stats.missingFields.length}):</b> ${esc(stats.missingFields.join(', '))}</div>` : '')
+        + (stats.emptyFields.length ? `<div class='hw-ed-note'><b>Пустые поля (${stats.emptyFields.length}):</b> ${esc(stats.emptyFields.join(', '))}</div>` : '')
+        + `<label>Особое указание для этой пересборки (необязательно)</label>`
+        + `<textarea class='text_pole' rows='2' data-rb='hint' placeholder='Например: «Обязательно проверь и заполни механику беременности, скрытые поля, характер и все ярлыки из Гримуара»…'></textarea>`;
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Пересобрать', cancelButton: 'Отмена' });
+    if (!ok) return;
+    const hint = String(root.querySelector(`[data-rb='hint']`)?.value || '').trim();
+    toast('info', `Пересобираю «${ent.n}» по шаблону…`);
+    try {
+        const r = await rebuildEntityByTemplateCore(entName, { hint });
+        const notes = [];
+        if (r.addedFields) notes.push(`добавлено полей: ${r.addedFields}`);
+        if (r.restoredTags) notes.push(`защищено ярлыков: ${r.restoredTags}`);
+        if (r.guardedFields) notes.push(`сохранено от обрезки: ${r.guardedFields}`);
+        toast('success', `«${ent.n}» пересобрана (обновлено полей: ${r.fieldsUpdated}${notes.length ? `, ${notes.join(', ')}` : ''}; доступен Undo)`);
+    } catch (e) {
+        toast('error', `Пересборка «${ent.n}» не удалась: ` + (e?.message || e));
+    }
+}
+async function rebuildCardsDialog(initFilter = 'all') {
+    const c = C();
+    const st = findState().state;
+    const allEnts = (st.ents || []).filter(e => e && e.g !== 'Механики' && e.g !== 'Таймеры' && !/^мир\s*\/\s*время$/i.test(e.n));
+    if (!allEnts.length) { toast('info', 'Нет карточек для пересборки'); return; }
+
+    const rows = allEnts.map(e => {
+        const stInfo = entitySchemaStats(e);
+        const needsFix = stInfo.missingFields.length > 0 || stInfo.emptyFields.length > 0;
+        const grpLabel = e.p ? 'Игрок' : (GROUP_TITLES[e.g] || e.g);
+        return { ent: e, name: e.n, group: e.g, isPlayer: !!e.p, grpLabel, ...stInfo, needsFix };
+    });
+
+    let curFilter = initFilter || 'all';
+    const selected = new Set(rows.filter(r => r.needsFix).map(r => r.name));
+    if (!selected.size) rows.forEach(r => selected.add(r.name));
+
+    const root = document.createElement('div');
+    root.className = 'hw-aside hw-ed';
+
+    const matchFilter = (r) => {
+        if (curFilter === 'incomplete') return r.needsFix;
+        if (curFilter === 'chars') return r.isPlayer || r.group === 'Characters' || r.group === 'Спутники и творения';
+        if (curFilter === 'items') return r.group === 'Предметы';
+        if (curFilter === 'locs') return r.group === 'Локации';
+        return true;
+    };
+
+    const draw = () => {
+        const prevHint = String(root.querySelector(`[data-rba='hint']`)?.value || '');
+        const vis = rows.filter(matchFilter);
+        const filters = [
+            ['all', `Все (${rows.length})`],
+            ['incomplete', `Неполные (${rows.filter(r => r.needsFix).length})`],
+            ['chars', `Персонажи (${rows.filter(r => r.isPlayer || r.group === 'Characters' || r.group === 'Спутники и творения').length})`],
+            ['locs', `Локации (${rows.filter(r => r.group === 'Локации').length})`],
+            ['items', `Предметы (${rows.filter(r => r.group === 'Предметы').length})`],
+        ];
+        root.innerHTML = `<h3><i class='fa-solid fa-screwdriver-wrench'></i> Пересборка и обновление карточек по шаблонам</h3>`
+            + `<p class='hw-ed-note'>Дозаполняет недостающие/пустые поля и скрытые механики (беременность, статусы, информированность, ярлыки) строго по шаблону, законам мира, <b>Memory_Chat</b> и истории чата <b>без потери уже внесённых данных</b>. Перед пакетной пересборкой создаётся единый снимок Undo.</p>`
+            + `<div class='hw-gr-chips' style='margin-bottom:6px'>${filters.map(([k, lbl]) => `<button type='button' class='hw-gr-chip${curFilter === k ? ' on' : ''}' data-rbflt='${k}'>${esc(lbl)}</button>`).join('')}</div>`
+            + `<div class='hw-selbar'>`
+            + `<button type='button' class='menu_button hw-selbtn' data-rbsel='all'><i class='fa-regular fa-square-check'></i> Выделить показанные</button>`
+            + `<button type='button' class='menu_button hw-selbtn' data-rbsel='none'><i class='fa-regular fa-square'></i> Снять все</button>`
+            + `<span class='hw-selcnt'>Выбрано всего: <b>${selected.size}</b> / ${rows.length}</span>`
+            + `</div>`
+            + `<label>Общее указание для пересборки (необязательно)</label>`
+            + `<textarea class='text_pole' rows='2' data-rba='hint' placeholder='Например: «Обязательно проверь и обнови механику беременности, скрытые поля, характер, отношения и все ярлыки из Гримуара»…'>${esc(prevHint)}</textarea>`
+            + `<div class='hw-diff-list' style='max-height:320px;overflow-y:auto;margin-top:8px'>`
+            + (vis.length ? vis.map(r => {
+                const badges = [];
+                badges.push(`<span class='hw-ws-bdg'>${esc(r.grpLabel)}</span>`);
+                if (r.missingFields.length) badges.push(`<span class='hw-mx-tag cap'>нет полей: ${r.missingFields.length}</span>`);
+                if (r.emptyFields.length) badges.push(`<span class='hw-ws-bdg'>пустых: ${r.emptyFields.length}</span>`);
+                const detail = [
+                    r.missingFields.length ? `Отсутствуют: ${r.missingFields.join(', ')}` : '',
+                    r.emptyFields.length ? `Пустые: ${r.emptyFields.join(', ')}` : '',
+                ].filter(Boolean).join(' · ');
+                return `<div class='hw-diff-card'><div class='hw-diff-hd'>`
+                    + `<label class='checkbox_label' style='margin:0;flex:1'><input type='checkbox' data-rbchk='${esc(r.name)}'${selected.has(r.name) ? ' checked' : ''}> <b>${esc(r.name)}</b> ${badges.join(' ')}</label>`
+                    + `<button type='button' class='hw-cmd-btn' data-rbone='${esc(r.name)}' title='Пересобрать только эту карточку'><i class='fa-solid fa-screwdriver-wrench'></i></button>`
+                    + `</div>`
+                    + (detail ? `<div class='hw-diff-row'><small>${esc(detail)}</small></div>` : '')
+                    + `</div>`;
+            }).join('') : `<p class='hw-ed-note'>Под выбранный фильтр карточек нет.</p>`)
+            + `</div>`
+            + `<div class='hw-mb-acts' style='margin-top:8px'>`
+            + `<button type='button' class='menu_button hw-mb-primary' data-rbgo='selected'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать выбранные (${selected.size})</button>`
+            + `<button type='button' class='menu_button' data-rbgo='all'><i class='fa-solid fa-layer-group'></i> Пересобрать ВСЕ (${rows.length})</button>`
+            + `</div>`;
+    };
+
+    let runAction = null;
+    root.addEventListener('change', (ev) => {
+        const cb = ev.target?.closest?.('input[data-rbchk]');
+        if (cb) {
+            const nm = cb.dataset.rbchk;
+            if (cb.checked) selected.add(nm); else selected.delete(nm);
+            draw();
+        }
+    });
+    root.addEventListener('click', (ev) => {
+        const flt = ev.target.closest('[data-rbflt]');
+        if (flt) { curFilter = flt.dataset.rbflt; draw(); return; }
+        const selBtn = ev.target.closest('[data-rbsel]');
+        if (selBtn) {
+            if (selBtn.dataset.rbsel === 'all') rows.filter(matchFilter).forEach(r => selected.add(r.name));
+            else selected.clear();
+            draw();
+            return;
+        }
+        const one = ev.target.closest('[data-rbone]');
+        if (one) {
+            const hint = String(root.querySelector(`[data-rba='hint']`)?.value || '').trim();
+            runAction = { names: [one.dataset.rbone], hint };
+            root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
+            return;
+        }
+        const go = ev.target.closest('[data-rbgo]');
+        if (go) {
+            const hint = String(root.querySelector(`[data-rba='hint']`)?.value || '').trim();
+            const names = go.dataset.rbgo === 'all' ? rows.map(r => r.name) : [...selected];
+            runAction = { names, hint };
+            root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
+        }
+    });
+
+    draw();
+    await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
+    if (!runAction || !runAction.names.length) return;
+
+    const curF = findState();
+    pushUndoSnapshot(
+        c.getCurrentChatId?.(),
+        curF.idx,
+        curF.state,
+        curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+        `Пересборка карточек по шаблону (${runAction.names.length})`
+    );
+
+    let okCnt = 0, updFieldsTotal = 0, addedTotal = 0, restoredTagsTotal = 0;
+    for (let i = 0; i < runAction.names.length; i++) {
+        const nm = runAction.names[i];
+        toast('info', `Пересборка ${i + 1}/${runAction.names.length}: «${nm}»…`);
+        try {
+            const r = await rebuildEntityByTemplateCore(nm, { skipUndo: true, hint: runAction.hint });
+            if (r.ok) {
+                okCnt++;
+                updFieldsTotal += r.fieldsUpdated || 0;
+                addedTotal += r.addedFields || 0;
+                restoredTagsTotal += r.restoredTags || 0;
+            }
+        } catch (e) {
+            toast('error', `Ошибка пересборки «${nm}»: ` + (e?.message || e));
+            if (String(e?.message || e).includes('Отменено пользователем')) break;
+        }
+    }
+    toast('success', `Пересборка завершена: ${okCnt}/${runAction.names.length} карт. (обновлено полей: ${updFieldsTotal}${addedTotal ? `, добавлено: ${addedTotal}` : ''}${restoredTagsTotal ? `, защищено ярлыков: ${restoredTagsTotal}` : ''}; можно откатить через Undo)`);
+}
 function stripBracketTags(str) {
     return String(str ?? '').replace(/\[[А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
 }
@@ -13155,7 +13666,13 @@ async function stateDoctorDialog() {
     const root = document.createElement('div');
     root.className = 'hw-aside hw-doc-dlg';
 
-    let html = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек и Оптимизатор</h3>`;
+    const rebuildAllEnts = (st.ents || []).filter(e => e && e.g !== 'Механики' && e.g !== 'Таймеры' && !/^мир\s*\/\s*время$/i.test(e.n));
+    const incompleteEnts = rebuildAllEnts.filter(e => { const x = entitySchemaStats(e); return x.missingFields.length > 0 || x.emptyFields.length > 0; });
+    let html = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек и Оптимизатор</h3>`
+        + `<h4>🛠 Пересборка и обновление карточек по шаблонам и инструкциям (без потерь)</h4>`
+        + `<div class='hw-diff-card'><div class='hw-diff-hd'><span><b>Всего карточек: ${rebuildAllEnts.length}</b>${incompleteEnts.length ? ` · <span style='color:#f8de9a'>с пустыми/пропущенными полями: ${incompleteEnts.length}</span>` : ''}</span>`
+        + `<button type='button' class='menu_button hw-mb-primary' data-docrebuild='1'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки…</button></div>`
+        + `<div class='hw-diff-row'><small>Дозаполняет недостающие поля и скрытые механики (беременность, статусы, информированность, ярлыки) строго по вашим шаблонам, законам мира и Memory_Chat — сохраняя 100% уже внесённых фактов и ярлыков с откатом Undo.</small></div></div>`;
 
     // Секция 1: Кристаллизация конкретных раздувшихся карточек (кнопка «💎 Сжать» для КАЖДОЙ отдельно!)
     if (bloatedList.length) {
@@ -13214,6 +13731,7 @@ async function stateDoctorDialog() {
             root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
             return;
         }
+        if (ev.target.closest('[data-docrebuild]')) { action = { type: 'rebuild' }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
         if (ev.target.closest('[data-docopt]')) { action = { type: 'opt' }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
         if (ev.target.closest('[data-docfix]')) {
             const ids = new Set();
@@ -13226,7 +13744,10 @@ async function stateDoctorDialog() {
     await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
     if (!action) return;
 
-    if (action.type === 'cryst') {
+    if (action.type === 'rebuild') {
+        await rebuildCardsDialog(incompleteEnts.length ? 'incomplete' : 'all');
+        stateDoctorDialog();
+    } else if (action.type === 'cryst') {
         await crystallizeEntityDialog(action.ent);
         stateDoctorDialog();
     } else if (action.type === 'cryst-batch') {
@@ -16162,6 +16683,14 @@ async function applyOocFullPatch(rawPatch) {
             if (type === 'sync_all') await syncAllNow();
             else if (type === 'refresh_memory_book') await refreshMemoryBookCache(true);
             else if (type === 'crystallize' && act?.name) await crystallizeEntityCore(String(act.name), { skipUndo: true });
+            else if (type === 'rebuild_card' && act?.name) await rebuildEntityByTemplateCore(String(act.name), { skipUndo: true, hint: String(act.hint || '') });
+            else if (type === 'rebuild_all') {
+                const targets = (findState().state.ents || []).filter(e => e && e.g !== 'Механики' && e.g !== 'Таймеры' && !/^мир\s*\/\s*время$/i.test(e.n)).map(e => e.n);
+                for (let ri = 0; ri < targets.length; ri++) {
+                    toast('info', `OOC пересборка ${ri + 1}/${targets.length}: «${targets[ri]}»…`);
+                    try { await rebuildEntityByTemplateCore(targets[ri], { skipUndo: true, hint: String(act?.hint || '') }); } catch (re) { console.warn('[HW] OOC rebuild error', targets[ri], re); }
+                }
+            }
             else if (type === 'open_grimoire') {
                 if (act?.tab) grimTab = String(act.tab);
                 openGrim = true;
@@ -16323,7 +16852,7 @@ const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ �
 • ТРЕКЕР, ТАЙМЕРЫ, СЦЕНА, ПОДВАЛ, КАРТА:
   - "time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя"]
   - "timers": {"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":["..."]}
-  - "fx": [{"action":"apply|trigger|phase0_done|set_stage|set_counter|set_branch|remove","name":"...","target":"...","stage":1,"count":1,"branch":"...","note":"..."}]
+  - "fx": [{"action":"apply|trigger|phase0_done|set|set_stage|set_counter|set_branch|remove","effect":"Название","target":"Имя","stage":1,"count":1,"skipPhase0":false,"branch":"...","note":"..."}] (ВАЖНО: "trigger" = срабатывание/новая доза → count +1 и сброс прогрессии в Фазу 0 или Этап 1; "phase0_done" = ТОЛЬКО завершение Фазы 0 → переход в Этап 1, НЕ меняет count!; "set" = прямая установка count/stage/inPhase0)
   - "cells": {"К1":{"food":...,"water":...,"temp":...,"comfort":...}}
   - "map": {"add":[...],"edge":[...],"pin":{...}}
 • ПАМЯТЬ, КАНОН, ЯКОРЯ:
@@ -16345,7 +16874,7 @@ const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ �
   - "notes":{"text":"...","append":"...","inject":true}, "director_note":{"text":"...","pin":false}
   - "macros_add":[{"title":"...","text":"...","autoSend":false}], "macros_delete":["Название"]
   - "settings":{"customRules":"...","mindRead":"off|surface|deep","strictPowers":true,"antiParanoia":true,"maxTokens":5000,...}
-  - "actions":["sync_all","refresh_memory_book",{"type":"crystallize","name":"Имя"},{"type":"open_grimoire","tab":"mind"}]`;
+  - "actions":["sync_all","refresh_memory_book",{"type":"crystallize","name":"Имя"},{"type":"rebuild_card","name":"Имя","hint":"..."},{"type":"rebuild_all","hint":"..."},{"type":"open_grimoire","tab":"mind"}]`;
 
 async function oocDebugDialog() {
     const c = C();
@@ -16675,6 +17204,8 @@ function registerCommands() {
     add('hw-wi', 'HW Engine: экспорт карточек в World Info (Lorebook)', async () => { if (guard()) exportWorldInfoAction(); return ''; });
     add('hw-zen', 'HW Engine: переключить режим чтения (Zen Mode)', async () => { if (guard()) toggleZenMode(); return ''; });
     add('hw-doctor', 'HW Engine: диагностика и авто-лечение карточек', async () => { if (guard()) await stateDoctorDialog(); return ''; });
+    add('hw-rebuild', 'HW Engine: пересобрать и обновить карточки по шаблонам без потери данных', async () => { if (guard()) await rebuildCardsDialog('all'); return ''; });
+    if (!taken.has('пересобрать')) add('пересобрать', 'Пересобрать и обновить все или выбранные карточки по шаблонам (без потерь)', async () => { if (guard()) await rebuildCardsDialog('all'); return ''; });
     add('hw-state', 'HW Engine: показать/править состояние мира (JSON)', async () => { await stateJson(); return ''; });
 }
 
@@ -16872,6 +17403,7 @@ function onClick(ev) {
         case 'dossier-exp': { const st = findState().state; const e = st.ents.find(x => x.n === entName); if (e) { const carried = st.ents.filter(x => x.g === 'Предметы' && getItemHolders(st, x).chars.some(ch => ch.n === e.n)); const fxL = (st.fx || []).filter(f => f && f.active !== false && firstWord(f.target).toLowerCase() === firstWord(e.n).toLowerCase()).map(f => ({ ...f, phaseStr: fxCurrentSummary(st, f).phaseStr })); exportDossierHtml(e, st, { imgUrl: imgOf(e), sub, stamp, carriedItems: carried, activeFx: fxL }); toast('success', `Досье «${e.n}» скачано`); } break; }
         case 'npc-insight': npcInsightDialog(entName); break;
         case 'crystallize': crystallizeEntityDialog(entName); break;
+        case 'rebuild': rebuildEntityDialog(entName); break;
         case 'outfit-ai': outfitAiDialog(entName); break;
         case 'opt-gen': generateFallbackOptions(false); break;
         case 'scan-chat': scanChatEntitiesDialog(); break;
@@ -16998,7 +17530,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -17017,7 +17549,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -17226,6 +17758,7 @@ function buildDom() {
               <div class='hw-ed-scnbar'>
                 <button type='button' class='menu_button hw-mb-primary' id='hw_btn_mbfix'><i class='fa-solid fa-book-medical'></i> Ремонт и откат Memory Books</button>
                 <button type='button' class='menu_button' id='hw_btn_doctor'><i class='fa-solid fa-stethoscope'></i> Доктор карточек</button>
+                <button type='button' class='menu_button' id='hw_btn_rebuild'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки по шаблону</button>
                 <button type='button' class='menu_button' id='hw_btn_json'>Состояние (JSON)</button>
                 <button type='button' class='menu_button' id='hw_btn_import'>Умный импорт</button>
                 <button type='button' class='menu_button' id='hw_btn_help'>Команды</button>
@@ -17288,6 +17821,7 @@ function buildDom() {
     $('#hw_btn_scnreset').on('click', resetScn);
     $('#hw_btn_tokinsp').on('click', () => { closeStudioModal(); tokenStatsDialog(); });
     $('#hw_btn_doctor').on('click', () => { closeStudioModal(); stateDoctorDialog(); });
+    $('#hw_btn_rebuild').on('click', () => { closeStudioModal(); rebuildCardsDialog('all'); });
     $('#hw_btn_mbfix_mem').on('click', () => { closeStudioModal(); memoryBooksRepairDialog(); });
     $('#hw_refresh_lists').on('click', () => { fillProfiles(); toast('success', 'Списки профилей моделей и книг World Info обновлены'); });
     $('#hw_narr_profile').on('change', function () { const id = String(this.value || ''); if (id) switchProfile(id); });
@@ -17982,6 +18516,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.6 готов:', S.title);
+        console.log('[HW] HW Engine v21.7 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
