@@ -1,4 +1,4 @@
-// HW Engine v22.0.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.0.1.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -34,7 +34,7 @@ import { scheduleSaveChat, scheduleSaveMetadata } from './modules/save-queue.js'
 import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, archiveSaveAllV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
 import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
-import { collectExternalMetaKeys, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
+import { collectExternalMetaKeys, detachArchiveForTransfer, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
 import { SECRET_STATUSES, ensureSecrets, secretsPromptForNarrator, renderSecretsHtml } from './modules/secrets.js';
 import { TACTICAL_MODES, ensureTactical, initTacticalUnitsFromScene, advanceTacticalRound, tacticalPromptForNarrator, renderTacticalHudStrip } from './modules/tactical.js';
@@ -11668,7 +11668,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.1</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -15402,6 +15402,8 @@ async function memoryDialog(initTab = 'days') {
                 + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-idx-mb' title='Импортировать все главы подключённой книги Memory_Chat в Архив v3 и векторизовать'><i class='fa-solid fa-book'></i> Импорт Memory_Chat</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-embed-all' title='Посчитать недостающие векторы (${esc(ec.model)}) в IndexedDB'><i class='fa-solid fa-brain'></i> Досчитать векторы (${Math.max(0, arc.length - vecCount)})</button>`
+                + `<button type='button' class='menu_button' data-mact2='arc-export' title='Сохранить только Архив v3 в файл .hwarc.json для переноса в другой чат'><i class='fa-solid fa-file-export'></i> Экспорт</button>`
+                + `<button type='button' class='menu_button' data-mact2='arc-import' title='Импортировать и объединить Архив v3 из файла .hwarc.json или .hwvol.json (без сброса текущего чата)'><i class='fa-solid fa-file-import'></i> Импорт / Слияние</button>`
                 + `</div>`
                 + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-m-aienrich='1'${aiEnrichOnIndex ? ' checked' : ''}> При индексации чата сжимать факты и подбирать смысловые теги через техмодель (глубже, но дольше)</label>`
                 + `</div>`
@@ -15576,6 +15578,70 @@ async function memoryDialog(initTab = 'days') {
                 toast('error', 'Ошибка векторизации: ' + (e?.message || e));
                 draw();
             }
+        } else if (act === 'arc-export') {
+            const curArc = await hydrateArchiveAsync(c.chatMetadata);
+            if (!curArc.length) { toast('warning', 'Архив пуст — сначала нажмите «Проиндексировать чат»'); return; }
+            const detached = detachArchiveForTransfer(curArc);
+            const chName = String(c.characters?.[c.characterId]?.name || S?.title || 'hw-archive').replace(/[^a-zA-Zа-яА-ЯёЁ0-9_-]+/g, '_').slice(0, 36);
+            const payload = {
+                format: 'hw-engine-archive',
+                version: '22.0.1',
+                exportedAt: new Date().toISOString(),
+                sourceChat: String(c.getCurrentChatId?.() || ''),
+                count: detached.length,
+                entries: detached,
+            };
+            const blob = new Blob([JSON.stringify(payload)], { type: 'application/json;charset=utf-8' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `${chName}-archive-${detached.length}.hwarc.json`;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            toast('success', `Архив v3 экспортирован (${detached.length} записей). Векторы в IndexedDB подхватятся в новом чате автоматически!`);
+        } else if (act === 'arc-import') {
+            const inp = document.createElement('input');
+            inp.type = 'file';
+            inp.accept = '.json,.hwarc.json,.hwvol.json,application/json';
+            inp.onchange = async () => {
+                const f = inp.files?.[0];
+                if (!f) return;
+                try {
+                    const parsed = JSON.parse(await f.text());
+                    let rawEntries = null;
+                    if (parsed?.format === 'hw-engine-archive' && Array.isArray(parsed.entries)) {
+                        rawEntries = parsed.entries;
+                    } else if (parsed?.format === 'hw-engine-volume' && parsed.hw) {
+                        rawEntries = parsed.hw.hw_arc_gz ? await decompressJsonObj(parsed.hw.hw_arc_gz) : parsed.hw.hw_arc;
+                    } else if (Array.isArray(parsed)) {
+                        rawEntries = parsed;
+                    }
+                    if (!Array.isArray(rawEntries) || !rawEntries.length) {
+                        toast('warning', 'В выбранном файле нет записей Архива v3');
+                        return;
+                    }
+                    const detached = detachArchiveForTransfer(rawEntries);
+                    const added = await archiveAdd(detached, { skipEmbed: true });
+                    const ec = resolveEmbConfig(cfg());
+                    let reused = 0, newlyEmb = 0;
+                    if (ec.ready && added.length) {
+                        await hydrateVectorsForEntries(added, ec.model);
+                        reused = countVectorsInMem(added, ec.model);
+                        if (reused < added.length) {
+                            toast('info', `Слито записей: ${added.length} (векторов из кэша: ${reused}), досчитываю оставшиеся ${added.length - reused}…`);
+                            const rEmb = await ensureEmbeddingsForEntries(added, cfg());
+                            newlyEmb = rEmb.embedded;
+                        }
+                    }
+                    toast('success', `Архив объединён: добавлено/обновлено ${added.length} записей${ec.ready ? ` (векторов из IndexedDB: ${reused}${newlyEmb ? `, досчитано: ${newlyEmb}` : ''})` : ''}`);
+                    draw();
+                } catch (e) {
+                    toast('error', 'Ошибка импорта Архива: ' + (e?.message || e));
+                }
+            };
+            inp.click();
         }
     });
     draw();
@@ -18319,7 +18385,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -18338,7 +18404,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -19378,6 +19444,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.0.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.0.1.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
