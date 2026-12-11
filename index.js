@@ -1,6 +1,6 @@
-// HW Engine v22.0.3.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.0.4 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
-    esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
+    esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
     estimateTokens, makeLruCache, nameType, nameEnds, nameForm, compileNames, rnWith, deepRn, invertNames, namesDelta,
 } from './modules/utils.js';
@@ -32,7 +32,7 @@ import { buildFloorsFromLocEnt, renderFloorPlanSvg } from './modules/floorplan.j
 import { syncAudioEngine, stopAllAudio, resolveAutoAmbientUrl } from './modules/ambient.js';
 import { scheduleSaveChat, scheduleSaveMetadata } from './modules/save-queue.js';
 import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, archiveSaveAllV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
-import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI } from './modules/archive-v3.js';
+import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI, upgradeLegacyArchiveEntries } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, detachArchiveForTransfer, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
@@ -5054,17 +5054,84 @@ function defaultAttrGroup(ent, attrName) {
     if (/^(?:здоровье|интимная|сексуальный)/.test(n)) return 'Тело и интим';
     return 'Прочее';
 }
+const DOC_TPL_RE = /(?:книг|записк|спис|письм|дневник|свиток|документ|журнал|трактат|договор|контракт|бумаг|манускрипт|рукопис|указ|грамот|архив|отч[её]т|заметк)/i;
+const GOLEM_TPL_RE = /(?:голем|конструкт|творени|фамильяр|существо|прислужник|питомец|звер|монстр|автоматон)/i;
+
 function findBaseEnt(ent) {
-    if (!S?.entities) return null;
+    if (!S?.entities || !ent) return null;
+    const normG = normalizeGroupName(ent.g) || ent.g;
     return S.entities.find(e => e.name === ent.n)
-        || (ent.p ? S.entities.find(e => e.is_player) : S.entities.find(e => !e.is_player && e.group === ent.g && firstWord(e.name).toLowerCase() === firstWord(ent.n).toLowerCase()))
+        || (ent.p
+            ? S.entities.find(e => e.is_player)
+            : S.entities.find(e => !e.is_player && (normalizeGroupName(e.group) || e.group) === normG && sameEntityName(e.name, ent.n)))
         || null;
+}
+function templatesForGroup(groupName) {
+    if (!groupName || !Array.isArray(S?.creation_templates)) return [];
+    const normG = normalizeGroupName(groupName) || groupName;
+    return S.creation_templates.filter(t => t && (normalizeGroupName(t.target_group) || t.target_group) === normG);
 }
 function templateForEnt(ent) {
     if (!ent || !Array.isArray(S?.creation_templates)) return null;
-    return (ent.tpl && S.creation_templates.find(t => t.title === ent.tpl))
-        || S.creation_templates.find(t => t.target_group === ent.g)
-        || null;
+    const sameGroup = templatesForGroup(ent.g);
+    if (!sameGroup.length) return null;
+
+    // 1. Явно привязанный шаблон (ent.tpl) принимаем ТОЛЬКО если он принадлежит той же группе, что и карточка!
+    if (ent.tpl) {
+        const tplLow = String(ent.tpl).trim().toLowerCase();
+        const exact = sameGroup.find(t => String(t.title || '').trim().toLowerCase() === tplLow);
+        if (exact) return exact;
+    }
+
+    // 2. Если в группе один шаблон — возвращаем его
+    if (sameGroup.length === 1) return sameGroup[0];
+
+    // 3. Если в группе 2+ шаблонов (например «Предмет» и «Книга / Записка / Список», или «NPC» и «Голем»):
+    //    определяем лучший шаблон по совпадению уже имеющихся полей и типу сущности
+    const curKeys = Object.keys(ent.a || {}).map(k => k.toLowerCase());
+    const curKeySet = new Set(curKeys);
+    const entText = `${ent.n || ''} ${Object.keys(ent.a || {}).join(' ')} ${Object.values(ent.a || {}).slice(0, 3).join(' ')}`.slice(0, 600);
+    const entIsDoc = ent.g === 'Предметы' && (
+        (typeof itemCategoryOf === 'function' && itemCategoryOf(ent) === 'note')
+        || DOC_TPL_RE.test(String(ent.n || ''))
+        || curKeys.some(k => /(?:содержани|текст|автор|страниц|глав|записк|документ|пункт)/i.test(k))
+    );
+    const entIsGolem = (ent.g === 'Characters' || ent.g === 'Спутники и творения') && GOLEM_TPL_RE.test(entText);
+
+    let best = sameGroup[0];
+    let bestScore = -1e9;
+    for (const t of sameGroup) {
+        const tAttrs = Array.isArray(t.attributes) ? t.attributes : [];
+        const tKeys = tAttrs.map(a => String(a?.name || '').trim().toLowerCase()).filter(Boolean);
+        let overlap = 0;
+        for (const k of tKeys) if (curKeySet.has(k)) overlap++;
+        const recall = tKeys.length ? (overlap / tKeys.length) : 0;
+        const precision = curKeys.length ? (overlap / curKeys.length) : 0;
+        let score = overlap * 14 + recall * 36 + precision * 20;
+
+        const missing = Math.max(0, tKeys.length - overlap);
+        score -= missing * 4;
+
+        const tplSpec = `${t.title || ''} ${t.trigger || ''}`;
+        const isDocTpl = DOC_TPL_RE.test(tplSpec) || tKeys.some(k => /(?:содержани|текст|автор|тип документа|страниц)/i.test(k));
+        const isGolemTpl = GOLEM_TPL_RE.test(tplSpec);
+
+        if (ent.g === 'Предметы') {
+            if (isDocTpl && entIsDoc) score += 48;
+            else if (isDocTpl && !entIsDoc) score -= 55;
+            else if (!isDocTpl && entIsDoc) score -= 18;
+            else if (!isDocTpl && !entIsDoc) score += 12;
+        } else if (ent.g === 'Characters' || ent.g === 'Спутники и творения') {
+            if (isGolemTpl && entIsGolem) score += 35;
+            else if (isGolemTpl && !entIsGolem) score -= 45;
+        }
+
+        if (score > bestScore) {
+            bestScore = score;
+            best = t;
+        }
+    }
+    return best;
 }
 function metaFor(ent) {
     const base = findBaseEnt(ent);
@@ -11689,7 +11756,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.3</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.4</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -12283,13 +12350,15 @@ function getEffectiveSchemaForEnt(ent) {
     };
     const base = findBaseEnt(ent);
     const tpl = !ent.p ? templateForEnt(ent) : null;
+    const isCharLike = !ent.p && (ent.g === 'Characters' || ent.g === 'Спутники и творения');
     if (base && Array.isArray(base.attributes)) {
         for (const a of base.attributes) pushAttr(a);
     }
-    if (tpl && Array.isArray(tpl.attributes)) {
+    const mergeTplFields = !base || isCharLike || !!ent.tpl;
+    if (mergeTplFields && tpl && Array.isArray(tpl.attributes)) {
         for (const a of tpl.attributes) pushAttr(a);
     }
-    if (!ent.p && (ent.g === 'Characters' || ent.g === 'Спутники и творения') && out.length < 3) {
+    if (isCharLike && out.length < 3) {
         for (const a of DEFAULT_CHARACTER_ATTRIBUTES) pushAttr(a);
     }
     // Если есть поле с тем же именем в шаблоне и стартовой карточке, дополняем пустое правило из шаблона
@@ -12304,6 +12373,7 @@ function getEffectiveSchemaForEnt(ent) {
     return out;
 }
 function entitySchemaStats(ent) {
+    const tpl = !ent?.p ? templateForEnt(ent) : null;
     const schema = getEffectiveSchemaForEnt(ent);
     const curKeysLow = new Set(Object.keys(ent?.a || {}).map(k => k.toLowerCase()));
     const missingFields = schema.filter(a => !curKeysLow.has(a.name.toLowerCase())).map(a => a.name);
@@ -12311,7 +12381,7 @@ function entitySchemaStats(ent) {
         const exact = Object.keys(ent?.a || {}).find(k => k.toLowerCase() === a.name.toLowerCase());
         return exact !== undefined && !String(ent.a[exact] ?? '').trim();
     }).map(a => a.name);
-    return { schema, missingFields, emptyFields, totalSchemaFields: schema.length };
+    return { schema, tplTitle: tpl?.title || '', missingFields, emptyFields, totalSchemaFields: schema.length };
 }
 function gatherEntityRebuildHistory(st, ent) {
     const c = C();
@@ -12607,18 +12677,37 @@ async function rebuildEntityDialog(entName) {
     const st0 = findState().state;
     const ent = st0.ents.find(e => e.n === entName);
     if (!ent) return;
-    const stats = entitySchemaStats(ent);
+    const groupTpls = !ent.p ? templatesForGroup(ent.g) : [];
     const root = document.createElement('div');
     root.className = 'hw-ed';
-    root.innerHTML = `<h3><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать «${esc(ent.n)}» по шаблону</h3>`
-        + `<p class='hw-ed-note'>Техмодель пересоберёт и дозаполнит все поля карточки строго по правилам шаблона, законам мира, <b>Memory_Chat</b>, хронике и активным механикам <b>без потери существующих фактов и ярлыков [ТИП: ...]</b>. Перед изменением создаётся точка отката Undo.</p>`
-        + (stats.missingFields.length ? `<div class='hw-ed-note'><b>Не хватает полей шаблона (${stats.missingFields.length}):</b> ${esc(stats.missingFields.join(', '))}</div>` : '')
-        + (stats.emptyFields.length ? `<div class='hw-ed-note'><b>Пустые поля (${stats.emptyFields.length}):</b> ${esc(stats.emptyFields.join(', '))}</div>` : '')
-        + `<label>Особое указание для этой пересборки (необязательно)</label>`
-        + `<textarea class='text_pole' rows='2' data-rb='hint' placeholder='Например: «Обязательно проверь и заполни механику беременности, скрытые поля, характер и все ярлыки из Гримуара»…'></textarea>`;
+    let chosenTpl = entitySchemaStats(ent).tplTitle || '';
+    const renderOne = () => {
+        const prevHint = String(root.querySelector(`[data-rb='hint']`)?.value || '');
+        const probeEnt = chosenTpl ? { ...ent, tpl: chosenTpl } : ent;
+        const stats = entitySchemaStats(probeEnt);
+        const tplPickerHtml = groupTpls.length > 1
+            ? `<label>Шаблон для этой карточки (группа «${esc(GROUP_TITLES[ent.g] || ent.g)}»)</label><select class='text_pole' data-rb='tpl'>`
+              + groupTpls.map(t => `<option value='${esc(t.title)}'${t.title === stats.tplTitle ? ' selected' : ''}>${esc(t.title)} (${(t.attributes || []).length} пол.)</option>`).join('')
+              + `</select>`
+            : (stats.tplTitle ? `<div class='hw-ed-note'><b>Шаблон:</b> ${esc(stats.tplTitle)}</div>` : '');
+        root.innerHTML = `<h3><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать «${esc(ent.n)}» по шаблону</h3>`
+            + `<p class='hw-ed-note'>Техмодель пересоберёт и дозаполнит все поля карточки строго по правилам шаблона, законам мира, <b>Memory_Chat</b>, хронике и активным механикам <b>без потери существующих фактов и ярлыков [ТИП: ...]</b>. Перед изменением создаётся точка отката Undo.</p>`
+            + tplPickerHtml
+            + (stats.missingFields.length ? `<div class='hw-ed-note'><b>Не хватает полей шаблона (${stats.missingFields.length}):</b> ${esc(stats.missingFields.join(', '))}</div>` : '')
+            + (stats.emptyFields.length ? `<div class='hw-ed-note'><b>Пустые поля (${stats.emptyFields.length}):</b> ${esc(stats.emptyFields.join(', '))}</div>` : '')
+            + `<label>Особое указание для этой пересборки (необязательно)</label>`
+            + `<textarea class='text_pole' rows='2' data-rb='hint' placeholder='Например: «Обязательно проверь и заполни механику беременности, скрытые поля, характер и все ярлыки из Гримуара»…'>${esc(prevHint)}</textarea>`;
+    };
+    root.addEventListener('change', (ev) => {
+        if (ev.target?.dataset?.rb === 'tpl') { chosenTpl = ev.target.value; renderOne(); }
+    });
+    renderOne();
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Пересобрать', cancelButton: 'Отмена' });
     if (!ok) return;
     const hint = String(root.querySelector(`[data-rb='hint']`)?.value || '').trim();
+    if (chosenTpl && chosenTpl !== ent.tpl) {
+        await mutate(st2 => { const e2 = st2.ents.find(x => x.n === entName); if (e2) e2.tpl = chosenTpl; });
+    }
     toast('info', `Пересобираю «${ent.n}» по шаблону…`);
     try {
         const r = await rebuildEntityByTemplateCore(entName, { hint });
@@ -12637,12 +12726,18 @@ async function rebuildCardsDialog(initFilter = 'all') {
     const allEnts = (st.ents || []).filter(e => e && e.g !== 'Механики' && e.g !== 'Таймеры' && !/^мир\s*\/\s*время$/i.test(e.n));
     if (!allEnts.length) { toast('info', 'Нет карточек для пересборки'); return; }
 
-    const rows = allEnts.map(e => {
-        const stInfo = entitySchemaStats(e);
-        const needsFix = stInfo.missingFields.length > 0 || stInfo.emptyFields.length > 0;
-        const grpLabel = e.p ? 'Игрок' : (GROUP_TITLES[e.g] || e.g);
-        return { ent: e, name: e.n, group: e.g, isPlayer: !!e.p, grpLabel, ...stInfo, needsFix };
-    });
+    const buildRows = () => {
+        const stNow = findState().state;
+        const entsNow = (stNow.ents || []).filter(e => e && e.g !== 'Механики' && e.g !== 'Таймеры' && !/^мир\s*\/\s*время$/i.test(e.n));
+        return entsNow.map(e => {
+            const stInfo = entitySchemaStats(e);
+            const needsFix = stInfo.missingFields.length > 0 || stInfo.emptyFields.length > 0;
+            const grpLabel = e.p ? 'Игрок' : (GROUP_TITLES[e.g] || e.g);
+            const groupTpls = !e.p ? templatesForGroup(e.g) : [];
+            return { ent: e, name: e.n, group: e.g, isPlayer: !!e.p, grpLabel, groupTpls, ...stInfo, needsFix };
+        });
+    };
+    let rows = buildRows();
 
     let curFilter = initFilter || 'all';
     const selected = new Set(rows.filter(r => r.needsFix).map(r => r.name));
@@ -12683,14 +12778,21 @@ async function rebuildCardsDialog(initFilter = 'all') {
             + (vis.length ? vis.map(r => {
                 const badges = [];
                 badges.push(`<span class='hw-ws-bdg'>${esc(r.grpLabel)}</span>`);
+                if (r.tplTitle && r.groupTpls.length <= 1) badges.push(`<span class='hw-ws-bdg' title='Применяемый шаблон'>${esc(r.tplTitle)}</span>`);
                 if (r.missingFields.length) badges.push(`<span class='hw-mx-tag cap'>нет полей: ${r.missingFields.length}</span>`);
                 if (r.emptyFields.length) badges.push(`<span class='hw-ws-bdg'>пустых: ${r.emptyFields.length}</span>`);
+                const tplSel = r.groupTpls.length > 1
+                    ? `<select class='text_pole' data-rbtpl='${esc(r.name)}' title='Выбрать правильный шаблон для этой карточки (сразу сохраняется)' style='width:auto;max-width:190px;padding:2px 6px;font-size:11px;margin:0'>`
+                      + r.groupTpls.map(t => `<option value='${esc(t.title)}'${t.title === r.tplTitle ? ' selected' : ''}>${esc(t.title)}</option>`).join('')
+                      + `</select>`
+                    : '';
                 const detail = [
                     r.missingFields.length ? `Отсутствуют: ${r.missingFields.join(', ')}` : '',
                     r.emptyFields.length ? `Пустые: ${r.emptyFields.join(', ')}` : '',
                 ].filter(Boolean).join(' · ');
-                return `<div class='hw-diff-card'><div class='hw-diff-hd'>`
+                return `<div class='hw-diff-card'><div class='hw-diff-hd' style='gap:6px'>`
                     + `<label class='checkbox_label' style='margin:0;flex:1'><input type='checkbox' data-rbchk='${esc(r.name)}'${selected.has(r.name) ? ' checked' : ''}> <b>${esc(r.name)}</b> ${badges.join(' ')}</label>`
+                    + tplSel
                     + `<button type='button' class='hw-cmd-btn' data-rbone='${esc(r.name)}' title='Пересобрать только эту карточку'><i class='fa-solid fa-screwdriver-wrench'></i></button>`
                     + `</div>`
                     + (detail ? `<div class='hw-diff-row'><small>${esc(detail)}</small></div>` : '')
@@ -12704,12 +12806,24 @@ async function rebuildCardsDialog(initFilter = 'all') {
     };
 
     let runAction = null;
-    root.addEventListener('change', (ev) => {
+    root.addEventListener('change', async (ev) => {
         const cb = ev.target?.closest?.('input[data-rbchk]');
         if (cb) {
             const nm = cb.dataset.rbchk;
             if (cb.checked) selected.add(nm); else selected.delete(nm);
             draw();
+            return;
+        }
+        const tplSel = ev.target?.closest?.('select[data-rbtpl]');
+        if (tplSel) {
+            const nm = tplSel.dataset.rbtpl;
+            const newTpl = String(tplSel.value || '').trim();
+            await mutate(st2 => { const e2 = st2.ents.find(x => x.n === nm); if (e2) e2.tpl = newTpl; });
+            rows = buildRows();
+            const upd = rows.find(r => r.name === nm);
+            if (upd && !upd.needsFix) selected.delete(nm);
+            draw();
+            toast('info', `Шаблон карточки «${nm}» изменён на «${newTpl}»`);
         }
     });
     root.addEventListener('click', (ev) => {
@@ -15379,7 +15493,7 @@ async function memoryDialog(initTab = 'days') {
                 + (!dHtml && !sHtml ? `<p class='hw-ed-note'>Сводки и итоги дней появятся автоматически при переходе на следующий игровой день или после накопления ходов.</p>` : '');
         } else if (tab === 'anchors') {
             const list = (st.anchors || []).map((a, idx) =>
-                `<div class='hw-diff-card'><div class='hw-diff-hd'><b>★ ${esc(stamp(a.t))}${a.who?.length ? ` · ${esc(a.who.map(firstWord).join(', '))}` : ''}</b><button type='button' class='hw-cmd-fill' data-mact2='anc-del' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></div><div class='hw-diff-row'>${esc(sub(a.s))}</div></div>`
+                `<div class='hw-diff-card'><div class='hw-diff-hd'><b>★ ${esc(stamp(a.t))}${a.who?.length ? ` · ${esc([...new Set(a.who.map(shortEntityLabel))].join(', '))}` : ''}</b><button type='button' class='hw-cmd-fill' data-mact2='anc-del' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></div><div class='hw-diff-row'>${esc(sub(a.s))}</div></div>`
             ).join('') || `<p class='hw-ed-note'>Несгораемых якорей пока нет. Закрепляйте важные клятвы и переломные моменты звёздочкой ★ во вкладке «Ходы» или добавьте вручную.</p>`;
             body = `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='anc-add'><i class='fa-solid fa-star'></i> Добавить якорь</button></div>${list}`;
         } else if (tab === 'lore') {
@@ -15393,7 +15507,7 @@ async function memoryDialog(initTab = 'days') {
             body = `<input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Поиск по текущим записям ходов…'>`
                 + `<table>` + (vis.map(x => {
                     const realIdx = st.log.indexOf(x);
-                    return `<tr><td style='white-space:nowrap'>${esc(stamp(x.t))}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${esc(sub(x.s))}${x.who?.length ? `<br><small style='color:#8ad3ff'>Свидетели: ${esc(x.who.map(firstWord).join(', '))}</small>` : ''}</td><td style='white-space:nowrap'><button type='button' class='hw-nmem-btn${x.pin ? ' on' : ''}' data-mact2='log-pin' data-i='${realIdx}' title='Закрепить в несгораемые якоря'>★</button></td></tr>`;
+                    return `<tr><td style='white-space:nowrap'>${esc(stamp(x.t))}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${esc(sub(x.s))}${x.who?.length ? `<br><small style='color:#8ad3ff'>Свидетели: ${esc([...new Set(x.who.map(shortEntityLabel))].join(', '))}</small>` : ''}</td><td style='white-space:nowrap'><button type='button' class='hw-nmem-btn${x.pin ? ' on' : ''}' data-mact2='log-pin' data-i='${realIdx}' title='Закрепить в несгораемые якоря'>★</button></td></tr>`;
                 }).join('') || `<tr><td colspan='3'><i>Записей нет.</i></td></tr>`) + `</table>`
                 + (allLogs.length > pageLimit ? `<button type='button' class='menu_button' data-mact2='more' style='margin-top:8px'>Показать ещё (${allLogs.length - pageLimit})</button>` : '');
         } else {
@@ -15408,7 +15522,7 @@ async function memoryDialog(initTab = 'days') {
                 const realIdx = arc.findIndex(a => (x.id && a.id === x.id) || a === x);
                 const simChip = Number.isFinite(x._sim) && x._sim > 0 ? `<span class='hw-mx-tag scene' title='Косинусное сходство эмбеддинга'>cos ${Math.round(x._sim * 100)}%</span> ` : '';
                 const tagsHtml = Array.isArray(x.tags) && x.tags.length ? `<div style='margin-top:3px'>${x.tags.map(tg => `<span class='hw-ws-bdg'>#${esc(tg)}</span>`).join(' ')}</div>` : '';
-                const whoHtml = Array.isArray(x.who) && x.who.length ? `<small style='color:#8ad3ff;display:block'>Свидетели: ${esc(x.who.map(firstWord).join(', '))}</small>` : '';
+                const whoHtml = Array.isArray(x.who) && x.who.length ? `<small style='color:#8ad3ff;display:block'>Свидетели: ${esc([...new Set(x.who.map(shortEntityLabel))].join(', '))}</small>` : '';
                 const qHtml = x.q ? `<small style='color:var(--hw-dim);display:block;font-style:italic'>«${esc(sub(x.q))}»</small>` : '';
                 const dateCell = x.t ? esc(stamp(x.t)) : (x.src === 'mb' ? 'Memory_Chat' : 'Архив');
                 const actCell = realIdx >= 0
@@ -15427,11 +15541,12 @@ async function memoryDialog(initTab = 'days') {
                 + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-idx-mb' title='Импортировать все главы подключённой книги Memory_Chat в Архив v3 и векторизовать'><i class='fa-solid fa-book'></i> Импорт Memory_Chat</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-embed-all' title='Посчитать недостающие векторы (${esc(ec.model)}) в IndexedDB'><i class='fa-solid fa-brain'></i> Досчитать векторы (${Math.max(0, arc.length - vecCount)})</button>`
+                + `<button type='button' class='menu_button' data-mact2='arc-upgrade-old' title='Убрать только дубликаты старого формата v2, а у уникальных старых записей восстановить свидетелей, цитаты, теги (при галочке) и обновить векторы'><i class='fa-solid fa-wand-magic-sparkles'></i> Обновить старые записи</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-clean-names' title='Удалить имена персонажей и героя из тегов всех записей (участники останутся в who) и пересчитать изменившиеся векторы'><i class='fa-solid fa-filter-circle-xmark'></i> Убрать имена из тегов</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-export' title='Сохранить только Архив v3 в файл .hwarc.json для переноса в другой чат'><i class='fa-solid fa-file-export'></i> Экспорт</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-import' title='Импортировать и объединить Архив v3 из файла .hwarc.json или .hwvol.json (без сброса текущего чата)'><i class='fa-solid fa-file-import'></i> Импорт / Слияние</button>`
                 + `</div>`
-                + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-m-aienrich='1'${aiEnrichOnIndex ? ' checked' : ''}> При индексации чата сжимать факты и подбирать смысловые теги через техмодель (глубже, но дольше)</label>`
+                + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-m-aienrich='1'${aiEnrichOnIndex ? ' checked' : ''}> При индексации и обновлении старых записей сжимать факты и подбирать смысловые теги через техмодель (глубже, но дольше)</label>`
                 + `</div>`
                 + (rec.length ? `<details class='hw-group' style='margin-bottom:8px'><summary>Сейчас всплывают в промпт рассказчика (${rec.length})</summary><table>${rec.map(renderArcRow).join('')}</table></details>` : '')
                 + `<div class='flex-container' style='gap:6px;align-items:center;margin-bottom:6px'>`
@@ -15443,9 +15558,29 @@ async function memoryDialog(initTab = 'days') {
                 + `<table>` + (vis.map(renderArcRow).join('') || `<tr><td colspan='3'><i>Архив пуст — нажмите «Проиндексировать чат» или «Импорт Memory_Chat».</i></td></tr>`) + `</table>`
                 + (listSrc.length > pageLimit ? `<button type='button' class='menu_button' data-mact2='more' style='margin-top:8px'>Показать ещё (${listSrc.length - pageLimit})</button>` : '');
         }
+        const activeEl = document.activeElement;
+        const keepSearchFocus = !!(activeEl && root.contains(activeEl) && activeEl.dataset?.mq === '1');
+        const selStart = keepSearchFocus ? activeEl.selectionStart : null;
+        const selEnd = keepSearchFocus ? activeEl.selectionEnd : null;
         root.innerHTML = `<h3><i class='fa-solid fa-book-open'></i> Многослойная память и Хроника</h3>${tabsBar}<div class='hw-mem-body'>${body}</div>`;
+        if (keepSearchFocus) {
+            const inp = root.querySelector(`[data-mq='1']`);
+            if (inp) {
+                inp.focus();
+                if (typeof selStart === 'number' && typeof selEnd === 'number') {
+                    try { inp.setSelectionRange(selStart, selEnd); } catch (_) {}
+                }
+            }
+        }
     };
 
+    root.addEventListener('keydown', (ev) => {
+        if (ev.target?.dataset?.mq === '1' && ev.key === 'Enter') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (tab === 'arc') root.querySelector(`[data-mact2='arc-sem-search']`)?.click();
+        }
+    });
     root.addEventListener('change', (ev) => {
         if (ev.target?.dataset?.mAienrich) aiEnrichOnIndex = !!ev.target.checked;
     });
@@ -15611,6 +15746,53 @@ async function memoryDialog(initTab = 'days') {
                 toast('error', 'Ошибка векторизации: ' + (e?.message || e));
                 draw();
             }
+        } else if (act === 'arc-upgrade-old') {
+            b.disabled = true;
+            b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Обновляю…`;
+            try {
+                const stNow = findState().state;
+                const curArc = await hydrateArchiveAsync(c.chatMetadata);
+                if (!curArc.length) { toast('info', 'Архив пуст'); draw(); return; }
+                const res = upgradeLegacyArchiveEntries(curArc, c.chat || [], stNow, {
+                    stripNarr, sub, hasName, extraNames: getArchiveExtraNames(),
+                });
+                let aiEnriched = 0;
+                const toReembed = new Set(res.modifiedEntries);
+                if (aiEnrichOnIndex && res.needAiEnrich.length) {
+                    toast('info', `Найдено ${res.needAiEnrich.length} уникальных записей без тегов. Дообогащаю через техмодель (пачками по 10)…`);
+                    let batchSaved = 0;
+                    aiEnriched = await enrichArchiveEntriesWithTechAI(res.needAiEnrich, {
+                        callTech, parsePatch, sub, st: stNow, extraNames: getArchiveExtraNames(),
+                        onProgress: (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> ИИ ${d}/${tot}…`; },
+                        onBatchDone: async (chunk) => {
+                            for (const item of chunk) { delete item._rawTurn; toReembed.add(item); }
+                            batchSaved += chunk.length;
+                            if (batchSaved % 30 === 0) await archiveSaveAllV2(c.chatMetadata, res.nextArc);
+                        },
+                    });
+                }
+                for (const item of res.nextArc) delete item._rawTurn;
+                await archiveSaveAllV2(c.chatMetadata, res.nextArc);
+                scheduleSaveMetadata(C);
+
+                const ec = resolveEmbConfig(cfg());
+                let reEmb = 0;
+                const embTargets = toReembed.size ? [...toReembed] : res.nextArc;
+                if (ec.ready && embTargets.length) {
+                    const rEmb = await ensureEmbeddingsForEntries(embTargets, cfg(), (d, tot) => {
+                        b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Векторы ${d}/${tot}…`;
+                    });
+                    reEmb = rEmb.embedded;
+                }
+                const hintAi = (!aiEnrichOnIndex && res.needAiEnrich.length)
+                    ? ` (ещё ${res.needAiEnrich.length} без тегов — включите галочку ниже и нажмите ещё раз, чтобы дообогатить их через ИИ)`
+                    : '';
+                toast('success', `Старые записи обновлены: убрано дублей v2 — ${res.removedDups}, восстановлено метаданных/свидетелей — ${res.restoredMeta}${aiEnriched ? `, обогащено ИИ — ${aiEnriched}` : ''}${ec.ready ? `, пересчитано векторов — ${reEmb}` : ''}${hintAi}`);
+                draw();
+            } catch (e) {
+                toast('error', 'Ошибка обновления старых записей: ' + (e?.message || e));
+                draw();
+            }
         } else if (act === 'arc-clean-names') {
             b.disabled = true;
             b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Чищу…`;
@@ -15660,7 +15842,7 @@ async function memoryDialog(initTab = 'days') {
             const chName = String(c.characters?.[c.characterId]?.name || S?.title || 'hw-archive').replace(/[^a-zA-Zа-яА-ЯёЁ0-9_-]+/g, '_').slice(0, 36);
             const payload = {
                 format: 'hw-engine-archive',
-                version: '22.0.3',
+                version: '22.0.4',
                 exportedAt: new Date().toISOString(),
                 sourceChat: String(c.getCurrentChatId?.() || ''),
                 count: detached.length,
@@ -18460,7 +18642,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.3.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.4.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -18479,7 +18661,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -19519,6 +19701,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.0.3.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.0.4.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
