@@ -1,4 +1,4 @@
-// HW Engine v22.0.1.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.0.2.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -32,7 +32,7 @@ import { buildFloorsFromLocEnt, renderFloorPlanSvg } from './modules/floorplan.j
 import { syncAudioEngine, stopAllAudio, resolveAutoAmbientUrl } from './modules/ambient.js';
 import { scheduleSaveChat, scheduleSaveMetadata } from './modules/save-queue.js';
 import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, archiveSaveAllV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
-import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI } from './modules/archive-v3.js';
+import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, detachArchiveForTransfer, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
@@ -8369,6 +8369,7 @@ function recallList(list, stOverride = null, opt = {}) {
     return hybridRecallV3(arc, list || c.chat || [], st, s, {
         stripNarr,
         sub,
+        fullChat: c.chat || [],
         queryText: opt.queryText || '',
         queryVec: opt.queryVec || null,
         isManualSearch: !!opt.isManualSearch,
@@ -8700,11 +8701,12 @@ async function doUpdate(idx) {
     if (cfg().recall) {
         const liveQ = extractLiveQuoteFromTurn(userText, stripNarr(msg.mes), 260);
         const turnEntry = info.logEntry
-            ? { ...info.logEntry, q: liveQ }
+            ? { ...info.logEntry, id: `arc_c${idx}`, chatIdx: idx, q: liveQ }
             : {
-                id: `arc_m${coreIdx}`,
+                id: `arc_c${idx}`,
                 t: st.time,
-                i: coreIdx,
+                i: null,
+                chatIdx: idx,
                 s: (typeof patch?.log === 'string' && patch.log.trim()) ? patch.log.trim() : `${userText ? userText.slice(0, 120) + ' — ' : ''}${stripNarr(msg.mes).slice(0, 220)}`,
                 q: liveQ,
                 who: Array.isArray(st.here) ? st.here.slice(0, 6) : [],
@@ -11668,7 +11670,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.1</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.2</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -15397,7 +15399,11 @@ async function memoryDialog(initTab = 'days') {
             };
             body = `<div class='hw-diff-card' style='margin-bottom:8px'>`
                 + `<div class='hw-diff-hd'><b>Архив v3 (gzip + IndexedDB)</b> ${modeBadge}</div>`
-                + `<div class='hw-diff-row'>Записей в архиве: <b>${arc.length}</b> · Векторов в браузере (IndexedDB): <b>${vecCount} / ${arc.length}</b> · Всплывает в текущий ход: <b>${rec.length}</b></div>`
+                + (() => {
+                    const storyAll = (c.chat || []).filter(m => isStoryMessageForArchive(m) && !m.is_user);
+                    const storyHid = storyAll.filter(m => m.is_system).length;
+                    return `<div class='hw-diff-row'>Ответов в чате: <b>${storyAll.length}</b>${storyHid ? ` (в т.ч. скрытых <code>/hide</code>: <b>${storyHid}</b>)` : ''} · В архиве: <b>${arc.length}</b> · Векторов (IndexedDB): <b>${vecCount} / ${arc.length}</b> · Всплывает сейчас: <b>${rec.length}</b></div>`;
+                })()
                 + `<div class='hw-ed-scnbar' style='margin-top:6px'>`
                 + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
                 + `<button type='button' class='menu_button' data-mact2='arc-idx-mb' title='Импортировать все главы подключённой книги Memory_Chat в Архив v3 и векторизовать'><i class='fa-solid fa-book'></i> Импорт Memory_Chat</button>`
@@ -15498,7 +15504,7 @@ async function memoryDialog(initTab = 'days') {
                     await hydrateVectorsForEntries(arcNow, ec.model);
                     qVec = await getQueryEmbeddingCached(qNow, cfg(), 8000);
                 }
-                semResults = hybridRecallV3(arcNow, c.chat || [], stNow, cfg(), { stripNarr, sub, queryText: qNow, queryVec: qVec, isManualSearch: true });
+                semResults = hybridRecallV3(arcNow, c.chat || [], stNow, cfg(), { stripNarr, sub, fullChat: c.chat || [], queryText: qNow, queryVec: qVec, isManualSearch: true });
                 draw();
             } catch (e) {
                 toast('error', 'Ошибка поиска: ' + (e?.message || e));
@@ -15514,21 +15520,28 @@ async function memoryDialog(initTab = 'days') {
                 if (!fresh.length) {
                     toast('info', 'Все сообщения чата уже есть в Архиве v3');
                 } else {
+                    const hidCnt = fresh.filter(x => x.src === 'chat_hid').length;
                     if (aiEnrichOnIndex) {
-                        toast('info', `Обогащаю ${fresh.length} записей через техмодель (факты + смысловые теги)…`);
+                        toast('info', `Найдено ${fresh.length} ходов${hidCnt ? ` (в т.ч. скрытых /hide: ${hidCnt})` : ''}. Обогащаю через техмодель (пачками по 10)…`);
+                        let batchSaved = 0;
                         await enrichArchiveEntriesWithTechAI(fresh, {
                             callTech, parsePatch, sub,
                             onProgress: (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> ИИ ${d}/${tot}…`; },
+                            onBatchDone: async (chunk) => {
+                                batchSaved += chunk.length;
+                                // Сохраняем прогресс каждые 30 записей, чтобы при обрыве не терять проделанную работу
+                                if (batchSaved % 30 === 0) await archiveAdd(chunk, { skipEmbed: true });
+                            },
                         });
                     }
-                    await archiveAdd(fresh, { skipEmbed: true });
+                    const savedEntries = await archiveAdd(fresh, { skipEmbed: true });
                     const ec = resolveEmbConfig(cfg());
                     if (ec.ready) {
-                        toast('info', `Считаю векторы (${ec.model}) для ${fresh.length} записей…`);
-                        const rEmb = await ensureEmbeddingsForEntries(fresh, cfg(), (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Векторы ${d}/${tot}…`; });
-                        toast('success', `Проиндексировано записей: ${fresh.length}, векторов (${ec.model}): ${rEmb.embedded}`);
+                        toast('info', `Считаю векторы (${ec.model}) для ${savedEntries.length} записей…`);
+                        const rEmb = await ensureEmbeddingsForEntries(savedEntries, cfg(), (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Векторы ${d}/${tot}…`; });
+                        toast('success', `Проиндексирован весь чат: ${savedEntries.length} ходов${hidCnt ? ` (в т.ч. ${hidCnt} скрытых /hide)` : ''}, векторов (${ec.model}): ${rEmb.embedded}`);
                     } else {
-                        toast('success', `Проиндексировано записей в Архив v3: ${fresh.length} (для векторного поиска укажите API-ключ в настройках)`);
+                        toast('success', `Проиндексирован весь чат: ${savedEntries.length} ходов${hidCnt ? ` (в т.ч. ${hidCnt} скрытых /hide)` : ''}`);
                     }
                 }
                 draw();
@@ -18385,7 +18398,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.2.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -18404,7 +18417,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -19444,6 +19457,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.0.1.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.0.2.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
