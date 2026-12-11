@@ -1,4 +1,4 @@
-// HW Engine v22.0.4 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -10,6 +10,7 @@ import {
     profileForMapKind, inferMapKind, isDrillableKind, mapHashStr, mapMakeRng,
     ptSegDistAndAngle, segIntersectPt, populatePlanSlots, buildTopDownPlan,
     getLevelPlan, claimBestSlotForNode, compassDirBetween, stripPersistedMapPlans,
+    MANOR_YARD_BOUNDS, MANOR_YARD_PLOTS, BUILDING_TYPE_PRESETS, buildCustomBuildingBlueprint,
 } from './modules/map-plan.js';
 import { downloadProfileBackup, parseProfileBackup, applyProfileBackup } from './modules/backup.js';
 import { QUEST_STATUSES, questStatusOf, extractQuestChecklist, toggleQuestStepInEnt, renderQuestControlsHtml, renderQuestHeadBadge } from './modules/quests.js';
@@ -2569,10 +2570,22 @@ function currentMapViewKey() {
     const cur = mapStack[mapStack.length - 1] || { id: 'kingdom' };
     return cur.id === 'manor' ? `manor:${mapSubTab}` : cur.id;
 }
+function defaultMapViewFor(key) {
+    if (key === 'manor:yard') {
+        return { zoom: 0.62, cx: 320, cy: 210 };
+    }
+    return { zoom: 1, cx: MAP_VB_W / 2, cy: MAP_VB_H / 2 };
+}
+function mapPanLimitsFor(key) {
+    if (key === 'kingdom') return { limX: 3600, limY: 2800 };
+    if (key === 'manor:yard') return { limX: 580, limY: 420 };
+    if (String(key || '').startsWith('int:') || String(key || '').startsWith('manor:bld:')) return { limX: 420, limY: 420 };
+    return { limX: 340, limY: 240 };
+}
 function getMapView(key = currentMapViewKey()) {
     let v = mapViews.get(key);
     if (!v) {
-        v = { zoom: 1, cx: MAP_VB_W / 2, cy: MAP_VB_H / 2 };
+        v = defaultMapViewFor(key);
         mapViews.set(key, v);
     }
     return v;
@@ -2598,9 +2611,7 @@ function setMapZoom(nextZoom, pivotSvgX = null, pivotSvgY = null) {
         v.cy = pivotSvgY + (v.cy - pivotSvgY) * ratio;
     }
     v.zoom = newZ;
-    const isKd = key === 'kingdom';
-    const limX = isKd ? 3600 : 340;
-    const limY = isKd ? 2800 : 240;
+    const { limX, limY } = mapPanLimitsFor(key);
     v.cx = clamp(v.cx, MAP_VB_W / 2 - limX, MAP_VB_W / 2 + limX);
     v.cy = clamp(v.cy, MAP_VB_H / 2 - limY, MAP_VB_H / 2 + limY);
     applyMapViewLive();
@@ -2938,31 +2949,53 @@ function syncMapFromState(st) {
             const prof = profileForMapKind(kNode.kind);
             const anchor = subLvl.nodes[0] || { id: 'entry_point', x: 165, y: 222 };
             let sDir = 0;
+            const bldGroups = new Map();
             for (const [ak, av] of Object.entries(loc.a || {})) {
-                if (/^(?:облик\s+и\s+устав|общее|описание)$/i.test(ak.trim())) continue;
-                const clean = ak.replace(/\s+\/\s+/g, ' · ').trim();
-                const exists = subLvl.nodes.some(n => n.attrKey === ak || n.name.toLowerCase() === clean.toLowerCase());
-                if (!exists) {
-                    const dirCode = freeDirs[sDir++ % freeDirs.length];
-                    const subK = inferMapKind('', clean);
-                    const slot = claimBestSlotForNode(subLvl, anchor.x, anchor.y, dirCode, subK);
-                    const pos = slot ? { x: slot.x, y: slot.y } : findFreeMapSpot(subLvl, anchor.x, anchor.y, dirCode);
-                    const nid = 'ms_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
-                    subLvl.nodes.push({
-                        id: nid,
-                        slotId: slot?.id || '',
-                        name: clean,
-                        kind: subK,
-                        x: pos.x, y: pos.y,
-                        status: 'known',
-                        drillId: '',
-                        attrKey: ak,
-                        locEntity: loc.n,
-                        desc: String(av || '').trim().slice(0, 500),
-                    });
-                    addEdgeUnique(subLvl, anchor.id, nid, prof.edgeRoad, prof.defaultTravel);
-                    pruneClearedFog(subLvl);
+                const trimK = ak.trim();
+                if (/^(?:облик\s+и\s+устав|общее|описание|расположение\s+и\s+облик)$/i.test(trimK)) continue;
+                const parts = trimK.split(/\s+\/\s+/);
+                const prefix = parts[0].trim();
+                if (!prefix) continue;
+                if (!bldGroups.has(prefix)) bldGroups.set(prefix, { prefix, baseDesc: '', rooms: [] });
+                const grp = bldGroups.get(prefix);
+                if (parts.length > 1) grp.rooms.push({ attrKey: ak, name: parts.slice(1).join(' / ').trim(), desc: String(av || '').trim() });
+                else grp.baseDesc = String(av || '').trim();
+            }
+            for (const grp of bldGroups.values()) {
+                const hasRooms = grp.rooms.length > 0;
+                const drillId = hasRooms ? `int:${loc.n}::${grp.prefix}` : '';
+                const existingNode = subLvl.nodes.find(n =>
+                    n.name.toLowerCase() === grp.prefix.toLowerCase()
+                    || n.attrKey === grp.prefix
+                    || (hasRooms && n.drillId === drillId)
+                );
+                if (existingNode) {
+                    if (hasRooms && !existingNode.drillId) existingNode.drillId = drillId;
+                    if (!existingNode.locEntity) existingNode.locEntity = loc.n;
+                    if (!existingNode.attrKey) existingNode.attrKey = grp.prefix;
+                    continue;
                 }
+                const dirCode = freeDirs[sDir++ % freeDirs.length];
+                const subK = inferMapKind('', `${grp.prefix} ${grp.baseDesc}`);
+                const slot = claimBestSlotForNode(subLvl, anchor.x, anchor.y, dirCode, subK);
+                const pos = slot ? { x: slot.x, y: slot.y } : findFreeMapSpot(subLvl, anchor.x, anchor.y, dirCode);
+                const nid = 'ms_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+                const summaryDesc = grp.baseDesc
+                    || (hasRooms ? `Внутри комнат: ${grp.rooms.length} (${grp.rooms.map(r => r.name).slice(0, 5).join(', ')}).` : '');
+                subLvl.nodes.push({
+                    id: nid,
+                    slotId: slot?.id || '',
+                    name: grp.prefix,
+                    kind: subK,
+                    x: pos.x, y: pos.y,
+                    status: 'known',
+                    drillId,
+                    attrKey: grp.prefix,
+                    locEntity: loc.n,
+                    desc: summaryDesc.slice(0, 500),
+                });
+                addEdgeUnique(subLvl, anchor.id, nid, prof.edgeRoad, prof.defaultTravel);
+                pruneClearedFog(subLvl);
             }
         }
     }
@@ -3051,41 +3084,218 @@ function applyMapPatch(st, mp) {
 }
 
 // Тактические top-down SVG-чертежи Усадьбы Сильверов (4 плана: двор, 1-й этаж, 2-й этаж, подвал К1–К6)
+const MANOR_RESERVED_TABS = new Set(['дом', 'подвал', 'двор', 'облик и устав', 'общее', 'описание']);
+const MANOR_BUILTIN_YARD_BLDS = new Set(['баня', 'склад', 'мастерская']);
+
+function getBuildingRoomsFromEnt(locEnt, bldPrefix) {
+    if (!locEnt?.a || !bldPrefix) return [];
+    const prefLow = String(bldPrefix).trim().toLowerCase();
+    const out = [];
+    for (const [k, v] of Object.entries(locEnt.a)) {
+        const parts = String(k || '').trim().split(/\s+\/\s+/);
+        if (parts.length > 1 && parts[0].trim().toLowerCase() === prefLow) {
+            out.push({ attrKey: k, name: parts.slice(1).join(' / ').trim(), desc: String(v ?? '').trim() });
+        }
+    }
+    return out;
+}
+
+function getManorCustomBuildings(st) {
+    const manor = getManorEnt(st);
+    const stored = Array.isArray(st?.map?.manorBuildings) ? st.map.manorBuildings : [];
+    const byName = new Map();
+    for (const b of stored) {
+        if (!b?.name) continue;
+        byName.set(String(b.name).trim().toLowerCase(), { ...b });
+    }
+    // Автоматически подхватываем новые постройки, добавленные в карточку Усадьбы в сюжете или OOC
+    if (manor?.a) {
+        for (const k of Object.keys(manor.a)) {
+            const prefix = String(k || '').trim().split(/\s+\/\s+/)[0].trim();
+            const low = prefix.toLowerCase();
+            if (!prefix || MANOR_RESERVED_TABS.has(low) || MANOR_BUILTIN_YARD_BLDS.has(low)) continue;
+            if (!byName.has(low)) {
+                const preset = BUILDING_TYPE_PRESETS.find(p => new RegExp(p.id, 'i').test(low)) || BUILDING_TYPE_PRESETS[0];
+                byName.set(low, {
+                    id: 'mbld_' + mapHashStr(low).toString(36),
+                    name: prefix,
+                    plotId: '',
+                    glyph: preset.glyph,
+                    roof: preset.roof,
+                    kind: preset.mapKind,
+                    auto: true,
+                });
+            }
+        }
+    }
+    const list = [...byName.values()];
+    const usedPlots = new Set(list.map(b => b.plotId).filter(Boolean));
+    for (const b of list) {
+        if (!b.plotId || !MANOR_YARD_PLOTS.some(p => p.id === b.plotId)) {
+            const free = MANOR_YARD_PLOTS.find(p => !usedPlots.has(p.id));
+            if (free) { b.plotId = free.id; usedPlots.add(free.id); }
+        }
+    }
+    return list;
+}
+
+function getManorInteriorBuildings(st) {
+    const manor = getManorEnt(st);
+    if (!manor?.a) return [];
+    const seen = new Map();
+    for (const k of Object.keys(manor.a)) {
+        const parts = String(k || '').trim().split(/\s+\/\s+/);
+        if (parts.length < 2) continue;
+        const prefix = parts[0].trim();
+        const low = prefix.toLowerCase();
+        if (!prefix || MANOR_RESERVED_TABS.has(low)) continue;
+        if (!seen.has(low)) seen.set(low, { prefix, count: 0 });
+        seen.get(low).count++;
+    }
+    const customList = getManorCustomBuildings(st);
+    const glyphOf = (prefix) => {
+        const low = prefix.toLowerCase();
+        if (low === 'склад') return '▣';
+        if (low === 'мастерская') return '⚒';
+        if (low === 'баня') return '♨';
+        const hit = customList.find(b => b.name.toLowerCase() === low);
+        return hit?.glyph || '⌂';
+    };
+    return [...seen.values()].map(x => ({
+        subKey: `bld:${x.prefix}`,
+        prefix: x.prefix,
+        count: x.count,
+        glyph: glyphOf(x.prefix),
+    }));
+}
+
+function buildLocationInteriorBlueprint(st, locName, bldPrefix, exitJump = '__back__', exitLabel = 'Выход на план локации') {
+    const locEnt = (st?.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === String(locName || '').toLowerCase()) || null;
+    const roomsData = getBuildingRoomsFromEnt(locEnt, bldPrefix);
+    const baseDesc = String(locEnt?.a?.[bldPrefix] || '').trim();
+    return buildCustomBuildingBlueprint({
+        title: `${bldPrefix} · Планировка`,
+        bldPrefix,
+        locName: locEnt?.n || locName,
+        baseDesc,
+        roomsData,
+        exitJump,
+        exitLabel,
+    });
+}
+
 function buildManorBlueprint(st, subKey) {
     const manor = getManorEnt(st);
     const valOf = (k) => String(manor?.a?.[k] || '').trim();
+
+    if (String(subKey || '').startsWith('bld:')) {
+        const bldPrefix = String(subKey).slice(4);
+        return buildLocationInteriorBlueprint(st, manor?.n || 'Усадьба Сильверов', bldPrefix, 'yard', 'Выход во двор');
+    }
+
     if (subKey === 'yard') {
+        const storageRooms = getBuildingRoomsFromEnt(manor, 'Склад');
+        const workshopRooms = getBuildingRoomsFromEnt(manor, 'Мастерская');
+        const bathRooms = getBuildingRoomsFromEnt(manor, 'Баня');
+        const customBlds = getManorCustomBuildings(st);
+        const occupiedPlotIds = new Set(customBlds.map(b => b.plotId).filter(Boolean));
+
+        const paths = [
+            'M 320 538 L 320 252',
+            'M 320 288 L 514 288 L 514 274',
+            'M 320 288 L 126 288 L 126 274',
+            'M 320 126 L 320 94',
+            'M 222 184 L 126 110',
+            'M 418 184 L 514 110',
+            'M 56 288 L -58 288 L -58 264',
+            'M 584 288 L 698 288 L 698 264',
+        ];
+
+        const rooms = [
+            {
+                id: 'y_bath', name: 'Баня', x: 56, y: 18, w: 140, h: 90, attrKey: 'Баня', bldPrefix: 'Баня',
+                desc: valOf('Баня'), glyph: '♨', roof: 'h',
+                jumpSub: bathRooms.length ? 'bld:Баня' : '', portal: bathRooms.length > 0, roomCount: bathRooms.length, canRenovate: true,
+            },
+            {
+                id: 'y_cellar', name: 'Спуск в подвал', x: 244, y: 24, w: 152, h: 68, jumpSub: 'basement',
+                attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '▼', portal: true, stairs: 'down',
+            },
+            {
+                id: 'y_storage', name: storageRooms.length ? 'Склад (переоб.)' : 'Склад', x: 444, y: 18, w: 140, h: 90,
+                attrKey: 'Склад', bldPrefix: 'Склад',
+                desc: valOf('Склад') || (storageRooms.length ? `Переоборудован (${storageRooms.length} комн.): ${storageRooms.map(r => r.name).join(', ')}.` : ''),
+                glyph: '▣', roof: 'h',
+                jumpSub: storageRooms.length ? 'bld:Склад' : '', portal: storageRooms.length > 0, roomCount: storageRooms.length, canRenovate: true,
+            },
+            {
+                id: 'y_garden', name: 'Сарай и сад', x: 56, y: 152, w: 140, h: 120, attrKey: 'Двор / Сарай и сад',
+                desc: valOf('Двор / Сарай и сад'), glyph: '🌿', roof: 'shed',
+            },
+            {
+                id: 'y_house', name: 'Жилой дом (1–2 эт.)', x: 222, y: 126, w: 196, h: 128, jumpSub: 'house1',
+                attrKey: 'Облик и устав', desc: valOf('Облик и устав') || 'Двухэтажный каменный жилой дом семьи Сильверов.',
+                glyph: '⌂', portal: true, isHouse: true, roof: 'h',
+            },
+            {
+                id: 'y_workshop', name: 'Мастерская', x: 444, y: 152, w: 140, h: 120, attrKey: 'Мастерская', bldPrefix: 'Мастерская',
+                desc: valOf('Мастерская'), glyph: '⚒', roof: 'v',
+                jumpSub: workshopRooms.length ? 'bld:Мастерская' : '', portal: workshopRooms.length > 0, roomCount: workshopRooms.length, canRenovate: true,
+            },
+            {
+                id: 'y_gate', name: 'Ограда и ворота', x: 202, y: 468, w: 236, h: 52, attrKey: 'Двор / Ограда и территория',
+                desc: valOf('Двор / Ограда и территория'), glyph: '⛩', isGate: true,
+            },
+        ];
+
+        for (const cb of customBlds) {
+            const pl = MANOR_YARD_PLOTS.find(p => p.id === cb.plotId);
+            if (!pl) continue;
+            const cRooms = getBuildingRoomsFromEnt(manor, cb.name);
+            const cx = Math.round(pl.x + pl.w / 2);
+            const cy = Math.round(pl.y + pl.h / 2);
+            if (Array.isArray(pl.pathTo) && pl.pathTo.length === 2) {
+                paths.push(`M ${cx} ${cy} L ${pl.pathTo[0]} ${pl.pathTo[1]}`);
+            }
+            rooms.push({
+                id: `y_cb_${cb.id}`,
+                name: cb.name,
+                x: pl.x, y: pl.y, w: pl.w, h: pl.h,
+                attrKey: cb.name,
+                bldPrefix: cb.name,
+                customBldId: cb.id,
+                desc: valOf(cb.name) || (cRooms.length ? `Постройка (${cRooms.length} комн.): ${cRooms.map(r => r.name).join(', ')}.` : `Новая постройка во дворе Усадьбы.`),
+                glyph: cb.glyph || '⌂',
+                roof: cb.roof || 'h',
+                jumpSub: cRooms.length ? `bld:${cb.name}` : '',
+                portal: cRooms.length > 0,
+                roomCount: cRooms.length,
+                canRenovate: true,
+                isCustomBld: true,
+            });
+        }
+
+        const freePlots = MANOR_YARD_PLOTS.filter(p => !occupiedPlotIds.has(p.id));
+
         return {
-            title: 'Двор и постройки',
+            title: 'Двор и постройки (расширенный)',
             isYard: true,
             walls: [
-                { x: 26, y: 26, w: 588, h: 368, cls: 'outer-wall' },
+                { ...MANOR_YARD_BOUNDS, cls: 'outer-wall' },
             ],
-            paths: [
-                'M 320 420 L 320 274',
-                'M 320 302 L 516 302 L 516 245',
-                'M 320 302 L 125 302 L 125 250',
-                'M 320 142 L 320 110',
-                'M 222 185 L 125 140',
-                'M 418 185 L 516 140',
-            ],
+            paths,
             fields: [
-                { x: 96, y: 266, w: 72, h: 42 },
+                { x: 96, y: 248, w: 72, h: 38 },
+                { x: 320, y: -56, w: 124, h: 42 },
             ],
             trees: [
-                { x: 168, y: 256, r: 10 }, { x: 184, y: 274, r: 8 },
-                { x: 12, y: 65, r: 11 }, { x: 628, y: 80, r: 10 },
-                { x: 14, y: 340, r: 10 }, { x: 626, y: 350, r: 11 },
+                { x: 168, y: 238, r: 9 }, { x: 184, y: 256, r: 8 },
+                { x: -182, y: -40, r: 12 }, { x: -182, y: 120, r: 11 }, { x: -182, y: 290, r: 12 }, { x: -182, y: 460, r: 10 },
+                { x: 822, y: -30, r: 11 }, { x: 822, y: 140, r: 12 }, { x: 822, y: 310, r: 10 }, { x: 822, y: 470, r: 12 },
+                { x: 220, y: -140, r: 11 }, { x: 420, y: -140, r: 10 },
             ],
-            rooms: [
-                { id: 'y_bath', name: 'Баня', x: 50, y: 46, w: 148, h: 92, attrKey: 'Баня', desc: valOf('Баня'), glyph: '♨', roof: 'h' },
-                { id: 'y_cellar', name: 'Спуск в подвал', x: 244, y: 44, w: 152, h: 66, jumpSub: 'basement', attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '▼', portal: true, stairs: 'down' },
-                { id: 'y_storage', name: 'Склад', x: 442, y: 46, w: 148, h: 92, attrKey: 'Склад', desc: valOf('Склад'), glyph: '▣', roof: 'h' },
-                { id: 'y_garden', name: 'Сарай и сад', x: 50, y: 178, w: 148, h: 128, attrKey: 'Двор / Сарай и сад', desc: valOf('Двор / Сарай и сад'), glyph: '🌿', roof: 'shed' },
-                { id: 'y_house', name: 'Жилой дом (1–2 эт.)', x: 218, y: 142, w: 204, h: 132, jumpSub: 'house1', attrKey: 'Облик и устав', desc: valOf('Облик и устав') || 'Двухэтажный каменный жилой дом семьи Сильверов.', glyph: '⌂', portal: true, isHouse: true, roof: 'h' },
-                { id: 'y_workshop', name: 'Мастерская', x: 442, y: 178, w: 148, h: 128, attrKey: 'Мастерская', desc: valOf('Мастерская'), glyph: '⚒', roof: 'v' },
-                { id: 'y_gate', name: 'Ограда и ворота', x: 202, y: 334, w: 236, h: 52, attrKey: 'Двор / Ограда и территория', desc: valOf('Двор / Ограда и территория'), glyph: '⛩', isGate: true },
-            ],
+            rooms,
+            plots: freePlots,
         };
     }
     if (subKey === 'house2') {
@@ -3181,7 +3391,33 @@ function buildManorBlueprint(st, subKey) {
     };
 }
 
-function matchManorRoomId(st, ch, subKey) {
+function matchCustomInteriorRoomId(st, ch, rooms, bldPrefix) {
+    const info = getCharLocationInfo(st, ch);
+    const pin = String(st.map?.pins?.[ch.n] || '').trim().toLowerCase();
+    const isHereNow = ch.p || (Array.isArray(st.here) && st.here.includes(ch.n));
+    const rawText = `${pin} ${isHereNow && st.loc ? st.loc : ''} ${extractCurrentPlaceClause(ch.a?.['Состояние и место'] || '')}`.toLowerCase();
+    const prefLow = String(bldPrefix || '').trim().toLowerCase();
+    const nonPortal = (rooms || []).filter(r => !r.portal);
+    if (!nonPortal.length) return '';
+
+    if (info?.attrKey) {
+        const byKey = nonPortal.find(r => r.attrKey && r.attrKey.toLowerCase() === info.attrKey.toLowerCase());
+        if (byKey) return byKey.id;
+    }
+    const inThisBld = (info?.tab && info.tab.toLowerCase() === prefLow) || (prefLow && rawText.includes(prefLow)) || (pin && nonPortal.some(r => r.name.toLowerCase() === pin));
+    if (!inThisBld) return '';
+    const byPin = pin ? nonPortal.find(r => r.name.toLowerCase() === pin || r.name.toLowerCase().includes(pin)) : null;
+    if (byPin) return byPin.id;
+    const byName = nonPortal.find(r => r.name && rawText.includes(r.name.toLowerCase()));
+    if (byName) return byName.id;
+    const hall = nonPortal.find(r => /коридор|общ/i.test(r.name)) || nonPortal[0];
+    return hall ? hall.id : '';
+}
+
+function matchManorRoomId(st, ch, subKey, rooms = []) {
+    if (String(subKey || '').startsWith('bld:')) {
+        return matchCustomInteriorRoomId(st, ch, rooms, String(subKey).slice(4));
+    }
     const info = getCharLocationInfo(st, ch);
     const pin = String(st.map?.pins?.[ch.n] || '').trim().toLowerCase();
     const isHereNow = ch.p || (Array.isArray(st.here) && st.here.includes(ch.n));
@@ -3194,9 +3430,16 @@ function matchManorRoomId(st, ch, subKey) {
         return '';
     }
     if (subKey === 'yard') {
-        if (info?.attrKey === 'Мастерская' || pin.includes('мастерск')) return 'y_workshop';
-        if (info?.attrKey === 'Склад' || pin.includes('склад')) return 'y_storage';
-        if (info?.attrKey === 'Баня' || pin.includes('баня')) return 'y_bath';
+        for (const rm of rooms || []) {
+            if (!rm.isCustomBld || !rm.bldPrefix) continue;
+            const pLow = rm.bldPrefix.toLowerCase();
+            if ((info?.tab && info.tab.toLowerCase() === pLow) || (info?.attrKey && info.attrKey.toLowerCase().startsWith(pLow)) || pin.includes(pLow) || rawText.includes(pLow)) {
+                return rm.id;
+            }
+        }
+        if (info?.tab === 'Мастерская' || info?.attrKey === 'Мастерская' || pin.includes('мастерск')) return 'y_workshop';
+        if (info?.tab === 'Склад' || info?.attrKey === 'Склад' || pin.includes('склад')) return 'y_storage';
+        if (info?.tab === 'Баня' || info?.attrKey === 'Баня' || pin.includes('баня')) return 'y_bath';
         if (info?.attrKey === 'Двор / Сарай и сад' || pin.includes('сарай') || pin.includes('сад')) return 'y_garden';
         if (info?.attrKey === 'Двор / Ограда и территория' || pin.includes('оград') || pin.includes('ворот')) return 'y_gate';
         if (info?.tab === 'Подвал' && !info?.isCaptive) return 'y_cellar';
@@ -3231,7 +3474,13 @@ function resolveCharsByNode(st, levelId, subKey, items) {
         const info = getCharLocationInfo(st, ch);
         const isCaptive = !!info?.isCaptive;
         if (levelId === 'manor') {
-            const rid = matchManorRoomId(st, ch, subKey);
+            const rid = matchManorRoomId(st, ch, subKey, items);
+            if (rid) put(rid, { ent: ch, isCaptive });
+            continue;
+        }
+        if (String(levelId || '').startsWith('int:')) {
+            const [, bldPref] = String(levelId).slice(4).split('::');
+            const rid = matchCustomInteriorRoomId(st, ch, items, bldPref || '');
             if (rid) put(rid, { ent: ch, isCaptive });
             continue;
         }
@@ -3277,7 +3526,19 @@ function mapPromptForNarrator(st) {
 
     const inManor = (heroInfo?.locName && /усадьб|сильвер/i.test(heroInfo.locName)) || /усадьб|сильвер|дом|подвал|двор|мастерск|склад|бан|купальн|чердак|к[1-6]/i.test(locLow);
     if (inManor) {
-        lines.push(`• Схема Усадьбы Сильверов: Дом 1-й эт. (Прихожая/чулан, Общий зал/кухня, Спальня Альберта и Лили, Купальня, Лестница на 2-й эт., Выход во двор) ⇄ Дом 2-й эт. (Комната {{user}} и Розы, Коридор, 3 гостевые, Чердак) ⇄ Двор за глухим каменным забором (Ворота, Мастерская, Склад, Баня, Сарай/сад, Отдельный уличный спуск в Подвал) ⇄ Тайный подвал со 100% звукоизоляцией (Погреб, Коридор, железные комнаты К1–К6).`);
+        const manorEnt = getManorEnt(st);
+        const customBlds = getManorCustomBuildings(st);
+        const extraYardNames = customBlds.map(b => b.name);
+        const yardList = ['Ворота', 'Мастерская', 'Склад', 'Баня', 'Сарай/сад', 'Отдельный уличный спуск в Подвал', ...extraYardNames].join(', ');
+        lines.push(`• Схема Усадьбы Сильверов: Дом 1-й эт. (Прихожая/чулан, Общий зал/кухня, Спальня Альберта и Лили, Купальня, Лестница на 2-й эт., Выход во двор) ⇄ Дом 2-й эт. (Комната {{user}} и Розы, Коридор, 3 гостевые, Чердак) ⇄ Просторный двор за глухим каменным забором (${yardList}) ⇄ Тайный подвал со 100% звукоизоляцией (Погреб, Коридор, железные комнаты К1–К6).`);
+        const intBlds = getManorInteriorBuildings(st);
+        if (intBlds.length && manorEnt) {
+            const det = intBlds.map(ib => {
+                const rms = getBuildingRoomsFromEnt(manorEnt, ib.prefix).map(r => r.name);
+                return `${ib.prefix} (${rms.join(', ')})`;
+            }).join('; ');
+            lines.push(`• Внутренняя планировка переоборудованных/новых построек Усадьбы: ${det}.`);
+        }
     }
 
     const activeKNode = kd.nodes.find(n => n.name && locLow.includes(n.name.toLowerCase()))
@@ -3725,11 +3986,12 @@ function renderManorPropsSvg(props) {
     }).join('') + `</g>`;
 }
 
-function renderManorSvg(st, subKey, occMap) {
-    const bp = buildManorBlueprint(st, subKey);
+function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride = '') {
+    const bp = bpOverride || buildManorBlueprint(st, subKey);
     const isYard = !!bp.isYard;
     const isBasement = subKey === 'basement';
     const bgCols = isBasement ? ['#1d181c', '#0f0c10'] : ['#24231e', '#141311'];
+    const selLvlId = viewKeyOverride ? viewKeyOverride : 'manor';
 
     let yardTerrainSvg = '';
     if (isYard) {
@@ -3760,7 +4022,7 @@ function renderManorSvg(st, subKey, occMap) {
 
     const roomsSvg = bp.rooms.map(rm => {
         const occ = occMap.get(rm.id) || [];
-        const isSel = mapSel && mapSel.levelId === 'manor' && mapSel.sub === subKey && mapSel.id === rm.id;
+        const isSel = mapSel && mapSel.levelId === selLvlId && mapSel.sub === subKey && mapSel.id === rm.id;
         const hasCap = occ.some(o => o.isCaptive);
         const hasHero = occ.some(o => o.ent.p);
         const cell = rm.cellCode ? st.cells?.[rm.cellCode] : null;
@@ -3782,7 +4044,7 @@ function renderManorSvg(st, subKey, occMap) {
         const titleTxt = sub(rm.name);
         const subLine = rm.cellCode
             ? (cell ? `${cell.temp.current.split('(')[0].trim()}${runeCnt ? ` · ✦${runeCnt}` : ''}` : (runeCnt ? `✦ ${runeCnt} чар` : 'Пуста'))
-            : (rm.portal ? 'двойной клик ➔' : (runeCnt ? `✦ ${runeCnt} чар` : ''));
+            : (rm.portal ? (rm.roomCount ? `${rm.roomCount} комн. · 2× клик ➔` : 'двойной клик ➔') : (runeCnt ? `✦ ${runeCnt} чар` : ''));
 
         let archDeco = '';
         if (isYard) {
@@ -3817,11 +4079,23 @@ function renderManorSvg(st, subKey, occMap) {
             + `</g>`;
     }).join('');
 
+    const plotsSvg = (bp.plots || []).map(pl => {
+        const isSel = mapSel && mapSel.levelId === 'manor' && mapSel.sub === 'yard' && mapSel.kind === 'plot' && mapSel.id === pl.id;
+        const px = Math.round(pl.x + pl.w / 2);
+        const py = Math.round(pl.y + pl.h / 2);
+        return `<g class='hw-bp-plot${isSel ? ' sel' : ''}' data-mact='pick-plot' data-pid='${esc(pl.id)}'>`
+            + `<rect x='${pl.x}' y='${pl.y}' width='${pl.w}' height='${pl.h}' rx='6'/>`
+            + `<text x='${px}' y='${py - 6}' text-anchor='middle' class='hw-bp-plot-plus'>＋</text>`
+            + `<text x='${px}' y='${py + 12}' text-anchor='middle' class='hw-bp-plot-lbl'>${esc(pl.label)}</text>`
+            + `<text x='${px}' y='${py + 25}' text-anchor='middle' class='hw-bp-rsub'>свободный участок</text>`
+            + `</g>`;
+    }).join('');
+
     const doorsSvg = (bp.doors || []).map(d =>
         `<line x1='${d.x1}' y1='${d.y1}' x2='${d.x2}' y2='${d.y2}' class='hw-bp-door' pointer-events='none'/>`
     ).join('');
 
-    const vb = getMapViewBox(`manor:${subKey}`);
+    const vb = getMapViewBox(viewKeyOverride || `manor:${subKey}`);
     const invZ = Math.round((1 / vb.zoom) * 1000) / 1000;
     const compX = Math.round(vb.x + vb.w - 28 * invZ);
     const compY = Math.round(vb.y + 28 * invZ);
@@ -3834,7 +4108,7 @@ function renderManorSvg(st, subKey, occMap) {
         + `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpBg)'/>`
         + wallsSvg + yardTerrainSvg + pathsSvg
         + (mapShowGrid ? `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpGrid)' pointer-events='none'/>` : '')
-        + roomsSvg + propsSvg + doorsSvg
+        + plotsSvg + roomsSvg + propsSvg + doorsSvg
         + `<g class='hw-mp-compass' transform='translate(${compX}, ${compY}) scale(${invZ})'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
         + `</svg>`;
 }
@@ -4031,11 +4305,12 @@ function renderTopDownLocationSvg(st, levelId, lvl, occMap) {
             'hw-rg-node',
             'hw-td-active',
             `st-${n.status || 'known'}`,
+            n.drillId ? 'has-drill' : '',
             hasHero ? 'hero-here' : '',
             isSel ? 'sel' : '',
         ].filter(Boolean).join(' ');
 
-        return `<g class='${cls}' data-mact='pick-node' data-nid='${esc(n.id)}'>`
+        return `<g class='${cls}' data-mact='pick-node' data-nid='${esc(n.id)}' data-drill='${esc(n.drillId || '')}' data-drilltitle='${esc(n.name)}' data-drillkind='${esc(n.kind || '')}'>`
             + (n.kind === 'anomaly' || n.kind === 'hazard' ? `<circle cx='${n.x}' cy='${n.y}' r='${halfH + 8}' class='hw-rg-anom-aura'/>` : '')
             + (hasHero ? `<circle cx='${n.x}' cy='${n.y}' r='${halfH + 8}' class='hw-rg-pulse'/>` : '')
             + renderBuildingFootprintSvg(n.x, n.y, bw, bh, brot, bshape, 'hw-bld active', isSel ? '#f6d578' : g.col)
@@ -4191,29 +4466,59 @@ function renderRegionSvg(st, levelId, lvl, occMap) {
 function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
     let sideHtml = `<div class='hw-ed-note'>Нажмите на любую постройку, комнату, узел или облако тумана войны на плане.<br><br><small>• <b>Зажатая ЛКМ / палец</b> по фону — сдвиг карты; колёсико — масштаб.<br>• <b>Двойной клик</b> по поселению, аномалии или лестнице открывает внутренний план.<br>• <b>Клик по аватару</b> персонажа открывает его карточку.</small></div>`;
 
-    if (isManor && bp) {
-        if (mapSel && mapSel.levelId === 'manor' && mapSel.sub === mapSubTab) {
-            const rm = bp.rooms.find(r => r.id === mapSel.id);
-            if (rm) {
-                const occ = occMap.get(rm.id) || [];
-                const occChips = occ.length
-                    ? `<div class='hw-who-strip'><span class='hw-who-lbl'>Здесь:</span>${occ.map(o => {
-                        const nm = firstWord(o.ent.n);
-                        const u = imgOf(o.ent);
-                        return `<span class='hw-who-chip${o.isCaptive ? ' hw-who-cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}'><span class='hw-mini-av'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : `<b>${esc((nm[0] || '?').toUpperCase())}</b>`}</span>${o.isCaptive ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}<span class='hw-who-nm'>${esc(nm)}</span></span>`;
-                    }).join('')}</div>`
-                    : '';
-                const cellHtml = rm.cellCode ? renderCellPanel(st, rm.cellCode, occ.length > 0) : '';
-                sideHtml = `<h4>${esc(sub(rm.name))}</h4>`
-                    + `<span class='hw-mp-badge'>${esc(bp.title)}</span>`
-                    + occChips
-                    + cellHtml
-                    + `<div class='hw-mp-desc'>${rich(sub(rm.desc || 'Описание пока не добавлено.'), `map|manor|${rm.id}`)}</div>`
-                    + `<div class='hw-mp-acts'>`
-                    + (rm.jumpSub ? `<button type='button' class='go' data-mact='msub' data-sub='${esc(rm.jumpSub)}'><i class='fa-solid fa-stairs'></i> Перейти на план</button>` : '')
-                    + (rm.attrKey ? `<button type='button' data-mact='open-card' data-loc='Усадьба Сильверов' data-attr='${esc(rm.attrKey)}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
-                    + `<button type='button' data-mact='pin-char' data-nodename='${esc(sub(rm.name))}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
-                    + `</div>`;
+    if ((isManor || cur.id.startsWith('int:')) && bp) {
+        const expectedLvlId = isManor ? 'manor' : cur.id;
+        const expectedSub = isManor ? mapSubTab : '';
+        const targetLocName = bp.locName || getManorEnt(st)?.n || 'Усадьба Сильверов';
+        if (mapSel && mapSel.levelId === expectedLvlId && mapSel.sub === expectedSub) {
+            if (mapSel.kind === 'plot' && bp.plots) {
+                const pl = bp.plots.find(x => x.id === mapSel.id);
+                if (pl) {
+                    sideHtml = `<h4>＋ ${esc(pl.label)}</h4>`
+                        + `<span class='hw-mp-badge fog'>Свободный участок во дворе Усадьбы</span>`
+                        + `<div class='hw-mp-desc'>Свободная площадка внутри каменной ограды. Здесь можно возвести новую постройку (жилой флигель, казарму, лабораторию, конюшню, башню или склад) и сразу разбить её на комнаты.</div>`
+                        + `<div class='hw-mp-acts'>`
+                        + `<button type='button' class='go' data-mact='build-manor-at' data-pid='${esc(pl.id)}'><i class='fa-solid fa-hammer'></i> Построить здание здесь</button>`
+                        + `</div>`;
+                }
+            } else {
+                const rm = bp.rooms.find(r => r.id === mapSel.id);
+                if (rm) {
+                    const occ = occMap.get(rm.id) || [];
+                    const occChips = occ.length
+                        ? `<div class='hw-who-strip'><span class='hw-who-lbl'>Здесь:</span>${occ.map(o => {
+                            const nm = shortEntityLabel(o.ent.n);
+                            const u = imgOf(o.ent);
+                            return `<span class='hw-who-chip${o.isCaptive ? ' hw-who-cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}'><span class='hw-mini-av'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : `<b>${esc((nm[0] || '?').toUpperCase())}</b>`}</span>${o.isCaptive ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}<span class='hw-who-nm'>${esc(nm)}</span></span>`;
+                        }).join('')}</div>`
+                        : '';
+                    const cellHtml = rm.cellCode ? renderCellPanel(st, rm.cellCode, occ.length > 0) : '';
+                    const jumpBtn = rm.jumpSub
+                        ? (rm.jumpSub === '__back__'
+                            ? `<button type='button' class='go' data-mact='map-back'><i class='fa-solid fa-arrow-left'></i> Вернуться на план локации</button>`
+                            : `<button type='button' class='go' data-mact='msub' data-sub='${esc(rm.jumpSub)}'><i class='fa-solid fa-door-open'></i> ${rm.roomCount ? `Войти в планировку (${rm.roomCount})` : 'Перейти на план'}</button>`)
+                        : '';
+                    const renovBtn = rm.canRenovate && rm.bldPrefix
+                        ? `<button type='button' class='${rm.jumpSub ? '' : 'go'}' data-mact='renovate-bld' data-loc='${esc(targetLocName)}' data-bld='${esc(rm.bldPrefix)}'><i class='fa-solid fa-compass-drafting'></i> ${rm.roomCount ? 'Изменить планировку' : 'Переоборудовать / Комнаты'}</button>`
+                        : '';
+                    const editRoomBtn = (bp.isCustomInterior && rm.attrKey && !rm.portal)
+                        ? `<button type='button' data-mact='edit-room-desc' data-loc='${esc(targetLocName)}' data-attr='${esc(rm.attrKey)}'><i class='fa-solid fa-pen'></i> Изменить комнату</button>`
+                        : '';
+                    const delBldBtn = (rm.isCustomBld && rm.bldPrefix)
+                        ? `<button type='button' data-mact='del-manor-bld' data-bld='${esc(rm.bldPrefix)}' data-bid='${esc(rm.customBldId || '')}' title='Снести постройку со двора'><i class='fa-solid fa-trash-can'></i></button>`
+                        : '';
+                    sideHtml = `<h4>${esc(sub(rm.name))}</h4>`
+                        + `<span class='hw-mp-badge'>${esc(bp.title)}</span>`
+                        + occChips
+                        + cellHtml
+                        + `<div class='hw-mp-desc'>${rich(sub(rm.desc || 'Описание пока не добавлено.'), `map|${expectedLvlId}|${rm.id}`)}</div>`
+                        + `<div class='hw-mp-acts'>`
+                        + jumpBtn + renovBtn + editRoomBtn
+                        + (rm.attrKey ? `<button type='button' data-mact='open-card' data-loc='${esc(targetLocName)}' data-attr='${esc(rm.attrKey)}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
+                        + `<button type='button' data-mact='pin-char' data-nodename='${esc(sub(rm.name))}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
+                        + delBldBtn
+                        + `</div>`;
+                }
             }
         }
     } else if (curLvlObj) {
@@ -4265,13 +4570,20 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
                         }).join('')}</div>`
                         : '';
                     const locEnt = (st.ents || []).find(e => e.g === 'Локации' && (e.n.toLowerCase() === n.name.toLowerCase() || (n.locEntity && e.n.toLowerCase() === n.locEntity.toLowerCase())));
+                    const isBaseSubNode = cur.id.startsWith('loc:');
+                    const baseLocName = isBaseSubNode ? cur.id.slice(4) : '';
+                    const bldPrefixForNode = isBaseSubNode ? (n.attrKey || n.name).split(/\s+\/\s+/)[0].trim() : '';
+                    const baseLocEnt = isBaseSubNode ? (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === baseLocName.toLowerCase()) : locEnt;
+                    const subRoomsCnt = (isBaseSubNode && baseLocEnt && bldPrefixForNode) ? getBuildingRoomsFromEnt(baseLocEnt, bldPrefixForNode).length : 0;
+                    const effDrillId = n.drillId || (subRoomsCnt > 0 ? `int:${baseLocEnt.n}::${bldPrefixForNode}` : '');
                     sideHtml = `<h4>${esc(g.sym)} ${esc(sub(n.name))}</h4>`
                         + `<span class='hw-mp-badge ${n.kind === 'anomaly' ? 'anomaly' : (n.status || 'known')}'>${esc(g.label)} · ${n.status === 'rumored' ? 'Слухи' : 'Открыто'}</span>`
                         + occChips
                         + `<div class='hw-mp-desc'>${rich(sub(n.desc || 'Описание пока не добавлено.'), `map|${cur.id}|${n.id}`)}</div>`
                         + `<div class='hw-mp-acts'>`
-                        + (n.drillId ? `<button type='button' class='go' data-mact='drill' data-drill='${esc(n.drillId)}' data-drilltitle='${esc(n.name)}' data-drillkind='${esc(n.kind || '')}'><i class='fa-solid fa-right-to-bracket'></i> Открыть карту локации</button>` : '')
-                        + (locEnt ? `<button type='button' data-mact='open-card' data-loc='${esc(locEnt.n)}' data-attr='${esc(n.attrKey || '')}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
+                        + (effDrillId ? `<button type='button' class='go' data-mact='drill' data-drill='${esc(effDrillId)}' data-drilltitle='${esc(n.name)}' data-drillkind='${esc(n.kind || '')}'><i class='fa-solid fa-right-to-bracket'></i> ${effDrillId.startsWith('int:') ? `Войти в планировку (${subRoomsCnt})` : 'Открыть карту локации'}</button>` : '')
+                        + (isBaseSubNode && n.id !== 'entry_point' ? `<button type='button' class='${effDrillId ? '' : 'go'}' data-mact='renovate-bld' data-loc='${esc(baseLocEnt?.n || baseLocName)}' data-bld='${esc(bldPrefixForNode)}'><i class='fa-solid fa-compass-drafting'></i> ${subRoomsCnt ? 'Изменить планировку' : 'Планировка внутри'}</button>` : '')
+                        + (baseLocEnt ? `<button type='button' data-mact='open-card' data-loc='${esc(baseLocEnt.n)}' data-attr='${esc(n.attrKey || '')}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
                         + `<button type='button' data-mact='pin-char' data-nodename='${esc(n.name)}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
                         + `<button type='button' data-mact='edit-node' data-nid='${esc(n.id)}'><i class='fa-solid fa-pen'></i> Изменить</button>`
                         + (n.id !== 'node_manor' ? `<button type='button' data-mact='del-node' data-nid='${esc(n.id)}' title='Убрать с карты'><i class='fa-solid fa-trash-can'></i></button>` : '')
@@ -4294,6 +4606,7 @@ function updateMapSelectionUi() {
     svg.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
     if (mapSel) {
         if (mapSel.kind === 'room') svg.querySelector(`.hw-bp-room[data-rid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
+        else if (mapSel.kind === 'plot') svg.querySelector(`.hw-bp-plot[data-pid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
         else if (mapSel.kind === 'node') svg.querySelector(`.hw-rg-node[data-nid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
         else if (mapSel.kind === 'fog') svg.querySelector(`.hw-rg-fog[data-fid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
         else if (mapSel.kind === 'slot') svg.querySelector(`.hw-td-slot[data-sid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
@@ -4302,10 +4615,16 @@ function updateMapSelectionUi() {
     const st = findState().state;
     const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
     const isManor = cur.id === 'manor';
+    const isInterior = cur.id.startsWith('int:');
     if (isManor) {
         const bp = buildManorBlueprint(st, mapSubTab);
         const occMap = resolveCharsByNode(st, 'manor', mapSubTab, bp.rooms);
         side.innerHTML = buildMapSideHtml(st, cur, true, null, occMap, bp);
+    } else if (isInterior) {
+        const [locNm, bldPref] = cur.id.slice(4).split('::');
+        const bp = buildLocationInteriorBlueprint(st, locNm, bldPref, '__back__', 'Выход на план локации');
+        const occMap = resolveCharsByNode(st, cur.id, '', bp.rooms);
+        side.innerHTML = buildMapSideHtml(st, cur, false, null, occMap, bp);
     } else {
         const lvl = ensureMapLevel(st, cur.id, cur.title, cur.kind || '');
         const occMap = resolveCharsByNode(st, cur.id, '', lvl.nodes || []);
@@ -4335,6 +4654,7 @@ function renderMapModal() {
 
     const cur = mapStack[mapStack.length - 1] || { id: 'kingdom', title: 'Королевство' };
     const isManor = cur.id === 'manor';
+    const isInterior = cur.id.startsWith('int:');
     const isLoc = cur.id.startsWith('loc:');
 
     const crumbsHtml = mapStack.map((cr, idx) =>
@@ -4342,24 +4662,51 @@ function renderMapModal() {
         + `<button type='button' class='hw-mp-crumb${idx === mapStack.length - 1 ? ' on' : ''}' data-mact='crumb' data-idx='${idx}'>${esc(cr.title)}</button>`
     ).join('');
 
-    const curLvlObj = (!isManor) ? ensureMapLevel(st, cur.id, cur.title, cur.kind || '') : null;
+    const curLvlObj = (!isManor && !isInterior) ? ensureMapLevel(st, cur.id, cur.title, cur.kind || '') : null;
     const curProf = isLoc && curLvlObj ? profileForMapKind(curLvlObj.kind) : null;
     const curZoomPct = Math.round(getMapView(currentMapViewKey()).zoom * 100);
     const zoomHtml = `<span class='hw-mp-zoom'>`
         + `<button type='button' data-mact='zoom-out' title='Отдалить карту (колёсико мыши вниз)'><i class='fa-solid fa-magnifying-glass-minus'></i></button>`
-        + `<button type='button' class='hw-mp-zpct' data-mact='zoom-reset' title='Сбросить масштаб на 100% и центрировать карту'>${curZoomPct}%</button>`
+        + `<button type='button' class='hw-mp-zpct' data-mact='zoom-reset' title='Сбросить масштаб и центрировать карту'>${curZoomPct}%</button>`
         + `<button type='button' data-mact='zoom-in' title='Приблизить карту (колёсико мыши вверх)'><i class='fa-solid fa-magnifying-glass-plus'></i></button>`
         + `</span>`;
     const gridBtnHtml = `<button type='button' class='${mapShowGrid ? 'on' : ''}' data-mact='toggle-grid' title='Показать или скрыть тактическую сетку'><i class='fa-solid fa-border-all'></i> Сетка</button>` + zoomHtml;
 
-    const subBarHtml = isManor
-        ? `<div class='hw-mp-subbar'>`
-            + [['yard', 'Двор и постройки'], ['house1', 'Дом · 1-й этаж'], ['house2', 'Дом · 2-й этаж / Чердак'], ['basement', 'Подвал · К1–К6']].map(([k, lbl]) =>
-                `<button type='button' class='${mapSubTab === k ? 'on' : ''}' data-mact='msub' data-sub='${k}'>${esc(lbl)}</button>`
+    let subBarHtml = '';
+    if (isManor) {
+        const manorEnt = getManorEnt(st);
+        const manorName = manorEnt?.n || 'Усадьба Сильверов';
+        const dynTabs = getManorInteriorBuildings(st);
+        if (mapSubTab.startsWith('bld:') && !dynTabs.some(t => t.subKey === mapSubTab)) {
+            mapSubTab = 'yard';
+        }
+        const activeBldPrefix = mapSubTab.startsWith('bld:') ? mapSubTab.slice(4) : '';
+        const baseTabs = [
+            ['yard', 'Двор и постройки'],
+            ['house1', 'Дом · 1-й этаж'],
+            ['house2', 'Дом · 2-й этаж / Чердак'],
+            ['basement', 'Подвал · К1–К6'],
+            ...dynTabs.map(t => [t.subKey, `${t.glyph} ${t.prefix} (${t.count})`]),
+        ];
+        subBarHtml = `<div class='hw-mp-subbar'>`
+            + baseTabs.map(([k, lbl]) =>
+                `<button type='button' class='${mapSubTab === k ? 'on' : ''}' data-mact='msub' data-sub='${esc(k)}'>${esc(lbl)}</button>`
             ).join('')
+            + (mapSubTab === 'yard' ? `<button type='button' data-mact='build-manor-at' data-pid='' title='Построить новое здание на свободном участке двора'><i class='fa-solid fa-hammer'></i> + Построить</button>` : '')
+            + (activeBldPrefix ? `<button type='button' data-mact='add-bld-room' data-loc='${esc(manorName)}' data-bld='${esc(activeBldPrefix)}' title='Добавить новую комнату в эту постройку'><i class='fa-solid fa-plus'></i> Комната</button><button type='button' data-mact='renovate-bld' data-loc='${esc(manorName)}' data-bld='${esc(activeBldPrefix)}' title='Переоборудовать или перепланировать постройку (вручную или через ИИ)'><i class='fa-solid fa-compass-drafting'></i> Планировка</button>` : '')
             + gridBtnHtml
-            + `</div>`
-        : `<div class='hw-mp-subbar'>`
+            + `</div>`;
+    } else if (isInterior) {
+        const [locNm, bldPref] = cur.id.slice(4).split('::');
+        subBarHtml = `<div class='hw-mp-subbar'>`
+            + `<button type='button' data-mact='map-back'><i class='fa-solid fa-arrow-left'></i> К плану «${esc(locNm)}»</button>`
+            + `<button type='button' data-mact='add-bld-room' data-loc='${esc(locNm)}' data-bld='${esc(bldPref)}'><i class='fa-solid fa-plus'></i> Комната</button>`
+            + `<button type='button' data-mact='renovate-bld' data-loc='${esc(locNm)}' data-bld='${esc(bldPref)}'><i class='fa-solid fa-compass-drafting'></i> Перепланировать</button>`
+            + gridBtnHtml
+            + `</div>`;
+    } else {
+        subBarHtml = `<div class='hw-mp-subbar'>`
+            + (isLoc ? `<button type='button' data-mact='build-base-struct' title='Построить новое здание на этой базе/локации и сразу задать ему комнаты'><i class='fa-solid fa-hammer'></i> + Построить здание</button>` : '')
             + `<button type='button' data-mact='add-node'><i class='fa-solid fa-plus'></i> Добавить точку</button>`
             + `<button type='button' data-mact='edit-edges' title='Соединить два узла дорогой или удалить связь'><i class='fa-solid fa-route'></i> Дороги</button>`
             + `<button type='button' data-mact='road-enc' title='Событие-перекрёсток: проверить случайную встречу в пути'><i class='fa-solid fa-signs-post'></i> Встреча в пути</button>`
@@ -4367,14 +4714,21 @@ function renderMapModal() {
             + gridBtnHtml
             + (curProf ? `<span class='hw-mp-theme-pill'>${esc(curProf.label)}</span>` : '')
             + `</div>`;
+    }
 
     let svgHtml = '';
     let sideHtml = '';
     if (isManor) {
         const bp = buildManorBlueprint(st, mapSubTab);
         const occMap = resolveCharsByNode(st, 'manor', mapSubTab, bp.rooms);
-        svgHtml = renderManorSvg(st, mapSubTab, occMap);
+        svgHtml = renderManorSvg(st, mapSubTab, occMap, bp);
         sideHtml = buildMapSideHtml(st, cur, true, null, occMap, bp);
+    } else if (isInterior) {
+        const [locNm, bldPref] = cur.id.slice(4).split('::');
+        const bp = buildLocationInteriorBlueprint(st, locNm, bldPref, '__back__', 'Выход на план локации');
+        const occMap = resolveCharsByNode(st, cur.id, '', bp.rooms);
+        svgHtml = renderManorSvg(st, '', occMap, bp, cur.id);
+        sideHtml = buildMapSideHtml(st, cur, false, null, occMap, bp);
     } else {
         const lvl = curLvlObj;
         const occMap = resolveCharsByNode(st, cur.id, '', lvl.nodes || []);
@@ -4396,6 +4750,299 @@ function renderMapModal() {
         + `<div class='hw-mp-side'>${sideHtml}</div>`
         + `</div>`
         + `<div class='hw-mp-resize' title='Потяните, чтобы изменить размер окна карты'></div>`;
+}
+
+function parseRoomsDraftText(rawText) {
+    const out = [];
+    const seen = new Set();
+    for (const line of String(rawText || '').split('\n')) {
+        const t = line.trim().replace(/^[-•*]\s*/, '');
+        if (!t) continue;
+        const sepM = /^(.+?)\s*(?:—|–|:|\s-\s)\s*(.+)$/.exec(t);
+        const name = (sepM ? sepM[1] : t).trim().slice(0, 60);
+        const desc = (sepM ? sepM[2] : '').trim().slice(0, 500);
+        if (!name || seen.has(name.toLowerCase())) continue;
+        seen.add(name.toLowerCase());
+        out.push({ name, desc: desc || `Помещение «${name}».` });
+    }
+    return out;
+}
+
+async function renovateBuildingDialog(locName, bldPrefix) {
+    const c = C();
+    const st0 = findState().state;
+    const locEnt = (st0.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === String(locName || '').toLowerCase()) || getManorEnt(st0);
+    const resolvedLocName = locEnt?.n || locName || 'Усадьба Сильверов';
+    const existingRooms = getBuildingRoomsFromEnt(locEnt, bldPrefix);
+    const curBaseDesc = String(locEnt?.a?.[bldPrefix] || '').trim();
+
+    const defaultDraft = existingRooms.length
+        ? existingRooms.map(r => `${r.name} — ${r.desc}`).join('\n')
+        : `Коридор — общий тёплый проход с дверями в комнаты\nЖилая комната 1 — кровать, стол, сундук и окно\nЖилая комната 2 — кровать, стол, сундук и окно\nУборная и умывальня — тёплая вода и полки`;
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3><i class='fa-solid fa-compass-drafting'></i> Планировка и переоборудование: «${esc(bldPrefix)}»</h3>`
+        + `<p class='hw-ed-note'>Локация: <b>${esc(resolvedLocName)}</b>. После сохранения постройка получит собственный архитектурный чертёж с комнатами, дверями, мебелью и фишками персонажей прямо на карте (вход двойным кликом), а комнаты автоматически пропишутся в карточку локации.</p>`
+        + `<div class='hw-diff-card' style='margin-bottom:8px'>`
+        + `<label>Спроектировать планировку через ИИ (опишите переделку словами)</label>`
+        + `<div class='flex-container' style='gap:6px;align-items:flex-end'>`
+        + `<input type='text' class='text_pole flex1' data-rv='wish' placeholder='Напр.: переоборудовать склад под жильё для свиты — 4 уютные спальни, общая гостиная с очагом и купальня'>`
+        + `<button type='button' class='menu_button hw-gr-aibtn' data-rv='ai' style='margin:0 0 4px'><i class='fa-solid fa-wand-magic-sparkles'></i> Спроектировать (ИИ)</button>`
+        + `</div></div>`
+        + `<label>Общее описание постройки «${esc(bldPrefix)}»</label>`
+        + `<textarea class='text_pole' rows='2' data-rv='base' placeholder='Краткий облик и назначение постройки'>${esc(curBaseDesc)}</textarea>`
+        + `<label>Комнаты внутри (по одной на строку в формате <code>Название — описание</code>)</label>`
+        + `<textarea class='text_pole' rows='7' data-rv='rooms'>${esc(defaultDraft)}</textarea>`
+        + (existingRooms.length ? `<label class='checkbox_label'><input type='checkbox' data-rv='replace'> Заменить старый список комнат (убрать комнаты, удалённые из поля выше)</label>` : '');
+
+    root.addEventListener('click', async (ev) => {
+        const aiBtn = ev.target.closest(`[data-rv='ai']`);
+        if (!aiBtn) return;
+        const wish = String(root.querySelector(`[data-rv='wish']`)?.value || '').trim();
+        if (!wish) { toast('warning', 'Опишите, под что переоборудовать постройку'); return; }
+        aiBtn.disabled = true;
+        aiBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Проектирую…`;
+        try {
+            const sys = 'Ты — архитектор базы в тёмной фэнтези RPG. По пожеланию игрока спроектируй внутреннюю планировку здания.\n'
+                + 'Верни строго ОДИН JSON-объект:\n'
+                + '{"base":"Краткое описание переоборудованного здания в 1–2 предложениях","rooms":[{"name":"Короткое название комнаты","desc":"Атмосферное описание обстановки и назначения в 1–2 предложениях"}]}\n'
+                + 'Создай 3–8 логичных помещений. Никакого текста кроме JSON.';
+            const usr = `Локация: ${resolvedLocName}\nПостройка: ${bldPrefix}\nТекущее состояние: ${curBaseDesc || 'не задано'}\nПожелание игрока: ${wish}`;
+            const p = parsePatch(await callTech(sys, sub(usr), 1800, 0.35));
+            if (typeof p?.base === 'string' && p.base.trim()) {
+                const baseTa = root.querySelector(`[data-rv='base']`);
+                if (baseTa) baseTa.value = p.base.trim();
+            }
+            if (Array.isArray(p?.rooms) && p.rooms.length) {
+                const roomsTa = root.querySelector(`[data-rv='rooms']`);
+                if (roomsTa) roomsTa.value = p.rooms.map(r => `${String(r?.name || '').trim()} — ${String(r?.desc || '').trim()}`).filter(Boolean).join('\n');
+                toast('success', `Спроектировано помещений: ${p.rooms.length} — проверьте список и нажмите «Сохранить планировку»`);
+            } else {
+                toast('warning', 'ИИ не вернул список комнат — попробуйте уточнить пожелание');
+            }
+        } catch (e) {
+            toast('error', 'Ошибка проектирования: ' + (e?.message || e));
+        } finally {
+            aiBtn.disabled = false;
+            aiBtn.innerHTML = `<i class='fa-solid fa-wand-magic-sparkles'></i> Спроектировать (ИИ)`;
+        }
+    });
+
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Сохранить планировку', cancelButton: 'Отмена' });
+    if (!ok) return;
+
+    const baseVal = String(root.querySelector(`[data-rv='base']`)?.value || '').trim();
+    const roomsParsed = parseRoomsDraftText(root.querySelector(`[data-rv='rooms']`)?.value || '');
+    const replaceOld = !!root.querySelector(`[data-rv='replace']`)?.checked;
+    if (!roomsParsed.length) { toast('warning', 'Добавьте хотя бы одну комнату'); return; }
+
+    await mutate(st => {
+        let ent = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === resolvedLocName.toLowerCase());
+        if (!ent) {
+            ent = createEnt(st, resolvedLocName, 'Новая локация', 'Локации');
+        }
+        ent.a = ent.a || {};
+        if (baseVal) ent.a[bldPrefix] = baseVal;
+        else if (!ent.a[bldPrefix]) ent.a[bldPrefix] = `Переоборудовано (${roomsParsed.length} комн.): ${roomsParsed.map(r => r.name).join(', ')}.`;
+
+        if (replaceOld) {
+            const prefLow = bldPrefix.toLowerCase();
+            const keepLow = new Set(roomsParsed.map(r => `${bldPrefix} / ${r.name}`.toLowerCase()));
+            for (const k of Object.keys(ent.a)) {
+                const parts = k.split(/\s+\/\s+/);
+                if (parts.length > 1 && parts[0].trim().toLowerCase() === prefLow && !keepLow.has(k.toLowerCase())) {
+                    delete ent.a[k];
+                }
+            }
+        }
+        for (const rm of roomsParsed) {
+            ent.a[`${bldPrefix} / ${rm.name}`] = rm.desc;
+        }
+        const curStack = mapStack[mapStack.length - 1];
+        if (curStack?.id?.startsWith('loc:')) {
+            const lvl = ensureMapLevel(st, curStack.id);
+            const node = (lvl.nodes || []).find(n => n.name.toLowerCase() === bldPrefix.toLowerCase() || n.attrKey === bldPrefix);
+            if (node) {
+                node.drillId = `int:${ent.n}::${bldPrefix}`;
+                node.attrKey = bldPrefix;
+                node.locEntity = ent.n;
+                if (baseVal) node.desc = baseVal.slice(0, 500);
+            }
+        }
+    });
+
+    const curTop = mapStack[mapStack.length - 1];
+    if (curTop?.id === 'manor') {
+        mapSubTab = `bld:${bldPrefix}`;
+        mapSel = null;
+    } else if (curTop?.id?.startsWith('loc:')) {
+        mapStack.push({ id: `int:${resolvedLocName}::${bldPrefix}`, title: bldPrefix, kind: 'building' });
+        mapSel = null;
+    }
+    renderMapModal();
+    toast('success', `Планировка «${bldPrefix}» сохранена (${roomsParsed.length} комн.) и открыта на карте!`);
+}
+
+async function buildNewStructureDialog(mode = 'manor', opt = {}) {
+    const c = C();
+    const st0 = findState().state;
+    const isManorMode = mode === 'manor';
+    const targetLevelId = opt.levelId || 'manor';
+    const targetLocName = isManorMode ? (getManorEnt(st0)?.n || 'Усадьба Сильверов') : (opt.locName || targetLevelId.slice(4));
+
+    const existingCustom = isManorMode ? getManorCustomBuildings(st0) : [];
+    const usedPlots = new Set(existingCustom.map(b => b.plotId).filter(Boolean));
+    const freePlots = isManorMode ? MANOR_YARD_PLOTS.filter(p => !usedPlots.has(p.id)) : [];
+    if (isManorMode && !freePlots.length) {
+        toast('warning', 'Все 10 строительных участков двора Усадьбы заняты. Снесите ненужную постройку или переоборудуйте существующую.');
+        return;
+    }
+    const selPlotId = (opt.plotId && freePlots.some(p => p.id === opt.plotId)) ? opt.plotId : (freePlots[0]?.id || '');
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3><i class='fa-solid fa-hammer'></i> Новая постройка · ${esc(targetLocName)}</h3>`
+        + `<p class='hw-ed-note'>Здание появится на карте ${isManorMode ? 'двора Усадьбы' : `локации «${esc(targetLocName)}»`} и запишется в карточку локации. Если указать комнаты ниже — сразу создастся внутренняя планировка, в которую можно зайти двойным кликом.</p>`
+        + `<div class='flex-container'>`
+        + `<div class='flex1'><label>Название постройки</label><input type='text' class='text_pole' data-nb='name' placeholder='Напр.: Гостевой флигель, Казарма, Лаборатория, Конюшня'></div>`
+        + `<div class='flex1'><label>Тип и значок на карте</label><select class='text_pole' data-nb='preset'>`
+        + BUILDING_TYPE_PRESETS.map(p => `<option value='${esc(p.id)}'>${esc(p.glyph)} ${esc(p.label)}</option>`).join('')
+        + `</select></div></div>`
+        + (isManorMode
+            ? `<label>Участок на расширенном дворе Усадьбы (свободно: ${freePlots.length})</label><select class='text_pole' data-nb='plot'>`
+              + freePlots.map(p => `<option value='${esc(p.id)}'${p.id === selPlotId ? ' selected' : ''}>${esc(p.label)}</option>`).join('')
+              + `</select>`
+            : '')
+        + `<label>Общее описание постройки</label>`
+        + `<textarea class='text_pole' rows='2' data-nb='desc' placeholder='Материал стен, этажность, назначение, защитные чары…'></textarea>`
+        + `<div class='flex-container' style='align-items:center;justify-content:space-between;margin-top:6px'>`
+        + `<label style='margin:0'>Внутренние комнаты (необязательно; по 1 на строку: <code>Название — описание</code>)</label>`
+        + `<button type='button' class='menu_button hw-gr-aibtn' data-nb='ai' style='margin:0'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать комнаты (ИИ)</button>`
+        + `</div>`
+        + `<textarea class='text_pole' rows='5' data-nb='rooms' placeholder='Оставьте пустым, если здание однокомнатное, либо перечислите комнаты:\nКоридор — входная зона\nСпальня 1 — кровать, стол, сундук\nСпальня 2 — кровать, стол, сундук'></textarea>`;
+
+    root.addEventListener('click', async (ev) => {
+        const aiBtn = ev.target.closest(`[data-nb='ai']`);
+        if (!aiBtn) return;
+        const nm = String(root.querySelector(`[data-nb='name']`)?.value || '').trim();
+        const descNow = String(root.querySelector(`[data-nb='desc']`)?.value || '').trim();
+        if (!nm && !descNow) { toast('warning', 'Укажите название или описание новой постройки'); return; }
+        aiBtn.disabled = true;
+        aiBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Думаю…`;
+        try {
+            const sys = 'Ты — архитектор фэнтези-усадеб и баз RPG. Спроектируй новую постройку и её внутренние комнаты.\n'
+                + 'Верни строго ОДИН JSON-объект:\n'
+                + '{"desc":"Атмосферное описание самой постройки снаружи и в целом (1–2 предл.)","rooms":[{"name":"Название комнаты","desc":"Краткое описание обстановки и назначения (1–2 предл.)"}]}\n'
+                + 'Создай 3–6 комнат. Никакого текста кроме JSON.';
+            const p = parsePatch(await callTech(sys, sub(`База/Локация: ${targetLocName}\nНовая постройка: ${nm || 'новая постройка'}\nОписание/идея: ${descNow || 'жилая или хозяйственная постройка'}`), 1600, 0.4));
+            if (typeof p?.desc === 'string' && p.desc.trim() && !descNow) {
+                const dEl = root.querySelector(`[data-nb='desc']`);
+                if (dEl) dEl.value = p.desc.trim();
+            }
+            if (Array.isArray(p?.rooms) && p.rooms.length) {
+                const rEl = root.querySelector(`[data-nb='rooms']`);
+                if (rEl) rEl.value = p.rooms.map(r => `${String(r?.name || '').trim()} — ${String(r?.desc || '').trim()}`).filter(Boolean).join('\n');
+                toast('success', `Комнаты спроектированы (${p.rooms.length} шт.)`);
+            }
+        } catch (e) {
+            toast('error', 'Ошибка ИИ: ' + (e?.message || e));
+        } finally {
+            aiBtn.disabled = false;
+            aiBtn.innerHTML = `<i class='fa-solid fa-wand-magic-sparkles'></i> Придумать комнаты (ИИ)`;
+        }
+    });
+
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Построить', cancelButton: 'Отмена' });
+    if (!ok) return;
+
+    const name = String(root.querySelector(`[data-nb='name']`)?.value || '').trim().replace(/[\/]/g, '-').slice(0, 52);
+    if (!name) { toast('warning', 'Введите название постройки'); return; }
+    if (isManorMode && MANOR_RESERVED_TABS.has(name.toLowerCase())) {
+        toast('warning', `Название «${name}» зарезервировано базовыми зонами Усадьбы — выберите другое`);
+        return;
+    }
+    const presetId = String(root.querySelector(`[data-nb='preset']`)?.value || 'living');
+    const preset = BUILDING_TYPE_PRESETS.find(p => p.id === presetId) || BUILDING_TYPE_PRESETS[0];
+    const plotId = isManorMode ? String(root.querySelector(`[data-nb='plot']`)?.value || selPlotId) : '';
+    const desc = String(root.querySelector(`[data-nb='desc']`)?.value || '').trim().slice(0, 500);
+    const roomsParsed = parseRoomsDraftText(root.querySelector(`[data-nb='rooms']`)?.value || '');
+
+    let createdNodeId = '';
+    await mutate(st => {
+        let ent = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === targetLocName.toLowerCase());
+        if (!ent) ent = createEnt(st, targetLocName, 'Новая локация', 'Локации');
+        ent.a = ent.a || {};
+        ent.a[name] = desc || (roomsParsed.length ? `Постройка (${roomsParsed.length} комн.): ${roomsParsed.map(r => r.name).join(', ')}.` : `Новая постройка «${name}».`);
+        for (const rm of roomsParsed) {
+            ent.a[`${name} / ${rm.name}`] = rm.desc;
+        }
+
+        if (isManorMode) {
+            st.map = (st.map && typeof st.map === 'object') ? st.map : { v: 2, levels: {}, pins: {} };
+            st.map.manorBuildings = Array.isArray(st.map.manorBuildings) ? st.map.manorBuildings : [];
+            const ex = st.map.manorBuildings.find(b => b.name.toLowerCase() === name.toLowerCase());
+            if (ex) {
+                ex.plotId = plotId || ex.plotId;
+                ex.glyph = preset.glyph;
+                ex.roof = preset.roof;
+                ex.kind = preset.mapKind;
+            } else {
+                st.map.manorBuildings.push({
+                    id: 'mbld_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5),
+                    name,
+                    plotId,
+                    glyph: preset.glyph,
+                    roof: preset.roof,
+                    kind: preset.mapKind,
+                });
+            }
+        } else {
+            const lvl = ensureMapLevel(st, targetLevelId, targetLocName);
+            const anchor = lvl.nodes[0] || { id: 'entry_point', x: 320, y: 210 };
+            const slot = claimBestSlotForNode(lvl, anchor.x, anchor.y, 'E', preset.mapKind);
+            const pos = slot ? { x: slot.x, y: slot.y } : findFreeMapSpot(lvl, anchor.x, anchor.y, 'E');
+            const exNode = (lvl.nodes || []).find(n => n.name.toLowerCase() === name.toLowerCase());
+            const drillId = roomsParsed.length ? `int:${ent.n}::${name}` : '';
+            if (exNode) {
+                exNode.desc = ent.a[name].slice(0, 500);
+                exNode.kind = preset.mapKind;
+                exNode.attrKey = name;
+                exNode.locEntity = ent.n;
+                if (drillId) exNode.drillId = drillId;
+                createdNodeId = exNode.id;
+            } else {
+                createdNodeId = 'mb_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
+                lvl.nodes.push({
+                    id: createdNodeId,
+                    slotId: slot?.id || '',
+                    name,
+                    kind: preset.mapKind,
+                    x: pos.x, y: pos.y,
+                    status: 'known',
+                    drillId,
+                    attrKey: name,
+                    locEntity: ent.n,
+                    desc: ent.a[name].slice(0, 500),
+                });
+                const prof = profileForMapKind(lvl.kind);
+                if (anchor.id) addEdgeUnique(lvl, anchor.id, createdNodeId, prof.edgeRoad, prof.defaultTravel);
+                pruneClearedFog(lvl);
+            }
+        }
+    });
+
+    if (isManorMode) {
+        mapSubTab = roomsParsed.length ? `bld:${name}` : 'yard';
+        mapSel = null;
+    } else if (roomsParsed.length) {
+        mapStack.push({ id: `int:${targetLocName}::${name}`, title: name, kind: preset.mapKind });
+        mapSel = null;
+    } else if (createdNodeId) {
+        mapSel = { levelId: targetLevelId, sub: '', kind: 'node', id: createdNodeId };
+    }
+    renderMapModal();
+    toast('success', `Постройка «${name}» добавлена на карту${roomsParsed.length ? ` (комнат: ${roomsParsed.length})` : ''}!`);
 }
 
 function onMapClick(ev) {
@@ -4429,7 +5076,7 @@ function onMapClick(ev) {
             setMapZoom(getMapView().zoom / 1.28);
             break;
         case 'zoom-reset':
-            mapViews.set(currentMapViewKey(), { zoom: 1, cx: MAP_VB_W / 2, cy: MAP_VB_H / 2 });
+            mapViews.set(currentMapViewKey(), defaultMapViewFor(currentMapViewKey()));
             applyMapViewLive();
             break;
         case 'toggle-grid':
@@ -4458,19 +5105,106 @@ function onMapClick(ev) {
             if (entName) openEntityCard(entName);
             break;
         }
+        case 'map-back':
+            if (mapStack.length > 1) {
+                mapStack.pop();
+                mapSel = null;
+                renderMapModal();
+            }
+            break;
+        case 'pick-plot': {
+            const pid = btn.dataset.pid || '';
+            const now = Date.now();
+            if (pid && lastMapTap.kind === 'plot' && lastMapTap.id === pid && (now - lastMapTap.ts) < 480) {
+                lastMapTap = { kind: '', id: '', ts: 0 };
+                buildNewStructureDialog('manor', { plotId: pid });
+                break;
+            }
+            lastMapTap = { kind: 'plot', id: pid, ts: now };
+            mapSel = { levelId: 'manor', sub: 'yard', kind: 'plot', id: pid };
+            updateMapSelectionUi();
+            break;
+        }
+        case 'build-manor-at':
+            buildNewStructureDialog('manor', { plotId: btn.dataset.pid || '' });
+            break;
+        case 'build-base-struct':
+            if (cur.id.startsWith('loc:')) buildNewStructureDialog('loc', { levelId: cur.id, locName: cur.id.slice(4) });
+            break;
+        case 'renovate-bld':
+            renovateBuildingDialog(btn.dataset.loc || '', btn.dataset.bld || '');
+            break;
+        case 'add-bld-room': {
+            const locNm = btn.dataset.loc || 'Усадьба Сильверов';
+            const bldPref = btn.dataset.bld || '';
+            if (!bldPref) break;
+            ask(`Название новой комнаты в «${esc(bldPref)}»:`, '', 1).then(async rn => {
+                if (!rn || !rn.trim()) return;
+                const dsc = await ask(`Описание комнаты «${esc(rn.trim())}»:`, '', 2);
+                if (dsc === null) return;
+                await mutate(st => {
+                    const ent = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === locNm.toLowerCase()) || getManorEnt(st);
+                    if (!ent) return false;
+                    ent.a = ent.a || {};
+                    ent.a[`${bldPref} / ${rn.trim()}`] = String(dsc || '').trim() || `Помещение «${rn.trim()}».`;
+                });
+                renderMapModal();
+                toast('success', `Комната «${rn.trim()}» добавлена в «${bldPref}»`);
+            });
+            break;
+        }
+        case 'edit-room-desc': {
+            const locNm = btn.dataset.loc || 'Усадьба Сильверов';
+            const attrK = btn.dataset.attr || '';
+            if (!attrK) break;
+            editAttr(locNm, attrK).then(() => renderMapModal());
+            break;
+        }
+        case 'del-manor-bld': {
+            const bldPref = btn.dataset.bld || '';
+            const bid = btn.dataset.bid || '';
+            if (!bldPref) break;
+            C().callGenericPopup(`Снести постройку «${esc(bldPref)}» со двора Усадьбы и удалить её разделы из карточки?`, C().POPUP_TYPE.CONFIRM).then(ok => {
+                if (!ok) return;
+                mutate(st => {
+                    if (Array.isArray(st.map?.manorBuildings)) {
+                        st.map.manorBuildings = st.map.manorBuildings.filter(b => b.id !== bid && b.name.toLowerCase() !== bldPref.toLowerCase());
+                    }
+                    const manor = getManorEnt(st);
+                    if (manor?.a) {
+                        const low = bldPref.toLowerCase();
+                        for (const k of Object.keys(manor.a)) {
+                            const pref = k.split(/\s+\/\s+/)[0].trim().toLowerCase();
+                            if (pref === low) delete manor.a[k];
+                        }
+                    }
+                }).then(() => {
+                    if (mapSubTab === `bld:${bldPref}`) mapSubTab = 'yard';
+                    mapSel = null;
+                    renderMapModal();
+                    toast('info', `Постройка «${bldPref}» удалена`);
+                });
+            });
+            break;
+        }
         case 'pick-room': {
             const rid = btn.dataset.rid;
             const jump = btn.dataset.jump || '';
             const now = Date.now();
+            const isIntNow = cur.id.startsWith('int:');
             if (jump && lastMapTap.kind === 'room' && lastMapTap.id === rid && (now - lastMapTap.ts) < 480) {
                 lastMapTap = { kind: '', id: '', ts: 0 };
-                mapSubTab = jump;
+                if (jump === '__back__') {
+                    if (mapStack.length > 1) mapStack.pop();
+                } else {
+                    mapSubTab = jump;
+                }
                 mapSel = null;
                 renderMapModal();
                 break;
             }
             lastMapTap = { kind: 'room', id: rid, ts: now };
-            mapSel = { levelId: 'manor', sub: mapSubTab, kind: 'room', id: rid };
+            mapSel = { levelId: isIntNow ? cur.id : 'manor', sub: isIntNow ? '' : mapSubTab, kind: 'room', id: rid };
             updateMapSelectionUi();
             break;
         }
@@ -4674,8 +5408,7 @@ function startMapPan(ev, boardEl) {
         const dxSvg = ((e.clientX - sx) / rect.width) * vb.w;
         const dySvg = ((e.clientY - sy) / rect.height) * vb.h;
         const v = getMapView(key);
-        const limX = isKd ? 3600 : 340;
-        const limY = isKd ? 2800 : 240;
+        const { limX, limY } = mapPanLimitsFor(key);
         v.cx = clamp(startView.cx - dxSvg, MAP_VB_W / 2 - limX, MAP_VB_W / 2 + limX);
         v.cy = clamp(startView.cy - dySvg, MAP_VB_H / 2 - limY, MAP_VB_H / 2 + limY);
         applyMapViewLive();
@@ -9744,8 +10477,17 @@ function matchLocSectionInText(st, text) {
                     pos = lastHitPos(/сара[йяею]|(?:^|[^а-яё])сад[уае]?(?![а-яё])|грядк|стойк[еу]/i);
                     if (pos >= 0) score = 9;
                 } else {
-                    for (const w of subN.toLowerCase().match(/[а-яёa-z]{4,}/g) || []) testTokens.push(w);
-                    if (testTokens.length && testTokens.some(w => hasName(low, w))) { score = 7; pos = 0; }
+                    const tabHit = tab.length >= 3 && hasName(low, tab);
+                    const subClean = subN.toLowerCase();
+                    const subExact = subClean.length >= 3 && low.includes(subClean);
+                    for (const w of subClean.match(/[а-яёa-z]{4,}/g) || []) testTokens.push(w);
+                    const subTokHits = testTokens.filter(w => hasName(low, w)).length;
+                    const subNumM = /\d+/.exec(subClean);
+                    const numOk = !subNumM || new RegExp(`(?:№|#|комнат\\w*|палат\\w*|кабинет\\w*|спальн\\w*|этаж\\w*|\\s)0*${subNumM[0]}(?:[^0-9]|$)`, 'i').test(low);
+                    if (subExact && tabHit) { score = 14; pos = low.lastIndexOf(subClean); }
+                    else if (subExact) { score = 11; pos = low.lastIndexOf(subClean); }
+                    else if (tabHit && subTokHits > 0 && numOk) { score = 12; pos = 0; }
+                    else if (subTokHits > 0 && numOk) { score = 7; pos = 0; }
                 }
             } else {
                 if (/мастерск/i.test(tab)) { pos = lastHitPos(/мастерск/i); if (pos >= 0) score = 10; }
@@ -11756,7 +12498,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0.4</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.1</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -18642,7 +19384,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.4.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -18661,7 +19403,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -19701,6 +20443,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.0.4.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.1.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
