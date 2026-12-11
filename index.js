@@ -1,4 +1,4 @@
-// HW Engine v21.9.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.0.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -31,7 +31,8 @@ import { parseYmd, fmtYmd, collectCalendarEvents, renderCalendarHtml } from './m
 import { buildFloorsFromLocEnt, renderFloorPlanSvg } from './modules/floorplan.js';
 import { syncAudioEngine, stopAllAudio, resolveAutoAmbientUrl } from './modules/ambient.js';
 import { scheduleSaveChat, scheduleSaveMetadata } from './modules/save-queue.js';
-import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
+import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, archiveSaveAllV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
+import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
@@ -234,7 +235,7 @@ const DEFAULTS = {
     confirmAutoCreate: true, autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
-    recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: true, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: true, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
+    recall: true, recallMax: 2600, embEnabled: true, embUrl: DEFAULT_EMB_URL, embModel: DEFAULT_EMB_MODEL, embKey: '', embMinSim: 0.36, embTopK: 8, embAiTags: true, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: true, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: true, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
     hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: true, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, наложить, наложил, вкладываю, вложить, вложил, вшиваю, вшить, вшил, вешаю, повесить, наделяю, наделить, наделил, закладываю, заложить, вплетаю, вплести, дарую, даровать, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способност, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, зачаровать, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
@@ -7370,7 +7371,8 @@ function computePromptStats(st, force = false) {
         const cut = cutPoint(list.length);
         const rules = staticNarratorRules();
         const memRaw = chronicleText(st, cut);
-        const mem = memRaw ? (memRaw + recallText(list)) : '';
+        const recTxt = recallText(list, st);
+        const mem = [memRaw, recTxt].filter(Boolean).join('\n');
         const stateTxt = narratorText(st, list);
         const styleTxt = povText(list);
         const dirTxt = [directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '', oocBriefPromptForNarrator(C().chatMetadata), pendingFateRoll?.promptText || '', sub(notesPromptForNarrator(C().chatMetadata))].filter(Boolean).join('\n');
@@ -7754,7 +7756,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
 
     const staticProtocol = `\n\n=== ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ И ПРАВИЛА ПОЛЕЙ ===\n${tpl}`
         + `\n\n=== ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
-        + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "map":{...}, "grimoire_add":[...], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[...], "log_imp":1-5}. Пустые разделы не включай.`
+        + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "map":{...}, "grimoire_add":[...], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[...], "log_imp":1-5, "log_tags":["тег1","тег2","тег3"]}. Пустые разделы не включай.`
         + `\n1) ВРЕМЯ ("time"): сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м).`
         + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (один = []).`
         + `\n3) ТАЙМЕРЫ ("timers"): ставь в "set" для [ВРЕМЕННО]/[ЭФФЕКТ], договорённостей, встреч и возвращений (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй этапы из "fx". На КАЖДОМ ходе проверяй АКТИВНЫЕ ТАЙМЕРЫ: если событие уже произошло раньше срока, отменено или перенесено — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Название"]}.`
@@ -7765,7 +7767,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n   СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n${grimoireClassificationGuide()}`
         + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
         + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests".` : '')
-        + `\n8) ПАМЯТЬ И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели) и "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва). Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
+        + `\n8) ПАМЯТЬ, АРХИВ v3 И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели), "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва)${s.embAiTags !== false ? ' и "log_tags" (3–6 смысловых тегов/синонимов в начальной форме для семантического Архива v3, например ["кинжал","клятва","подвал","сделка"])' : ''}. Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
         + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '')
         + `\n9) ТОЧНОСТЬ ПОЛЕЙ И ШАБЛОНОВ (ОБЯЗАТЕЛЬНО): меняй и заполняй ТОЛЬКО точные названия полей из карточки/шаблона, строго соблюдая инструкцию в скобках каждого поля (формат, стиль, шкалы [min..max]). В накопительных полях («Установки и внушения», «Информированность», «Сознание и планы», «Экипировка», списки) добавляй новое через {"append":"..."} — НЕ перезаписывай и НЕ стирай старые записи!`
         + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"): на каждом ходе проверяй «ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ». Если в сцене появился новый названный персонаж, созданный способностью голем/существо, новая посещённая/упомянутая локация или значимый предмет/записка/книга/список, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», ОБЯЗАТЕЛЬНО создай его в "create":[{"name":"...","template":"Точное название шаблона","group":"Точная группа шаблона","attributes":{...}}], заполнив ВСЕ поля шаблона по тексту хода.`;
@@ -8315,7 +8317,7 @@ function applyPatch(st, p, opt = {}) {
         applyMapPatch(st, p.map);
     }
     syncMapFromState(st);
-    ingestLogEntryV2(st, p, opt, { findEnt });
+    info.logEntry = ingestLogEntryV2(st, p, opt, { findEnt });
     return info;
 }
 const hashOf = (m) => { const t = String(m?.mes ?? ''); return `${t.length}:${t.slice(0, 32)}:${t.slice(-32)}`; };
@@ -8347,21 +8349,35 @@ function sameWord(a, b) {
     while (k < m && a[k] === b[k]) k++;
     return k >= Math.max(3, m - 2);
 }
-async function archiveAdd(entries) {
+async function archiveAdd(entries, opt = {}) {
     const c = C();
-    if (!c.chatMetadata) return;
-    await archiveAddV2(c.chatMetadata, entries);
+    if (!c.chatMetadata || !Array.isArray(entries) || !entries.length) return [];
+    const added = await archiveAddV2(c.chatMetadata, entries, opt);
     scheduleSaveMetadata(C);
+    const ec = resolveEmbConfig(cfg());
+    if (ec.ready && added.length && !opt.skipEmbed) {
+        ensureEmbeddingsForEntries(added, cfg()).catch(e => console.warn('[HW] Archive v3 background embed:', e?.message || e));
+    }
+    return added;
 }
-function recallList(list) {
+function recallList(list, stOverride = null, opt = {}) {
     const c = C(), s = cfg();
-    if (!s.memory || !s.recall) return [];
-    const st = findState().state;
-    return recallListV2(c.chatMetadata, list || c.chat || [], st, { stripNarr, sub, wordsOf, sameWord, recallMax: s.recallMax });
+    if (!s.recall) return [];
+    const st = stOverride || findState().state;
+    const arc = getArchiveSync(c.chatMetadata);
+    if (!arc.length) return [];
+    return hybridRecallV3(arc, list || c.chat || [], st, s, {
+        stripNarr,
+        sub,
+        queryText: opt.queryText || '',
+        queryVec: opt.queryVec || null,
+        isManualSearch: !!opt.isManualSearch,
+    });
 }
-function recallText(list) {
-    const r = recallList(list);
-    return r.length ? sub('\n[АРХИВ ХРОНИКИ (Recall v2) — подробные записи о прошлом, всплывшие по участникам, локации и упоминаниям. Это БЫЛО; учитывай, не пересказывая.]\n' + r.map(x => `• ${stamp(x.t)}${x.pin ? ' ★' : ''} — ${x.s}`).join('\n')) : '';
+function recallText(list, stOverride = null, opt = {}) {
+    const st = stOverride || findState().state;
+    const r = recallList(list, st, opt);
+    return r.length ? formatArchiveRecallForNarratorV3(r, st, { stamp, sub }) : '';
 }
 async function consolidate(st) {
     const s = cfg();
@@ -8680,7 +8696,28 @@ async function doUpdate(idx) {
     let arc = [];
     try { arc = await consolidate(st); } catch (e) { console.warn('[HW] хроника не сжата, повторю позже', e); }
     if (stale()) return;
-    await archiveAdd(arc);
+    if (arc.length) await archiveAdd(arc, { truncateFromMinIdx: false });
+    if (cfg().recall) {
+        const liveQ = extractLiveQuoteFromTurn(userText, stripNarr(msg.mes), 260);
+        const turnEntry = info.logEntry
+            ? { ...info.logEntry, q: liveQ }
+            : {
+                id: `arc_m${coreIdx}`,
+                t: st.time,
+                i: coreIdx,
+                s: (typeof patch?.log === 'string' && patch.log.trim()) ? patch.log.trim() : `${userText ? userText.slice(0, 120) + ' — ' : ''}${stripNarr(msg.mes).slice(0, 220)}`,
+                q: liveQ,
+                who: Array.isArray(st.here) ? st.here.slice(0, 6) : [],
+                tags: Array.isArray(patch?.log_tags) ? patch.log_tags.slice(0, 8) : [],
+                imp: clamp(Number(patch?.log_imp) || 2, 1, 5),
+                pin: !!patch?.log_pin,
+                loc: st.loc || '',
+                src: 'turn',
+            };
+        if (turnEntry.s && turnEntry.s.trim().length >= 10) {
+            await archiveAdd([turnEntry]);
+        }
+    }
     const prevBefore = findState(idx).state;
     pushUndoSnapshot(chatId, idx, prevBefore, msg.extra?.hw_sugs, 'Учёт хода');
     stripPersistedMapPlans(st);
@@ -8812,13 +8849,30 @@ async function interceptor(chat, _ctxSize, _abort, type) {
             } else cut = 0;
         }
         await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2500))]);
+        let queryVec = null;
+        let sceneQuery = '';
+        if (cfg().recall) {
+            const arcList = await hydrateArchiveAsync(c.chatMetadata);
+            const ec = resolveEmbConfig(cfg());
+            if (ec.ready && arcList.length) {
+                sceneQuery = buildSceneArchiveQuery(list, st, { stripNarr, sub });
+                await Promise.race([
+                    Promise.all([
+                        hydrateVectorsForEntries(arcList, ec.model),
+                        getQueryEmbeddingCached(sceneQuery, cfg(), 3000).then(v => { queryVec = v; }),
+                    ]),
+                    new Promise(r => setTimeout(r, 3200)),
+                ]);
+            }
+        }
         const rulesTxt = staticNarratorRules();
         const stateTxt = narratorText(st, list);
         const styleTxt = type === 'quiet' ? '' : povText(list);
         const memBase = chronicleText(st, cut);
+        const recTxt = cfg().recall ? recallText(list, st, { queryText: sceneQuery, queryVec }) : '';
         const budget = Math.max(0, Number(cfg().tokenBudget) || 0);
-        let memFull = memBase ? (memBase + recallText(list)) : '';
-        if (budget > 0 && memBase && (estimateTokens(rulesTxt) + estimateTokens(stateTxt) + estimateTokens(memFull) + estimateTokens(styleTxt)) > budget) {
+        let memFull = [memBase, recTxt].filter(Boolean).join('\n');
+        if (budget > 0 && memBase && recTxt && (estimateTokens(rulesTxt) + estimateTokens(stateTxt) + estimateTokens(memFull) + estimateTokens(styleTxt)) > budget) {
             memFull = memBase; // при превышении бюджета сначала убираем архивный recall
         }
         const stDepth = Number(cfg().depth) || 1;
@@ -11206,7 +11260,7 @@ function tokenStatsDialog() {
     const blocks = {
         hw_rules: staticNarratorRules(),
         hw_state: narratorText(st, list),
-        hw_mem: memBase ? (memBase + recallText(list)) : '',
+        hw_mem: [memBase, recallText(list, st)].filter(Boolean).join('\n'),
         hw_style: povText(list),
         hw_director: directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '',
         hw_ooc_brief: oocBriefPromptForNarrator(c.chatMetadata),
@@ -11614,7 +11668,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.9.1</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.0</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -15272,10 +15326,14 @@ async function helpDialog() {
 }
 async function memoryDialog(initTab = 'days') {
     const c = C();
-    await hydrateArchiveAsync(c.chatMetadata);
+    const _initArc = await hydrateArchiveAsync(c.chatMetadata);
+    const _initEc = resolveEmbConfig(cfg());
+    if (_initEc.ready && _initArc.length) await hydrateVectorsForEntries(_initArc, _initEc.model);
     let tab = initTab;
     let pageLimit = 50;
     let query = '';
+    let semResults = null;
+    let aiEnrichOnIndex = false;
     const root = document.createElement('div');
     root.className = 'hw-aside hw-mem-hub';
 
@@ -15318,19 +15376,53 @@ async function memoryDialog(initTab = 'days') {
                 }).join('') || `<tr><td colspan='3'><i>Записей нет.</i></td></tr>`) + `</table>`
                 + (allLogs.length > pageLimit ? `<button type='button' class='menu_button' data-mact2='more' style='margin-top:8px'>Показать ещё (${allLogs.length - pageLimit})</button>` : '');
         } else {
-            const allArc = arc.slice().reverse().filter(x => !q || String(x.s || '').toLowerCase().includes(q));
-            const vis = allArc.slice(0, pageLimit);
-            body = `<p class='hw-ed-note'>В архиве (gzip): <b>${arc.length}</b> записей (лимит 15 000). Recall v2 сейчас подгружает: <b>${rec.length}</b>.</p>`
-                + (rec.length ? `<details class='hw-group' style='margin-bottom:8px'><summary>Сейчас всплывают в промпт (${rec.length})</summary><table>${rec.map(x => `<tr><td style='white-space:nowrap'>${esc(stamp(x.t))}</td><td>${esc(sub(x.s))}</td></tr>`).join('')}</table></details>` : '')
-                + `<input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Поиск по всему архиву…'>`
-                + `<table>` + (vis.map(x => `<tr><td style='white-space:nowrap'>${esc(stamp(x.t))}</td><td>${esc(sub(x.s))}</td></tr>`).join('') || `<tr><td colspan='2'><i>Архив пуст.</i></td></tr>`) + `</table>`
-                + (allArc.length > pageLimit ? `<button type='button' class='menu_button' data-mact2='more' style='margin-top:8px'>Показать ещё (${allArc.length - pageLimit})</button>` : '');
+            const ec = resolveEmbConfig(cfg());
+            const vecCount = countVectorsInMem(arc, ec.model);
+            const modeBadge = ec.ready
+                ? `<span class='hw-mx-tag scene'><i class='fa-solid fa-microchip'></i> ${esc(ec.model)} + BM25</span>`
+                : `<span class='hw-ws-bdg'>BM25 + концепт-теги (без API-ключа)</span>`;
+            const listSrc = Array.isArray(semResults) ? semResults : arc.slice().reverse().filter(x => !q || `${x.s || ''} ${x.q || ''} ${(x.tags || []).join(' ')} ${(x.who || []).join(' ')}`.toLowerCase().includes(q));
+            const vis = listSrc.slice(0, pageLimit);
+            const renderArcRow = (x) => {
+                const realIdx = arc.findIndex(a => (x.id && a.id === x.id) || a === x);
+                const simChip = Number.isFinite(x._sim) && x._sim > 0 ? `<span class='hw-mx-tag scene' title='Косинусное сходство эмбеддинга'>cos ${Math.round(x._sim * 100)}%</span> ` : '';
+                const tagsHtml = Array.isArray(x.tags) && x.tags.length ? `<div style='margin-top:3px'>${x.tags.map(tg => `<span class='hw-ws-bdg'>#${esc(tg)}</span>`).join(' ')}</div>` : '';
+                const whoHtml = Array.isArray(x.who) && x.who.length ? `<small style='color:#8ad3ff;display:block'>Свидетели: ${esc(x.who.map(firstWord).join(', '))}</small>` : '';
+                const qHtml = x.q ? `<small style='color:var(--hw-dim);display:block;font-style:italic'>«${esc(sub(x.q))}»</small>` : '';
+                const dateCell = x.t ? esc(stamp(x.t)) : (x.src === 'mb' ? 'Memory_Chat' : 'Архив');
+                const actCell = realIdx >= 0
+                    ? `<button type='button' class='hw-nmem-btn${x.pin ? ' on' : ''}' data-mact2='arc-pin' data-i='${realIdx}' title='Закрепить запись в Архиве'>★</button><button type='button' class='hw-nmem-btn' data-mact2='arc-del' data-i='${realIdx}' title='Удалить запись из Архива'>×</button>`
+                    : '';
+                return `<tr><td style='white-space:nowrap'>${dateCell}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${simChip}${esc(sub(x.s))}${qHtml}${whoHtml}${tagsHtml}</td><td style='white-space:nowrap'>${actCell}</td></tr>`;
+            };
+            body = `<div class='hw-diff-card' style='margin-bottom:8px'>`
+                + `<div class='hw-diff-hd'><b>Архив v3 (gzip + IndexedDB)</b> ${modeBadge}</div>`
+                + `<div class='hw-diff-row'>Записей в архиве: <b>${arc.length}</b> · Векторов в браузере (IndexedDB): <b>${vecCount} / ${arc.length}</b> · Всплывает в текущий ход: <b>${rec.length}</b></div>`
+                + `<div class='hw-ed-scnbar' style='margin-top:6px'>`
+                + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
+                + `<button type='button' class='menu_button' data-mact2='arc-idx-mb' title='Импортировать все главы подключённой книги Memory_Chat в Архив v3 и векторизовать'><i class='fa-solid fa-book'></i> Импорт Memory_Chat</button>`
+                + `<button type='button' class='menu_button' data-mact2='arc-embed-all' title='Посчитать недостающие векторы (${esc(ec.model)}) в IndexedDB'><i class='fa-solid fa-brain'></i> Досчитать векторы (${Math.max(0, arc.length - vecCount)})</button>`
+                + `</div>`
+                + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-m-aienrich='1'${aiEnrichOnIndex ? ' checked' : ''}> При индексации чата сжимать факты и подбирать смысловые теги через техмодель (глубже, но дольше)</label>`
+                + `</div>`
+                + (rec.length ? `<details class='hw-group' style='margin-bottom:8px'><summary>Сейчас всплывают в промпт рассказчика (${rec.length})</summary><table>${rec.map(renderArcRow).join('')}</table></details>` : '')
+                + `<div class='flex-container' style='gap:6px;align-items:center;margin-bottom:6px'>`
+                + `<input class='text_pole hw-ws-inp' style='margin:0;flex:1' data-mq='1' value='${esc(query)}' placeholder='Семантический или текстовый поиск по архиву (например: кому отдал ключ)…'>`
+                + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-sem-search' style='margin:0;white-space:nowrap'><i class='fa-solid fa-magnifying-glass'></i> По смыслу</button>`
+                + (semResults ? `<button type='button' class='menu_button' data-mact2='arc-sem-clear' style='margin:0'>Сброс</button>` : '')
+                + `</div>`
+                + (semResults ? `<p class='hw-ed-note'>Результаты семантического поиска (${ec.ready ? esc(ec.model) + ' + BM25' : 'BM25 + теги'}): найдено <b>${semResults.length}</b>.</p>` : '')
+                + `<table>` + (vis.map(renderArcRow).join('') || `<tr><td colspan='3'><i>Архив пуст — нажмите «Проиндексировать чат» или «Импорт Memory_Chat».</i></td></tr>`) + `</table>`
+                + (listSrc.length > pageLimit ? `<button type='button' class='menu_button' data-mact2='more' style='margin-top:8px'>Показать ещё (${listSrc.length - pageLimit})</button>` : '');
         }
         root.innerHTML = `<h3><i class='fa-solid fa-book-open'></i> Многослойная память и Хроника</h3>${tabsBar}<div class='hw-mem-body'>${body}</div>`;
     };
 
+    root.addEventListener('change', (ev) => {
+        if (ev.target?.dataset?.mAienrich) aiEnrichOnIndex = !!ev.target.checked;
+    });
     root.addEventListener('input', (ev) => {
-        if (ev.target?.dataset?.mq) { query = ev.target.value; pageLimit = 50; draw(); }
+        if (ev.target?.dataset?.mq) { query = ev.target.value; semResults = null; pageLimit = 50; draw(); }
     });
     root.addEventListener('click', async (ev) => {
         const tb = ev.target.closest('[data-mtab]');
@@ -15370,6 +15462,120 @@ async function memoryDialog(initTab = 'days') {
                 if (it.pin) addAnchor(st, it);
             });
             draw();
+        } else if (act === 'arc-pin') {
+            const arc = getArchiveSync(c.chatMetadata);
+            if (arc[idx]) {
+                arc[idx].pin = !arc[idx].pin;
+                await archiveSaveAllV2(c.chatMetadata, arc);
+                scheduleSaveMetadata(C);
+                draw();
+            }
+        } else if (act === 'arc-del') {
+            const arc = getArchiveSync(c.chatMetadata);
+            if (arc[idx]) {
+                arc.splice(idx, 1);
+                await archiveSaveAllV2(c.chatMetadata, arc);
+                scheduleSaveMetadata(C);
+                draw();
+            }
+        } else if (act === 'arc-sem-clear') {
+            semResults = null;
+            query = '';
+            draw();
+        } else if (act === 'arc-sem-search') {
+            const qNow = String(query || '').trim();
+            if (!qNow) { toast('info', 'Введите фразу или вопрос для семантического поиска'); return; }
+            b.disabled = true;
+            b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Ищу…`;
+            try {
+                const stNow = findState().state;
+                const arcNow = getArchiveSync(c.chatMetadata);
+                const ec = resolveEmbConfig(cfg());
+                let qVec = null;
+                if (ec.ready) {
+                    await hydrateVectorsForEntries(arcNow, ec.model);
+                    qVec = await getQueryEmbeddingCached(qNow, cfg(), 8000);
+                }
+                semResults = hybridRecallV3(arcNow, c.chat || [], stNow, cfg(), { stripNarr, sub, queryText: qNow, queryVec: qVec, isManualSearch: true });
+                draw();
+            } catch (e) {
+                toast('error', 'Ошибка поиска: ' + (e?.message || e));
+                draw();
+            }
+        } else if (act === 'arc-idx-chat') {
+            b.disabled = true;
+            b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Индексация…`;
+            try {
+                const stNow = findState().state;
+                const curArc = await hydrateArchiveAsync(c.chatMetadata);
+                const fresh = buildEntriesFromChatHistory(c.chat || [], stNow, curArc, { stripNarr, sub, hasName });
+                if (!fresh.length) {
+                    toast('info', 'Все сообщения чата уже есть в Архиве v3');
+                } else {
+                    if (aiEnrichOnIndex) {
+                        toast('info', `Обогащаю ${fresh.length} записей через техмодель (факты + смысловые теги)…`);
+                        await enrichArchiveEntriesWithTechAI(fresh, {
+                            callTech, parsePatch, sub,
+                            onProgress: (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> ИИ ${d}/${tot}…`; },
+                        });
+                    }
+                    await archiveAdd(fresh, { skipEmbed: true });
+                    const ec = resolveEmbConfig(cfg());
+                    if (ec.ready) {
+                        toast('info', `Считаю векторы (${ec.model}) для ${fresh.length} записей…`);
+                        const rEmb = await ensureEmbeddingsForEntries(fresh, cfg(), (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Векторы ${d}/${tot}…`; });
+                        toast('success', `Проиндексировано записей: ${fresh.length}, векторов (${ec.model}): ${rEmb.embedded}`);
+                    } else {
+                        toast('success', `Проиндексировано записей в Архив v3: ${fresh.length} (для векторного поиска укажите API-ключ в настройках)`);
+                    }
+                }
+                draw();
+            } catch (e) {
+                toast('error', 'Ошибка индексации чата: ' + (e?.message || e));
+                draw();
+            }
+        } else if (act === 'arc-idx-mb') {
+            b.disabled = true;
+            b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Загружаю…`;
+            try {
+                const mbList = await refreshMemoryBookCache(true);
+                if (!mbList.length) { toast('warning', 'Подключённая книга Memory_Chat пуста или не выбрана'); draw(); return; }
+                const stNow = findState().state;
+                const curArc = await hydrateArchiveAsync(c.chatMetadata);
+                const fresh = buildEntriesFromMemoryBook(mbList, curArc, stNow, { hasName });
+                if (!fresh.length) {
+                    toast('info', 'Все главы Memory_Chat уже проиндексированы в Архиве v3');
+                } else {
+                    await archiveAdd(fresh, { skipEmbed: true });
+                    const ec = resolveEmbConfig(cfg());
+                    if (ec.ready) {
+                        const rEmb = await ensureEmbeddingsForEntries(fresh, cfg(), (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Векторы ${d}/${tot}…`; });
+                        toast('success', `Импортировано глав Memory_Chat: ${fresh.length}, векторов: ${rEmb.embedded}`);
+                    } else {
+                        toast('success', `Импортировано глав Memory_Chat в Архив v3: ${fresh.length}`);
+                    }
+                }
+                draw();
+            } catch (e) {
+                toast('error', 'Ошибка импорта Memory_Chat: ' + (e?.message || e));
+                draw();
+            }
+        } else if (act === 'arc-embed-all') {
+            const ec = resolveEmbConfig(cfg());
+            if (!ec.apiKey) { toast('warning', 'Укажите API-ключ NanoGPT (в настройках Памяти или Медиа) для расчёта векторов'); return; }
+            b.disabled = true;
+            b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Считаю…`;
+            try {
+                const curArc = await hydrateArchiveAsync(c.chatMetadata);
+                const rEmb = await ensureEmbeddingsForEntries(curArc, { ...cfg(), embEnabled: true }, (d, tot) => {
+                    b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> ${d}/${tot}…`;
+                });
+                toast('success', `Векторы (${ec.model}) обновлены в IndexedDB: добавлено ${rEmb.embedded}, всего покрыто ${curArc.length}`);
+                draw();
+            } catch (e) {
+                toast('error', 'Ошибка векторизации: ' + (e?.message || e));
+                draw();
+            }
         }
     });
     draw();
@@ -17218,6 +17424,8 @@ function buildOocFullContext(st, c) {
         ? st.anchors.map((a, i) => `• #${i} [${stamp(a.t)}] (${(a.who || []).join(', ')}): ${a.s}`).join('\n')
         : 'нет';
     const logTxt = (st.log || []).slice(-10).map(x => `• [${stamp(x.t)}] (imp=${x.imp || 2}, who=${(x.who || []).join(',')}): ${x.s}`).join('\n') || 'нет';
+    const oocRec = recallList(null, st).slice(0, 4);
+    const oocArcTxt = oocRec.length ? ('\n\nРЕЛЕВАНТНЫЕ ЗАПИСИ АРХИВА v3:\n' + oocRec.map(x => `• [${x.t ? stamp(x.t) : 'Архив'}] ${x.s}${x.q ? ` | «${x.q.slice(0, 140)}»` : ''}`).join('\n')) : '';
     const mbBook = mbDetectBookName();
     const mbTxt = (mbBook && _mbPromptCache.book === mbBook && _mbPromptCache.entries.length)
         ? `Книга «${mbBook}» (глав: ${_mbPromptCache.entries.length}):\n` + _mbPromptCache.entries.slice(-4).map(en => `• ${en.title}: ${en.body.slice(0, 320)}`).join('\n')
@@ -17248,7 +17456,7 @@ function buildOocFullContext(st, c) {
         + `\n\n=== 3. КАРТОЧКИ МИРА (ПОЛНЫЕ + СКРЫТЫЕ ПОЛЯ + ЗНАНИЯ) ===\n${cardsTxt}`
         + `\n\n=== 4. ТРЕКЕР ЭФФЕКТОВ (fx), ТАЙМЕРЫ, ПОДВАЛ, КАРТА ===\nАКТИВНЫЕ FX:\n${fxTxt}\n\nТАЙМЕРЫ:\n${tmTxt}\n\nПОДВАЛ (cells): ${cellsTxt}\nКАРТА: ${mapTxt}`
         + `\n\n=== 5. БАЗА, ТАЙНЫ, СИМУЛЯЦИЯ, ТАКТИКА ===\nБАЗА: ${baseTxt}\nТАЙНЫ: ${secTxt}\nСИМУЛЯЦИЯ: ${simTxt}\nТАКТИКА: ${tacTxt}`
-        + `\n\n=== 6. ПАМЯТЬ, КАНОН, ЯКОРЯ, MEMORY_CHAT ===\nКАНОН МИРА:\n${loreTxt}\n\nЯКОРЯ:\n${ancTxt}\n\nПОСЛЕДНИЙ ЛОГ:\n${logTxt}\n\nMEMORY_CHAT:\n${mbTxt}`
+        + `\n\n=== 6. ПАМЯТЬ, КАНОН, ЯКОРЯ, MEMORY_CHAT ===\nКАНОН МИРА:\n${loreTxt}\n\nЯКОРЯ:\n${ancTxt}\n\nПОСЛЕДНИЙ ЛОГ:\n${logTxt}${oocArcTxt}\n\nMEMORY_CHAT:\n${mbTxt}`
         + `\n\n=== 7. ЗАМЕТКИ, РЕЖИССЁР, НАСТРОЙКИ ДВИЖКА ===\nБЛОКНОТ ИГРОКА: ${notesTxt}\nРЕЖИССЁРСКАЯ ЗАМЕТКА: ${dirTxt}\nАКТИВНЫЙ БРИФИНГ РАССКАЗЧИКУ (hw_ooc_brief): ${obTxt}\nНАСТРОЙКИ: ${JSON.stringify(safeCfg)}`
         + `\n\n=== 8. ПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА ===\n${histTxt}`;
 }
@@ -18050,7 +18258,7 @@ const BINDS = [
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
-    ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
+    ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_emben', 'embEnabled', 'b'], ['#hw_embaitags', 'embAiTags', 'b'], ['#hw_emburl', 'embUrl', 's'], ['#hw_embmodel', 'embModel', 's'], ['#hw_embkey', 'embKey', 's'], ['#hw_embminsim', 'embMinSim', 'n'], ['#hw_embtopk', 'embTopK', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
 ];
 function fillProfiles() {
@@ -18111,7 +18319,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.9.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.0.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -18130,7 +18338,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.9.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -18238,11 +18446,30 @@ function buildDom() {
               <h4>Долгая память HW Engine</h4>
               <label class='checkbox_label'><input type='checkbox' id='hw_memory'> Вести хронику (отключите, если используете Memory Books, чтобы не дублировать память)</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_autorecap'> Показывать сводку «Ранее в истории» при возвращении в старый чат</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_recall'> Архив подробностей (Recall v2)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_recall'> <b>Архив v3 (гибридная семантическая память)</b> — работает даже при выключенной Хронике, полностью заменяет Vector Storage без нагрузки на сервер</label>
               <div class='flex-container'>
                 <div class='flex1'><label for='hw_keep'>Дословно последних ходов (0 = все)</label><input type='number' id='hw_keep' class='text_pole' min='0' max='400'></div>
-                <div class='flex1'><label for='hw_recallmax'>Лимит символов архива</label><input type='number' id='hw_recallmax' class='text_pole' min='300' max='8000' step='100'></div>
+                <div class='flex1'><label for='hw_recallmax'>Лимит символов архива</label><input type='number' id='hw_recallmax' class='text_pole' min='400' max='10000' step='100'></div>
                 <div class='flex1'><label for='hw_tokbudget'>Бюджет токенов движка (0 = без лимита)</label><input type='number' id='hw_tokbudget' class='text_pole' min='0' max='32000' step='250'></div>
+              </div>
+              <h4>ИИ-эмбеддинги Архива v3 (Qwen3-Embedding-8B / OpenAI-API → IndexedDB)</h4>
+              <datalist id='hw_embmodels_dl'><option value='Qwen/Qwen3-Embedding-8B'><option value='Qwen/Qwen3-Embedding-4B'><option value='Qwen/Qwen3-Embedding-0.6B'><option value='BAAI/bge-m3'><option value='text-embedding-3-large'><option value='text-embedding-3-small'><option value='gemini-embedding-001'></datalist>
+              <label class='checkbox_label'><input type='checkbox' id='hw_emben'> Включить векторный поиск через ИИ-эмбеддинги (векторы хранятся в IndexedDB браузера, 0 байт в .jsonl)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_embaitags'> Генерировать смысловые теги (<code>log_tags</code>) и живые цитаты на каждом ходе (без лишних запросов)</label>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_emburl'>Endpoint API эмбеддингов</label><input type='text' id='hw_emburl' class='text_pole' placeholder='https://api.nano-gpt.com/api/v1/embeddings'></div>
+                <div class='flex1'><label for='hw_embmodel'>Модель эмбеддингов</label><input type='text' id='hw_embmodel' list='hw_embmodels_dl' class='text_pole' placeholder='Qwen/Qwen3-Embedding-8B'></div>
+              </div>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_embkey'>API-ключ (пусто = ключ NanoGPT из «Медиа»)</label><input type='password' id='hw_embkey' class='text_pole' placeholder='пусто = использовать ключ NanoGPT'></div>
+                <div style='width:125px'><label for='hw_embminsim'>Порог сходства</label><input type='number' id='hw_embminsim' class='text_pole' min='0.15' max='0.85' step='0.02'></div>
+                <div style='width:105px'><label for='hw_embtopk'>Макс. записей</label><input type='number' id='hw_embtopk' class='text_pole' min='2' max='20' step='1'></div>
+              </div>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_arc_open'><i class='fa-solid fa-database'></i> Открыть Архив v3 и индексацию</button>
+                <button type='button' class='menu_button' id='hw_btn_emb_test'><i class='fa-solid fa-plug-circle-check'></i> Тест Qwen3 Embedding</button>
+                <button type='button' class='menu_button' id='hw_btn_emb_models'><i class='fa-solid fa-cloud-arrow-down'></i> Модели NanoGPT</button>
+                <button type='button' class='menu_button' id='hw_btn_emb_clear'><i class='fa-solid fa-trash-can'></i> Очистить кэш векторов</button>
               </div>
             </section>
 
@@ -18381,6 +18608,35 @@ function buildDom() {
         refreshAll();
     });
     $('#hw_btn_memory').on('click', () => { closeStudioModal(); memoryDialog(); });
+    $('#hw_btn_arc_open').on('click', () => { closeStudioModal(); memoryDialog('arc'); });
+    $('#hw_btn_emb_models').on('click', async () => {
+        const ec = resolveEmbConfig(cfg());
+        try {
+            const list = await fetchEmbeddingModelsList(ec.url, ec.apiKey);
+            const dl = document.getElementById('hw_embmodels_dl');
+            if (dl) dl.innerHTML = list.map(m => `<option value='${esc(m)}'>`).join('');
+            toast('success', `Загружено моделей эмбеддингов: ${list.length}`);
+        } catch (e) {
+            toast('info', 'Используется встроенный список моделей (' + EMBEDDING_MODELS.length + ' шт.)');
+        }
+    });
+    $('#hw_btn_emb_test').on('click', async () => {
+        const ec = resolveEmbConfig(cfg());
+        if (!ec.apiKey) { toast('warning', 'Укажите API-ключ в поле «API-ключ» (или в «Прямой ключ NanoGPT» во вкладке Медиа)'); return; }
+        toast('info', `Проверяю ${ec.model}…`);
+        try {
+            const vecs = await fetchEmbeddingsBatch(['Тестовая проверка памяти HW Engine Archive v3'], { url: ec.url, model: ec.model, apiKey: ec.apiKey, isQuery: true, timeoutMs: 12000 });
+            if (vecs[0]?.length) toast('success', `Подключение успешно! Модель ${ec.model}, размерность вектора: ${vecs[0].length}`);
+            else throw new Error('пустой вектор');
+        } catch (e) {
+            toast('error', 'Ошибка теста эмбеддингов: ' + (e?.message || e));
+        }
+    });
+    $('#hw_btn_emb_clear').on('click', async () => {
+        if (!await C().callGenericPopup('Очистить кэш векторов в IndexedDB браузера? Текстовый архив чата при этом НЕ удаляется, векторы можно пересчитать заново.', C().POPUP_TYPE.CONFIRM)) return;
+        await clearVectorDb();
+        toast('success', 'Кэш векторов IndexedDB очищен');
+    });
     $('#hw_btn_mbfix').on('click', () => { closeStudioModal(); memoryBooksRepairDialog(); });
     $('#hw_btn_portraits').on('click', portraitsForAll);
     $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await scheduleSaveMetadata(C); applyBg(); });
@@ -19018,7 +19274,7 @@ function bindEvents() {
     const { eventSource, eventTypes } = C();
     bindEdgeSwipeGestures();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).catch(() => {}); refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -19119,9 +19375,9 @@ jQuery(async () => {
         ensureVectorHook();
         syncSettingsUi();
         syncMobileUi();
-        hydrateArchiveAsync(C().chatMetadata).catch(() => {});
+        hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.9.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.0.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
