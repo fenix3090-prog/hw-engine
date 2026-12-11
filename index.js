@@ -1,4 +1,4 @@
-// HW Engine v21.3.7 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.5 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -228,10 +228,10 @@ const HUD_TOOL_DEFS = [
     { id: 'settings', label: 'Настройки движка', icon: 'fa-gear' },
 ];
 const DEFAULTS = {
-    enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 3500, depth: 1, tab: 'player', optOpen: false, optAutoFold: true,
+    enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 4800, depth: 1, tab: 'player', optOpen: false, optAutoFold: true,
     memory: true, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
     pov: '3', heroAct: 'director', tense: 'auto', len: 'm', style: '',
-    autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
+    confirmAutoCreate: true, autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
     recall: true, recallMax: 2600, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: false, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: true, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: true, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', customRules: '',
@@ -1144,6 +1144,10 @@ function cfg() {
         es[EXT].sugTags = cur.join(', ');
         es[EXT]._sugV6 = true;
         es[EXT]._sugV12 = true;
+    }
+    if (!es[EXT]._maxTokV215) {
+        if (Number(es[EXT].maxTokens) === 3500) es[EXT].maxTokens = 4800;
+        es[EXT]._maxTokV215 = true;
     }
     return es[EXT];
 }
@@ -7073,12 +7077,19 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '') {
             val = val.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
         }
         if (eco && !withRules && val.length > 1100) val = val.slice(0, 1080) + '…';
-        if (withRules && !eco && a.meta.rule) ruleHints.push(`${a.name} — ${a.meta.rule}`);
-        if (withRules && a.meta.type === 'number' && a.meta.max != null) ruleHints.push(`${a.name} [${a.meta.min ?? 0}..${a.meta.max}]`);
+        if (withRules) {
+            if (a.meta.rule) {
+                const rClean = String(a.meta.rule).replace(/\s+/g, ' ').trim();
+                ruleHints.push(`${a.name}: ${eco ? rClean.slice(0, 150) : rClean}`);
+            }
+            if (a.meta.type === 'number' && a.meta.max != null) {
+                ruleHints.push(`${a.name} [число ${a.meta.min ?? 0}..${a.meta.max}]`);
+            }
+        }
         return `- ${a.name}: ${val}`;
     });
     if (omitted.length) lines.push(`- [Прочие разделы локации, сейчас вне сцены]: ${omitted.join(', ')}`);
-    if (ruleHints.length) lines.push(`(Схема полей — НЕ копировать в значения: ${ruleHints.join('; ')})`);
+    if (ruleHints.length) lines.push(`(Правила полей этой карточки — НЕ копировать в текст значений: ${ruleHints.join(' | ')})`);
     return `### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n${lines.join('\n')}`;
 }
 function briefOf(e) {
@@ -7115,7 +7126,7 @@ function staticNarratorRules() {
     const custom = String(s.customRules || '').trim();
     return sub('[HW ENGINE — ПРАВИЛА СЦЕНЫ (стабильный блок для кеширования промпта):\n'
         + 'Карточки мира ниже — каноничное состояние на данный момент: опирайся на них и не противоречь им. Карточки ведёт технический модуль — не выводи их в ответе.\n'
-        + '1) Анти-метагейминг и память диалогов — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали. Всё, что указано в «Подтверждённых знаниях» и «Личной памяти» NPC, персонаж ТВЁРДО ПОМНИТ: никогда не заставляй его повторно удивляться, забывать уточнения или заново сообщать то, о чём его уже поправляли.\n'
+        + '1) Активная память, Memory_Chat и анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали. Всё, что указано в главах «Памяти из Memory_Chat», «Недавних событиях сцены», «Подтверждённых знаниях» и «Личной памяти» NPC, персонажи ЕСТЕСТВЕННО ПОМНЯТ как свой прожитый опыт и активно учитывают в диалоге, решениях и реакциях БЕЗ необходимости напоминать им «вспомни». Никогда не заставляй NPC повторно удивляться или забывать то, что уже обсуждалось.\n'
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
         + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ И ДОПРОСОВ — NPC НЕ обвиняют {{user}}, НЕ намекают на его вину и НЕ засыпают вопросами вроде «Это твоих рук дело?», «Ты тут ни при чём?», «Не ты ли это подстроил?», «Что ты скрываешь?», если в сцене нет прямых, наблюдаемых улик против {{user}}. Скрытые силы и действия {{user}} выглядят для остальных естественно: обычные люди и близкие ищут бытовое объяснение или совпадение, а не подозревают {{user}}.\n' : '')
@@ -7163,6 +7174,156 @@ function computePromptStats(st, force = false) {
         return { rules: { chars: 0, tokens: 0 }, mem: { chars: 0, tokens: 0 }, state: { chars: 0, tokens: 0 }, style: { chars: 0, tokens: 0 }, director: { chars: 0, tokens: 0 }, totalChars: 0, totalTokens: 0, budget: 0 };
     }
 }
+const _mbPromptCache = { book: '', chatId: '', at: 0, entries: [], loading: false };
+function parseMemoryBookEntries(data) {
+    const rawEntries = Object.values(data?.entries || {}).filter(e => e && !e.disable && String(e.content || '').trim());
+    const parsed = rawEntries.map((e, idx) => {
+        const content = String(e.content || '').trim();
+        const title = String(e.comment || '').trim() || `Глава #${e.uid ?? idx + 1}`;
+        const mEnd = /STMB_end\s*:\s*(\d+)/i.exec(content) || /(\d+)\s*[-–]\s*(\d+)/.exec(title);
+        const endMsg = mEnd ? Number(mEnd[2] || mEnd[1]) : (Number(e.order) || idx);
+        const cleanBody = content
+            .replace(/<!--[\s\S]*?-->/g, '')
+            .replace(/^\s*STMB_(?:start|end|branch|id)\s*:.*$/gim, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        const keys = Array.isArray(e.key) ? e.key.map(k => String(k || '').trim()).filter(Boolean) : [];
+        return { uid: e.uid ?? idx, title, endMsg, body: cleanBody, keys };
+    }).filter(x => x.body.length >= 12);
+    parsed.sort((a, b) => (a.endMsg - b.endMsg) || (Number(a.uid) - Number(b.uid)));
+    return parsed;
+}
+async function refreshMemoryBookCache(force = false) {
+    const c = C();
+    const book = mbDetectBookName();
+    const chatId = String(c.getCurrentChatId?.() || '');
+    if (!book) {
+        _mbPromptCache.book = '';
+        _mbPromptCache.entries = [];
+        return [];
+    }
+    const now = Date.now();
+    if (!force && _mbPromptCache.book === book && _mbPromptCache.chatId === chatId && (now - _mbPromptCache.at) < 45000) {
+        return _mbPromptCache.entries;
+    }
+    if (_mbPromptCache.loading) return _mbPromptCache.entries;
+    _mbPromptCache.loading = true;
+    try {
+        const data = await mbFetchBook(book);
+        _mbPromptCache.book = book;
+        _mbPromptCache.chatId = chatId;
+        _mbPromptCache.at = Date.now();
+        _mbPromptCache.entries = parseMemoryBookEntries(data);
+    } catch (_) {
+        // ignore if book temporarily unavailable
+    } finally {
+        _mbPromptCache.loading = false;
+    }
+    return _mbPromptCache.entries;
+}
+function memoryBookPromptForNarrator(st, list, sceneText) {
+    const book = mbDetectBookName();
+    if (!book) return '';
+    const chatId = String(C().getCurrentChatId?.() || '');
+    if (_mbPromptCache.book !== book || _mbPromptCache.chatId !== chatId || (Date.now() - _mbPromptCache.at) > 45000) {
+        refreshMemoryBookCache(false);
+    }
+    const entries = _mbPromptCache.book === book ? _mbPromptCache.entries : [];
+    if (!entries.length) return '';
+
+    const sceneLow = `${sceneText || ''} ${st?.loc || ''}`.toLowerCase();
+    const qStems = new Set(wordsOf(sub(sceneLow)).map(w => stem(w)).filter(x => x.length >= 3));
+    const hereStems = new Set();
+    for (const nm of Array.isArray(st?.here) ? st.here : []) {
+        const stw = stem(nm);
+        if (stw.length >= 3) { qStems.add(stw); hereStems.add(stw); }
+    }
+    const locStem = stem(st?.loc || '');
+
+    // 1. Всегда берём 2 самые свежие главы из Memory_Chat для непрерывности сюжета
+    const recentChaps = entries.slice(-2);
+    const recentSet = new Set(recentChaps);
+
+    // 2. Плюс до 3 наиболее релевантных глав по полному тексту главы (участники сцены, локация, ключевые слова)
+    const scored = [];
+    for (const en of entries) {
+        if (recentSet.has(en)) continue;
+        let score = 0;
+        const bodyLow = en.body.toLowerCase();
+        for (const k of en.keys) {
+            const kw = stem(k);
+            if (kw.length >= 3 && (sceneLow.includes(kw) || qStems.has(kw))) score += 3;
+        }
+        for (const hs of hereStems) {
+            if (bodyLow.includes(hs)) score += 4;
+        }
+        if (locStem.length >= 3 && bodyLow.includes(locStem)) score += 3;
+        const bodyStems = new Set(wordsOf(en.body).map(w => stem(w)));
+        for (const qs of qStems) {
+            if (bodyStems.has(qs)) score += 1;
+        }
+        if (score >= 3) scored.push({ en, score });
+    }
+    scored.sort((a, b) => (b.score - a.score) || (b.en.endMsg - a.en.endMsg));
+    const relChaps = scored.slice(0, 3).map(x => x.en);
+
+    const ordered = [...relChaps, ...recentChaps].sort((a, b) => a.endMsg - b.endMsg);
+    if (!ordered.length) return '';
+    const lines = ordered.map(en => {
+        const lim = recentSet.has(en) ? 680 : 460;
+        const snip = en.body.length > lim ? (en.body.slice(0, lim - 5).replace(/\s+\S*$/, '') + '…') : en.body;
+        return `• ${en.title}: ${snip}`;
+    });
+    return sub(`[ПАМЯТЬ ИЗ КНИГИ МИРА «${book}» — персонажи помнят эти события естественно и опираются на них в разговоре и поступках БЕЗ команды «вспомни»]\n` + lines.join('\n'));
+}
+function sceneBehaviorAnchorPrompt(st, fullEnts) {
+    const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
+    const allNpcs = (fullEnts || []).filter(e => !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
+    const presentNpcs = hereSet.size ? allNpcs.filter(e => hereSet.has(e.n)) : allNpcs.slice(0, 5);
+    if (!presentNpcs.length) return '';
+
+    const BINDING_TAG_RE = /^(?:ВНУШЕНИЕ|УСТАНОВКА|ЗАКЛАДКА|ПРИКАЗ|ЗАПРЕТ|ТРИГГЕР|РУНА|ПЕЧАТЬ|ПРОКЛЯТИЕ)$/i;
+    const rows = [];
+    for (const e of presentNpcs.slice(0, 6)) {
+        const parts = [];
+        const wv = String(e.a?.['Характер и мировоззрение'] || '').trim();
+        if (wv) parts.push(`границы: ${clampSentences(wv, 1, 145)}`);
+
+        const rawTags = [];
+        const seenT = new Set();
+        for (const val of Object.values(e.a || {})) {
+            const sv = String(val ?? '');
+            if (!sv.includes('[')) continue;
+            for (const tg of extractTags(normalizeBareTags(sv))) {
+                if (!BINDING_TAG_RE.test(tg.tag)) continue;
+                const key = `${tg.tag}|${tagEffectName(tg.short).toLowerCase()}`;
+                if (seenT.has(key)) continue;
+                seenT.add(key);
+                rawTags.push(`[${tg.tag}: ${clampSentences(tg.short, 1, 75)}]`);
+                if (rawTags.length >= 4) break;
+            }
+            if (rawTags.length >= 4) break;
+        }
+        if (rawTags.length) parts.push(`активные влияния: ${rawTags.join('; ')}`);
+
+        if (Array.isArray(e.knows) && e.knows.length) {
+            parts.push(`твёрдо знает: ${e.knows.slice(-3).join('; ')}`);
+        }
+        if (parts.length) rows.push(`• ${e.n} — ${parts.join(' | ')}`);
+    }
+    if (!rows.length) return '';
+    return sub('[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: удерживай границы характера, активные влияния/запреты и подтверждённые знания каждого присутствующего NPC]\n' + rows.join('\n'));
+}
+function recentLogPromptForNarrator(st) {
+    const logs = Array.isArray(st?.log) ? st.log : [];
+    if (!logs.length) return '';
+    const tail = logs.slice(-7);
+    const lines = tail.map(x => {
+        const whoStr = Array.isArray(x.who) && x.who.length ? ` (${x.who.map(firstWord).join(', ')})` : '';
+        return `• [${stamp(x.t)}]${whoStr}: ${x.s}`;
+    });
+    return sub('[НЕДАВНИЕ СОБЫТИЯ СЦЕНЫ — то, что только что произошло; персонажи это помнят и не забывают]\n' + lines.join('\n'));
+}
 function narratorText(st, list, compactLevel = 0) {
     const s = cfg();
     const eco = !!s.ecoMode;
@@ -7184,6 +7345,10 @@ function narratorText(st, list, compactLevel = 0) {
         const cellBlock = cellsPromptForNarrator(st);
         if (cellBlock) out += '\n\n' + cellBlock;
     }
+    const recentLogBlock = recentLogPromptForNarrator(st);
+    if (recentLogBlock) out += '\n\n' + recentLogBlock;
+    const mbBlock = compactLevel < 2 ? memoryBookPromptForNarrator(st, list, text) : '';
+    if (mbBlock) out += '\n\n' + mbBlock;
     const npcMemBlock = npcMemoryPromptForNarrator(st, full, { stamp, sub });
     if (npcMemBlock) out += '\n\n' + npcMemBlock;
     if (s.modLore !== false) {
@@ -7252,6 +7417,10 @@ function narratorText(st, list, compactLevel = 0) {
     }
     const grimRef = referencedGrimoireText(list, '', st, false);
     if (grimRef) out += '\n\n' + grimRef;
+    if (compactLevel < 2) {
+        const behAnchor = sceneBehaviorAnchorPrompt(st, full);
+        if (behAnchor) out += '\n\n' + behAnchor;
+    }
     const finalOut = sub(out);
     const budget = Math.max(0, Number(cfg().tokenBudget) || 0);
     if (budget > 0 && compactLevel < 2 && estimateTokens(finalOut) > budget * 0.65) {
@@ -7352,12 +7521,21 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     for (const e of st.ents) ((isImport || (forced && forced.has(e.n)) || inScene(e, text, st)) ? full : brief).push(e);
 
     // Статичную часть (шаблоны + протокол JSON) выносим в system, чтобы техмодель (DeepSeek/Claude/OpenAI) кэшировала префикс!
-    const tpl = S.creation_templates.map(t => eco
-        ? `• «${t.title}» → «${t.target_group}»${t.trigger ? ` (когда создавать: ${String(t.trigger).replace(/\s+/g, ' ').slice(0, 140)})` : ''}: ${t.attributes.map(a => a.name).join(', ')}`
-        : `• «${t.title}» → группа «${t.target_group}»${t.name_source ? ` (имя: ${t.name_source})` : ''}\n  Создавать: ${t.trigger}\n  Удалять: ${t.delete_trigger}\n  Поля: ` + t.attributes.map(a => `${a.name} (${a.rule})`).join('; ')
-    ).join('\n');
+    // Включаем правила полей и диапазоны шкал ВСЕГДА (даже в ecoMode), чтобы техмодель строго соблюдала инструкции заполнения!
+    const tpl = S.creation_templates.map(t => {
+        const fieldsSpec = (t.attributes || []).map(a => {
+            const parts = [];
+            if (a.type === 'number' && a.max != null) parts.push(`шкала ${a.min ?? 0}..${a.max}`);
+            if (a.rule) parts.push(String(a.rule).replace(/\s+/g, ' ').trim());
+            return parts.length ? `${a.name} (${parts.join('; ')})` : a.name;
+        }).join('; ');
+        return `• «${t.title}» → группа «${t.target_group}»${t.name_source ? ` (имя: ${t.name_source})` : ''}\n`
+            + `  Создавать: ${t.trigger || 'при появлении новой сущности этого типа'}\n`
+            + (t.delete_trigger ? `  Удалять: ${t.delete_trigger}\n` : '')
+            + `  Поля: ${fieldsSpec}`;
+    }).join('\n');
 
-    const staticProtocol = `\n\n=== ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ ===\n${tpl}`
+    const staticProtocol = `\n\n=== ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ И ПРАВИЛА ПОЛЕЙ ===\n${tpl}`
         + `\n\n=== ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
         + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "map":{...}, "grimoire_add":[...], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[...], "log_imp":1-5}. Пустые разделы не включай.`
         + `\n1) ВРЕМЯ ("time"): сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м).`
@@ -7368,7 +7546,9 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
         + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests".` : '')
         + `\n8) ПАМЯТЬ И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели) и "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва). Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
-        + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '');
+        + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '')
+        + `\n9) ТОЧНОСТЬ ПОЛЕЙ И ШАБЛОНОВ (ОБЯЗАТЕЛЬНО): меняй и заполняй ТОЛЬКО точные названия полей из карточки/шаблона, строго соблюдая инструкцию в скобках каждого поля (формат, стиль, шкалы [min..max]). В накопительных полях («Установки и внушения», «Информированность», «Сознание и планы», «Экипировка», списки) добавляй новое через {"append":"..."} — НЕ перезаписывай и НЕ стирай старые записи!`
+        + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"): на каждом ходе проверяй «ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ». Если в сцене появился новый названный персонаж, созданный способностью голем/существо, новая посещённая/упомянутая локация или значимый предмет/записка/книга/список, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», ОБЯЗАТЕЛЬНО создай его в "create":[{"name":"...","template":"Точное название шаблона","group":"Точная группа шаблона","attributes":{...}}], заполнив ВСЕ поля шаблона по тексту хода.`;
 
     const system = S.tracker_system + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА:\n' + (S.tracker_notes || []).map(n => `— ${n}`).join('\n') + staticProtocol;
 
@@ -7383,6 +7563,22 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     if (Array.isArray(prevPend) && prevPend.length) {
         user += `\n\nСРАБОТАВШИЕ СРОКИ К ЭТОМУ ХОДУ (обнови карточки, убери истёкшие [ВРЕМЕННО]/[ЭФФЕКТ]):\n`
             + prevPend.map(p => `• ${p.t}: ${p.d}`).join('\n');
+    }
+    if (!isImport) {
+        const trackerMemLines = [];
+        const recentLogs = Array.isArray(st.log) ? st.log.slice(-5) : [];
+        for (const lg of recentLogs) {
+            if (lg?.s) trackerMemLines.push(`• [${stamp(lg.t)}]: ${lg.s}`);
+        }
+        const curBook = mbDetectBookName();
+        if (curBook && _mbPromptCache.book === curBook && _mbPromptCache.entries.length) {
+            const lastChap = _mbPromptCache.entries[_mbPromptCache.entries.length - 1];
+            const snip = lastChap.body.length > 440 ? (lastChap.body.slice(0, 435).replace(/\s+\S*$/, '') + '…') : lastChap.body;
+            trackerMemLines.push(`• [Память ${curBook} · ${lastChap.title}]: ${snip}`);
+        }
+        if (trackerMemLines.length) {
+            user += `\n\n=== КОНТЕКСТ НЕДАВНИХ ХОДОВ И ПАМЯТИ (для сверки знаний и планов) ===\n` + trackerMemLines.join('\n');
+        }
     }
     // В экономном режиме не дублируем buildSyncLedger (все карточки в сцене и их ярлыки уже переданы выше!)
     if (!eco) {
@@ -7519,7 +7715,47 @@ function applyTextAppendRemove(oldStr, opObj) {
     }
     return cur;
 }
-function setAttr(ent, name, value, chg) {
+const CUMULATIVE_ATTR_RE = /^(?:установки и внушения|информированность|экипировка|инвентарь|сознание и планы|список|заметки|свойства)/i;
+const DISPEL_OR_LOSS_RE = /(?:снял|снят|развеял|развеян|отменил|отмен[её]н|удалил|удал[её]н|убрал|ист[её]к|истекл|спал[аои]?\s|сломал|сломан|сбросил|сброшен|уничтож|потерял|потерян|переодел|переоделась|раздел|разделась|отдал|выложил|забыл|ст[её]р)/i;
+
+function guardCumulativeOverwrite(fieldName, oldStr, newStr, guardOpt) {
+    const oldClean = String(oldStr ?? '').trim();
+    const newClean = String(newStr ?? '').trim();
+    if (!oldClean || !newClean || !guardOpt?.guardCumulative) return newClean;
+    const turnLow = String(guardOpt.turnText || '').toLowerCase();
+    const hasDispel = !!turnLow && DISPEL_OR_LOSS_RE.test(turnLow);
+    const hasExpired = !!guardOpt.hasExpired;
+
+    // 1. Защита накопительных полей (Установки, Информированность, Экипировка):
+    // если техмодель вместо {"append":"..."} прислала короткую строку с 1 новым пунктом — бережно дописываем к старому
+    if (CUMULATIVE_ATTR_RE.test(String(fieldName || '').trim()) && oldClean.length >= 110 && newClean.length < Math.round(oldClean.length * 0.48) && !hasDispel && !hasExpired) {
+        const probe = newClean.slice(0, Math.min(28, newClean.length)).toLowerCase();
+        if (probe && !oldClean.toLowerCase().includes(probe)) {
+            console.warn('[HW] Защита от перезаписи накопительного поля (переведено в append):', fieldName);
+            return applyTextAppendRemove(oldClean, { append: newClean });
+        }
+    }
+
+    // 2. Защита ярлыков [ТИП: ...]: не даём случайному перезаписыванию стирать постоянные ярлыки без отмены в тексте хода
+    const oldTags = extractTags(normalizeBareTags(oldClean));
+    if (oldTags.length && !hasDispel) {
+        let out = newClean;
+        const lowOut = () => out.toLowerCase();
+        for (const tg of oldTags) {
+            if (hasExpired && /^(?:ВРЕМЕННО|ЭФФЕКТ)$/i.test(tg.tag)) continue;
+            const probeA = tg.short.slice(0, 22).toLowerCase();
+            const probeB = tagEffectName(tg.short).slice(0, 18).toLowerCase();
+            const kept = (probeA.length >= 5 && lowOut().includes(probeA))
+                || (probeB.length >= 4 && lowOut().includes(probeB));
+            if (!kept && tg.raw) {
+                out = out ? `${out}\n${tg.raw}` : tg.raw;
+            }
+        }
+        return out;
+    }
+    return newClean;
+}
+function setAttr(ent, name, value, chg, guardOpt = null) {
     if (name === 'holder' || name === 'locKey') {
         const oldPos = `${ent.holder || ''}|${ent.locKey || ''}`;
         if (name === 'holder') {
@@ -7545,7 +7781,8 @@ function setAttr(ent, name, value, chg) {
         ent.a[name] = stripLeakedRuleMeta(applyTextAppendRemove(old, value));
     } else {
         const rawVal = (value !== null && typeof value === 'object') ? JSON.stringify(value) : String(value);
-        ent.a[name] = stripLeakedRuleMeta(rawVal);
+        const stripped = stripLeakedRuleMeta(rawVal);
+        ent.a[name] = guardOpt?.guardCumulative ? guardCumulativeOverwrite(name, old, stripped, guardOpt) : stripped;
     }
     if (chg && String(old ?? '') !== String(ent.a[name] ?? '')) (chg[ent.n] = chg[ent.n] || {})[name] = String(old ?? '').slice(0, 800);
 }
@@ -7623,6 +7860,7 @@ function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
     if (!ent || ent.p || !targetGroup) return false;
     const normTarget = normalizeGroupName(targetGroup) || targetGroup;
     const prevGroup = ent.g;
+    const prevTpl = ent.tpl || '';
     ent.g = normTarget;
     const isCharLike = normTarget === 'Characters' || normTarget === 'Спутники и творения';
     const tpl = findTemplateForGroup(normTarget, targetTplTitle);
@@ -7630,28 +7868,38 @@ function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
     if (tpl?.title) ent.tpl = tpl.title;
     else if (isCharLike) ent.tpl = findTemplateForGroup('Characters')?.title || 'Новый персонаж (NPC)';
 
-    const hasItemFields = ('Описание и свойства' in (ent.a || {})) || ('Владелец и место' in (ent.a || {}));
-    const lacksCharFields = isCharLike && attrDefs.some(a => !(a.name in (ent.a || {})));
-    if ((prevGroup === 'Предметы' || hasItemFields || lacksCharFields) && isCharLike && attrDefs.length) {
-        const oldDesc = String(ent.a?.['Описание и свойства'] || ent.a?.['Описание'] || '').trim();
-        const oldPlace = String(ent.a?.['Владелец и место'] || ent.a?.['Местоположение'] || '').trim();
+    if (attrDefs.length && (prevGroup !== normTarget || (targetTplTitle && prevTpl !== targetTplTitle) || isCharLike)) {
+        const oldEntries = Object.entries(ent.a || {});
+        const oldDesc = String(
+            ent.a?.['Описание и свойства']
+            || ent.a?.['Описание и возраст']
+            || ent.a?.['Описание']
+            || ent.a?.['Общее']
+            || oldEntries.map(([, v]) => String(v ?? '').trim()).find(v => v.length > 0)
+            || ''
+        ).trim();
+        const oldPlace = String(ent.a?.['Владелец и место'] || ent.a?.['Состояние и место'] || ent.a?.['Местоположение'] || '').trim();
         const nextA = {};
         for (const a of attrDefs) {
             nextA[a.name] = (a.name in (ent.a || {})) ? ent.a[a.name] : (a.value ?? '');
         }
-        for (const [k, v] of Object.entries(ent.a || {})) {
-            if (k !== 'Описание и свойства' && k !== 'Владелец и место' && !(k in nextA)) nextA[k] = v;
-        }
-        const descKey = Object.keys(nextA).find(k => /^(?:описание|внешност)/i.test(k)) || Object.keys(nextA)[0];
-        const placeKey = Object.keys(nextA).find(k => /^(?:состояние|место)/i.test(k));
+        const descKey = Object.keys(nextA).find(k => /^(?:описание|внешност|общее)/i.test(k)) || Object.keys(nextA)[0];
+        const placeKey = Object.keys(nextA).find(k => /^(?:состояние|владелец|место)/i.test(k));
         if (oldDesc && descKey && !String(nextA[descKey] || '').trim()) nextA[descKey] = oldDesc;
         if (oldPlace && placeKey && !String(nextA[placeKey] || '').trim()) nextA[placeKey] = oldPlace;
+        // Сохраняем непустые нестандартные поля, если они не являются пустыми заготовками старого шаблона
+        const genericOldKeys = new Set(['Описание и свойства', 'Владелец и место', 'Описание и возраст', 'Состояние и место', 'Общее']);
+        for (const [k, v] of oldEntries) {
+            const sv = String(v ?? '').trim();
+            if (sv && !genericOldKeys.has(k) && !(k in nextA)) nextA[k] = v;
+        }
         ent.a = nextA;
+    }
+    if (normTarget !== 'Предметы') {
         delete ent.holder;
         delete ent.locKey;
-        return true;
     }
-    return prevGroup !== normTarget;
+    return prevGroup !== normTarget || (!!targetTplTitle && prevTpl !== targetTplTitle);
 }
 function createEnt(st, name, tplName, group) {
     const normGrp = normalizeGroupName(group);
@@ -7703,12 +7951,34 @@ function applyPatch(st, p, opt = {}) {
         const ent = findEnt(st, cr.name) || make(cr.name, crTpl, crGrp);
         if (cr.holder !== undefined && ent.g === 'Предметы') setAttr(ent, 'holder', cr.holder, fresh.has(ent) ? null : chg);
         if (cr.locKey !== undefined && ent.g === 'Предметы') setAttr(ent, 'locKey', cr.locKey, fresh.has(ent) ? null : chg);
-        for (const [k, v] of Object.entries(cr.attributes || {})) setAttr(ent, k, v, fresh.has(ent) ? null : chg);
+        const entKeys = Object.keys(ent.a || {});
+        const fallbackField = entKeys.find(k => /^(?:описание|внешност|общее)/i.test(k)) || entKeys[0];
+        for (const [rawK, v] of Object.entries(cr.attributes || {})) {
+            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || rawK;
+            if (exactK in ent.a || !entKeys.length || ent.g === 'Локации') {
+                setAttr(ent, exactK, v, fresh.has(ent) ? null : chg);
+            } else if (fallbackField && String(v ?? '').trim()) {
+                setAttr(ent, fallbackField, { append: `${rawK}: ${String(v).trim()}` }, fresh.has(ent) ? null : chg);
+            }
+        }
     }
     for (const [name, attrs] of Object.entries(p.set || {})) {
         if (!attrs || typeof attrs !== 'object') continue;
-        const ent = findEnt(st, name) || make(name, 'Новый персонаж (NPC)');
-        for (const [k, v] of Object.entries(attrs)) setAttr(ent, k, v, fresh.has(ent) ? null : chg);
+        let ent = findEnt(st, name);
+        if (!ent) {
+            const attrKeys = Object.keys(attrs);
+            const looksLoc = attrKeys.some(k => /\s+\/\s+/.test(k) || /^(?:общее|расположение|облик и устав)$/i.test(k));
+            const looksItem = INANIMATE_ITEM_NAME_RE.test(name) || attrKeys.some(k => /^(?:владелец и место|описание и свойства)$/i.test(k));
+            if (looksLoc) ent = make(name, 'Новая локация', 'Локации');
+            else if (looksItem && !isAbilityCreatedCharacter(name, '', attrs, turnTxtLow)) ent = make(name, '', 'Предметы');
+            else ent = make(name, 'Новый персонаж (NPC)', 'Characters');
+        }
+        const entKeys = Object.keys(ent.a || {});
+        const attrGuard = opt.guardCumulative ? { guardCumulative: true, turnText: turnTxtLow, hasExpired: !!opt.hasExpired } : null;
+        for (const [rawK, v] of Object.entries(attrs)) {
+            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || rawK;
+            setAttr(ent, exactK, v, fresh.has(ent) ? null : chg, fresh.has(ent) ? null : attrGuard);
+        }
     }
     const DESTROY_CUE_RE = /(?:уничтож|сжег|сжёг|сожгл|сожжен|сожжён|сгорел|порвал|разорвал|разорван|сломал|сломан|разбил|разбит|выбросил|выкинул|выброшен|потерял|потерян|утерян|растворил|испарил|испепел|съел|съеден|выпил|выпит|израсходован|истрачен|продан|продал)/i;
     for (const name of Array.isArray(p.delete) ? p.delete : []) {
@@ -7903,6 +8173,131 @@ function collectChangedSugs(st) {
     }
     return out;
 }
+let _autoCreateConfirmOpen = false;
+async function confirmAutoCreatedEntitiesDialog(createdNames) {
+    const namesList = [...new Set((createdNames || []).map(x => String(x || '').trim()).filter(Boolean))];
+    if (!namesList.length || _autoCreateConfirmOpen) return;
+    const c = C();
+    const st0 = findState().state;
+    const ents0 = namesList.map(nm => st0.ents.find(e => e.n === nm)).filter(e => e && !e.p);
+    if (!ents0.length) return;
+
+    const availTpls = (S.creation_templates || []).filter(t => t && t.target_group !== 'Механики');
+    const tplOpts = availTpls.map((t, ti) => {
+        const ng = normalizeGroupName(t.target_group) || t.target_group;
+        return {
+            key: `tpl:${ti}`,
+            title: t.title,
+            group: ng,
+            label: `${t.title} → ${GROUP_TITLES[ng] || ng}`,
+        };
+    });
+    const extraGroups = [
+        ['Characters', 'Персонажи'],
+        ['Спутники и творения', 'Спутники и творения (Мир)'],
+        ['Предметы', 'Предметы'],
+        ['Локации', 'Локации'],
+        ['Quests', 'Задания (Мир)'],
+    ].filter(([gk]) => !tplOpts.some(o => o.group === gk));
+    for (const [gk, gl] of extraGroups) tplOpts.push({ key: `grp:${gk}`, title: '', group: gk, label: gl });
+
+    const resolveOptKey = (e) => {
+        if (e.tpl) {
+            const byT = tplOpts.find(o => o.title && o.title.toLowerCase() === String(e.tpl).trim().toLowerCase());
+            if (byT) return byT.key;
+        }
+        const byG = tplOpts.find(o => o.group === e.g);
+        return byG ? byG.key : (tplOpts[0]?.key || '');
+    };
+
+    const rowsData = ents0.map(e => ({
+        origName: e.n,
+        optKey: resolveOptKey(e),
+        group: e.g,
+        preview: Object.entries(e.a || {}).map(([k, v]) => String(v ?? '').trim() ? `${k}: ${String(v).trim()}` : '').filter(Boolean).join(' · ').slice(0, 220),
+    }));
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3><i class='fa-solid fa-sparkles'></i> Автосоздание карточек (${rowsData.length})</h3>`
+        + `<p class='hw-ed-note'>ИИ создал новые карточки по ходу сцены. Проверьте название и выберите нужную категорию / шаблон (снимите галочку, если карточка лишняя):</p>`
+        + rowsData.map((r, idx) =>
+            `<div class='hw-diff-card'>`
+            + `<div class='hw-diff-hd' style='gap:8px;flex-wrap:wrap'>`
+            + `<label class='checkbox_label' style='margin:0;flex:1;min-width:170px'><input type='checkbox' data-acchk='${idx}' checked>`
+            + `<input type='text' class='text_pole' data-acname='${idx}' value='${esc(r.origName)}' style='margin:0 0 0 6px;flex:1'></label>`
+            + `<select class='hw-q-sel' data-acgrp='${idx}'>${tplOpts.map(o => `<option value='${esc(o.key)}'${o.key === r.optKey ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`
+            + `</div>`
+            + (r.preview ? `<div class='hw-diff-row'><small>${esc(r.preview)}</small></div>` : '')
+            + `</div>`
+        ).join('')
+        + `<label class='checkbox_label' style='margin-top:8px'><input type='checkbox' data-ac-keepask='1'${cfg().confirmAutoCreate !== false ? ' checked' : ''}> Показывать это окно подтверждения при автосоздании карточек</label>`;
+
+    root.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') ev.stopPropagation(); });
+
+    _autoCreateConfirmOpen = true;
+    let ok = false;
+    try {
+        ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', {
+            wide: true,
+            allowVerticalScrolling: true,
+            okButton: 'Подтвердить',
+            cancelButton: 'Оставить как есть',
+        });
+    } finally {
+        _autoCreateConfirmOpen = false;
+    }
+    const keepAskEl = root.querySelector(`[data-ac-keepask='1']`);
+    if (keepAskEl && cfg().confirmAutoCreate !== keepAskEl.checked) {
+        cfg().confirmAutoCreate = !!keepAskEl.checked;
+        $('#hw_confirmauto').prop('checked', !!keepAskEl.checked);
+        saveCfg();
+    }
+    if (!ok) return;
+
+    let kept = 0, removed = 0, lastName = '', lastGroup = '';
+    await mutate(st2 => {
+        rowsData.forEach((r, idx) => {
+            const ent = st2.ents.find(x => x.n === r.origName);
+            if (!ent || ent.p) return;
+            const checked = !!root.querySelector(`[data-acchk='${idx}']`)?.checked;
+            if (!checked) {
+                st2.ents = st2.ents.filter(x => x !== ent);
+                if (Array.isArray(st2.here)) st2.here = st2.here.filter(x => x !== ent.n);
+                if (st2.chg) delete st2.chg[ent.n];
+                if (st2.seen) delete st2.seen[ent.n];
+                openEnts.delete(ent.n);
+                removed++;
+                return;
+            }
+            const newName = String(root.querySelector(`[data-acname='${idx}']`)?.value || r.origName).trim().slice(0, 80);
+            if (newName && newName !== ent.n && !st2.ents.some(x => x !== ent && x.n.toLowerCase() === newName.toLowerCase())) {
+                if (Array.isArray(st2.here)) st2.here = st2.here.map(x => x === ent.n ? newName : x);
+                if (st2.chg?.[ent.n]) { st2.chg[newName] = st2.chg[ent.n]; delete st2.chg[ent.n]; }
+                openEnts.delete(ent.n);
+                ent.n = newName;
+            }
+            const selKey = String(root.querySelector(`[data-acgrp='${idx}']`)?.value || r.optKey);
+            const optObj = tplOpts.find(o => o.key === selKey) || tplOpts[0];
+            const targetGroup = optObj?.group || ent.g;
+            const targetTplTitle = optObj?.title || '';
+            migrateEntityToGroup(ent, targetGroup, targetTplTitle);
+            ent.manual = true;
+            kept++;
+            lastName = ent.n;
+            lastGroup = targetGroup;
+        });
+    });
+    if (lastName) {
+        openEnts.add(lastName);
+        cfg().tab = tabForGroup(lastGroup);
+        saveCfg();
+        refreshAll();
+    }
+    if (removed || kept) {
+        toast('success', removed ? `Подтверждено карточек: ${kept}, удалено лишних: ${removed}` : `Подтверждено карточек: ${kept}`);
+    }
+}
 async function doUpdate(idx) {
     const c = C();
     const chatId = c.getCurrentChatId();
@@ -7927,17 +8322,24 @@ async function doUpdate(idx) {
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) userText = m.mes || ''; break; }
     const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend, carriedNames);
     let patch;
-    try { patch = parsePatch(await callTech(pr.system, pr.user)); }
-    catch (e) { console.warn('[HW] повторяю запрос учёта', e); patch = parsePatch(await callTech(pr.system, pr.user + '\n\nВАЖНО: ответь строго одним корректным JSON-объектом, без текста вокруг.')); }
+    try { patch = parsePatch(await callTech(pr.system, pr.user, null, 0.15)); }
+    catch (e) { console.warn('[HW] повторяю запрос учёта', e); patch = parsePatch(await callTech(pr.system, pr.user + '\n\nВАЖНО: ответь строго одним корректным JSON-объектом, без текста вокруг.', null, 0.12)); }
     const stale = () => C().getCurrentChatId() !== chatId || C().chat[idx] !== msg;
     if (stale()) return;
     const powerAllowed = !cfg().strictPowers || hasPowerTrigger(userText);
     if (!powerAllowed) {
         const blockedN = filterUnauthorizedPowers(st, patch);
         if (blockedN > 0) toast('warning', `Блок самовольных сил: отклонено навязанных эффектов — ${blockedN} (в ходе не было команды на силу)`);
+    } else if (patch && typeof patch === 'object') {
+        enrichPatchWithGrimoireTags(patch);
     }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
-    const info = applyPatch(st, patch, { logIdx: coreIdx, turnText: `${userText}\n${stripNarr(msg.mes)}` });
+    const info = applyPatch(st, patch, {
+        logIdx: coreIdx,
+        turnText: `${userText}\n${stripNarr(msg.mes)}`,
+        guardCumulative: true,
+        hasExpired: prevPend.length > 0,
+    });
     if (powerAllowed && Array.isArray(patch?.grimoire_add) && patch.grimoire_add.length) ingestGrimoireFromPatch(patch.grimoire_add);
     processEvents(st, true);
     processTimers(st, true);
@@ -7964,6 +8366,10 @@ async function doUpdate(idx) {
     }
     if ((info.hoursSkipped || 0) >= 6) pendingWorldTickHours = Math.round(info.hoursSkipped);
     if (s.autoBg) autoPlaceBg(st.loc);
+    if (s.confirmAutoCreate !== false && Array.isArray(info.created) && info.created.length) {
+        const createdCopy = [...info.created];
+        setTimeout(() => { confirmAutoCreatedEntitiesDialog(createdCopy); }, 180);
+    }
 }
 function queueUpdate(job) {
     const run = async () => {
@@ -8011,6 +8417,7 @@ async function syncAllNow() {
     st.chg = {};
     applyPatch(st, patch, { allowBack: true });
     processTimers(st, true);
+    st.lastSyncTurn = (C().chat || []).filter(m => m && !m.is_system).length;
     const curF = findState();
     pushUndoSnapshot(C().getCurrentChatId?.(), curF.idx, curF.state, curF.idx >= 0 ? C().chat?.[curF.idx]?.extra?.hw_sugs : null, 'Синхронизация');
     await writeState(st);
@@ -8070,6 +8477,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
                 else chat.splice(0, cut);
             } else cut = 0;
         }
+        await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2500))]);
         const rulesTxt = staticNarratorRules();
         const stateTxt = narratorText(st, list);
         const styleTxt = type === 'quiet' ? '' : povText(list);
@@ -8584,7 +8992,12 @@ function renderLeft(st) {
 
     const btnHtmlMap = {
         'update': `<button draggable='true' data-hid='update' data-act='update' title='Пересчитать карточки по последнему ходу'><i class='fa-solid fa-rotate'></i></button>`,
-        'sync': `<button draggable='true' data-hid='sync' data-act='sync' title='Синхронизировать всё: сверить ярлыки, эффекты, таймеры и часы'><i class='fa-solid fa-check-double'></i></button>`,
+        'sync': (() => {
+            const curTurn = (C().chat || []).filter(m => m && !m.is_system).length;
+            const sinceSync = curTurn - (Number(st.lastSyncTurn) || 0);
+            const needSync = curTurn >= 24 && sinceSync >= 20;
+            return `<button draggable='true' data-hid='sync' data-act='sync' class='${needSync ? 'hw-btn-hint' : ''}' title='${needSync ? `Рекомендуется сверка: прошло ${sinceSync} ходов с последней синхронизации характеров и ярлыков` : 'Синхронизировать всё: сверить ярлыки, эффекты, таймеры и характеры'}'><i class='fa-solid fa-check-double'></i></button>`;
+        })(),
         'undo-diff': `<button draggable='true' data-hid='undo-diff' data-act='undo-diff' class='${Object.keys(st.chg || {}).length ? 'on' : ''}' title='Изменения за последний ход и откат учёта (Alt+Z)'><i class='fa-solid fa-clock-rotate-left'></i></button>`,
         'world-search': `<button draggable='true' data-hid='world-search' data-act='world-search' title='Поиск по миру и командная палитра (Ctrl+K)'><i class='fa-solid fa-magnifying-glass'></i></button>`,
         'director': `<button draggable='true' data-hid='director' data-act='director' class='${directorNote.text ? 'on' : ''}' title='Режиссёрская заметка на следующий ход (Alt+D)'><i class='fa-solid fa-clapperboard'></i></button>`,
@@ -8608,7 +9021,13 @@ function renderLeft(st) {
         'macros': `<button draggable='true' data-hid='macros' data-act='macros' title='Быстрые макросы и заготовки действий'><i class='fa-solid fa-bolt'></i></button>`,
         'stats': `<button draggable='true' data-hid='stats' data-act='stats' title='Статистика и аналитика прохождения'><i class='fa-solid fa-chart-pie'></i></button>`,
         'recap': `<button draggable='true' data-hid='recap' data-act='recap' title='Сводка «Ранее в истории», главы и экспорт книги (FB2/HTML/MD)'><i class='fa-solid fa-bookmark'></i></button>`,
-        'doctor': `<button draggable='true' data-hid='doctor' data-act='doctor' title='Доктор карточек: проверка целостности и авто-лечение'><i class='fa-solid fa-stethoscope'></i></button>`,
+        'doctor': (() => {
+            let bloatCnt = 0;
+            for (const e of (st.ents || [])) {
+                if (Object.values(e.a || {}).some(v => stripBracketTags(v).length > 900)) bloatCnt++;
+            }
+            return `<button draggable='true' data-hid='doctor' data-act='doctor' class='${bloatCnt > 0 ? 'hw-btn-hint' : ''}' title='${bloatCnt > 0 ? `Доктор карточек: раздувшихся карточек — ${bloatCnt} (рекомендуется пакетное сжатие)` : 'Доктор карточек: проверка целостности и авто-лечение'}'><i class='fa-solid fa-stethoscope'></i></button>`;
+        })(),
         'lore': `<button draggable='true' data-hid='lore' data-act='lore' title='Канон мира: зафиксированные законы и факты сеттинга'><i class='fa-solid fa-landmark'></i></button>`,
         'codex': `<button draggable='true' data-hid='codex' data-act='codex' title='Межчатовый Кодекс: перенос NPC, артефактов и локаций между чатами'><i class='fa-solid fa-book-journal-whills'></i></button>`,
         'wi-export': `<button draggable='true' data-hid='wi-export' data-act='wi-export' title='Экспорт карточек мира в книгу World Info (Lorebook SillyTavern)'><i class='fa-solid fa-file-export'></i></button>`,
@@ -10848,7 +11267,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.3.7</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.5</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -13420,6 +13839,7 @@ async function setChatWorldInfoBook(bookName) {
     if (val) md.world_info = val;
     else delete md.world_info;
     await scheduleSaveMetadata(C, true);
+    refreshMemoryBookCache(true).catch(() => {});
     toast('info', val ? `Книга World Info чата: «${val}»` : 'Привязка World Info от чата снята');
 }
 function mbDetectBookName() {
@@ -14260,7 +14680,8 @@ async function editorDialog() {
                     + inp('Когда создавать карточку — инструкция технической модели', 'trigger', it.trigger, 3)
                     + inp('Когда удалять карточку', 'delete_trigger', it.delete_trigger, 2)
                     + `<div class='hw-ed-sync'><label class='checkbox_label'><input type='checkbox' data-ed='sync-tpl'${syncTplOnSave ? ' checked' : ''}> Добавлять новые поля шаблона также в стартовые карточки этой группы (семья и др.)</label>`
-                    + `<div class='menu_button' data-ed='tpl-push' title='Сразу скопировать недостающие поля этого шаблона во все стартовые карточки той же группы'>Раздать поля в стартовые карточки сейчас</div></div>`;
+                    + `<div class='menu_button' data-ed='tpl-push' title='Сразу скопировать недостающие поля этого шаблона во все стартовые карточки той же группы'>Раздать поля в стартовые карточки сейчас</div>`
+                    + `<div class='menu_button' data-ed='tpl-boost' title='Автоматически дополнить слабые/пустые правила полей по 3-шаговой формуле (Формат + Содержание + append без перезаписи)'><i class='fa-solid fa-wand-magic-sparkles'></i> Усилить правила полей</div></div>`;
             } else {
                 h += inp('Имя карточки', 'name', it.name)
                     + inp('Группа (Characters = «Персонажи», Quests = «Задания»)', 'group', it.group)
@@ -14386,6 +14807,71 @@ async function editorDialog() {
                 const n = syncTemplateToStarters(W, it);
                 toast('info', n ? `Добавлено полей в стартовые карточки группы: ${n} (нажмите «Сохранить» для применения)` : 'Все поля этого шаблона уже есть в стартовых карточках группы');
                 draw();
+                return;
+            }
+            case 'tpl-boost': {
+                if (!isT() || !it) return;
+                let updated = 0;
+                const boostAttrRule = (a) => {
+                    const nm = String(a.name || '').trim().toLowerCase();
+                    const cur = String(a.rule || '').trim();
+                    const hasAppend = /append|не\s+стирай|не\s+удаляй|добавляй/i.test(cur);
+                    if (/установк|внушен|влиян|чар|рун|свойств/i.test(nm)) {
+                        if (!/\[ТИП:/i.test(cur) || !hasAppend) {
+                            a.rule = (cur ? cur.replace(/[.\s]*$/, '. ') : 'Активные влияния, руны, закладки и свойства. ')
+                                + 'Пиши строго ярлыками [ТИП: Название — суть || Подробности]. Новое добавляй через {"append":"..."}, старые записи не стирай без отмены в сцене.';
+                            return true;
+                        }
+                    } else if (/информирован/i.test(nm)) {
+                        if (!hasAppend) {
+                            a.rule = (cur ? cur.replace(/[.\s]*$/, '. ') : 'Только факты, которые персонаж видел/слышал лично (без метагейминга). ')
+                                + 'Новые узнанные факты добавляй через {"append":"..."}, не стирай старые.';
+                            return true;
+                        }
+                    } else if (/экипировк|инвентар|список/i.test(nm)) {
+                        if (!hasAppend) {
+                            a.rule = (cur ? cur.replace(/[.\s]*$/, '. ') : 'Предметы, одежда и снаряжение при себе. ')
+                                + 'Новое добавляй через {"append":"..."}, убирай через {"remove":"..."} только при реальной потере или переодевании.';
+                            return true;
+                        }
+                    } else if (/характер|мировоззрен/i.test(nm)) {
+                        if (cur.length < 40) {
+                            a.rule = 'Базовая натура, личные границы и реальные сдвиги от пережитых событий и влияний. Не смягчай границы без веской причины.';
+                            return true;
+                        }
+                    } else if (/сознан|план/i.test(nm)) {
+                        if (cur.length < 40) {
+                            a.rule = 'Актуальные мысли, цели, отношение к {{user}} и ближайшие планы; опирайся на недавние события и подтверждённые знания.';
+                            return true;
+                        }
+                    } else if (/состояни|место|владелец/i.test(nm)) {
+                        if (cur.length < 30) {
+                            a.rule = 'Точное текущее местоположение (локация/комната или владелец) и актуальное состояние в сцене.';
+                            return true;
+                        }
+                    } else if (a.type === 'number' && !cur) {
+                        a.rule = `Числовое значение строго в диапазоне ${a.min ?? 0}..${a.max ?? 10}; меняй постепенно и обоснованно событиями сцены.`;
+                        return true;
+                    } else if (!cur) {
+                        a.rule = `Конкретные факты по полю «${a.name}» строго из текста сцены; не придумывай лишнего и сохраняй точность деталей.`;
+                        return true;
+                    }
+                    return false;
+                };
+                for (const a of (it.attributes || [])) {
+                    if (boostAttrRule(a)) updated++;
+                }
+                if (!String(it.trigger || '').trim()) {
+                    const gNorm = normalizeGroupName(it.target_group);
+                    it.trigger = gNorm === 'Characters'
+                        ? 'Создавать сразу при первом появлении нового названного персонажа, гуманоида, голема или разумного существа в сцене.'
+                        : (gNorm === 'Локации'
+                            ? 'Создавать при посещении или первом подробном упоминании новой значимой локации, здания или тайного места.'
+                            : 'Создавать сразу при появлении новой значимой сущности этого типа в сцене.');
+                    updated++;
+                }
+                draw();
+                toast(updated ? 'success' : 'info', updated ? `Усилено правил в шаблоне: ${updated} (нажмите «Сохранить» для фиксации)` : 'Все правила этого шаблона уже подробно заполнены');
                 return;
             }
             case 'ent-add': {
@@ -15142,7 +15628,7 @@ function onCharMessage(id, type) {
         const prevSt = findState(id - 1).state;
         let lastU = '';
         for (let i = id - 1; i >= 0; i--) { if (chat[i] && !chat[i].is_system) { if (chat[i].is_user) lastU = chat[i].mes || ''; break; } }
-        const warns = checkCanonContradictions(prevSt, stripNarr(m.mes || ''), { getCharLocationInfo, getItemHolders, strictPowers: cfg().strictPowers, hasPowerTrigger, lastUserText: lastU });
+        const warns = checkCanonContradictions(prevSt, stripNarr(m.mes || ''), { getCharLocationInfo, getItemHolders, strictPowers: cfg().strictPowers, antiParanoia: cfg().antiParanoia, hasPowerTrigger, lastUserText: lastU });
         lastCanonWarnings = { mesId: id, list: warns };
     }
     if (cfg().autoUpdate && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && type !== 'first_message' && !(m.extra?.hw_state && m.extra.hw_src === hashOf(m))) {
@@ -15385,7 +15871,7 @@ function onClick(ev) {
     }
 }
 const BINDS = [
-    ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
+    ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_confirmauto', 'confirmAutoCreate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
@@ -15450,7 +15936,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.3.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -15469,7 +15955,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.3.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -15502,6 +15988,7 @@ function buildDom() {
               <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_refresh_lists'><i class='fa-solid fa-rotate'></i> Обновить списки моделей и World Info</button></div>
               <h4>Учёт и контроль сил</h4>
               <label class='checkbox_label'><input type='checkbox' id='hw_auto'> Обновлять карточки и хронику после каждого хода</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_confirmauto'> Показывать окно подтверждения с выбором категории после автосоздания новой карточки</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_autogrim'> Автоматически пополнять Гримуар новыми эффектами, описанными игроком в чате</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_strictpow'> Запретить ИИ самостоятельно применять силы и Аспекты без прямого слова игрока (двойная защита)</label>
               <label for='hw_powtrig'>Слова-триггеры разрешения сил в ходе игрока (через запятую; теги [ТИП: ...] разрешают всегда)</label>
@@ -16354,7 +16841,7 @@ function bindEvents() {
     const { eventSource, eventTypes } = C();
     bindEdgeSwipeGestures();
     const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).catch(() => {}); refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -16433,6 +16920,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.3.7 готов:', S.title);
+        console.log('[HW] HW Engine v21.5 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

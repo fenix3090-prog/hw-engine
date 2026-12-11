@@ -4835,3 +4835,4 @@ body.hw-on #hw-left > * {
 .hw-ne-thumb img{width:44px;height:44px;border-radius:7px;object-fit:cover;display:block;border:1px solid rgba(255,255,255,.15)}
 .hw-loc-room-img{margin:6px 0}
 .hw-loc-room-img img{max-height:240px}
+.hw-hud-btns button.hw-btn-hint{border-color:rgba(242,201,76,.65)!important;color:#f8de9a!important;box-shadow:0 0 0 1px rgba(242,201,76,.22) inset}
