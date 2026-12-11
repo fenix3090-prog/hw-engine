@@ -1,4 +1,4 @@
-// HW Engine v21.7 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v21.7.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -1587,7 +1587,24 @@ function processActiveFx(st, fire) {
         const g = findGrimForFx(fx);
         const br = resolveFxBranch(g?.mech, fx);
         const stages = Array.isArray(br?.stages) ? br.stages : [];
-        if (!stages.length || fx.inPhase0) continue;
+        if (!stages.length) continue;
+        if (fx.inPhase0) {
+            // Если Фаза 0 (мгновенная реакция) уже отыграна и часы продвинулись минимум на 5 мин —
+            // автоматически переходим к Этапу 1 с таймером (чтобы эффект не зависал навсегда в Фазе 0)
+            const p0s = resolveFxPhase0s(g?.mech, fx, st);
+            const nextSpec = String(p0s[0]?.p0?.nextStage || '').trim().toLowerCase();
+            if (!/^(?:stay|none|нет|без)$/.test(nextSpec) && fx.updatedAt && elapsedMins(fx.updatedAt, st.time) >= 5) {
+                fx.inPhase0 = false;
+                fx.phase0Name = '';
+                const targetN = parseInt(nextSpec, 10);
+                const stN = Number.isFinite(targetN) && targetN >= 1 ? Math.min(stages.length, targetN) : 1;
+                fx.stage = stN;
+                fx.stageUntil = calcStageUntil(fx.updatedAt, stages[stN - 1]) || calcStageUntil(st.time, stages[stN - 1]);
+                if (st.chg) st.chg['__tm__'] = { '*': '' };
+            } else {
+                continue;
+            }
+        }
         if (!fx.stageUntil && (Number(fx.stage) || 0) > 0) {
             const stObj = stages[Math.min(stages.length, Number(fx.stage)) - 1];
             const healed = calcStageUntil(fx.updatedAt || st.time, stObj);
@@ -1648,13 +1665,15 @@ function applyFxAction(st, raw) {
         )
     );
     let fx = findExisting();
+    const existedBefore = !!fx;
     const mc = grim?.mech || null;
 
     if (act === 'remove' || act === 'delete') {
         if (!fx) return false;
+        const remId = fx.id;
         st.fx = st.fx.filter(x => x !== fx);
         if (st.chg) st.chg['__tm__'] = { '*': '' };
-        return true;
+        return remId;
     }
     if (!fx) {
         if (!targetName) return false;
@@ -1706,8 +1725,15 @@ function applyFxAction(st, raw) {
             fx.stage = clamp(Number(fx.stage) || 1, 1, stgs.length);
             fx.stageUntil = calcStageUntil(st.time, stgs[fx.stage - 1]);
         }
-    } else if (act === 'trigger' || (act === 'apply' && raw.triggerNow)) {
-        fx.count = Math.max(0, Number(fx.count) || 0) + 1;
+    } else if (
+        ['trigger', 'reset', 'restart', 'dose', 'intake', 'refresh', 'retrigger', 'phase0', 'start_phase0'].includes(act)
+        || (act === 'apply' && (raw.triggerNow || (existedBefore && raw.stage === undefined && raw.count === undefined)))
+    ) {
+        if (Number.isFinite(Number(raw.count)) && Number(raw.count) > (Number(fx.count) || 0)) {
+            fx.count = Number(raw.count);
+        } else if (raw.noIncrement !== true) {
+            fx.count = Math.max(0, Number(fx.count) || 0) + 1;
+        }
         fx.phase0Name = String(raw.phase0 || '').trim().slice(0, 60);
         const br = activeBr();
         const stgs = br?.stages || [];
@@ -1722,8 +1748,16 @@ function applyFxAction(st, raw) {
             fx.stageUntil = calcStageUntil(st.time, stgs[0]);
         }
     } else if (act === 'phase0_done') {
+        const wasInPhase0 = !!fx.inPhase0;
         const p0s = resolveFxPhase0s(mc, fx, st);
         const nextSpec = String(p0s[0]?.p0?.nextStage || '').trim().toLowerCase();
+        // Если модель ошибочно прислала phase0_done с активного этапа (> 0) для сброса после новой дозы —
+        // засчитываем count + 1 (если передан deltaCount/count или эффект уже ушёл дальше этапа 1) и запускаем цикл заново
+        if (!wasInPhase0 && Number.isFinite(Number(raw.count)) && Number(raw.count) > (Number(fx.count) || 0)) {
+            fx.count = Number(raw.count);
+        } else if (!wasInPhase0 && (Number(fx.stage) || 0) >= 1 && raw.noIncrement !== true) {
+            fx.count = Math.max(0, Number(fx.count) || 0) + 1;
+        }
         fx.inPhase0 = false;
         fx.phase0Name = '';
         const br = activeBr();
@@ -1791,7 +1825,7 @@ function applyFxAction(st, raw) {
     }
     fx.updatedAt = st.time;
     if (st.chg) st.chg['__tm__'] = { '*': '' };
-    return true;
+    return fx.id || true;
 }
 function fxCurrentSummary(st, fx) {
     const g = findGrimForFx(fx);
@@ -5619,10 +5653,21 @@ function filterUnauthorizedPowers(st, patch) {
         delete patch.grimoire_add;
     }
     if (Array.isArray(patch.fx)) {
+        const activeFx = Array.isArray(st?.fx) ? st.fx.filter(x => x && x.active !== false) : [];
         const keepFx = [];
         for (const fxc of patch.fx) {
-            const act = String(fxc?.action || 'apply').toLowerCase();
-            if (act === 'apply') { blocked++; continue; }
+            if (!fxc || typeof fxc !== 'object') continue;
+            const act = String(fxc.action || fxc.act || 'apply').toLowerCase().trim();
+            const effNm = String(fxc.effect || fxc.name || '').trim();
+            const tgtFw = firstWord(String(fxc.target || '')).toLowerCase();
+            const alreadyActive = activeFx.some(ex =>
+                (fxc.id && ex.id === fxc.id)
+                || (
+                    effNm && grimNameSimilar(ex.name, effNm)
+                    && (!tgtFw || firstWord(ex.target).toLowerCase() === tgtFw)
+                )
+            );
+            if (act === 'apply' && !alreadyActive) { blocked++; continue; }
             keepFx.push(fxc);
         }
         patch.fx = keepFx;
@@ -7598,8 +7643,8 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
 
     const powerAllowed = isImport || !cfg().strictPowers || hasPowerTrigger(userText);
     if (!powerAllowed) {
-        user += `\n\n[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД (СТРОГО): в ХОДЕ ИГРОКА нет команды на применение сил. `
-            + `ЗАПРЕЩЕНО добавлять новые ярлыки способностей {{user}}, вызывать "fx":[{"action":"apply"}] и возвращать "grimoire_add" (разрешено только обновлять УЖЕ существующие эффекты, например "fx":[{"action":"trigger"}] или "phase0_done", и врождённые свойства найденных в мире артефактов).]`;
+        user += `\n\n[БЛОКИРОВКА НОВЫХ СИЛ НА ЭТОТ ХОД: запрещено накладывать НОВЫЕ способности/ярлыки {{user}} ("action":"apply" на новый эффект) и возвращать "grimoire_add". `
+            + `ОБЯЗАТЕЛЬНОЕ ИСКЛЮЧЕНИЕ — УЖЕ АКТИВНЫЕ ЭФФЕКТЫ ИЗ СПИСКА «Сейчас действуют» НЕ БЛОКИРУЮТСЯ: если в этом ходе сработал триггер активной закладки/зависимости (например, новая доза, глоток, разрядка, кодовое слово, контакт) — ты ОБЯЗАН передать "fx":[{"action":"trigger","effect":"Название","target":"Имя"}] для count + 1 и сброса ступени!]`;
     } else {
         const grimRef = referencedGrimoireText(null, `${userText}\n${narr}`, st, true);
         if (grimRef) user += `\n\n${grimRef}`;
@@ -8058,8 +8103,12 @@ function applyPatch(st, p, opt = {}) {
         if (st.tm.length > 30) st.tm = st.tm.slice(0, 30);
         if (JSON.stringify(st.tm) !== prevTm) chg['__tm__'] = { '*': '' };
     }
+    info.touchedFxIds = new Set();
     if (Array.isArray(p.fx)) {
-        for (const fxCmd of p.fx) applyFxAction(st, fxCmd);
+        for (const fxCmd of p.fx) {
+            const res = applyFxAction(st, fxCmd);
+            if (typeof res === 'string') info.touchedFxIds.add(res);
+        }
     }
     syncCellsFromState(st);
     if (p.cells && typeof p.cells === 'object') {
@@ -8302,6 +8351,107 @@ async function confirmAutoCreatedEntitiesDialog(createdNames) {
         toast('success', removed ? `Подтверждено карточек: ${kept}, удалено лишних: ${removed}` : `Подтверждено карточек: ${kept}`);
     }
 }
+const FX_FLUID_TRIGGER_HINT_RE = /(?:сперм|семя|семени|глот|доз[ауеы]|поглощ|выпи|разрядк|слиз|облиз|амброз)/i;
+const FX_FLUID_EVENT_RE = /(?:проглотил[аои]?|глота[ею]т|глотнул[аои]?|выпил[аои]?|слизал[аои]?|слизыва\w*|облизал[аои]?|облизыва\w*|впитал[аои]?|принял[аои]?\s+(?:в\s+себя|дозу|порцию|семя|сперм)|кончил[ао]?\s+(?:в\s+(?:неё|нее|рот|горло|лоно|нутро|тело|киску|попу)|ей\s+в|на\s+(?:её|ее|язык|губы|лицо|грудь))|излил(?:ся|ась)?\s+(?:в\s+(?:неё|нее|рот|лоно|нутро|горло)|семя|сперм)|разрядил(?:ся)?\s+(?:в\s+(?:неё|нее|рот|лоно|нутро|горло)|ей\s+в)|получил[аои]?\s+(?:дозу|порцию|семя|сперм)|наполнил\s+(?:её|ее|рот|лоно|нутро|горло)\s+(?:семен|сперм|горяч)|(?:горяч\w*\s+|густ\w*\s+|тёпл\w*\s+|тепл\w*\s+)?(?:семен[ием]|сперм[ауеой])\s+[^.,;\n]{0,30}(?:во\s+рту|в\s+рот|в\s+горл|внутри|на\s+язык|стекал|проглот|поглот))/i;
+const FX_FLUID_NEG_RE = /(?:не\s+(?:получил[аои]?|глотал[аои]?|проглотил[аои]?|выпил[аои]?|дал[аои]?|кончил|излил)|без\s+(?:дозы|семени|спермы)|мечта\w*\s+о|вспомина\w*\s+о|хотел[ао]?\s+бы|если\s+бы|ждал[ао]?\s+дозу|отказал[ао]?сь\s+(?:глотать|пить|принимать))/i;
+
+function extractTargetSnippet(text, targetName, onlyNpcInScene) {
+    const src = String(text || '');
+    if (!src.trim()) return '';
+    if (onlyNpcInScene) return src;
+    const low = src.toLowerCase();
+    const fw = firstWord(targetName).toLowerCase();
+    const stw = fw.length >= 3 ? stem(fw) : fw;
+    if (!stw) return '';
+    const chunks = [];
+    let pos = 0;
+    while (pos < low.length && chunks.length < 6) {
+        const idx = low.indexOf(stw, pos);
+        if (idx < 0) break;
+        chunks.push(src.slice(Math.max(0, idx - 220), Math.min(src.length, idx + 320)));
+        pos = idx + stw.length + 120;
+    }
+    return chunks.join('\n');
+}
+function autoDetectActiveFxTriggers(st, patch, userText, narrText, touchedFxIds) {
+    if (!st || !Array.isArray(st.fx) || !st.fx.length) return [];
+    const touched = touchedFxIds instanceof Set ? touchedFxIds : new Set();
+    const turnText = `${userText || ''}\n${narrText || ''}`;
+    const hereList = Array.isArray(st.here) ? st.here : [];
+    const triggered = [];
+
+    for (const fx of st.fx) {
+        if (!fx || fx.active === false || touched.has(fx.id)) continue;
+        const g = findGrimForFx(fx);
+        const mc = g?.mech || null;
+        const targetName = String(fx.target || '').trim();
+        if (!targetName) continue;
+
+        const targetInHere = hereList.some(h => sameEntityName(h, targetName) || firstWord(h).toLowerCase() === firstWord(targetName).toLowerCase());
+        const targetMentioned = hasName(turnText, targetName);
+        if (!targetInHere && !targetMentioned) continue;
+
+        const onlyNpcInScene = hereList.length === 1 && targetInHere;
+        let hitReason = '';
+        let explicitCount = null;
+
+        // 1. Проверяем, не обновила ли техмодель счётчик/сброс в тексте карточки цели или в log, забыв "fx"
+        const targetPatchAttrs = patch?.set && typeof patch.set === 'object'
+            ? Object.entries(patch.set).find(([nm]) => sameEntityName(nm, targetName) || firstWord(nm).toLowerCase() === firstWord(targetName).toLowerCase())?.[1]
+            : null;
+        const patchBlob = [
+            targetPatchAttrs && typeof targetPatchAttrs === 'object'
+                ? Object.values(targetPatchAttrs).map(v => typeof v === 'object' ? `${v?.append || ''}` : String(v || '')).join('\n')
+                : '',
+            typeof patch?.log === 'string' ? patch.log : '',
+        ].filter(Boolean).join('\n');
+
+        if (patchBlob && grimNameMatches(patchBlob.toLowerCase(), fx.name)) {
+            const mCnt = /(?:при[её]м\w*|доз[ауы]?|срабатыван\w*)\s*(?:№|#)?\s*(\d{1,3})/i.exec(patchBlob);
+            if (mCnt && Number(mCnt[1]) > (Number(fx.count) || 0)) {
+                explicitCount = Number(mCnt[1]);
+                hitReason = 'синхронизация с записью карточки';
+            } else if (/(?:нов\w+\s+доз|получил[ао]?\s+доз|сброс\w*\s+ступен|фаза\s*0|поглощени[еяю])/i.test(patchBlob)) {
+                hitReason = 'упоминание сброса в отчёте хода';
+            }
+        }
+
+        // 2. Сверяем текст хода с триггером механики из Гримуара
+        if (!hitReason && mc) {
+            const trigSpec = `${fx.name} ${mc.trigger || ''} ${mc.rules || ''}`;
+            const targetCtx = extractTargetSnippet(turnText, targetName, onlyNpcInScene);
+            if (targetCtx) {
+                // 2а) Триггеры приёма дозы/семени (как «Амброзия»)
+                if (FX_FLUID_TRIGGER_HINT_RE.test(trigSpec)) {
+                    const mEv = FX_FLUID_EVENT_RE.exec(targetCtx);
+                    if (mEv) {
+                        const localWin = targetCtx.slice(Math.max(0, mEv.index - 45), Math.min(targetCtx.length, mEv.index + mEv[0].length + 45));
+                        if (!FX_FLUID_NEG_RE.test(localWin)) {
+                            hitReason = 'обнаружен приём/доза в сцене';
+                        }
+                    }
+                }
+                // 2б) Кодовые слова в кавычках из mc.trigger (например «Тихо», «Ко мне»)
+                if (!hitReason && mc.trigger) {
+                    const quoted = [...String(mc.trigger).matchAll(/[«"]([^»"\n]{3,40})[»"]/g)].map(m => m[1].trim().toLowerCase());
+                    const turnLow = turnText.toLowerCase();
+                    if (quoted.some(q => q.length >= 3 && turnLow.includes(q))) {
+                        hitReason = 'сработало кодовое слово триггера';
+                    }
+                }
+            }
+        }
+
+        if (hitReason) {
+            const cmd = { id: fx.id, action: 'trigger', effect: fx.name, target: fx.target };
+            if (explicitCount !== null) cmd.count = explicitCount;
+            applyFxAction(st, cmd);
+            triggered.push({ name: fx.name, target: fx.target, count: fx.count, reason: hitReason });
+            console.log(`[HW] Авто-триггер активного fx «${fx.name}» (${fx.target}): ${hitReason}, count=${fx.count}`);
+        }
+    }
+    return triggered;
+}
 async function doUpdate(idx) {
     const c = C();
     const chatId = c.getCurrentChatId();
@@ -8345,6 +8495,10 @@ async function doUpdate(idx) {
         hasExpired: prevPend.length > 0,
     });
     if (powerAllowed && Array.isArray(patch?.grimoire_add) && patch.grimoire_add.length) ingestGrimoireFromPatch(patch.grimoire_add);
+    const autoFxHits = autoDetectActiveFxTriggers(st, patch, userText, stripNarr(msg.mes), info.touchedFxIds);
+    if (autoFxHits.length) {
+        toast('info', 'Авто-сброс трекера: ' + autoFxHits.map(x => `«${x.name}» (${firstWord(x.target)}, #${x.count})`).join(', '));
+    }
     processEvents(st, true);
     processTimers(st, true);
     let arc = [];
@@ -11272,7 +11426,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.7</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v21.7.1</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -17530,7 +17684,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v21.7.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -17549,7 +17703,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v21.7.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -18516,6 +18670,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v21.7 готов:', S.title);
+        console.log('[HW] HW Engine v21.7.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
