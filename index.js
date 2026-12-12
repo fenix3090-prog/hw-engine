@@ -1,5 +1,7 @@
+import {identifyEffect, effectIdentity, describeEffect, separateEffects, publishEffects} from './modules/record-effects.js';
+import {parseTurnResponse} from './modules/turn-response.js';
 import {requestTech} from './modules/tech.js';
-import {isDocumentTemplate,isDocumentRecord,importantTemplate,selectItemTemplate,actorGroup, classifyCard, mindGroup, notesGroup, recoverCard} from './modules/records.js';
+import {isBookSchema,isDocumentTemplate,isDocumentRecord,importantTemplate,selectItemTemplate,actorGroup, classifyCard, mindGroup, notesGroup, recoverCard} from './modules/records.js';
 import {confinement,syncCare,personCare,recordCare,custodyPrompt} from './modules/custody.js';
 import {agencyPrompt,checkBonds,guardPersona,personaSnapshot} from './modules/agency.js';
 import {mountSurvey} from './modules/survey.js';
@@ -9,7 +11,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.2 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.3 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -1039,6 +1041,10 @@ function applyScenario() {
 
     // Читаем и старые шаблоны, у которых по умолчанию сохранялась группа Characters.
     for(const t of src.creation_templates){
+        if(isDocumentTemplate(t)&&importantTemplate(t)){
+            const label='Книги, записи и списки';
+            t.title=src.creation_templates.some(x=>x.title===label)?label+' (старый шаблон)':label;
+        }
         if(isDocumentTemplate(t)||importantTemplate(t))t.target_group='Предметы';
         else t.target_group=normalizeGroupName(t.target_group);
     }
@@ -7305,6 +7311,7 @@ function norm(st, force = false) {
     st.loc = st.loc || '';
     st.here = Array.isArray(st.here) ? st.here : null;
     st.seen = (st.seen && typeof st.seen === 'object') ? st.seen : {};
+    if(st.hwGrimCards!=null)st.hwGrimCards=Array.isArray(st.hwGrimCards)?st.hwGrimCards.filter(row=>row?.card?.n&&row?.card?.a&&row.sub&&row.name):[];
     if (Array.isArray(st.ents)) {
         for (const e of st.ents) {
             if (e.g === 'Characters' && !e.p && e.a && !(WORLDVIEW_ATTR.name in e.a)) {
@@ -7346,6 +7353,7 @@ function norm(st, force = false) {
                 if (cleaned !== av) ent.a[ak] = cleaned;
             }
         }
+        groupEffects(st);
         filterPresence(st);
         syncCellsFromState(st);
         ensureMapLevel(st, 'kingdom');
@@ -7767,6 +7775,58 @@ function ensureGrimoire() {
     if (!s.grimSorts || typeof s.grimSorts !== 'object') s.grimSorts = {};
     if (!s.grimCustomSubs || typeof s.grimCustomSubs !== 'object') s.grimCustomSubs = {};
     return s.grimoire;
+}
+function groupEffects(st){
+    return separateEffects(st,cfg().autoGrimoire!==false,new Set((S?.entities||[]).map(e=>e.name)));
+}
+function cardGrimId(key){
+    return 'gc_'+mapHashStr(key).toString(36)+'_'+mapHashStr('card:'+key).toString(36);
+}
+function publishCurrentEffects(st){
+    if(!Array.isArray(st?.hwGrimCards)||!st.hwGrimCards.length||!isActive()||findState().state!==st)return;
+    if(publishEffects(st,ensureGrimoire(),cardGrimId,cfg().removedCardEffects||[])){
+        saveCfg();
+        if(openGrim)renderGrim();
+    }
+}
+async function recoverEffectCard(id,original){
+    await mutate(st=>{
+        const row=st.hwGrimCards?.find(r=>r.link===id&&r.card?.n===original);
+        if(!row||st.ents.some(e=>e.n===original))return false;
+        const item=row.card;
+        if(item.g!=='Предметы')migrateEntityToGroup(item,'Предметы');
+        item.groupLocked=true;
+        item.manual=true;
+        st.ents.push(item);
+        st.hwGrimCards=st.hwGrimCards.filter(r=>r!==row);
+    });
+    if(openGrim)renderGrim();
+}
+async function moveRecordToGrimoire(name){
+    const owner=C(),source=findState().state;
+    const from=source.ents.find(e=>e.n===name);
+    if(!from||from.p)return;
+    const hint=identifyEffect(from,true);
+    const types=GRIM_SCHEMA.flatMap(a=>grimSubsFor(a).map(s=>({aspect:a.id,sub:s.name,title:a.title+' · '+s.name})));
+    const def=types.findIndex(t=>t.aspect===hint?.aspect&&t.sub===hint?.sub);
+    const index=await ask(`В какой раздел Гримуара перенести «${esc(name)}»? Эффект не будет наложен.<br>`+
+        types.map((t,i)=>`${i+1} — ${esc(t.title)}`).join('<br>'),String(Math.max(0,def)+1),1);
+    const target=types[Number(index)-1];
+    if(!target||!Number.isInteger(Number(index))||!sameChat(owner)||findState().state!==source)return;
+    const row={aspect:target.aspect,sub:target.sub,name:hint?.name||name};
+    const uid=cardGrimId(effectIdentity(row));
+    await mutate(st=>{
+        const e=st.ents.find(x=>x.n===name);
+        if(!e||e.p)return false;
+        (st.hwGrimCards??=[]).push({...row,card:e});
+        st.ents=st.ents.filter(x=>x!==e);
+        if(st.here)st.here=st.here.filter(n=>n!==name);
+    });
+    if(!sameChat(owner))return;
+    cfg().removedCardEffects=(cfg().removedCardEffects||[]).filter(id=>id!==uid);
+    publishCurrentEffects(findState().state);
+    saveCfg();
+    toast('success','Карточка перенесена в Гримуар');
 }
 function grimLoadState() {
     if (grimStateLoaded) return;
@@ -8567,14 +8627,17 @@ function ingestGrimoireFromPatch(arr, opt = {}) {
         const short = String(raw.short ?? '').trim().slice(0, 180);
         const full = String(raw.full ?? '').trim().slice(0, 1400);
         if (!name || (!short && !full)) continue;
-        if (list.some(x => grimNameSimilar(x.name, name))) continue;
-        let aObj = grimAspectOf(raw.aspect);
-        let sObj = aObj ? grimSubOf(aObj, raw.sub) : null;
+        const auto=identifyEffect({n:name,a:{Тип:raw.sub||'',Описание:full||short},g:'Гримуар'},true);
+        const exact=grimFindSubAcross(raw.sub||auto?.sub);
+        let aObj = exact?.aspect || grimAspectOf(raw.aspect||auto?.aspect);
+        let sObj = exact?.sub || (aObj ? grimSubOf(aObj, raw.sub||auto?.sub) : null);
         if (!aObj) {
             const across = grimFindSubAcross(raw.sub);
             if (across) { aObj = across.aspect; sObj = across.sub; }
             else { aObj = GRIM_SCHEMA[0]; sObj = grimSubsFor(aObj)[0]; }
         }
+        const identity=effectIdentity({name,aspect:aObj.id,sub:sObj.name});
+        if(list.some(x=>effectIdentity(x)===identity))continue;
         const entry = {
             id: 'gai_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
             aspect: aObj.id,
@@ -9111,6 +9174,7 @@ async function grimEditDialog(existing = null, defAspectId = 'mind', defSubName 
         grimPersistState();
         toast('success', `Эффект «${entry.name}» добавлен в Гримуар`);
     } else {
+        if(existing.src==='card')existing.src='user';
         existing.aspect = aObj.id;
         existing.sub = sObj.name;
         existing.name = name.slice(0, 80);
@@ -9434,7 +9498,8 @@ function renderGrimRowsHtml(carriersMap) {
                 : 'В этой подвкладке пока нет эффектов. Нажмите «+ Эффект», чтобы создать новый.');
         return headNote + `<div class='hw-gr-empty'>${esc(msg)}</div>`;
     }
-    const srcLabel = (s) => (s === 'user' ? 'Игрок' : (s === 'ai' ? 'ИИ' : 'База'));
+    const srcLabel = (s) => (s==='card'?'Карточка':s === 'user' ? 'Игрок' : (s === 'ai' ? 'ИИ' : 'База'));
+    const linkedCards=isActive()?findState().state.hwGrimCards||[]:[];
     const comboSet = new Set(grimCombo);
     const visible = items.slice(0, grimLimit);
     const moreHtml = items.length > grimLimit ? `<button type='button' class='menu_button hw-gr-more' data-gact='more-rows'>Показать ещё (${items.length - grimLimit})</button>` : '';
@@ -9474,6 +9539,7 @@ function renderGrimRowsHtml(carriersMap) {
             + (isOpen
                 ? `<div class='hw-gr-full'>`
                 + `<div class='hw-gr-full-txt'>${esc(it.full || it.short)}</div>`
+                + linkedCards.filter(r=>r.link===it.id).map(r=>`<details class="hw-group"><summary>Исходная карточка · ${esc(r.card.n)}</summary><div class="hw-gr-full-txt">${esc(describeEffect(r.card))}</div><button type="button" class="menu_button" data-gact="recover-card" data-card="${esc(r.card.n)}">Вернуть копию в предметы</button></details>`).join('')
                 + (isMx ? `<div class='hw-gr-mx-box'>`
                     + (it.mech.trigger ? `<div><b>Триггер:</b> ${esc(it.mech.trigger)}</div>` : '')
                     + (mxP0s.length ? `<div><b>⚡ Фазы 0 (${mxP0s.length}):</b> ${mxP0s.map(p => `${esc(p.name)} <i>[${esc(condShortLabel(p.when, p.cond))}]</i>`).join(' · ')}</div>` : '')
@@ -9641,6 +9707,7 @@ function onGrimClick(ev) {
     const list = ensureGrimoire();
     const it = gid ? list.find(x => x.id === gid) : null;
     switch (act) {
+        case 'recover-card': if(it)recoverEffectCard(it.id,btn.dataset.card).catch(()=>toast('error','Не удалось вернуть карточку'));break;
         case 'close': openGrim = false; applyLayout(); break;
         case 'tabs-left': {
             const tb = document.querySelector('#hw-grim .hw-gr-tabs');
@@ -9833,6 +9900,8 @@ function onGrimClick(ev) {
                 const arr = ensureGrimoire();
                 const idx = arr.findIndex(x => x.id === it.id);
                 if (idx >= 0) arr.splice(idx, 1);
+                const dropped=(isActive()?findState().state.hwGrimCards||[]:[]).filter(x=>x.link===it.id).map(x=>cardGrimId(effectIdentity(x)));
+                if(dropped.length||it.src==='card')cfg().removedCardEffects=[...new Set([...(cfg().removedCardEffects||[]),...dropped,cardGrimId(effectIdentity(it))])];
                 openGrimIds.delete(it.id);
                 grimCombo = grimCombo.filter(x => x !== it.id);
                 grimSaveNow();
@@ -10489,12 +10558,12 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
 
     const staticProtocol = `\n\n=== ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ И ПРАВИЛА ПОЛЕЙ ===\n${tpl}`
         + `\n\n=== ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
-        + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{...}}], "delete":[...], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[...]}, "fx":[...], "cells":{...}, "map":{...}, "grimoire_add":[...], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[...], "log_imp":1-5, "log_tags":["тег1","тег2","тег3"]}. Пустые разделы не включай.`
+        + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{}}], "delete":[], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[]}, "fx":[], "cells":{}, "map":{}, "grimoire_add":[], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[], "log_imp":2, "log_tags":["тег1","тег2","тег3"]}. log_imp от 1 до 5. Пустые блоки пропускай.`
         + `\n1) ВРЕМЯ ("time"): сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м).`
         + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (один = []).`
         + `\n3) ТАЙМЕРЫ ("timers"): ставь в "set" для [ВРЕМЕННО]/[ЭФФЕКТ], договорённостей, встреч и возвращений (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй этапы из "fx". На КАЖДОМ ходе проверяй АКТИВНЫЕ ТАЙМЕРЫ: если событие уже произошло раньше срока, отменено или перенесено — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Название"]}.`
         + `\n4) ГРУППЫ И УДАЛЕНИЕ: «Предметы» — ТОЛЬКО неодушевлённые вещи, артефакты, книги, записки, списки и памятные предметы; для надетых/носимых передавай "holder":"Имя носителя" и "locKey":"", а "locKey":"Дом / 2-й этаж" ТОЛЬКО если вещь лежит отдельно. ЛЮБОЙ голем, гуманоид, конструкт, фамильяр, прислужник или существо, созданное способностью/магией персонажа — это НЕ предмет: создавай его в «Characters» (если гуманоид/персонаж) или «Спутники и творения», НИКОГДА не в «Предметы»! Для длинных полей используй {"append":"...","remove":"..."}. «Локации» — разделы через « / ». В «Механики» карточки не создавай. В "delete" передавай карточку ТОЛЬКО если в ЭТОМ ХОДЕ предмет/персонаж был прямо уничтожен, выброшен или навсегда потерян — НИКОГДА не удаляй записки, списки, книги и предметы только потому, что о них не упоминали в последнем сообщении!`
-        + `\nУстановки записывай в поле носителя. Не создавай NPC из вещи или установки.`
+        + `\nМагические эффекты, руны и установки — grimoire_add, носителю только действующие метки. Предметом бывает физический носитель.`
         + `\n5) ЯРЛЫКИ И АВТОКЛАССИФИКАЦИЯ СПОСОБНОСТЕЙ (КРИТИЧНО):`
         + `\n   • ВСЕ вложенные способности, умения, функции, усиления, влияния, руны, чары и свойства в персонажах, големах, существах, предметах и локациях оформляй СТРОГО полным ярлыком [ТИП: Название — краткая суть || Подробности].`
         + `\n   • Даже если игрок НЕ назвал Аспект и категорию (просто написал «вложить способность ... в голема» / «наделить ...» / «вшить функцию ...») — ТЫ ОБЯЗАН САМ выбрать наиболее подходящий Аспект, подвкладку и [ТИП] из таблицы ниже, записать способность ярлыком в поле «Установки и внушения» (для персонажей/големов, через {"append":"..."}) или «Описание и свойства» (для предметов) — НИКОГДА не оставляй вложенную способность обычным текстом без ярлыка в «Описании и возрасте»! Если такого эффекта ещё нет в Гримуаре — обязательно добавь его в "grimoire_add".`
@@ -10517,7 +10586,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         'Повседневный ход. Верни только JSON с изменениями. Сохрани накопленные факты и ярлыки с ||. Не создавай новых сил, не удаляй сущности при уходе из сцены.',
         '{"time":"ГГГГ-ММ-ДД ЧЧ:ММ","loc":"место героя","present":["только NPC в сцене"],"mood":"calm|tense|action|sad|mystery|romantic|joyful|horror","set":{"точное имя карточки":{"точное поле":"новое полное значение"}},"create":[{"name":"имя","template":"шаблон","group":"группа","attributes":{}}],"timers":{"set":[{"name":"срок","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"описание"}],"remove":[]},"log":"итог 1–2 предложения","log_who":[],"log_imp":2,"log_tags":[],"npc_knows":[{"who":"NPC","fact":"узнанный факт"}]}',
         'Сдвинь время на длительность действия. Не меняй loc без перемещения. Адрес включает здание, этаж и комнату, если известны. Обновляй сроки, убери исполненные. log_who только очевидцы, без свидетелей []. Для npc_knows запомни важные исправления, договорённости и признанные факты. log_imp 1–5, log_tags 3–6 тем без имён.',
-        'Вещи относятся к «Предметам», установки к полю носителя. Не дублируй карточки. Создай новых названных NPC, локации, спутников, важные вещи и документы. Предмету holder = носитель или locKey = локация||здание / комната. Не дополняй неизвестные данные. Шаблоны и поля',
+        'Вещи — «Предметы». Установки, руны и печати — эффекты Гримуара. Не дублируй карточки. Создай новых названных NPC, локации, спутников, важные вещи и документы. Предмету holder = носитель или locKey = локация||здание / комната. Не дополняй неизвестные данные. Шаблоны и поля',
         ...S.creation_templates.map(t=>t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')),
         s.modSim!==false?'По факту изменений weather, eco, factions, rumors, quests:[{name,status:"active|done|failed",addStep,doneStep,due}].':'',
         s.modLore!==false?'Новый лор lore_add:[{title,text,keys}].':''
@@ -10762,11 +10831,16 @@ function templateKind(title) {
 }
 function patchGroup(raw) {
     const group=normalizeGroupName(raw.group), templateGroup=templateKind(raw.template);
-    return classifyCard({...raw,group,templateGroup});
+    const inferred=classifyCard({...raw,group,templateGroup});
+    const effect=identifyEffect({n:raw.name,g:inferred,tpl:raw.template,a:raw.attributes});
+    if(!effect && group==='Предметы' && inferred===mindGroup)return group;
+    return effect?(effect.aspect==='mind'?mindGroup:notesGroup):inferred;
 }
 function cardForPatch(st,name,group) {
     const exact=st.ents.find(e=>e.n.trim().toLowerCase()===String(name).trim().toLowerCase());
     if(exact)return exact;
+    const source=st.hwGrimCards?.find(row=>row?.card?.n?.toLowerCase()===String(name).trim().toLowerCase());
+    if(source)return source.card;
     // «Кольцо» и «Кольцо Мары» могут быть разными вещами. Сокращения имён допустимы только для героев.
     if(!actorGroup(group)&&group!==notesGroup)return null;
     const matches=st.ents.filter(e=>(e.p||actorGroup(e.g)) && sameEntityName(e.n,name));
@@ -10777,8 +10851,17 @@ function repairRecord(e) {
     const group=normalizeGroupName(e.g);
     if(['Characters','Предметы',mindGroup].includes(group))e.g=group;
     if(e.g==='Предметы'){
-        if(!e.manual && !e.templateLocked){
+        const bookFields=isBookSchema(Object.keys(e.a));
+        if((!e.manual||bookFields)&&!e.templateLocked){
             const tpl=selectItemTemplate(templatesForGroup(e.g),e.n,e.a,e.tpl);
+            if(tpl&&bookFields&&!isDocumentTemplate(tpl)&&!isDocumentRecord(e.n,e.a)){
+                const raw=String(e.a.Название||'').trim();
+                if(/^описание и свойства\s*:/i.test(raw) && !e.a['Описание и свойства']){
+                    e.a['Описание и свойства']=raw;
+                    delete e.a.Название;
+                }
+                if(e.tpl===tpl.title && Object.keys(e.a).some(k=>!String(e.a[k]??'').trim() && /^(?:автор или источник|краткое описание содержимого)$/i.test(k)))e.tpl='';
+            }
             if(tpl && tpl.title!==e.tpl)migrateEntityToGroup(e,e.g,tpl.title);
         }
         return;
@@ -10861,7 +10944,7 @@ function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
             const sv = String(v ?? '').trim();
             if (sv && !(k in nextA) && !(['Описание и свойства','Владелец и место','Описание и возраст','Состояние и место','Общее'].includes(k) && values.has(sv))) nextA[k] = v;
         }
-        if(normTarget==='Предметы' && prevGroup==='Characters' && nextA['Описание и свойства']===oldDesc){
+        if(normTarget==='Предметы' && nextA['Описание и свойства']===oldDesc){
             // Извлекаем только целые строки с точным названием поля. При конфликте оставляем исходный текст.
             const parts=oldDesc.split(/\s*(?:\n|\|\|)\s*/).map(line=>line.match(/^(Описание и свойства|Владелец и место|Состояние и статус):\s*(.+)$/i));
             if(parts.every(Boolean) && new Set(parts.map(m=>m[1].toLowerCase())).size===parts.length){
@@ -10961,6 +11044,8 @@ function applyPatch(st, p, opt = {}) {
         }
     }
     for(const entity of st.ents) if(fresh.has(entity)||chg[entity.n])repairRecord(entity);
+    const moved=groupEffects(st);
+    if(moved.size)info.created=info.created.filter(n=>!moved.has(n));
     filterPresence(st);
     const DESTROY_CUE_RE = /(?:уничтож|сжег|сжёг|сожгл|сожжен|сожжён|сгорел|порвал|разорвал|разорван|сломал|сломан|разбил|разбит|выбросил|выкинул|выброшен|потерял|потерян|утерян|растворил|испарил|испепел|съел|съеден|выпил|выпит|израсходован|истрачен|продан|продал)/i;
     for (const name of Array.isArray(p.delete) ? p.delete : []) {
@@ -11507,13 +11592,7 @@ async function doUpdate(idx) {
     try{
         patch=await callTech(pr.system,pr.user,null,0.15,'',{
             valid:()=>!stale() && base===msg.extra?.hw_state,
-            parse:raw=>{
-                const next=parsePatch(raw);
-                if(!next||typeof next!=='object'||Array.isArray(next)||next.error)throw Error();
-                if(Object.keys(next).length && Object.keys(next).every(k=>/^(?:message|ok|success|status|code|detail|request_id|error_description|errors|usage|choices|data)$/i.test(k)))throw Error();
-                if(next.create!=null&&!Array.isArray(next.create)||next.set!=null&&(typeof next.set!=='object'||Array.isArray(next.set)))throw Error();
-                return next;
-            },
+            parse:parseTurnResponse,
             compact:()=>{tight=true;return buildUpdatePrompt(st,userText,stripNarr(msg.mes),false,prevPend,carriedNames,true);}
         });
     }catch(e){
@@ -11635,6 +11714,7 @@ async function doUpdate(idx) {
     _promptStatsCache.st = null;
     prune();
     if (!await scheduleSaveChat(C, true) || stale()) return;
+    if(msg.extra.hw_state===st)publishCurrentEffects(st);
     const s = cfg();
     for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
     if (!o.auto && (info.hoursSkipped || 0) >= 6) pendingWorldTickHours = Math.round(info.hoursSkipped);
@@ -13107,7 +13187,7 @@ function renderItemTile(e, st) {
             ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${holders.chars.length ? 'У кого / на ком:' : 'Где лежит:'}</span>${whoHtml}${locPill}${holders.explicit ? `<span class='hw-pin-dot' title='Положение зафиксировано вручную / трекером'>📌</span>` : ''}</div>`
             : '';
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='rebuild' title='Пересобрать предмет по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}<button type='button' data-act='to-grimoire' title='Перенести описание без применения эффекта'>В Гримуар</button><button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='rebuild' title='Пересобрать предмет по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
     }
     return h + `</div>`;
 }
@@ -14098,6 +14178,7 @@ function refreshAll() {
     applyBg();
     if (!on) { _lastLeftHtml = ''; _lastRightHtml = ''; openGrim = false; openMap = false; document.getElementById('hw-grim')?.classList.remove('open'); document.getElementById('hw-map')?.classList.remove('open'); syncMobileUi(); stopAllAudio(); renderOptions(); return; }
     const st = findState().state;
+    publishCurrentEffects(st);
     renderLeftOnly(st);
     renderRightOnly(st, true);
     syncMobileUi();
@@ -14624,7 +14705,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.2</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.3</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -18121,6 +18202,7 @@ async function moveEnt(entName) {
         [notesGroup,'Записи (вкладка «Мир»)'],
         ['Спутники и творения', 'Спутники и творения (вкладка «Мир»)'],
     ];
+    if(['Предметы',mindGroup,notesGroup].includes(cur.g))groups.push(['__grim','Гримуар · выбрать раздел']);
     const itemTemplates=templatesForGroup('Предметы');
     if(itemTemplates.length>1)for(const t of itemTemplates)groups.push(['Предметы','Предметы · '+t.title,t.title]);
     const defIdx = Math.max(1, groups.findIndex(g => g[0] === cur.g) + 1);
@@ -18128,6 +18210,7 @@ async function moveEnt(entName) {
     const pick = await ask(`Куда перенести «${esc(entName)}»?<br>Сейчас — ${esc(templateForEnt(cur)?.title||GROUP_TITLES[cur.g]||cur.g)}. Поля сохранятся. Запрос к ИИ не нужен.<br>${list}`, String(defIdx), 1);
     if (pick === null) return;
     const target = groups[(parseInt(pick, 10) || 0) - 1];
+    if(target?.[0]==='__grim')return moveRecordToGrimoire(entName);
     if (!target || (target[0] === cur.g && (!target[2]||target[2]===cur.tpl))) return;
     await mutate(st => {
         const e = st.ents.find(x => x.n === entName);
@@ -21937,6 +22020,7 @@ function onClick(ev) {
         case 'fx-fold': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) { if (foldedFxIds.has(id)) foldedFxIds.delete(id); else foldedFxIds.add(id); renderRightOnly(); } break; }
         case 'fx-del': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) C().callGenericPopup('Снять этот активный эффект с цели?', C().POPUP_TYPE.CONFIRM).then(ok => { if (ok) mutate(st => applyFxAction(st, { id, action: 'remove' })); }); break; }
         case 'move-ent': moveEnt(entName); break;
+        case 'to-grimoire': moveRecordToGrimoire(entName).catch(()=>toast('error','Перенос не выполнен')); break;
         case 'tm-add': addTimer(); break;
         case 'tm-edit': editTimer(Number(t.closest('[data-tm]')?.dataset.tm)); break;
         case 'tm-del': delTimer(Number(t.closest('[data-tm]')?.dataset.tm)); break;
@@ -22110,7 +22194,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22130,7 +22214,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -22383,7 +22467,10 @@ function buildDom() {
             if (key === 'depth' || key === 'keepMsgs') v = Math.max(0, Math.round(v));
             s[key] = v;
             saveCfg();
-            if (key === 'volume') applyMusic(findState().state);
+            if (key === 'autoGrimoire' && v && isActive()) {
+                groupEffects(findState().state);
+                refreshAll();
+            } else if (key === 'volume') applyMusic(findState().state);
             else if (key === 'bgDim') applyBg();
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
             else if (key === 'enabled') { $('#hw_enabled_mini').prop('checked', !!v); refreshAll(); }
@@ -23189,6 +23276,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.2 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.3 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
