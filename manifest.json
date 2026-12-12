@@ -6,7 +6,7 @@
     "js": "index.js",
     "css": "style.css",
     "author": "HW Engine",
-    "version": "26.0.3",
+    "version": "26.0.4",
     "homePage": "",
     "generate_interceptor": "hwEngineInterceptor"
 }

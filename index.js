@@ -1,4 +1,5 @@
 import {identifyEffect, effectIdentity, describeEffect, separateEffects, publishEffects} from './modules/record-effects.js';
+import {retryPrompt,parseTurnRetry,issueSnapshot} from './modules/turn-retry.js';
 import {parseTurnResponse} from './modules/turn-response.js';
 import {requestTech} from './modules/tech.js';
 import {isBookSchema,isDocumentTemplate,isDocumentRecord,importantTemplate,selectItemTemplate,actorGroup, classifyCard, mindGroup, notesGroup, recoverCard} from './modules/records.js';
@@ -11,7 +12,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.3 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.4 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -275,6 +276,7 @@ let updating = null;                // Promise текущего обновлен
 let imgChain = Promise.resolve();   // очередь генерации картинок
 let imgBusy = 0;
 let lastError = '';
+let turnDiagnostics=null;
 let openL = false, openR = false, openGrim = false;   // панели на узком экране и Гримуар
 let grimTab = 'fav', grimLastAspect = 'mind', grimFavFilter = 'all', grimSearch = '', grimLimit = 50, grimStateLoaded = false;
 let itemSearch = '';
@@ -10533,7 +10535,7 @@ function buildSyncLedger(st, onlyEnts = null) {
     }
     return lines.join('\n');
 }
-function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFullNames = null, tight=false) {
+function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFullNames = null, tight=false, lines=false) {
     const s = cfg();
     const eco = !isImport && (tight || !!s.ecoMode);
     const text = (userText + '\n' + narr).toLowerCase() + '\n' + recentText(eco ? 2 : 4);
@@ -10605,6 +10607,11 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         user += `\n\nСРАБОТАВШИЕ СРОКИ К ЭТОМУ ХОДУ (обнови карточки, убери истёкшие [ВРЕМЕННО]/[ЭФФЕКТ]):\n`
             + prevPend.map(p => `• ${p.t}: ${p.d}`).join('\n');
     }
+    if(lines){
+        const prompt=retryPrompt({cards:user,templates:S.creation_templates,rules:customWorldRules,
+            allowPowers:!s.strictPowers||hasPowerTrigger(userText),action:userText,narrative:narr});
+        return {system:sub(prompt.system),user:sub(prompt.user)};
+    }
     if (!isImport && !tight) {
         const trackerMemLines = [],trackerView=storyView(st);
         const tasks = questMemoryText(st.ents, text, 2);
@@ -10657,6 +10664,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
 
 // ---------- вызов технической модели ----------
 function cancelTechnicalRequests(){
+    turnDiagnostics=null;
     taskAbortToken++;
     for(const ctrl of techControllers)ctrl.abort();
     techControllers.clear();
@@ -10686,9 +10694,10 @@ async function callTech(system, user, maxTokens, temperature, profileOverride = 
         && (profileOverride || String(cfg().profileId||'')===String(id))
         && (!options.valid || options.valid());
     const compact=options.compact?()=>{const p=options.compact();return messages(p.system,p.user);}:null;
+    const fallback=options.fallback?()=>{const p=options.fallback();return messages(p.system,p.user);}:null;
     techControllers.add(controller);
     try {
-        return await requestTech(c,{id,controller,valid,compact,parse:options.parse,probe:!!options.probe,
+        return await requestTech(c,{id,controller,valid,compact,fallback,parse:options.parse,probe:!!options.probe,
             messages:messages(system,user),limit:Math.max(1,Math.floor(Number(maxTokens||s.maxTokens)||4800)),temperature:temperature??0.2});
     } finally {techControllers.delete(controller);}
 }
@@ -11588,15 +11597,29 @@ async function doUpdate(idx) {
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) {userIdx=i;userText = m.mes || '';} break; }
     const sourceUser=userIdx>=0?messageHash(c.chat[userIdx]):'';
     const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend, carriedNames);
-    let patch, tight=false;
+    let patch, tight=false, lineMode=false;
+    const issues=[];
+    turnDiagnostics=null;
     try{
         patch=await callTech(pr.system,pr.user,null,0.15,'',{
             valid:()=>!stale() && base===msg.extra?.hw_state,
-            parse:parseTurnResponse,
+            parse:raw=>{
+                try{
+                    return lineMode?parseTurnRetry(raw,{st,templates:S.creation_templates,parseT,
+                        allowPowers:!cfg().strictPowers||hasPowerTrigger(userText)}):parseTurnResponse(raw);
+                }catch(err){
+                    issues.push(issueSnapshot(raw,err,lineMode?'Повторная сверка':'Разбор JSON'));
+                    throw err;
+                }
+            },
+            fallback:()=>{lineMode=true;tight=true;return buildUpdatePrompt(st,userText,stripNarr(msg.mes),false,prevPend,carriedNames,true,true);},
             compact:()=>{tight=true;return buildUpdatePrompt(st,userText,stripNarr(msg.mes),false,prevPend,carriedNames,true);}
         });
     }catch(e){
         if(stale()||base!==msg.extra?.hw_state)return;
+        if(issues.length&&e?.kind!=='stop'){
+            turnDiagnostics={issues,valid:()=>!stale()&&base===msg.extra?.hw_state&&idx===lastNarrIdx()};
+        }
         throw e;
     }
     if(tight)delete patch.delete;
@@ -11728,7 +11751,7 @@ function queueUpdate(job) {
     const origin=C(), queuedToken=taskAbortToken;
     const run = async () => {
         if (!sameChat(origin)||queuedToken!==taskAbortToken) return;
-        try { lastError = ''; refreshAll(); await job(); }
+        try { lastError = ''; turnDiagnostics=null; refreshAll(); await job(); }
         catch (e) { if(!sameChat(origin)||queuedToken!==taskAbortToken)return; if(!e?.techFailure)console.error('[HW] ошибка обновления карточек', e); lastError = 'Ошибка учёта: ' + (e?.message || e); toast('warning', lastError); }
     };
     const p = (updating || Promise.resolve()).then(run);
@@ -12380,7 +12403,9 @@ function renderLeft(st) {
         + `<button data-act='hud-min' title='${s.hudMin ? 'Развернуть' : 'Свернуть'}'><i class='fa-solid fa-chevron-${s.hudMin ? 'down' : 'up'}'></i></button></span>`;
     const busy = generating ? 'рассказчик пишет…' : (updating ? 'обновляю карточки…' : (imgBusy > 0 ? 'рисую картинку…' : ''));
     const stopBtn = (updating || techControllers.size) ? ` <button type='button' class='hw-stop-btn' data-act='abort-task' title='Остановить зависшую задачу'><i class='fa-solid fa-xmark'></i></button>` : '';
-    const errHtml = lastError ? `${esc(lastError)} <button type='button' class='hw-retry-btn' data-act='retry-update' title='Повторить учёт карточек'><i class='fa-solid fa-rotate-right'></i> Повторить</button>` : '';
+    const details=lastError && turnDiagnostics?.valid()
+        ? "<button type='button' class='hw-retry-btn' data-act='turn-diagnostic'>Где ошибка</button>":'';
+    const errHtml = lastError ? `${esc(lastError)} <button type='button' class='hw-retry-btn' data-act='retry-update' title='Повторить учёт карточек'><i class='fa-solid fa-rotate-right'></i> Повторить</button>${details}` : '';
     const status = `<div class='hw-status${busy ? ' active' : ''}${lastError && !busy ? ' err' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}${stopBtn}` : errHtml}</div>`;
     const wObj = weatherObjOf(st);
     const wChip = `<span class='hw-w-chip' data-act='weather' title='Погода: ${esc(wObj.label)} (клик — изменить)'><i class='fa-solid ${wObj.icon}'></i> ${esc(wObj.label)}</span>`;
@@ -14705,7 +14730,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.3</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.4</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -20115,6 +20140,26 @@ async function delAttr(entName, attrName) {
     if (!attrName || !await c.callGenericPopup(`Убрать поле «${esc(attrName)}» из карточки «${esc(entName)}»?`, c.POPUP_TYPE.CONFIRM)) return;
     await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; delete e.a[attrName]; if (e.m) delete e.m[attrName]; });
 }
+function diagnosticDialog(){
+    const snapshot=turnDiagnostics;
+    if(!snapshot?.valid())return;
+    const root=document.createElement('div');
+    const render=show=>{
+        if(snapshot!==turnDiagnostics||!snapshot.valid()){root.textContent='Ход изменился.';return;}
+        const fragments=snapshot.issues.some(x=>x.masked);
+        root.innerHTML='<h3>Проверка ответа учёта</h3>'+
+            snapshot.issues.map(x=>`<p><b>${esc(x.mode)}</b> · ${x.length} симв.<br>${esc(x.reason)}</p>`+
+                (x.masked?`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;text-align:left">${esc(show?x.snippet:x.masked)}</pre>`:'')).join('')+
+            (fragments?`<p>Стрелка стоит перед местом сбоя. ${show?'В отрывке может быть текст игры.':'Слова и числа скрыты.'}</p>
+                <button type="button" class="menu_button" data-fragment="1">${show?'Скрыть текст':'Показать фрагмент на этом устройстве'}</button>`:'')+
+            '<p>Из этого ответа ничего не записано. Закрой окно и нажми «Повторить», пока этот ход последний.</p>';
+    };
+    let shown=false;
+    root.addEventListener('click',e=>{if(e.target.closest('[data-fragment]'))render(shown=!shown);});
+    render(false);
+    return C().callGenericPopup(root,C().POPUP_TYPE.TEXT,'',{wide:true,okButton:'Закрыть'});
+}
+
 function updateLast() {
     const idx = lastNarrIdx();
     if (idx > 0) return queueUpdate(() => doUpdate(idx));
@@ -22026,6 +22071,7 @@ function onClick(ev) {
         case 'tm-del': delTimer(Number(t.closest('[data-tm]')?.dataset.tm)); break;
         case 'time': editTime(); break;
         case 'update': updateLast(); break;
+        case 'turn-diagnostic': diagnosticDialog(); break;
         case 'retry-update': lastError = ''; updateLast(); break;
         case 'undo-diff': undoDiffDialog(); break;
         case 'world-search': worldSearchDialog(); break;
@@ -22194,7 +22240,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.4</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22214,7 +22260,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -23276,6 +23322,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.3 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.4 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
