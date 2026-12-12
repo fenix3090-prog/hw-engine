@@ -691,7 +691,8 @@ export function computeOverlayPortalRect(rm, pos = 'bottom', kind = 'exit', labe
     return { x: Math.round(rm.x + rm.w - w - 6), y: Math.round(rm.y + rm.h - h - 6), w, h };
 }
 
-export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName = '', corridorName = 'Коридор', exitLabel = 'Выход во двор', exitJump = 'yard' } = {}) {
+export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName = '', corridorName = 'Коридор', exitLabel = 'Выход во двор', exitJump = 'yard', exitKind = 'exit', exitPos = '' } = {}) {
+    const defPortalPos = (fallback) => exitPos || (exitKind === 'exit' ? fallback : 'br');
     const cleanRooms = (Array.isArray(roomsData) ? roomsData : []).filter(r => r && r.name);
     const list = cleanRooms.length
         ? cleanRooms
@@ -738,7 +739,7 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
         });
         // Коридор занимает всю ширину снизу — выход ставится компактной накладной дверью на нижнюю стену!
         cells.push({ key: corrKey, kind: 'corridor', gx: 0, gy: 4, gw: 12, gh: 2, door: 'none' });
-        portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'bottom', jumpSub: exitJump });
+        portals.push({ id: 'p_exit_main', kind: exitKind, label: exitLabel, anchorRoom: corrKey, pos: defPortalPos('bottom'), jumpSub: exitJump });
         return { resolvedMode: 'compact', cells, portals };
     }
 
@@ -769,7 +770,7 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
 
         cells.push({ key: topRoom.name, kind: 'room', gx: 0, gy: 0, gw: 12, gh: topH, door: 'arch_bottom' });
         cells.push({ key: corrKey, kind: 'corridor', gx: 5, gy: topH, gw: 2, gh: totalWingGridH, door: 'none' });
-        portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'bottom', jumpSub: exitJump });
+        portals.push({ id: 'p_exit_main', kind: exitKind, label: exitLabel, anchorRoom: corrKey, pos: defPortalPos('bottom'), jumpSub: exitJump });
 
         leftRooms.forEach((r, idx) => {
             const gy = topH + idx * rmH;
@@ -807,7 +808,7 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
         const totalH = wingRows * rmH;
 
         cells.push({ key: corrKey, kind: 'corridor', gx: 5, gy: 0, gw: 2, gh: totalH, door: 'none' });
-        portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'bottom', jumpSub: exitJump });
+        portals.push({ id: 'p_exit_main', kind: exitKind, label: exitLabel, anchorRoom: corrKey, pos: defPortalPos('bottom'), jumpSub: exitJump });
         leftRooms.forEach((r, idx) => {
             const gy = idx * rmH;
             const gh = (idx === leftRooms.length - 1 && leftRooms.length < wingRows) ? (totalH - gy) : rmH;
@@ -837,7 +838,7 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
     };
     placeRow(bodyRooms.slice(0, topCnt), 0, 'bottom');
     cells.push({ key: corrKey, kind: 'corridor', gx: 0, gy: 3, gw: gridCols, gh: 1, door: 'none' });
-    portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'left', jumpSub: exitJump });
+    portals.push({ id: 'p_exit_main', kind: exitKind, label: exitLabel, anchorRoom: corrKey, pos: defPortalPos('left'), jumpSub: exitJump });
     placeRow(bodyRooms.slice(topCnt), 4, 'top');
     return { resolvedMode: 'h_corridor', cells, portals };
 }
@@ -845,12 +846,14 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
 export function buildCustomBuildingBlueprint({
     title,
     bldPrefix,
+    floorName = '1-й этаж',
     locName,
     baseDesc = '',
     roomsData = [],
     layoutConfig = null,
     exitJump = 'yard',
     exitLabel = 'Выход во двор',
+    exitKind = 'exit',
 }) {
     const cleanRooms = (Array.isArray(roomsData) ? roomsData : []).filter(r => r && r.name);
     const list = cleanRooms.length
@@ -907,6 +910,10 @@ export function buildCustomBuildingBlueprint({
             }
         }
 
+        // Убираем из сохранённой сетки комнаты, которые были удалены из карточки локации
+        if (cleanRooms.length) {
+            useCells = useCells.filter(c => c.kind === 'corridor' || roomByLow.has(String(c.key || '').trim().toLowerCase()));
+        }
         // Добавляем новые комнаты, которых ещё нет в сохранённой сетке
         const placedKeys = new Set(useCells.map(c => String(c.key || '').trim().toLowerCase()));
         let maxY = useCells.reduce((m, c) => Math.max(m, (Number(c.gy) || 0) + (Number(c.gh) || 1)), 0);
@@ -925,6 +932,7 @@ export function buildCustomBuildingBlueprint({
             corridorName: 'Коридор',
             exitLabel,
             exitJump,
+            exitKind,
         });
         useCells = gen.cells;
         resolvedMode = gen.resolvedMode;
@@ -990,7 +998,7 @@ export function buildCustomBuildingBlueprint({
     if (!Array.isArray(portalSpecs) || (!portalSpecs.length && !Array.isArray(layoutConfig?.portals))) {
         const defHost = rooms.find(r => r.isCorridor) || rooms[rooms.length - 1];
         portalSpecs = defHost
-            ? [{ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: defHost.name, pos: 'bottom', jumpSub: exitJump }]
+            ? [{ id: 'p_exit_main', kind: exitKind, label: exitLabel, anchorRoom: defHost.name, pos: exitKind === 'exit' ? 'bottom' : 'br', jumpSub: exitJump }]
             : [];
     }
 
@@ -1096,6 +1104,7 @@ export function buildCustomBuildingBlueprint({
     return {
         title: title || `${bldPrefix} · Планировка`,
         bldPrefix,
+        floorName,
         locName,
         isCustomInterior: true,
         resolvedMode,
