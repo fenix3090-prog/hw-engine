@@ -201,7 +201,9 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
         delete chat[lastAiIdx].extra.hw_sugs;
     }
     if (prologueUsed) {
-        const recapText = `[ТОМ ${volume} — ПРОДОЛЖЕНИЕ ИСТОРИИ (${pkg.gameTime || st.time}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
+        const when=st.time||pkg.gameTime;
+        const label=typeof opts.dayNo==='function' && when ? `День ${opts.dayNo(when)}, ` : '';
+        const recapText = `[ТОМ ${volume} — ПРОДОЛЖЕНИЕ ИСТОРИИ (на момент переноса — ${label}${when}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
             + pkg.prologue.map(p => (p.is_user ? `> **${p.name || 'Герой'}:** ${p.text}` : p.text)).join('\n\n---\n\n');
         chat[lastAiIdx].mes = recapText;
         chat[lastAiIdx].extra = chat[lastAiIdx].extra || {};

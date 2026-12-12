@@ -1,0 +1,111 @@
+// Только выбранный маршрут. Ошибки содержат класс сбоя без содержимого запроса, ответа или конфигурации.
+function failure(kind,message,status) {
+    return Object.assign(new Error(message+(status?' (HTTP '+status+')':'')),{kind,techFailure:true});
+}
+function explain(e) {
+    if(e?.techFailure)return e;
+    const mark=[e?.status,e?.response?.status,e?.code,e?.message,e?.error?.message,typeof e==='string'?e:''].join(' ');
+    const code=Number(mark.match(/(?:^|[\s:(])([45]\d\d)(?!\d)/)?.[1])||0;
+    if(e?.name==='AbortError')return failure('stop','Запрос отменён');
+    if([401,403].includes(code)||/unauthorized|forbidden|invalid.api.key/i.test(mark))return failure('auth','Профиль отклонил запрос. Проверь доступ к модели',code);
+    if(/insufficient_quota|quota exhausted|credit balance|billing/i.test(mark)||code===402)return failure('quota','У профиля исчерпана квота',code);
+    if(/context.{0,30}(?:limit|length|window|exceed|large|full)|too many tokens|prompt.{0,16}too long|maximum.{0,12}tokens|max_tokens.{0,32}(?:too|less|must|limit)|контекст.{0,20}(?:превыш|длин)|превышен.{0,16}контекст/i.test(mark)||code===413)
+        return failure('limit','Запрос не помещается в контекст модели. Проверь лимиты профиля',code);
+    if(code===404||/profile.{0,22}(?:missing|not found|does not exist)|unknown (?:model|profile)/i.test(mark))
+        return failure('profile','Профиль или модель не найдены. Обнови список и выбери профиль',code);
+    if(code===429||/rate.limit|too many requests/i.test(mark))return failure('rate','Слишком много запросов. Повтори учёт позже',code);
+    if(code===408||code>=500||/timeout|timed out|network|failed to fetch|fetch failed|overloaded|econnreset|socket hang up|connection reset/i.test(mark))
+        return failure('transient','Временный сбой соединения или сервера',code);
+    if(/temperature/i.test(mark)&&/unsupported|not support|invalid|only/i.test(mark))
+        return failure('temperature','Модель не приняла значение температуры',code);
+    return failure('other','Ошибка запроса. Проверь подключение и модель в профиле',code);
+}
+function contentOf(value,depth=0) {
+    if(depth>7 || value==null)return '';
+    if(typeof value==='string')return value.trim();
+    if(Array.isArray(value))return value.filter(x=>!/reasoning|thinking/i.test(x?.type||'')).map(x=>contentOf(x,depth+1)).join('').trim();
+    if(typeof value!=='object')return '';
+    if(value.error||Number(value.status)>=400){
+        const err=value.error===true?value.message:value.error;
+        throw explain({status:value.status||err?.status||err?.code,message:err?.message||err||value.message});
+    }
+    const choice=value.choices?.[0];
+    if(['length','max_tokens'].includes(value.finish_reason||value.stop_reason||choice?.finish_reason))
+        throw failure('truncated','Ответ оборвался на лимите вывода. Увеличь лимит ответа технической модели');
+    for(const v of [value.content,choice?.message,choice?.text,value.output_text,value.text?.value,value.text,value.message?.content,
+        value.data,value.output,value.candidates?.[0]?.content?.parts,value.parts,value.result,value.response]){
+        const out=contentOf(v,depth+1);
+        if(out)return out;
+    }
+    return '';
+}
+export function readTechResponse(response) {
+    const out=contentOf(response);
+    if(!out || !out.replace(/<think>[\s\S]*?<\/think>/gi,'').trim())
+        throw failure('empty','Профиль вернул пустой ответ. Проверь лимит вывода и режим рассуждений');
+    if(/^\s*\{/.test(out)){
+        let obj;
+        try{obj=JSON.parse(out);}catch{}
+        if(obj?.error)throw explain(obj.error===true?obj:obj.error);
+        if(obj?.choices||obj?.candidates)return readTechResponse(obj);
+    }
+    return out;
+}
+function aborted(){return failure('stop','Запрос отменён');}
+function guarded(action,signal) {
+    return new Promise((resolve,reject)=>{
+        const onAbort=()=>reject(aborted());
+        if(signal.aborted)return onAbort();
+        signal.addEventListener('abort',onAbort,{once:true});
+        Promise.resolve().then(()=>{if(signal.aborted)throw aborted();return action();})
+            .then(resolve,reject).finally(()=>signal.removeEventListener('abort',onAbort));
+    });
+}
+export async function requestTech(c,{id,messages,limit,temperature,controller,parse,valid,compact,probe=false,timeoutMs=120000}) {
+    const {signal}=controller;
+    const service=c.ConnectionManagerRequestService;
+    const profiles=c.extensionSettings?.connectionManager?.profiles;
+    const route=id?'Технический профиль':'Основная модель';
+    let timedOut=false;
+    const timer=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
+    let extract=true;
+    const check=()=>{if(signal.aborted||!valid())throw aborted();};
+    try {
+        if(id&&typeof service?.sendRequest!=='function')throw failure('missing','Сервис профилей SillyTavern недоступен. Проверь Connection Manager');
+        if(id && Array.isArray(profiles) && !profiles.some(p=>String(p?.id)===String(id)))
+            throw failure('missing','Сохранённый профиль отсутствует. Обнови список и выбери профиль');
+        for(let attempt=0;attempt<2;attempt++){
+            check();
+            try{
+                const input=messages.map(m=>({...m}));
+                const r=await guarded(()=>{check();return id
+                    ?service.sendRequest(id,input,limit,{stream:false,extractData:extract,includePreset:false,includeInstruct:false,signal},temperature==null?{}:{temperature})
+                    :c.generateRaw({prompt:input,responseLength:limit,signal});},signal);
+                check();
+                const text=readTechResponse(r);
+                if(!parse)return text;
+                try{return parse(text);}
+                catch{throw failure('json','Модель не вернула корректный JSON для учёта. Повтори обновление карточек');}
+            }catch(err){
+                check();
+                const e=explain(err);
+                if(attempt || probe)throw e;
+                if(e.kind==='limit'&&compact){
+                    messages=compact();
+                    limit=Math.min(limit,2048);
+                }else if(e.kind==='json'){
+                    messages=messages.map(m=>m.role==='user'?{...m,content:m.content+'\nВерни один JSON-объект без Markdown и пояснений.'}:m);
+                }else if(e.kind==='temperature'&&id)temperature=null;
+                else if(['empty','transient','rate'].includes(e.kind)){
+                    if(e.kind==='empty')extract=false;
+                    await guarded(()=>new Promise(r=>setTimeout(r,e.kind==='rate'?2300:e.kind==='empty'?350:900)),signal);
+                }else throw e;
+            }
+        }
+    }catch(err){
+        if(timedOut)throw failure('timeout',route+' — истекло время ожидания. Повтори учёт после проверки соединения');
+        const e=explain(err);
+        if(e.kind==='stop')throw e;
+        throw failure(e.kind,route+' — '+e.message);
+    }finally{clearTimeout(timer);}
+}
