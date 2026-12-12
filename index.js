@@ -1,4 +1,4 @@
-// HW Engine v22.5 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.6.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -13,7 +13,7 @@ import {
     MANOR_YARD_BOUNDS, MANOR_YARD_PLOTS, BUILDING_TYPE_PRESETS, INTERIOR_LAYOUT_PRESETS, PORTAL_POS_LABELS, CUSTOM_GRID_COLS, generatePresetGridCells, buildCustomBuildingBlueprint,
 } from './modules/map-plan.js';
 import { downloadProfileBackup, parseProfileBackup, applyProfileBackup } from './modules/backup.js';
-import { QUEST_STATUSES, questStatusOf, extractQuestChecklist, toggleQuestStepInEnt, renderQuestControlsHtml, renderQuestHeadBadge } from './modules/quests.js';
+import { questMemoryText, QUEST_STATUSES, questStatusOf, extractQuestChecklist, toggleQuestStepInEnt, renderQuestControlsHtml, renderQuestHeadBadge } from './modules/quests.js';
 import { buildMatrixRows, renderMatrixHtml } from './modules/matrix.js';
 import { WEATHER_TYPES, ensureWeather, weatherObjOf, weatherPromptForNarrator, weatherImgHint, advanceWeatherIfNewDay, applySimulationPatch, ensureEconomy, economySummaryLine, economyPromptForNarrator, ensureFactions, factionsPromptForNarrator, timeSlotOf, ensureSchedules, schedulesPromptForNarrator, rollFateCheck, runStateDoctor, applyDoctorFixes, exportStoryBook } from './modules/simulation.js';
 import { compressB64ToWebp } from './modules/media.js';
@@ -33,7 +33,8 @@ import { buildFloorsFromLocEnt, renderFloorPlanSvg } from './modules/floorplan.j
 import { syncAudioEngine, stopAllAudio, resolveAutoAmbientUrl } from './modules/ambient.js';
 import { scheduleSaveChat, scheduleSaveMetadata } from './modules/save-queue.js';
 import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, ingestLogEntryV2, npcMemoryPromptForNarrator, lorePromptForNarrator, anchorsPromptForNarrator, dayDigestsPrompt, hydrateArchiveAsync, getArchiveSync, archiveAddV2, archiveSaveAllV2, recallListV2, consolidateByDaysV2, renderNpcMemStripHtml } from './modules/memory-v2.js';
-import { DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI, upgradeLegacyArchiveEntries } from './modules/archive-v3.js';
+import { selectMemory, memoryLimit, memoryKey } from './modules/memory-context.js';
+import { messageHash, activeArchiveEntry, DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI, upgradeLegacyArchiveEntries } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, detachArchiveForTransfer, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
@@ -56,8 +57,9 @@ if (!globalThis._hwFetchPatched) {
         const hasNoSchemaModel = raw.includes('deepseek-v4.1-flash-1017-abliterated');
         if (!hasKimi && !hasNoSchemaModel) return null;
         const data = JSON.parse(raw);
+        if (!data || typeof data.model !== 'string' || !/kimi-k3\.1|deepseek-v4\.1-flash-1017-abliterated/i.test(data.model)) return null;
         let changed = false;
-        if (hasKimi) {
+        if (hasKimi && data.model.includes('kimi-k3.1')) {
             const ok = ['low', 'high', 'max'];
             if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) { data.reasoning_effort = 'low'; changed = true; }
             if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
@@ -65,7 +67,7 @@ if (!globalThis._hwFetchPatched) {
                 changed = true;
             }
         }
-        if (hasNoSchemaModel && (data.response_format || data.json_schema)) {
+        if (hasNoSchemaModel && data.model.includes('deepseek-v4.1-flash-1017-abliterated') && (data.response_format || data.json_schema)) {
             delete data.response_format;
             delete data.json_schema;
             changed = true;
@@ -78,11 +80,11 @@ if (!globalThis._hwFetchPatched) {
         try {
             const isReq = typeof Request !== 'undefined' && input instanceof Request;
             const url = typeof input === 'string' ? input : (input?.url || '');
-            if (url.includes('/api/backends/chat-completions/generate')) {
+            if (isActive() && url.includes('/api/backends/chat-completions/generate')) {
                 const rawBody = typeof init?.body === 'string' ? init.body : (isReq ? await input.clone().text() : '');
                 const fixed = fixApiBody(rawBody);
                 if (fixed) {
-                    if (isReq) input = new Request(input, { body: fixed });
+                    if (isReq && !init?.body) input = new Request(input, { body: fixed });
                     else init = { ...init, body: fixed };
                 }
             }
@@ -92,7 +94,7 @@ if (!globalThis._hwFetchPatched) {
     if (globalThis.jQuery?.ajaxPrefilter) {
         globalThis.jQuery.ajaxPrefilter((options) => {
             try {
-                if (String(options?.url || '').includes('/api/backends/chat-completions/generate')) {
+                if (isActive() && String(options?.url || '').includes('/api/backends/chat-completions/generate')) {
                     const fixed = fixApiBody(options.data);
                     if (fixed) options.data = fixed;
                 }
@@ -231,7 +233,7 @@ const HUD_TOOL_DEFS = [
 ];
 const DEFAULTS = {
     enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 4800, depth: 1, tab: 'player', optOpen: false, optAutoFold: true,
-    memory: true, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
+    memory: true, historyBudget: 0, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
     pov: '3', heroAct: 'director', tense: 'auto', len: 'm', style: '',
     confirmAutoCreate: true, autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
@@ -435,23 +437,23 @@ function findGrimByExactTitle(rawTitle) {
 }
 function mapRussianEffectKind(word) {
     const w = String(word ?? '').trim().toLowerCase();
-    if (/^рун[аыеуой]\w*$/.test(w)) return 'РУНА';
-    if (/^печат[ьию]\w*$/.test(w)) return 'ПЕЧАТЬ';
-    if (/^зачарован\w*$/.test(w)) return 'ЗАЧАРОВАНИЕ';
-    if (/^(?:чар[аыу]?\w*|иллюзи[яиюей]\w*)$/.test(w)) return 'ЧАРЫ';
-    if (/^проклят\w*$/.test(w)) return 'ПРОКЛЯТИЕ';
-    if (/^ритуал\w*$/.test(w)) return 'РИТУАЛ';
-    if (/^био-свойств\w*$/.test(w)) return 'БИО-СВОЙСТВО';
-    if (/^физ-свойств\w*$/.test(w)) return 'ФИЗ-СВОЙСТВО';
-    if (/^свойств\w*$/.test(w)) return 'СВОЙСТВО';
-    if (/^артефакт\w*$/.test(w)) return 'АРТЕФАКТ';
-    if (/^внушен\w*$/.test(w)) return 'ВНУШЕНИЕ';
-    if (/^установк\w*$/.test(w)) return 'УСТАНОВКА';
-    if (/^закладк\w*$/.test(w)) return 'ЗАКЛАДКА';
-    if (/^триггер\w*$/.test(w)) return 'ТРИГГЕР';
-    if (/^приказ\w*$/.test(w)) return 'ПРИКАЗ';
-    if (/^запрет\w*$/.test(w)) return 'ЗАПРЕТ';
-    if (/^метк\w*$/.test(w)) return 'МЕТКА';
+    if (/^рун[аыеуой][а-яё]*$/.test(w)) return 'РУНА';
+    if (/^печат[ьию][а-яё]*$/.test(w)) return 'ПЕЧАТЬ';
+    if (/^зачарован[а-яё]*$/.test(w)) return 'ЗАЧАРОВАНИЕ';
+    if (/^(?:чар[аыу]?[а-яё]*|иллюзи[яиюей][а-яё]*)$/.test(w)) return 'ЧАРЫ';
+    if (/^проклят[а-яё]*$/.test(w)) return 'ПРОКЛЯТИЕ';
+    if (/^ритуал[а-яё]*$/.test(w)) return 'РИТУАЛ';
+    if (/^био-свойств[а-яё]*$/.test(w)) return 'БИО-СВОЙСТВО';
+    if (/^физ-свойств[а-яё]*$/.test(w)) return 'ФИЗ-СВОЙСТВО';
+    if (/^свойств[а-яё]*$/.test(w)) return 'СВОЙСТВО';
+    if (/^артефакт[а-яё]*$/.test(w)) return 'АРТЕФАКТ';
+    if (/^внушен[а-яё]*$/.test(w)) return 'ВНУШЕНИЕ';
+    if (/^установк[а-яё]*$/.test(w)) return 'УСТАНОВКА';
+    if (/^закладк[а-яё]*$/.test(w)) return 'ЗАКЛАДКА';
+    if (/^триггер[а-яё]*$/.test(w)) return 'ТРИГГЕР';
+    if (/^приказ[а-яё]*$/.test(w)) return 'ПРИКАЗ';
+    if (/^запрет[а-яё]*$/.test(w)) return 'ЗАПРЕТ';
+    if (/^метк[а-яё]*$/.test(w)) return 'МЕТКА';
     return w.toUpperCase();
 }
 function inferAbilityClassFromText(title, desc = '', entGroup = '') {
@@ -1142,6 +1144,12 @@ function retitle(st, a, b) {
 async function renameInChat(map, title) {
     const c = C(), r = compileNames(map);
     const fix = (o) => deepRn(o, r, true);
+    const archive=await hydrateArchiveAsync(c.chatMetadata);
+    if (!sameChat(c)) return;
+    const hashes = (c.chat||[]).map(messageHash);
+    const rehash = entries=>{
+        for (const a of entries||[]) if (a.sourceHash && hashes[a.chatIdx]===a.sourceHash) a.sourceHash=messageHash(c.chat[a.chatIdx]);
+    };
     for (const m of c.chat || []) {
         if (!m) continue;
         if (r.length) {
@@ -1154,15 +1162,16 @@ async function renameInChat(map, title) {
     }
     const md = c.chatMetadata || {};
     if (r.length) {
-        for (const k of ['hw_init', 'hw_img', 'hw_arc']) if (md[k]) md[k] = fix(md[k]);
-        if (md.hw_arc_gz) {
-            const decArc = await hydrateArchiveAsync(md);
-            if (Array.isArray(decArc) && decArc.length) {
-                const fixedArc = fix(decArc);
-                const gz = await compressJsonObj(fixedArc);
-                if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
-                else { md.hw_arc = fixedArc; delete md.hw_arc_gz; }
-            }
+        for (const k of ['hw_init', 'hw_img']) if (md[k]) md[k]=fix(md[k]);
+        for (const m of c.chat||[]) {
+            const state=m?.extra?.hw_state;
+            rehash(state?.log); rehash(state?.anchors);
+            for (const e of state?.ents||[]) rehash(e.mem);
+        }
+        if (archive.length) {
+            const fixedArc=fix(archive);
+            rehash(fixedArc);
+            if (!await archiveSaveAllV2(md,fixedArc,archive,()=>sameChat(c))) return;
         }
     }
     if (title) {
@@ -1243,7 +1252,7 @@ function renderNames() {
 function cfg() {
     const es = C().extensionSettings;
     if (!es[EXT]) es[EXT] = {};
-    for (const k in DEFAULTS) if (es[EXT][k] === undefined) es[EXT][k] = DEFAULTS[k];
+    for (const k in DEFAULTS) if (es[EXT][k] === undefined) es[EXT][k] = clone(DEFAULTS[k]);
     if (!es[EXT]._sugV12) {
         const cur = String(es[EXT].sugTags || '').split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
         const upper = new Set(cur.map(x => x.toUpperCase()));
@@ -1289,7 +1298,9 @@ function parseT(s) {
     const d = new Date(Date.UTC(2000, 0, 1));
     d.setUTCFullYear(+m[1], +m[2] - 1, +m[3]);
     d.setUTCHours(+m[4], +m[5], 0, 0);
-    return isNaN(d.getTime()) ? null : d;
+    if (!Number.isFinite(d.getTime()) || d.getUTCFullYear()!==+m[1] || d.getUTCMonth()+1!==+m[2] ||
+        d.getUTCDate()!==+m[3] || d.getUTCHours()!==+m[4] || d.getUTCMinutes()!==+m[5]) return null;
+    return d;
 }
 const p2 = (n) => String(n).padStart(2, '0');
 function fmtT(d) { return `${String(d.getUTCFullYear()).padStart(4, '0')}-${p2(d.getUTCMonth() + 1)}-${p2(d.getUTCDate())} ${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}`; }
@@ -1298,8 +1309,8 @@ function humanDate(s) { const d = parseT(s); return d ? `${d.getUTCDate()} ${MON
 function dayNo(s) {
     const a = parseT(S.start_time), b = parseT(s);
     if (!a || !b) return 1;
-    const da = Date.UTC(a.getUTCFullYear(), a.getUTCMonth(), a.getUTCDate());
-    const db = Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), b.getUTCDate());
+    const da = a.setUTCHours(0,0,0,0);
+    const db = b.setUTCHours(0,0,0,0);
     return Math.floor((db - da) / 86400000) + 1;
 }
 const stamp = (t) => `День ${dayNo(t)}, ${clock(t)}`;
@@ -6830,11 +6841,16 @@ async function saveSwipeSnapshot(msg, st, srcHash, sugs) {
     msg.extra = msg.extra || {};
     const sid = Number.isFinite(Number(msg.swipe_id)) ? Number(msg.swipe_id) : 0;
     msg.extra.hw_swipes = (msg.extra.hw_swipes && typeof msg.extra.hw_swipes === 'object') ? msg.extra.hw_swipes : {};
+    const extra=msg.extra, src=messageHash(msg);
     const cleanSt = clone(st);
     const gz = await compressJsonObj(cleanSt);
+    if (msg.extra!==extra || msg.extra.hw_state!==st || messageHash(msg)!==src || (Number(msg.swipe_id)||0)!==sid) return;
+    const idx=C().chat?.indexOf(msg);
+    const record = getArchiveSync(C().chatMetadata).find(x=>x.chatIdx===idx && x.sourceHash===src);
     msg.extra.hw_swipes[String(sid)] = gz
         ? { gzState: gz, src: srcHash || hashOf(msg), sugs: Array.isArray(sugs) && sugs.length ? clone(sugs) : null }
         : { state: cleanSt, src: srcHash || hashOf(msg), sugs: Array.isArray(sugs) && sugs.length ? clone(sugs) : null };
+    if (record && !st.log?.some(x=>x.chatIdx===idx && x.sourceHash===src)) msg.extra.hw_swipes[String(sid)].archive=clone(record);
 }
 async function onMessageSwiped(mesId) {
     if (!isActive()) return;
@@ -6843,27 +6859,43 @@ async function onMessageSwiped(mesId) {
     const msg = c.chat?.[idx];
     if (!msg || msg.is_user || msg.is_system) { refreshSoon(); return; }
     const sid = String(Number.isFinite(Number(msg.swipe_id)) ? Number(msg.swipe_id) : 0);
-    const saved = msg.extra?.hw_swipes?.[sid];
+    const sig=messageHash(msg);
+    const validSwipe=()=>sameChat(c) && c.chat[idx]===msg && sig===messageHash(msg) && String(Number(msg.swipe_id)||0)===sid;
+    const variants=msg.extra?.hw_swipes || {};
+    const saved = [variants[sid], ...Object.values(variants)].find(s=>s && sourceMatches(msg,s.src));
     msg.extra = msg.extra || {};
     let restoredState = null;
     if (saved?.gzState) restoredState = await decompressJsonObj(saved.gzState);
     else if (saved?.state && Array.isArray(saved.state.ents)) restoredState = clone(saved.state);
-    if (restoredState && Array.isArray(restoredState.ents)) {
+    if (!validSwipe()) return;
+    if (!restoredState && msg.extra.hw_state && sourceMatches(msg,msg.extra.hw_src)) {
+        restoredState=msg.extra.hw_state;
+    }
+    if (restoredState && Array.isArray(restoredState.ents) && (sourceMatches(msg,saved?.src) || restoredState===msg.extra.hw_state)) {
         msg.extra.hw_state = restoredState;
-        msg.extra.hw_src = saved.src || hashOf(msg);
-        if (saved.sugs) msg.extra.hw_sugs = clone(saved.sugs); else delete msg.extra.hw_sugs;
+        msg.extra.hw_src = hashOf(msg);
+        if (saved?.sugs) msg.extra.hw_sugs = clone(saved.sugs);
+        else if (saved) delete msg.extra.hw_sugs;
         invalidateStateCache();
         _promptStatsCache.st = null;
         refreshAll();
-    } else if (msg.extra.hw_state && msg.extra.hw_src !== hashOf(msg)) {
+        const restoredLog = restoredState.log?.findLast(x=>x.chatIdx===idx && x.sourceHash===sig)
+            || (saved?.archive?.sourceHash===sig ? saved.archive : null);
+        if (cfg().recall && restoredLog) {
+            const quote=extractLiveQuoteFromTurn(c.chat[idx-1]?.is_user ? c.chat[idx-1].mes : '',stripNarr(msg.mes),260);
+            try { await archiveAdd([{...restoredLog,q:quote}],{ctx:c,guard:validSwipe,deferSave:true}); }
+            catch(e) { warnArchive(c,e); }
+        }
+        if (validSwipe()) await scheduleSaveChat(C);
+    } else if (!msg.extra.hw_state || !sourceMatches(msg,msg.extra.hw_src)) {
         delete msg.extra.hw_state;
         delete msg.extra.hw_src;
         delete msg.extra.hw_sugs;
         invalidateStateCache();
         _promptStatsCache.st = null;
         refreshAll();
-        if (cfg().autoUpdate && idx === (c.chat || []).length - 1 && idx > 0) {
-            queueUpdate(() => doUpdate(idx));
+        if (cfg().autoUpdate && idx === (c.chat || []).length - 1 && idx > 0 && msg.mes?.trim() && !generating) {
+            scheduleTurn(idx);
         }
     } else {
         refreshSoon();
@@ -6880,10 +6912,11 @@ async function writeState(st) {
         msg.extra = msg.extra || {};
         msg.extra.hw_state = st;
         await saveSwipeSnapshot(msg, st, msg.extra.hw_src || hashOf(msg), msg.extra.hw_sugs);
-        await scheduleSaveChat(C);
+        if (!sameChat(c) || msg.extra.hw_state!==st) return;
+        if (!await scheduleSaveChat(C)) throw new Error('Не удалось сохранить состояние чата');
     } else {
         c.chatMetadata.hw_init = st;
-        await scheduleSaveMetadata(C);
+        if (!await scheduleSaveMetadata(C)) throw new Error('Не удалось сохранить начальное состояние');
     }
 }
 function defaultAttrGroup(ent, attrName) {
@@ -7692,7 +7725,7 @@ function findGrimEntryForTag(tg, items = null) {
 function sceneGrimoireDetailsForNarrator(st, fullEnts, compactLevel = 0, usedIdsOut = null) {
     const items = ensureGrimoire();
     if (!items.length || !Array.isArray(fullEnts) || !fullEnts.length) return '';
-    const stripInlineDetails = !!(cfg().ecoStripDetails || compactLevel >= 1);
+    const stripInlineDetails = !!cfg().ecoStripDetails;
     const activeFx = Array.isArray(st?.fx) ? st.fx.filter(x => x && x.active !== false) : [];
     const byGrimId = new Map(); // grimId -> { item, carriers: [] }
 
@@ -7736,7 +7769,7 @@ function sceneGrimoireDetailsForNarrator(st, fullEnts, compactLevel = 0, usedIds
     const lines = picked.map(({ item, carriers }) => {
         if (usedIdsOut instanceof Set) usedIdsOut.add(item.id || item.name.toLowerCase());
         const fullBody = String(item.full || item.short || '').trim();
-        const capped = fullBody.length > 2600 ? (fullBody.slice(0, 2590).replace(/\s+\S*$/, '') + '…') : fullBody;
+        const capped = fullBody;
         const carrierStr = carriers.length ? ` (действует на: ${carriers.join(', ')})` : '';
         return `• [${grimTagOf(item)}: «${item.name}»]${carrierStr} — ${capped}`;
     });
@@ -9253,13 +9286,15 @@ function startGrimDrag(ev) {
 function trimFieldPreservingTags(val, maxLen) {
     const str = String(val ?? '');
     if (str.length <= maxLen) return str;
-    const tags = extractTags(normalizeBareTags(str)).map(t => t.raw).filter(Boolean);
+    const normalized=normalizeBareTags(str);
+    const tags=extractTags(normalized).map(t=>t.raw).filter(Boolean);
+    for (const m of normalized.matchAll(/\[[^\[\]\n]+:[^\[\]\n]+\]/g)) if (!tags.includes(m[0])) tags.push(m[0]);
     const prose = str.replace(/\[[^\[\]\n]+:[^\[\]\n]+\]/g, ' ').replace(/\s+/g, ' ').trim();
     const tagsStr = tags.join(' ');
     if (!tagsStr) return str.slice(0, Math.max(80, maxLen - 1)).replace(/\s+\S*$/, '') + '…';
     if (tagsStr.length >= maxLen - 60) {
-        // Если ярлыков много — убираем «|| Подробности» внутри ярлыков, сохраняя ВСЕ названия и суть!
-        const shortTags = tagsStr.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
+        // Никогда не теряем персональную инструкцию из-за автоматического лимита поля.
+        const shortTags = tagsStr;
         const rem = Math.max(60, maxLen - shortTags.length - 4);
         const pCut = prose.length > rem ? (prose.slice(0, rem - 1).replace(/\s+\S*$/, '') + '…') : prose;
         return pCut ? `${pCut}\n${shortTags}` : shortTags;
@@ -9293,7 +9328,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         }
         if (!picked.length) picked = allAttrs.slice(0, 3);
     }
-    const stripDetails = !withRules && (cfg().ecoStripDetails || compactLevel >= 1);
+    const stripDetails = !withRules && cfg().ecoStripDetails;
     const fieldLimit = withRules ? 0 : (compactLevel >= 3 ? 360 : (compactLevel === 2 ? 520 : (compactLevel === 1 ? 760 : (eco ? 950 : 1400))));
     const ruleHints = [];
     const lines = picked.map(a => {
@@ -9380,20 +9415,19 @@ function computePromptStats(st, force = false) {
         const list = (C().chat || []).filter(m => m && !m.is_system);
         const cut = cutPoint(list.length);
         const rules = staticNarratorRules();
-        const memRaw = chronicleText(st, cut);
-        const recTxt = recallText(list, st);
-        const mem = [memRaw, recTxt].filter(Boolean).join('\n');
         const stateTxt = narratorText(st, list);
         const styleTxt = povText(list);
         const dirTxt = [directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '', oocBriefPromptForNarrator(C().chatMetadata), pendingFateRoll?.promptText || '', sub(notesPromptForNarrator(C().chatMetadata))].filter(Boolean).join('\n');
-        const rT = estimateTokens(rules), mT = estimateTokens(mem), sT = estimateTokens(stateTxt), stT = estimateTokens(styleTxt), dT = estimateTokens(dirTxt);
+        const extras=[dirTxt,commandText(list),s.antiSlop ? buildAntiSlopPrompt(list,stripNarr) : ''].filter(Boolean).join('\n');
+        const mem = planMemory(st,list,cut,stateTxt,[rules,styleTxt,extras]).text;
+        const rT = estimateTokens(rules), mT = estimateTokens(mem), sT = estimateTokens(stateTxt), stT = estimateTokens(styleTxt), dT = estimateTokens(extras);
         const val = {
             rules: { chars: rules.length, tokens: rT },
-            mem: { chars: mem.length, tokens: mT },
+            mem: { chars: mem.length, tokens: mT, text:mem },
             state: { chars: stateTxt.length, tokens: sT },
             style: { chars: styleTxt.length, tokens: stT },
-            director: { chars: dirTxt.length, tokens: dT },
-            totalChars: rules.length + mem.length + stateTxt.length + styleTxt.length + dirTxt.length,
+            director: { chars: extras.length, tokens: dT },
+            totalChars: rules.length + mem.length + stateTxt.length + styleTxt.length + extras.length,
             totalTokens: rT + mT + sT + stT + dT,
             budget: Math.max(0, Number(s.tokenBudget) || 0),
         };
@@ -9403,6 +9437,29 @@ function computePromptStats(st, force = false) {
         return { rules: { chars: 0, tokens: 0 }, mem: { chars: 0, tokens: 0 }, state: { chars: 0, tokens: 0 }, style: { chars: 0, tokens: 0 }, director: { chars: 0, tokens: 0 }, totalChars: 0, totalTokens: 0, budget: 0 };
     }
 }
+let lastMemoryPlan = null;
+const sameChat = ctx => ctx.chatMetadata === C().chatMetadata && ctx.chat === C().chat;
+function planMemory(st,list,cut,stateText,otherBlocks,opts={}) {
+    const s = cfg();
+    const context = Number(opts.context)>0 ? Number(opts.context) : detectStMaxContextTokens();
+    const used = [stateText,...otherBlocks].reduce((n,t)=>n+estimateTokens(t),0);
+    const limit = memoryLimit({context, used, budget:s.tokenBudget, limit:s.historyBudget});
+    const fc = C().chat || [];
+    // SillyTavern может передать поверхностные копии сообщений в перехватчик.
+    let rawBoundary = cut>0 ? fc.indexOf(list[cut]) : -1;
+    if (cut>0 && rawBoundary<0) {
+        let n=0;
+        rawBoundary=fc.findIndex(m=>m && !m.is_system && n++===cut);
+    }
+    const history = s.memory && {
+        logs: (st.log||[]).filter(x=>activeArchiveEntry(x,fc,st) && (Number(s.keepMsgs)<=0 ||
+            (Number.isInteger(x.chatIdx) && rawBoundary>=0 ? x.chatIdx<rawBoundary || fc[x.chatIdx]?.is_system :
+            (x.i??0)<cut || (Number.isInteger(x.chatIdx) && fc[x.chatIdx]?.is_system) || x.src==='prev_vol')))
+    };
+    return selectMemory({st,history,recall:recallList(list,st,{...opts,deferBudget:true}),query:lastUserTextOf(list) || recentText(2,list),
+        limit, stamp, sub, stateText, recallMax:s.recallMax});
+}
+
 const _mbPromptCache = { book: '', chatId: '', at: 0, entries: [], loading: false };
 function parseMemoryBookEntries(data) {
     const rawEntries = Object.values(data?.entries || {}).filter(e => e && !e.disable && String(e.content || '').trim());
@@ -9426,29 +9483,23 @@ async function refreshMemoryBookCache(force = false) {
     const c = C();
     const book = mbDetectBookName();
     const chatId = String(c.getCurrentChatId?.() || '');
-    if (!book) {
-        _mbPromptCache.book = '';
-        _mbPromptCache.entries = [];
-        return [];
+    const cache = _mbPromptCache;
+    if (cache.book!==book || cache.chatId!==chatId || cache.md!==c.chatMetadata) {
+        Object.assign(cache,{book,chatId,md:c.chatMetadata,at:0,entries:[],loading:null});
     }
-    const now = Date.now();
-    if (!force && _mbPromptCache.book === book && _mbPromptCache.chatId === chatId && (now - _mbPromptCache.at) < 45000) {
-        return _mbPromptCache.entries;
-    }
-    if (_mbPromptCache.loading) return _mbPromptCache.entries;
-    _mbPromptCache.loading = true;
-    try {
-        const data = await mbFetchBook(book);
-        _mbPromptCache.book = book;
-        _mbPromptCache.chatId = chatId;
-        _mbPromptCache.at = Date.now();
-        _mbPromptCache.entries = parseMemoryBookEntries(data);
-    } catch (_) {
-        // ignore if book temporarily unavailable
-    } finally {
-        _mbPromptCache.loading = false;
-    }
-    return _mbPromptCache.entries;
+    if (!book) return [];
+    if (!force && Date.now()-cache.at < 45000) return cache.entries;
+    if (cache.loading) return cache.loading;
+    const task = Promise.resolve().then(()=>mbFetchBook(book)).then(data=>{
+        if (cache.loading!==task || !sameChat(c) || mbDetectBookName()!==book) return [];
+        cache.entries=parseMemoryBookEntries(data).map(e=>({...e,book}));
+        cache.at=Date.now();
+        return cache.entries;
+    }).catch(()=>cache.loading===task ? cache.entries : []).finally(()=>{
+        if (cache.loading===task) cache.loading=null;
+    });
+    cache.loading=task;
+    return task;
 }
 function memoryBookPromptForNarrator(st, list, sceneText) {
     const book = mbDetectBookName();
@@ -9457,7 +9508,7 @@ function memoryBookPromptForNarrator(st, list, sceneText) {
     if (_mbPromptCache.book !== book || _mbPromptCache.chatId !== chatId || (Date.now() - _mbPromptCache.at) > 45000) {
         refreshMemoryBookCache(false);
     }
-    const entries = _mbPromptCache.book === book ? _mbPromptCache.entries : [];
+    const entries = _mbPromptCache.book === book && _mbPromptCache.md === C().chatMetadata && _mbPromptCache.chatId===chatId ? _mbPromptCache.entries : [];
     if (!entries.length) return '';
 
     const sceneLow = `${sceneText || ''} ${st?.loc || ''}`.toLowerCase();
@@ -9535,21 +9586,17 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
         }
         if (rawTags.length) parts.push(`активные влияния: ${rawTags.join('; ')}`);
 
-        if (Array.isArray(e.knows) && e.knows.length) {
-            parts.push(`твёрдо знает: ${e.knows.slice(-3).join('; ')}`);
-        }
         if (parts.length) rows.push(`• ${e.n} — ${parts.join(' | ')}`);
     }
     if (!rows.length) return '';
     return sub('[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: удерживай границы характера, активные влияния/запреты и подтверждённые знания каждого присутствующего NPC]\n' + rows.join('\n'));
 }
-function recentLogPromptForNarrator(st) {
-    const logs = Array.isArray(st?.log) ? st.log : [];
+function recentLogPromptForNarrator(st, logs) {
     if (!logs.length) return '';
-    const tail = logs.slice(-12);
+    const tail = logs;
     const lines = tail.map(x => {
         const whoStr = Array.isArray(x.who) && x.who.length ? ` (${[...new Set(x.who.map(shortEntityLabel))].join(', ')})` : '';
-        return `• [${stamp(x.t)}]${whoStr}: ${x.s}`;
+        return `• [${stamp(x.t)}]${whoStr || ' (знания NPC не подтверждены)'}: ${x.s}`;
     });
     return sub('[НЕДАВНИЕ СОБЫТИЯ СЦЕНЫ (хронология последних ходов) — всё это УЖЕ СВЕРШИЛОСЬ; продолжай историю строго после последнего пункта, не повторяя и не откатывая уже пройденные встречи и сделки]\n' + lines.join('\n'));
 }
@@ -9718,22 +9765,27 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null) {
         pushSec(`Вне сцены (${distantBrief.length})`, '### Вне сцены: ' + distantBrief.map(e => e.n).join(', '));
     }
 
+    pushSec('Статус заданий', questMemoryText(st.ents,text,compactLevel));
     pushSec('Активные механики (fx)', activeFxPromptForNarrator(st, list));
     if (s.modCells !== false && compactLevel < 3) {
         pushSec('Подвал К1–К6', cellsPromptForNarrator(st));
     }
-    pushSec('Недавние события сцены', recentLogPromptForNarrator(st));
+    const sceneQuery = lastUserTextOf(list) || text;
+    const chatForMemory=C().chat;
+    const active=x=>activeArchiveEntry(x,chatForMemory,st);
+    const recent = s.memory ? (st.log||[]).filter(active).slice(-[8,6,4,3][compactLevel]) : [];
+    pushSec('Недавние события сцены', recentLogPromptForNarrator(st,recent));
 
     // Если в ST уже подключена книга World Info / Memory Book, она подгружается самим SillyTavern (World Info);
     // при compactLevel >= 1 не дублируем её повторно внутри hw_state!
     if (compactLevel < 1) {
         pushSec('Книга памяти (Memory_Chat)', memoryBookPromptForNarrator(st, list, text));
     }
-    pushSec('Знания и память NPC в сцене', npcMemoryPromptForNarrator(st, full, { stamp, sub }));
+    pushSec('Знания и память NPC в сцене', npcMemoryPromptForNarrator(st, full, { stamp, sub, query:sceneQuery, level:compactLevel, recent, active }));
 
-    if (s.modLore !== false && compactLevel < 2) {
-        pushSec('Несгораемые якоря', anchorsPromptForNarrator(st, { stamp, sub }));
-        pushSec('Канон мира', lorePromptForNarrator(st, text + ' ' + (st.loc || ''), { sub }));
+    if (s.modLore !== false) {
+        pushSec('Несгораемые якоря', anchorsPromptForNarrator(st, { stamp, sub, query:sceneQuery, limit:[10,8,5,3][compactLevel], active }));
+        pushSec('Канон мира', lorePromptForNarrator(st, text + ' ' + (st.loc || ''), { sub, limit:[10,8,4,2][compactLevel] }));
     }
     if (s.modSim !== false && compactLevel < 2) {
         pushSec('Погода', weatherPromptForNarrator(st));
@@ -9820,11 +9872,11 @@ function chronicleText(st, cut) {
     const s = cfg();
     if (!s.memory) return '';
     const all = cut < 0 || (Number(s.keepMsgs) || 0) <= 0;
-    const log = (st.log || []).filter(x => all || (x.i ?? 0) < cut);
+    const log = (st.log || []).filter(x => (all || (x.i ?? 0)<cut) && activeArchiveEntry(x,C().chat,st));
     const sum = st.sum || [];
     const days = st.days || [];
     if (!days.length && !sum.length && !log.length) return '';
-    let out = '[ХРОНИКА ИГРЫ — долгая память о том, что уже произошло. Старые сообщения скрыты из истории ради экономии, но всё перечисленное БЫЛО, и персонажи это помнят. Не пересказывай хронику в ответе — просто учитывай её.]';
+    let out = '[ХРОНИКА ИГРЫ — долгая память о том, что уже произошло. Старые сообщения скрыты из истории ради экономии, но всё перечисленное БЫЛО, знания персонажей ограничены их личным опытом. Не пересказывай хронику в ответе — просто учитывай её.]';
     if (days.length) out += dayDigestsPrompt(st, { sub });
     if (sum.length) out += '\nСжато по периодам:\n' + sum.map(x => `◆ ${stamp(x.a)} — ${stamp(x.b)}: ${x.s}`).join('\n');
     if (log.length) out += '\nПо ходам:\n' + log.map(x => `• ${stamp(x.t)} — ${x.s}`).join('\n');
@@ -9926,8 +9978,8 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n   • Даже если игрок НЕ назвал Аспект и категорию (просто написал «вложить способность ... в голема» / «наделить ...» / «вшить функцию ...») — ТЫ ОБЯЗАН САМ выбрать наиболее подходящий Аспект, подвкладку и [ТИП] из таблицы ниже, записать способность ярлыком в поле «Установки и внушения» (для персонажей/големов, через {"append":"..."}) или «Описание и свойства» (для предметов) — НИКОГДА не оставляй вложенную способность обычным текстом без ярлыка в «Описании и возрасте»! Если такого эффекта ещё нет в Гримуаре — обязательно добавь его в "grimoire_add".`
         + `\n   СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n${grimoireClassificationGuide()}`
         + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
-        + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests".` : '')
-        + `\n8) ПАМЯТЬ, АРХИВ v3 И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (свидетели), "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва)${s.embAiTags !== false ? ' и "log_tags" (3–6 смысловых тегов/синонимов в начальной форме для Архива v3 — ТОЛЬКО темы, предметы, силы, тайны и действия, например ["кинжал","клятва","подвал","сделка"]; СТРОГО БЕЗ имён персонажей и {{user}}, они уже в log_who!)' : ''}. Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
+        + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests":[{"name":"точное имя задания","status":"active|done|failed","addStep":"новый шаг","doneStep":"точный текст сделанного шага","due":"ГГГГ-ММ-ДД ЧЧ:ММ"}]. Не заполняй неизменённые ключи. Не открывай завершённое задание повторно без явного повода.` : '')
+        + `\n8) ПАМЯТЬ, АРХИВ v3 И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (только имена NPC, которые лично видели или слышали событие. Если свидетелей нет, укажи []. Простое упоминание не даёт знания), "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва)${s.embAiTags !== false ? ' и "log_tags" (3–6 смысловых тегов/синонимов в начальной форме для Архива v3 — ТОЛЬКО темы, предметы, силы, тайны и действия, например ["кинжал","клятва","подвал","сделка"]; СТРОГО БЕЗ имён персонажей и {{user}}, они уже в log_who!)' : ''}. Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
         + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '')
         + `\n9) ТОЧНОСТЬ ПОЛЕЙ И ШАБЛОНОВ (ОБЯЗАТЕЛЬНО): меняй и заполняй ТОЛЬКО точные названия полей из карточки/шаблона, строго соблюдая инструкцию в скобках каждого поля (формат, стиль, шкалы [min..max]). В накопительных полях («Установки и внушения», «Информированность», «Сознание и планы», «Экипировка», списки) добавляй новое через {"append":"..."} — НЕ перезаписывай и НЕ стирай старые записи!`
         + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"): на каждом ходе проверяй «ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ». Если в сцене появился новый названный персонаж, созданный способностью голем/существо, новая посещённая/упомянутая локация или значимый предмет/записка/книга/список, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», ОБЯЗАТЕЛЬНО создай его в "create":[{"name":"...","template":"Точное название шаблона","group":"Точная группа шаблона","attributes":{...}}], заполнив ВСЕ поля шаблона по тексту хода.`;
@@ -9950,12 +10002,16 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     }
     if (!isImport) {
         const trackerMemLines = [];
-        const recentLogs = Array.isArray(st.log) ? st.log.slice(-5) : [];
+        const tasks = questMemoryText(st.ents, text, 2);
+        if (tasks) trackerMemLines.push(tasks);
+        const known = npcMemoryPromptForNarrator(st,full,{stamp,sub,query:text,level:3,recent:st.log?.slice(-5)||[],active:x=>activeArchiveEntry(x,C().chat,st)});
+        if (known) trackerMemLines.push(known);
+        const recentLogs = Array.isArray(st.log) ? st.log.filter(x=>activeArchiveEntry(x,C().chat,st)).slice(-5) : [];
         for (const lg of recentLogs) {
             if (lg?.s) trackerMemLines.push(`• [${stamp(lg.t)}]: ${lg.s}`);
         }
         const curBook = mbDetectBookName();
-        if (curBook && _mbPromptCache.book === curBook && _mbPromptCache.entries.length) {
+        if (curBook && _mbPromptCache.md===C().chatMetadata && _mbPromptCache.book === curBook && _mbPromptCache.entries.length) {
             const lastChap = _mbPromptCache.entries[_mbPromptCache.entries.length - 1];
             const snip = lastChap.body.length > 440 ? (lastChap.body.slice(0, 435).replace(/\s+\S*$/, '') + '…') : lastChap.body;
             trackerMemLines.push(`• [Память ${curBook} · ${lastChap.title}]: ${snip}`);
@@ -10177,11 +10233,11 @@ const CHAR_ATTR_KEY_RE = /^(?:характер|внешност|возраст|�
 function normalizeGroupName(rawGrp) {
     const g = String(rawGrp || '').trim().toLowerCase();
     if (!g) return '';
-    if (/^(?:characters?|персонаж\w*|npc|нпс|геро[йи]\w*|люди)$/i.test(g)) return 'Characters';
+    if (/^(?:characters?|персонаж[а-яё]*|npc|нпс|геро[йи][а-яё]*|люди)$/i.test(g)) return 'Characters';
     if (/(?:спутник|творени|существ|питом|фамильяр|голем|companion|creature)/i.test(g)) return 'Спутники и творения';
-    if (/^(?:предмет\w*|вещ\w*|артефакт\w*|items?)$/i.test(g)) return 'Предметы';
-    if (/^(?:локац\w*|мест\w*|locations?)$/i.test(g)) return 'Локации';
-    if (/^(?:quests?|задан\w*|квест\w*)$/i.test(g)) return 'Quests';
+    if (/^(?:предмет[а-яё]*|вещ[а-яё]*|артефакт[а-яё]*|items?)$/i.test(g)) return 'Предметы';
+    if (/^(?:локац[а-яё]*|мест[а-яё]*|locations?)$/i.test(g)) return 'Локации';
+    if (/^(?:quests?|задан[а-яё]*|квест[а-яё]*)$/i.test(g)) return 'Quests';
     return String(rawGrp || '').trim();
 }
 function extractNameContext(text, name) {
@@ -10480,7 +10536,12 @@ function applyPatch(st, p, opt = {}) {
     info.logEntry = ingestLogEntryV2(st, p, opt, { findEnt });
     return info;
 }
-const hashOf = (m) => { const t = String(m?.mes ?? ''); return `${t.length}:${t.slice(0, 32)}:${t.slice(-32)}`; };
+const hashOf = m=>'v2:'+messageHash(m);
+function sourceMatches(msg,stored) {
+    if (!stored) return false;
+    const t=String(msg?.mes??'');
+    return stored===hashOf(msg) || stored===`${t.length}:${t.slice(0,32)}:${t.slice(-32)}`;
+}
 function prune() {
     const s = cfg();
     const keepN = clamp(Number(s.pruneKeep) || 6, 3, 20);
@@ -10490,8 +10551,12 @@ function prune() {
     chat.forEach((m, i) => { if (m?.extra?.hw_state) idxs.push(i); });
     const keep = new Set(idxs.slice(-keepN));
     const keepSwipes = new Set(idxs.slice(-2));
+    const milestones=new Set();
     for (const i of idxs) {
-        if (!keep.has(i) && i % stepN !== 0) {
+        const bucket=Math.floor(i/stepN);
+        const milestone=!milestones.has(bucket) || i%stepN===0;
+        milestones.add(bucket);
+        if (!keep.has(i) && !milestone) {
             delete chat[i].extra.hw_state;
             delete chat[i].extra.hw_src;
             delete chat[i].extra.hw_swipes;
@@ -10522,8 +10587,16 @@ function getArchiveExtraNames() {
     }
     return out;
 }
+const warnedArchives=new WeakSet();
+function warnArchive(c,err) {
+    console.error('[HW] Архив',err);
+    if (!sameChat(c) || !c.chatMetadata || warnedArchives.has(c.chatMetadata)) return;
+    warnedArchives.add(c.chatMetadata);
+    toast('warning','Архив не обновлён. '+(err?.message || err));
+}
 async function archiveAdd(entries, opt = {}) {
-    const c = C();
+    const c = opt.ctx || C();
+    if (!sameChat(c)) throw new Error('Чат сменился. Запись архива отменена.');
     if (!c.chatMetadata || !Array.isArray(entries) || !entries.length) return [];
     const stNow = opt.st || findState().state;
     const matcher = buildCharacterNameMatcher(stNow, getArchiveExtraNames());
@@ -10531,10 +10604,12 @@ async function archiveAdd(entries, opt = {}) {
         ? { ...e, tags: sanitizeArchiveTags(e.tags, { who: e.who || [], matcher }) }
         : e
     );
-    const added = await archiveAddV2(c.chatMetadata, cleanedEntries, opt);
-    scheduleSaveMetadata(C);
+    const added = await archiveAddV2(c.chatMetadata, cleanedEntries, {...opt,guard:()=>sameChat(c) && (!opt.guard || opt.guard())});
+    if (!sameChat(c)) return [];
+    _promptStatsCache.st=null;
+    if (added.length && !opt.deferSave) scheduleSaveMetadata(C);
     const ec = resolveEmbConfig(cfg());
-    if (ec.ready && added.length && !opt.skipEmbed) {
+    if (cfg().recall && ec.ready && added.length && !opt.skipEmbed) {
         ensureEmbeddingsForEntries(added, cfg()).catch(e => console.warn('[HW] Archive v3 background embed:', e?.message || e));
     }
     return added;
@@ -10552,6 +10627,7 @@ function recallList(list, stOverride = null, opt = {}) {
         queryText: opt.queryText || '',
         queryVec: opt.queryVec || null,
         isManualSearch: !!opt.isManualSearch,
+        deferBudget: !!opt.deferBudget,
     });
 }
 function recallText(list, stOverride = null, opt = {}) {
@@ -10826,6 +10902,11 @@ async function doUpdate(idx) {
     const chatId = c.getCurrentChatId();
     const msg = c.chat[idx];
     if (!msg || msg.is_user || msg.is_system) return;
+    const signature=messageHash(msg), swipeId=Number(msg.swipe_id)||0;
+    const base=msg.extra?.hw_state, prev=c.chat[idx-1], prevHash=messageHash(prev);
+    const stale = () => !sameChat(c) || C().getCurrentChatId()!==chatId || C().chat[idx]!==msg
+        || messageHash(msg)!==signature || (Number(msg.swipe_id)||0)!==swipeId
+        || c.chat[idx-1]!==prev || messageHash(prev)!==prevHash;
     const st = norm(clone(findState(idx - 1).state));
     // Сохраняем карточки, которые игрок добавил вручную / через «Найти в чате (ИИ)» / через OOC-консоль уже после предыдущего хода,
     // чтобы «Обновить карточки» дополнял их из сцены, а не стирал при откате к findState(idx - 1)!
@@ -10846,9 +10927,8 @@ async function doUpdate(idx) {
     const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend, carriedNames);
     let patch;
     try { patch = parsePatch(await callTech(pr.system, pr.user, null, 0.15)); }
-    catch (e) { console.warn('[HW] повторяю запрос учёта', e); patch = parsePatch(await callTech(pr.system, pr.user + '\n\nВАЖНО: ответь строго одним корректным JSON-объектом, без текста вокруг.', null, 0.12)); }
-    const stale = () => C().getCurrentChatId() !== chatId || C().chat[idx] !== msg;
-    if (stale()) return;
+    catch (e) { if (stale()) return; console.warn('[HW] повторяю запрос учёта', e); patch = parsePatch(await callTech(pr.system, pr.user + '\n\nВАЖНО: ответь строго одним корректным JSON-объектом, без текста вокруг.', null, 0.12)); }
+    if (stale() || base!==msg.extra?.hw_state) return;
     const powerAllowed = !cfg().strictPowers || hasPowerTrigger(userText);
     let newlyAddedGrim = [];
     if (!powerAllowed) {
@@ -10862,7 +10942,7 @@ async function doUpdate(idx) {
     }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
     const info = applyPatch(st, patch, {
-        logIdx: coreIdx,
+        logIdx: coreIdx, chatIdx:idx, sourceHash:signature,
         turnText: `${userText}\n${stripNarr(msg.mes)}`,
         guardCumulative: true,
         hasExpired: prevPend.length > 0,
@@ -10873,10 +10953,31 @@ async function doUpdate(idx) {
     }
     processEvents(st, true);
     processTimers(st, true);
-    let arc = [];
-    try { arc = await consolidate(st); } catch (e) { console.warn('[HW] хроника не сжата, повторю позже', e); }
-    if (stale()) return;
-    if (arc.length) await archiveAdd(arc, { truncateFromMinIdx: false });
+    // Обновление сводок допустимо только после успешной записи исходных событий.
+    const beforePack={log:st.log,sum:st.sum,days:st.days};
+    if (cfg().memory) {
+        try {
+            const live = x=>activeArchiveEntry(x,c.chat,st);
+            const staleLogs=st.log.filter(x=>!live(x));
+            if (staleLogs.length) st.log=st.log.filter(live);
+            const arc=await consolidate(st);
+            // Оставляем старые строки доступными для ручной проверки, вне новых сводок.
+            if (staleLogs.length) {
+                const remain=new Set([...st.log,...staleLogs]);
+                st.log=beforePack.log.filter(x=>remain.has(x));
+            }
+            if (stale() || base!==msg.extra?.hw_state) return;
+            if (arc.length) await archiveAdd(arc.filter(x=>activeArchiveEntry(x,c.chat,st)),{st,consolidating:true,deferSave:true,guard:()=>!stale()});
+        } catch(e) {
+            Object.assign(st,beforePack);
+            console.warn('[HW] Не удалось свернуть хронику',e);
+            if (String(e?.message).includes('Архив')) warnArchive(c,e);
+        }
+    } else {
+        // Отключённая хроника не должна бесконечно расти в каждом новом снимке.
+        st.log = st.log.filter(x=>x!==info.logEntry);
+    }
+    if (stale() || base!==msg.extra?.hw_state) return;
     if (cfg().recall) {
         const liveQ = extractLiveQuoteFromTurn(userText, stripNarr(msg.mes), 260);
         const turnEntry = info.logEntry
@@ -10888,43 +10989,49 @@ async function doUpdate(idx) {
                 chatIdx: idx,
                 s: (typeof patch?.log === 'string' && patch.log.trim()) ? patch.log.trim() : `${userText ? userText.slice(0, 120) + ' — ' : ''}${stripNarr(msg.mes).slice(0, 220)}`,
                 q: liveQ,
-                who: Array.isArray(st.here) ? st.here.slice(0, 6) : [],
+                who: [],
                 tags: Array.isArray(patch?.log_tags) ? patch.log_tags.slice(0, 8) : [],
                 imp: clamp(Number(patch?.log_imp) || 2, 1, 5),
                 pin: !!patch?.log_pin,
                 loc: st.loc || '',
                 src: 'turn',
             };
-        if (turnEntry.s && turnEntry.s.trim().length >= 10) {
-            await archiveAdd([turnEntry]);
+        if (turnEntry.s?.trim()) {
+            turnEntry.sourceHash=signature;
+            try { await archiveAdd([turnEntry],{st,deferSave:true,guard:()=>!stale() && base===msg.extra?.hw_state}); }
+            catch(e) { warnArchive(c,e); }
+
         }
     }
+    if (stale() || base!==msg.extra?.hw_state) return;
     const prevBefore = findState(idx).state;
     pushUndoSnapshot(chatId, idx, prevBefore, msg.extra?.hw_sugs, 'Учёт хода');
+    if (st.tac?.active && st.tac.autoRound!==false) advanceTacticalRound(st,{parseT,fmtT});
     stripPersistedMapPlans(st);
     msg.extra = msg.extra || {};
     msg.extra.hw_state = st;
     msg.extra.hw_src = hashOf(msg);
     const chgSugs = collectChangedSugs(st);
     if (chgSugs.length) msg.extra.hw_sugs = chgSugs; else delete msg.extra.hw_sugs;
+    invalidateStateCache();
     await saveSwipeSnapshot(msg, st, msg.extra.hw_src, chgSugs);
+    if (stale() || msg.extra.hw_state!==st) return;
     _promptStatsCache.st = null;
     prune();
-    await scheduleSaveChat(C, true);
+    if (!await scheduleSaveChat(C, true) || stale()) return;
     const s = cfg();
     for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
-    if (st.tac?.active && st.tac.autoRound !== false) {
-        advanceTacticalRound(st, { parseT, fmtT });
-    }
     if ((info.hoursSkipped || 0) >= 6) pendingWorldTickHours = Math.round(info.hoursSkipped);
     if (s.autoBg) autoPlaceBg(st.loc);
     if (s.confirmAutoCreate !== false && Array.isArray(info.created) && info.created.length) {
         const createdCopy = [...info.created];
-        setTimeout(() => { confirmAutoCreatedEntitiesDialog(createdCopy); }, 180);
+        setTimeout(() => { if (!stale()) confirmAutoCreatedEntitiesDialog(createdCopy); }, 180);
     }
 }
 function queueUpdate(job) {
+    const origin=C();
     const run = async () => {
+        if (!sameChat(origin)) return;
         try { lastError = ''; refreshAll(); await job(); }
         catch (e) { console.error('[HW] ошибка обновления карточек', e); lastError = 'Ошибка учёта: ' + (e?.message || e); toast('warning', lastError); }
     };
@@ -10935,9 +11042,11 @@ function queueUpdate(job) {
     return p;
 }
 async function smartImport(text) {
+    const owner=C();
     const st = norm(clone(findState().state));
     const pr = buildUpdatePrompt(st, '', String(text), true);
     const raw = await callTech(pr.system, pr.user, Math.max(cfg().maxTokens, 6000));
+    if (!sameChat(owner)) return;
     st.chg = {};
     applyPatch(st, parsePatch(raw), { allowBack: true, logIdx: 0 });
     st.pend = [];
@@ -10947,6 +11056,7 @@ async function smartImport(text) {
     toast('success', 'Карточки обновлены по данным переноса');
 }
 async function syncAllNow() {
+    const owner=C();
     const st = norm(clone(findState().state));
     const prevPend = clone(st.pend || []);
     const chron = chronicleText(st, -1).slice(-5000);
@@ -10971,6 +11081,7 @@ async function syncAllNow() {
     processTimers(st, true);
     st.lastSyncTurn = (C().chat || []).filter(m => m && !m.is_system).length;
     const curF = findState();
+    if (!sameChat(owner)) return;
     pushUndoSnapshot(C().getCurrentChatId?.(), curF.idx, curF.state, curF.idx >= 0 ? C().chat?.[curF.idx]?.extra?.hw_sugs : null, 'Синхронизация');
     await writeState(st);
     const nChg = Object.keys(st.chg || {}).length;
@@ -11015,30 +11126,27 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         hwPendingCut = null;
         if (!isActive()) { for (const k of PROMPT_KEYS) c.setExtensionPrompt(k, '', 1, 0); return; }
         if (updating) { try { await Promise.race([updating, new Promise(r => setTimeout(r, 120000))]); } catch (e) { /* noop */ } }
-        const real = Array.isArray(chat);
+        if (!sameChat(c) || !isActive()) return;
+        // Изменяем только временную копию запроса, никогда не сам массив чата.
+        const real = Array.isArray(chat) && chat!==c.chat;
         let list = (real ? chat : (c.chat || [])).filter(m => m && !m.is_system);
         if (type === 'continue' && list.length && !list[list.length - 1].is_user) list = list.slice(0, -1);
-        const f = stateIn(list) || stateIn(c.chat || []) || { idx: -1, state: (c.chatMetadata?.hw_init && Array.isArray(c.chatMetadata.hw_init.ents)) ? norm(c.chatMetadata.hw_init) : initialState() };
+        const fromPrevious = type==='swipe' || type==='regenerate';
+        const rawChat=c.chat||[];
+        const fallbackEnd=fromPrevious && !rawChat.at(-1)?.is_user ? rawChat.length-2 : rawChat.length-1;
+        const f = stateIn(list) || stateIn(rawChat,fallbackEnd) || { idx: -1, state: (c.chatMetadata?.hw_init && Array.isArray(c.chatMetadata.hw_init.ents)) ? norm(c.chatMetadata.hw_init) : initialState() };
         const st = f.state;
         let cut = 0;
-        if (real && (st.log.length + st.sum.length) > 0) {
+        if (real && (st.log.length + st.sum.length + st.days.length)>0) {
             cut = cutPoint(list.length);
-            if (cut > 0 && f.idx >= cut - 1 && list[cut]) {
-                const rawCutIdx = chat.indexOf(list[cut]);
-                if (rawCutIdx > 0) {
-                    const vecOn = !!c.extensionSettings?.vectors?.enabled_chats && ensureVectorHook() && !chat._hwVecDone;
-                    if (vecOn) hwPendingCut = { chat, anchor: chat[rawCutIdx], keepN: chat.length - rawCutIdx };
-                    else chat.splice(0, rawCutIdx);
-                } else {
-                    cut = 0;
-                }
-            } else cut = 0;
+            if (!(cut>0 && f.idx>=cut-1 && list[cut] && chat.indexOf(list[cut])>0)) cut=0;
         }
         await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2500))]);
         let queryVec = null;
         let sceneQuery = '';
         if (cfg().recall) {
-            const arcList = await hydrateArchiveAsync(c.chatMetadata);
+            const arcList = await hydrateArchiveAsync(c.chatMetadata).catch(e=>{ warnArchive(c,e); return []; });
+            if (!sameChat(c)) return;
             const ec = resolveEmbConfig(cfg());
             if (ec.ready && arcList.length) {
                 sceneQuery = buildSceneArchiveQuery(list, st, { stripNarr, sub });
@@ -11051,43 +11159,47 @@ async function interceptor(chat, _ctxSize, _abort, type) {
                 ]);
             }
         }
+        if (!sameChat(c) || !isActive()) return;
         const rulesTxt = staticNarratorRules();
         const stateTxt = narratorText(st, list);
         const styleTxt = type === 'quiet' ? '' : povText(list);
-        const memBase = chronicleText(st, cut);
-        const recTxt = cfg().recall ? recallText(list, st, { queryText: sceneQuery, queryVec }) : '';
-        const budget = Math.max(0, Number(cfg().tokenBudget) || 0);
-        let memFull = [memBase, recTxt].filter(Boolean).join('\n');
-        if (budget > 0 && memBase && recTxt && (estimateTokens(rulesTxt) + estimateTokens(stateTxt) + estimateTokens(memFull) + estimateTokens(styleTxt)) > budget) {
-            memFull = memBase; // при превышении бюджета сначала убираем архивный recall
-        }
-        const stDepth = Number(cfg().depth) || 1;
+        const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
+        const dirTxt = type !== 'quiet' && directorNote.text.trim() ? sub(`[РЕЖИССЁРСКАЯ ЗАМЕТКА ИГРОКА НА ЭТОТ ХОД. Учти без цитирования.\n${directorNote.text.trim()}]`) : '';
+        const oocBriefTxt = type !== 'quiet' ? oocBriefPromptForNarrator(c.chatMetadata) : '';
+        const fateTxt = type !== 'quiet' && pendingFateRoll?.promptText || '';
+        const notesTxt = type !== 'quiet' ? sub(notesPromptForNarrator(c.chatMetadata)) : '';
+        const slopTxt = type !== 'quiet' && cfg().antiSlop ? buildAntiSlopPrompt(list, stripNarr) : '';
+        const cmdTxt = type === 'quiet' ? '' : commandText(list);
+        const plan = planMemory(st,list,cut,stateTxt,[rulesTxt,styleTxt,nmTxt,dirTxt,oocBriefTxt,fateTxt,notesTxt,slopTxt,cmdTxt],
+            {context:_ctxSize,queryText:sceneQuery,queryVec});
+        const memFull=plan.text;
+        if (!memFull) cut=0;
+        const stDepth = clamp(Math.floor(Number(cfg().depth)||0),0,Math.max(0,list.length-cut-1));
+        const memDepth = Math.min(Math.max(4,stDepth+3),Math.max(0,list.length-cut-1));
         c.setExtensionPrompt('hw_rules', rulesTxt, 0, 0, false, 0);
         // При cacheFriendly держим хронику/Архив v3 на глубине depth+3 (минимум 4 сообщения от конца),
         // чтобы старые эпизоды из архива НЕ вклинивались прямо между двумя последними репликами и не сбивали сцену в повтор!
         if (cfg().cacheFriendly) {
-            c.setExtensionPrompt('hw_mem', memFull, 1, Math.max(4, stDepth + 3), false, 0);
+            c.setExtensionPrompt('hw_mem', memFull, 1, memDepth, false, 0);
         } else {
             c.setExtensionPrompt('hw_mem', memFull, 0, 0, false, 0);
         }
         c.setExtensionPrompt('hw_state', stateTxt, 1, stDepth, false, 0);
-        c.setExtensionPrompt('hw_cmd', type === 'quiet' ? '' : commandText(list), 1, 0, false, 0);
-        c.setExtensionPrompt('hw_style', styleTxt, 1, 0, false, 0);
-        const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
-        c.setExtensionPrompt('hw_nometa', nmTxt, 1, 0, false, 0);
-        const dirTxt = (type !== 'quiet' && directorNote.text.trim())
-            ? sub(`[РЕЖИССЁРСКАЯ ЗАМЕТКА ИГРОКА НА ЭТОТ ХОД — органично вплети это указание в текущий ответ рассказчика, не упоминая и не цитируя заметку напрямую:\n${directorNote.text.trim()}]`)
-            : '';
-        c.setExtensionPrompt('hw_director', dirTxt, 1, 0, false, 0);
-        const oocBriefTxt = (type !== 'quiet') ? oocBriefPromptForNarrator(c.chatMetadata) : '';
-        c.setExtensionPrompt('hw_ooc_brief', oocBriefTxt, 1, 0, false, 0);
-        const fateTxt = (type !== 'quiet' && pendingFateRoll?.promptText) ? pendingFateRoll.promptText : '';
-        c.setExtensionPrompt('hw_fate', fateTxt, 1, 0, false, 0);
-        const notesTxt = (type !== 'quiet') ? sub(notesPromptForNarrator(c.chatMetadata)) : '';
-        c.setExtensionPrompt('hw_notes', notesTxt, 1, 0, false, 0);
-        const slopTxt = (type !== 'quiet' && cfg().antiSlop) ? buildAntiSlopPrompt(list, stripNarr) : '';
-        c.setExtensionPrompt('hw_antislop', slopTxt, 1, 0, false, 0);
-    } catch (e) { console.error('[HW] interceptor', e); }
+        for (const [k,v] of Object.entries({hw_cmd:cmdTxt,hw_style:styleTxt,hw_nometa:nmTxt,hw_director:dirTxt,
+            hw_ooc_brief:oocBriefTxt,hw_fate:fateTxt,hw_notes:notesTxt,hw_antislop:slopTxt})) c.setExtensionPrompt(k,v,1,0,false,0);
+        if (cut>0) {
+            const rawCutIdx=chat.indexOf(list[cut]);
+            if (rawCutIdx>0) {
+                const vecOn=!!c.extensionSettings?.vectors?.enabled_chats && ensureVectorHook() && !chat._hwVecDone;
+                if (vecOn) hwPendingCut={chat,anchor:chat[rawCutIdx],keepN:chat.length-rawCutIdx};
+                else chat.splice(0,rawCutIdx);
+            }
+        }
+        if (type!=='quiet') lastMemoryPlan={...plan,md:c.chatMetadata,semantic:!!queryVec,cut,stDepth,memDepth};
+    } catch (e) {
+        if (sameChat(c)) for (const k of PROMPT_KEYS) c.setExtensionPrompt(k,'',1,0);
+        console.error('[HW] interceptor', e);
+    }
 }
 globalThis.hwEngineInterceptor = interceptor;
 
@@ -13488,13 +13600,13 @@ function tokenStatsDialog() {
     const pct = (t) => (stats.totalTokens ? Math.round((t / stats.totalTokens) * 100) : 0);
     const list = (c.chat || []).filter(m => m && !m.is_system);
     const cut = cutPoint(list.length);
-    const memBase = chronicleText(st, cut);
     const stateBreakdown = [];
     const blocks = {
         hw_rules: staticNarratorRules(),
         hw_state: narratorText(st, list, 0, stateBreakdown),
-        hw_mem: [memBase, recallText(list, st)].filter(Boolean).join('\n'),
+        hw_mem: stats.mem.text || '',
         hw_style: povText(list),
+        hw_cmd: commandText(list),
         hw_director: directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '',
         hw_ooc_brief: oocBriefPromptForNarrator(c.chatMetadata),
         hw_fate: pendingFateRoll?.promptText || '',
@@ -13804,6 +13916,22 @@ function profileImportDialog() {
 
 
 // ---------- v20.8: Сканер обсуждаемых сущностей в чате + ручное добавление подтверждённых фактов NPC ----------
+async function editNpcRecall(entName,idx,fact) {
+    const owner=C();
+    const get=st=>st.ents.find(x=>x.n===entName)?.[fact?'knows':'mem'];
+    const read=items=>fact?items?.[idx]:items?.[idx]?.s;
+    const original=read(get(findState().state));
+    if (!original) return;
+    const next=await ask(`${fact?'Факт':'Воспоминание'} · ${esc(entName)}<br><small>Правка только в личной памяти. Хроника и архив сохранят исходный эпизод.</small>`,original,4);
+    if (!next?.trim() || next.trim()===original || !sameChat(owner)) return;
+    await mutate(st=>{
+        const items=get(st);
+        if (read(items)!==original) {toast('warning','Запись уже изменилась. Откройте её заново.');return false;}
+        if (fact) { items.splice(idx,1); addNpcFact(st.ents.find(x=>x.n===entName),next); }
+        else {items[idx].s=next.trim();delete items[idx].sourceHash;delete items[idx].chatIdx;}
+    });
+}
+
 async function npcFactAddDialog(entName) {
     const txt = await ask(`Подтверждённый факт, который «${esc(entName)}» УЖЕ знает и принял (например: «Знает, что Лили уже в курсе способностей героя»):`, '', 2);
     if (!txt || !txt.trim()) return;
@@ -13911,7 +14039,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.5</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.6.0</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -14578,7 +14706,7 @@ function gatherEntityRebuildHistory(st, ent) {
 
     // 2. Главы Memory_Chat, где упоминается эта карточка + последняя глава
     const book = mbDetectBookName();
-    if (book && _mbPromptCache.book === book && _mbPromptCache.entries.length) {
+    if (book && _mbPromptCache.book === book && _mbPromptCache.md===C().chatMetadata && _mbPromptCache.entries.length) {
         const matchedChaps = _mbPromptCache.entries.filter(en => mentionsEnt(en.body) || en.keys.some(k => mentionsEnt(k)));
         const pickedChaps = matchedChaps.slice(-4);
         const lastChap = _mbPromptCache.entries[_mbPromptCache.entries.length - 1];
@@ -15042,17 +15170,10 @@ async function rebuildCardsDialog(initFilter = 'all') {
 function stripBracketTags(str) {
     return String(str ?? '').replace(/\[[А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
 }
-function isNearlySameInstruction(a, b) {
-    const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
-    const na = norm(a), nb = norm(b);
-    if (!na || !nb) return false;
-    if (na === nb || na.includes(nb) || nb.includes(na)) return true;
-    const wa = new Set(na.split(' ').filter(w => w.length >= 4));
-    const wb = new Set(nb.split(' ').filter(w => w.length >= 4));
-    if (!wa.size || !wb.size) return false;
-    let hit = 0;
-    for (const w of wa) if (wb.has(w)) hit++;
-    return (hit / Math.min(wa.size, wb.size)) >= 0.72;
+function sameInstruction(a,b) {
+    // Даже одна цифра или «не» меняют условия. Сходства набора слов недостаточно.
+    const norm=s=>String(s??'').normalize('NFC').replace(/\s+/g,' ').trim();
+    return !!norm(a) && norm(a)===norm(b);
 }
 
 // Безопасное сохранение «|| Подробности» в Гримуар:
@@ -15068,15 +15189,15 @@ function saveTagDetailToGrimoire(tg, { dryRun = false } = {}) {
     if (!fullClean || fullClean === shortClean) return { canOffload: false, createdOrUpdated: false, personalized: false };
 
     // Если инструкция сверхдлинная (> 4000 симв.) — не обрезаем её, оставляем на карточке
-    if (fullClean.length > 4000) return { canOffload: false, createdOrUpdated: false, personalized: true };
+    if (fullClean.length > 4000 || effName.length>80) return { canOffload: false, createdOrUpdated: false, personalized: true };
 
     const list = ensureGrimoire();
     const effLow = effName.trim().toLowerCase();
     const exact = list.find(x => String(x?.name || '').trim().toLowerCase() === effLow);
     if (exact) {
         const curFull = String(exact.full || '').trim();
-        if (!curFull || isNearlySameInstruction(curFull, fullClean)) {
-            const needUpd = fullClean.length > curFull.length + 15;
+        if (!curFull || sameInstruction(curFull, fullClean)) {
+            const needUpd = !curFull;
             if (needUpd && !dryRun) exact.full = fullClean.slice(0, 4000);
             return { canOffload: true, createdOrUpdated: needUpd, personalized: false };
         }
@@ -15085,9 +15206,9 @@ function saveTagDetailToGrimoire(tg, { dryRun = false } = {}) {
     }
 
     const similar = list.find(x => grimNameSimilar(x.name, effName));
-    if (similar && isNearlySameInstruction(similar.full || similar.short || '', fullClean)) {
+    if (similar && sameInstruction(similar.full || similar.short || '', fullClean)) {
         const curFull = String(similar.full || '').trim();
-        const needUpd = fullClean.length > curFull.length + 15;
+        const needUpd = !curFull;
         if (needUpd && !dryRun) similar.full = fullClean.slice(0, 4000);
         return { canOffload: true, createdOrUpdated: needUpd, personalized: false };
     }
@@ -15118,6 +15239,11 @@ function saveTagDetailToGrimoire(tg, { dryRun = false } = {}) {
 function extractAndNormalizeFieldTags(rawStr, { compactTags = false, dryRun = false } = {}) {
     const normStr = normalizeBareTags(String(rawStr ?? ''));
     const rawTags = extractTags(normStr);
+    // Незнакомый тип ярлыка может отсутствовать в настройках текущего профиля.
+    const known = new Set(rawTags.map(t=>t.raw));
+    for (const match of normStr.matchAll(/\[([А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}):([^\]]*)\]/gi)) {
+        if (!known.has(match[0])) rawTags.push({tag:match[1],raw:match[0],...splitSugBody(match[2]),custom:true});
+    }
     const seen = new Map();
     const finalTags = [];
     let compactedCount = 0;
@@ -15127,10 +15253,10 @@ function extractAndNormalizeFieldTags(rawStr, { compactTags = false, dryRun = fa
 
     for (const tg of rawTags) {
         const effNm = tagEffectName(tg.short || tg.full || '').toLowerCase();
-        const key = `${tg.tag}|${effNm || tg.short.slice(0, 24).toLowerCase()}`;
+        const key = JSON.stringify([tg.tag,effNm,tg.short,tg.full]);
         const hasDetails = !!(tg.full && tg.full !== tg.short && /\|\|/.test(tg.raw || ''));
         let rendered = tg.raw || `[${tg.tag}: ${tg.full || tg.short}]`;
-        if (compactTags && hasDetails) {
+        if (compactTags && hasDetails && !tg.custom) {
             const sv = saveTagDetailToGrimoire(tg, { dryRun });
             if (sv.canOffload) {
                 if (sv.createdOrUpdated) savedToGrim++;
@@ -15188,6 +15314,7 @@ function offloadTagDetailsForEnt(e, { saveGrim = true } = {}) {
 
 // Фаза 1: подготовка предложения сжатия БЕЗ изменения карточки и Гримуара (для честного предпросмотра «Было → Стало»)
 async function prepareCrystallizeProposal(entName, opt = {}) {
+    const sourceChat=C().chatMetadata;
     const curF = findState();
     const st0 = curF.state;
     const ent = st0.ents.find(e => e.n === entName);
@@ -15359,6 +15486,7 @@ async function prepareCrystallizeProposal(entName, opt = {}) {
         skipped: false,
         entName: ent.n,
         entGroup: ent.g,
+        sourceChat,
         canArchiveMem,
         mode,
         compactTags,
@@ -15374,6 +15502,12 @@ async function applyCrystallizeProposal(proposal, approvedEntries, { skipUndo = 
     const c = C();
     const curF = findState();
     const approvedList = Array.isArray(approvedEntries) ? approvedEntries.filter(x => x && x.k) : [];
+    if (proposal.sourceChat!==c.chatMetadata) throw new Error('Чат сменился. Создайте новый предпросмотр.');
+    const current=curF.state.ents.find(x=>x.n===proposal.entName);
+    if (!current || approvedList.some(p=>String(current.a?.[p.k]??'').trim()!==String(p.origRaw??'').trim()))
+        throw new Error('Карточка изменилась во время сжатия. Получите новый предпросмотр.');
+    if (approvedList.some(p=>!String(p.prose||'').trim() && proposal.proposals.find(f=>f.k===p.k)?.origProse?.trim()))
+        throw new Error('Нельзя заменить описание пустым текстом. Снимите отметку с поля.');
     if (!approvedList.length) {
         return { ok: true, skipped: true, beforeChars: 0, afterChars: 0, compactedTags: 0, dedupedTags: 0, savedGrim: 0, keptPersonalized: 0, guardedFields: proposal?.guardedFields || 0, archivedCount: 0 };
     }
@@ -15935,6 +16069,10 @@ async function savesDialog() {
         if (!ok) return;
         const curF = findState();
         pushUndoSnapshot(c.getCurrentChatId?.(), curF.idx, curF.state, curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null, 'Загрузка сейва');
+        if (!sameChat(c)) return;
+        if (Number.isInteger(sv.msgCount) && sv.msgCount>=0 && sv.msgCount < c.chat.length) {
+            svState.hwSkippedTurns=[...(svState.hwSkippedTurns||[]),[sv.msgCount,c.chat.length-1]];
+        }
         await writeState(svState);
         refreshAll();
         toast('success', `Загружено сохранение «${sv.name}»`);
@@ -17155,9 +17293,12 @@ async function ask(title, value, rows) {
     return typeof r === 'string' ? r : null;
 }
 async function mutate(fn) {
-    const st = clone(findState().state);
+    const owner=C(), original=findState();
+    const st = clone(original.state);
     const res = await fn(st);
     if (res === false) return;
+    if (!sameChat(owner) || (original.idx!==-2 && original.state!==findState().state))
+        throw new Error('За время правки изменился чат или состояние. Повторите правку.');
     await writeState(st);
     refreshAll();
 }
@@ -18090,13 +18231,14 @@ async function helpDialog() {
 }
 async function memoryDialog(initTab = 'days') {
     const c = C();
-    const _initArc = await hydrateArchiveAsync(c.chatMetadata);
+    const _initArc = await hydrateArchiveAsync(c.chatMetadata).catch(e=>{warnArchive(c,e);return [];});
+    if (!sameChat(c)) return;
     const _initEc = resolveEmbConfig(cfg());
     if (_initEc.ready && _initArc.length) await hydrateVectorsForEntries(_initArc, _initEc.model);
     let tab = initTab;
     let pageLimit = 50;
     let query = '';
-    let semResults = null;
+    let semResults = null, renderedArc=null;
     let aiEnrichOnIndex = false;
     const root = document.createElement('div');
     root.className = 'hw-aside hw-mem-hub';
@@ -18104,9 +18246,11 @@ async function memoryDialog(initTab = 'days') {
     const draw = () => {
         const st = ensureMemoryV2(findState().state);
         const arc = getArchiveSync(c.chatMetadata);
-        const rec = recallList();
+        renderedArc=arc;
+        const rec = tab==='arc' ? recallList() : [];
         const q = query.trim().toLowerCase();
         const tabsBar = `<div class='hw-mx-bar'>`
+            + `<button type='button' class='${tab==='context'?'on':''}' data-mtab='context'>В контексте</button>`
             + `<button type='button' class='${tab === 'days' ? 'on' : ''}' data-mtab='days'>Дни и сводки (${(st.days || []).length + (st.sum || []).length})</button>`
             + `<button type='button' class='${tab === 'anchors' ? 'on' : ''}' data-mtab='anchors'>★ Якоря (${(st.anchors || []).length})</button>`
             + `<button type='button' class='${tab === 'lore' ? 'on' : ''}' data-mtab='lore'>Канон мира (${(st.lore || []).length})</button>`
@@ -18114,7 +18258,15 @@ async function memoryDialog(initTab = 'days') {
             + `<button type='button' class='${tab === 'arc' ? 'on' : ''}' data-mtab='arc'>Архив (${arc.length})</button>`
             + `</div>`;
         let body = '';
-        if (tab === 'days') {
+        if (tab === 'context') {
+            const p = lastMemoryPlan;
+            const labels = {archive:'Архив',days:'День',sum:'Сводка',log:'Ход'};
+            body = !p || p.md!==c.chatMetadata ? '<p class="hw-ed-note">После следующего запроса рассказчику здесь появится отбор из хроники и архива.</p>' :
+                `<div class="hw-diff-card"><b>Последний запрос · hw_mem</b>
+                <div class="hw-diff-row">Выбрано ${p.chosen.length} из ${p.total} кандидатов · ≈ ${p.tokens} из ${p.limit} токенов · скрыто HW сообщений ${p.cut}</div>
+                <div class="hw-ed-note">${p.semantic?'Запрос с эмбеддингом':'Без эмбеддинга запроса'}. Здесь показан блок до сборки итогового запроса в SillyTavern. Карточки, якоря и личная память NPC передаются отдельно в hw_state.</div></div>`
+                + (p.chosen.map(r=>`<div class="hw-diff-card"><b>${labels[r.kind]}</b><div class="hw-diff-row">${esc(r.line)}</div></div>`).join('') || '<p class="hw-ed-note">Блок пуст. Проверьте лимит и включение хроники и архива.</p>');
+        } else if (tab === 'days') {
             const dHtml = (st.days || []).map(d => `<div class='hw-diff-card'><b>📅 День ${d.day} (${esc(d.date || '')})</b><div class='hw-diff-row'>${esc(sub(d.s))}</div></div>`).join('');
             const sHtml = (st.sum || []).map(x => `<div class='hw-diff-card'><b>◆ ${esc(stamp(x.a))} — ${esc(stamp(x.b))}</b><div class='hw-diff-row'>${esc(sub(x.s))}</div></div>`).join('');
             body = (dHtml ? `<h4>Итоги завершённых дней (без двойного сжатия)</h4>${dHtml}` : '')
@@ -18148,7 +18300,8 @@ async function memoryDialog(initTab = 'days') {
             const listSrc = Array.isArray(semResults) ? semResults : arc.slice().reverse().filter(x => !q || `${x.s || ''} ${x.q || ''} ${(x.tags || []).join(' ')} ${(x.who || []).join(' ')}`.toLowerCase().includes(q));
             const vis = listSrc.slice(0, pageLimit);
             const renderArcRow = (x) => {
-                const realIdx = arc.findIndex(a => (x.id && a.id === x.id) || a === x);
+                const realIdx = arc.includes(x) ? arc.indexOf(x) : arc.findIndex(a=>a.id===x.id && a.s===x.s);
+                const inactive=activeArchiveEntry(x,c.chat,st)?'':"<small class='hw-ws-bdg'>Исключено из автопоиска</small> ";
                 const simChip = Number.isFinite(x._sim) && x._sim > 0 ? `<span class='hw-mx-tag scene' title='Косинусное сходство эмбеддинга'>cos ${Math.round(x._sim * 100)}%</span> ` : '';
                 const tagsHtml = Array.isArray(x.tags) && x.tags.length ? `<div style='margin-top:3px'>${x.tags.map(tg => `<span class='hw-ws-bdg'>#${esc(tg)}</span>`).join(' ')}</div>` : '';
                 const whoHtml = Array.isArray(x.who) && x.who.length ? `<small style='color:#8ad3ff;display:block'>Свидетели: ${esc([...new Set(x.who.map(shortEntityLabel))].join(', '))}</small>` : '';
@@ -18157,14 +18310,14 @@ async function memoryDialog(initTab = 'days') {
                 const actCell = realIdx >= 0
                     ? `<button type='button' class='hw-nmem-btn${x.pin ? ' on' : ''}' data-mact2='arc-pin' data-i='${realIdx}' title='Закрепить запись в Архиве'>★</button><button type='button' class='hw-nmem-btn' data-mact2='arc-del' data-i='${realIdx}' title='Удалить запись из Архива'>×</button>`
                     : '';
-                return `<tr><td style='white-space:nowrap'>${dateCell}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${simChip}${esc(sub(x.s))}${qHtml}${whoHtml}${tagsHtml}</td><td style='white-space:nowrap'>${actCell}</td></tr>`;
+                return `<tr><td style='white-space:nowrap'>${dateCell}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${inactive}${simChip}${esc(sub(x.s))}${qHtml}${whoHtml}${tagsHtml}</td><td style='white-space:nowrap'>${actCell}</td></tr>`;
             };
             body = `<div class='hw-diff-card' style='margin-bottom:8px'>`
                 + `<div class='hw-diff-hd'><b>Архив v3 (gzip + IndexedDB)</b> ${modeBadge}</div>`
                 + (() => {
                     const storyAll = (c.chat || []).filter(m => isStoryMessageForArchive(m) && !m.is_user);
                     const storyHid = storyAll.filter(m => m.is_system).length;
-                    return `<div class='hw-diff-row'>Ответов в чате: <b>${storyAll.length}</b>${storyHid ? ` (в т.ч. скрытых <code>/hide</code>: <b>${storyHid}</b>)` : ''} · В архиве: <b>${arc.length}</b> · Векторов (IndexedDB): <b>${vecCount} / ${arc.length}</b> · Всплывает сейчас: <b>${rec.length}</b></div>`;
+                    return `<div class='hw-diff-row'>Ответов в чате: <b>${storyAll.length}</b>${storyHid ? ` (в т.ч. скрытых <code>/hide</code>: <b>${storyHid}</b>)` : ''} · В архиве: <b>${arc.length}</b> · Векторов (IndexedDB): <b>${vecCount} / ${arc.length}</b> · Кандидатов до отбора: <b>${rec.length}</b></div>`;
                 })()
                 + `<div class='hw-ed-scnbar' style='margin-top:6px'>`
                 + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
@@ -18177,7 +18330,7 @@ async function memoryDialog(initTab = 'days') {
                 + `</div>`
                 + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-m-aienrich='1'${aiEnrichOnIndex ? ' checked' : ''}> При индексации и обновлении старых записей сжимать факты и подбирать смысловые теги через техмодель (глубже, но дольше)</label>`
                 + `</div>`
-                + (rec.length ? `<details class='hw-group' style='margin-bottom:8px'><summary>Сейчас всплывают в промпт рассказчика (${rec.length})</summary><table>${rec.map(renderArcRow).join('')}</table></details>` : '')
+                + (rec.length ? `<details class='hw-group' style='margin-bottom:8px'><summary>Кандидаты из архива до отбора по лимиту (${rec.length})</summary><table>${rec.map(renderArcRow).join('')}</table></details>` : '')
                 + `<div class='flex-container' style='gap:6px;align-items:center;margin-bottom:6px'>`
                 + `<input class='text_pole hw-ws-inp' style='margin:0;flex:1' data-mq='1' value='${esc(query)}' placeholder='Семантический или текстовый поиск по архиву (например: кому отдал ключ)…'>`
                 + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-sem-search' style='margin:0;white-space:nowrap'><i class='fa-solid fa-magnifying-glass'></i> По смыслу</button>`
@@ -18217,8 +18370,9 @@ async function memoryDialog(initTab = 'days') {
         if (ev.target?.dataset?.mq) { query = ev.target.value; semResults = null; pageLimit = 50; draw(); }
     });
     root.addEventListener('click', async (ev) => {
+        if (!sameChat(c)) { toast('warning','Чат сменился. Откройте память заново.'); return; }
         const tb = ev.target.closest('[data-mtab]');
-        if (tb) { tab = tb.dataset.mtab; pageLimit = 50; query = ''; draw(); return; }
+        if (tb) { tab = tb.dataset.mtab; pageLimit = 50; query = ''; semResults=null; draw(); return; }
         const b = ev.target.closest('[data-mact2]');
         if (!b) return;
         const act = b.dataset.mact2, idx = Number(b.dataset.i);
@@ -18229,7 +18383,11 @@ async function memoryDialog(initTab = 'days') {
             await mutate(st => { addAnchor(st, { t: st.time, s: txt.trim(), who: st.here || [] }); });
             draw();
         } else if (act === 'anc-del') {
-            await mutate(st => { ensureMemoryV2(st); st.anchors.splice(idx, 1); });
+            await mutate(st => {
+                const [anchor]=st.anchors.splice(idx,1);
+                const log=anchor?.sourceId && st.log.find(x=>x.id===anchor.sourceId && memoryKey(x.s)===memoryKey(anchor.s));
+                if (log) log.pin=false;
+            });
             draw();
         } else if (act === 'lore-add') {
             const ttl = await ask('Заголовок факта Канона мира (напр. «Валюта Королевства» или «Закон о магии»):', '', 1);
@@ -18252,24 +18410,23 @@ async function memoryDialog(initTab = 'days') {
                 if (!it) return false;
                 it.pin = !it.pin;
                 if (it.pin) addAnchor(st, it);
+                else if (it.id) st.anchors=st.anchors.filter(a=>a.sourceId!==it.id || memoryKey(a.s)!==memoryKey(it.s));
             });
             draw();
-        } else if (act === 'arc-pin') {
+        } else if (act === 'arc-pin' || act === 'arc-del') {
             const arc = getArchiveSync(c.chatMetadata);
-            if (arc[idx]) {
-                arc[idx].pin = !arc[idx].pin;
-                await archiveSaveAllV2(c.chatMetadata, arc);
+            if (!arc[idx] || arc!==renderedArc) { draw(); return; }
+            const next=arc.slice();
+            if (act==='arc-pin') next[idx]={...arc[idx],pin:!arc[idx].pin};
+            else next.splice(idx,1);
+            try {
+                await archiveSaveAllV2(c.chatMetadata,next,arc,()=>sameChat(c));
+                if (!sameChat(c)) return;
+                _promptStatsCache.st=null;
+                semResults=null;
                 scheduleSaveMetadata(C);
-                draw();
-            }
-        } else if (act === 'arc-del') {
-            const arc = getArchiveSync(c.chatMetadata);
-            if (arc[idx]) {
-                arc.splice(idx, 1);
-                await archiveSaveAllV2(c.chatMetadata, arc);
-                scheduleSaveMetadata(C);
-                draw();
-            }
+            } catch(e) { toast('warning',e.message); }
+            draw();
         } else if (act === 'arc-sem-clear') {
             semResults = null;
             query = '';
@@ -18288,6 +18445,7 @@ async function memoryDialog(initTab = 'days') {
                     await hydrateVectorsForEntries(arcNow, ec.model);
                     qVec = await getQueryEmbeddingCached(qNow, cfg(), 8000);
                 }
+                if (!sameChat(c) || qNow!==query.trim() || tab!=='arc') return;
                 semResults = hybridRecallV3(arcNow, c.chat || [], stNow, cfg(), { stripNarr, sub, fullChat: c.chat || [], queryText: qNow, queryVec: qVec, isManualSearch: true });
                 draw();
             } catch (e) {
@@ -18300,6 +18458,7 @@ async function memoryDialog(initTab = 'days') {
             try {
                 const stNow = findState().state;
                 const curArc = await hydrateArchiveAsync(c.chatMetadata);
+                if (!sameChat(c)) return;
                 const fresh = buildEntriesFromChatHistory(c.chat || [], stNow, curArc, { stripNarr, sub, hasName, extraNames: getArchiveExtraNames() });
                 if (!fresh.length) {
                     toast('info', 'Все сообщения чата уже есть в Архиве v3');
@@ -18314,11 +18473,11 @@ async function memoryDialog(initTab = 'days') {
                             onBatchDone: async (chunk) => {
                                 batchSaved += chunk.length;
                                 // Сохраняем прогресс каждые 30 записей, чтобы при обрыве не терять проделанную работу
-                                if (batchSaved % 30 === 0) await archiveAdd(chunk, { skipEmbed: true });
+                                if (batchSaved % 30 === 0) await archiveAdd(fresh.slice(batchSaved-30,batchSaved), { ctx:c,skipEmbed: true });
                             },
                         });
                     }
-                    const savedEntries = await archiveAdd(fresh, { skipEmbed: true });
+                    const savedEntries = await archiveAdd(fresh, { ctx:c,skipEmbed: true });
                     const ec = resolveEmbConfig(cfg());
                     if (ec.ready) {
                         toast('info', `Считаю векторы (${ec.model}) для ${savedEntries.length} записей…`);
@@ -18345,7 +18504,7 @@ async function memoryDialog(initTab = 'days') {
                 if (!fresh.length) {
                     toast('info', 'Все главы Memory_Chat уже проиндексированы в Архиве v3');
                 } else {
-                    await archiveAdd(fresh, { skipEmbed: true });
+                    await archiveAdd(fresh, { ctx:c,skipEmbed: true });
                     const ec = resolveEmbConfig(cfg());
                     if (ec.ready) {
                         const rEmb = await ensureEmbeddingsForEntries(fresh, cfg(), (d, tot) => { b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Векторы ${d}/${tot}…`; });
@@ -18396,12 +18555,12 @@ async function memoryDialog(initTab = 'days') {
                         onBatchDone: async (chunk) => {
                             for (const item of chunk) { delete item._rawTurn; toReembed.add(item); }
                             batchSaved += chunk.length;
-                            if (batchSaved % 30 === 0) await archiveSaveAllV2(c.chatMetadata, res.nextArc);
+                            if (!sameChat(c)) throw new Error('Чат сменился');
                         },
                     });
                 }
                 for (const item of res.nextArc) delete item._rawTurn;
-                await archiveSaveAllV2(c.chatMetadata, res.nextArc);
+                if (!await archiveSaveAllV2(c.chatMetadata, res.nextArc,curArc,()=>sameChat(c))) return;
                 scheduleSaveMetadata(C);
 
                 const ec = resolveEmbConfig(cfg());
@@ -18429,10 +18588,11 @@ async function memoryDialog(initTab = 'days') {
                 const stNow = findState().state;
                 const curArc = await hydrateArchiveAsync(c.chatMetadata);
                 if (!curArc.length) { toast('info', 'Архив пуст'); draw(); return; }
+                const cleaned=clone(curArc);
                 const matcher = buildCharacterNameMatcher(stNow, getArchiveExtraNames());
                 const changed = [];
                 let removedTagsTotal = 0;
-                for (const entry of curArc) {
+                for (const entry of cleaned) {
                     if (!entry || !Array.isArray(entry.tags) || !entry.tags.length) continue;
                     const beforeLen = entry.tags.length;
                     const nextTags = sanitizeArchiveTags(entry.tags, { who: entry.who || [], matcher });
@@ -18447,7 +18607,7 @@ async function memoryDialog(initTab = 'days') {
                     draw();
                     return;
                 }
-                await archiveSaveAllV2(c.chatMetadata, curArc);
+                if (!await archiveSaveAllV2(c.chatMetadata,cleaned,curArc,()=>sameChat(c))) return;
                 scheduleSaveMetadata(C);
                 const ec = resolveEmbConfig(cfg());
                 let reEmb = 0;
@@ -18467,7 +18627,7 @@ async function memoryDialog(initTab = 'days') {
         } else if (act === 'arc-export') {
             const curArc = await hydrateArchiveAsync(c.chatMetadata);
             if (!curArc.length) { toast('warning', 'Архив пуст — сначала нажмите «Проиндексировать чат»'); return; }
-            const detached = detachArchiveForTransfer(curArc);
+            const detached = detachArchiveForTransfer(curArc.filter(e=>activeArchiveEntry(e,c.chat,findState().state)));
             const chName = String(c.characters?.[c.characterId]?.name || S?.title || 'hw-archive').replace(/[^a-zA-Zа-яА-ЯёЁ0-9_-]+/g, '_').slice(0, 36);
             const payload = {
                 format: 'hw-engine-archive',
@@ -18509,7 +18669,7 @@ async function memoryDialog(initTab = 'days') {
                         return;
                     }
                     const detached = detachArchiveForTransfer(rawEntries);
-                    const added = await archiveAdd(detached, { skipEmbed: true });
+                    const added = await archiveAdd(detached, { ctx:c,skipEmbed: true });
                     const ec = resolveEmbConfig(cfg());
                     let reused = 0, newlyEmb = 0;
                     if (ec.ready && added.length) {
@@ -19333,7 +19493,7 @@ const OOC_SAFE_SETTINGS_KEYS = new Set([
     'customRules', 'mindRead', 'mindReadBarrier', 'strictPowers', 'powerTriggers',
     'antiParanoia', 'antiSlop', 'canonGuard', 'ruleSycophancy', 'ruleMagic', 'ruleRealism',
     'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'confirmAutoCreate', 'autoGrimoire',
-    'autoUpdate', 'memory', 'recall', 'keepMsgs', 'recallMax', 'tokenBudget', 'maxTokens',
+    'autoUpdate', 'memory', 'recall', 'keepMsgs', 'recallMax', 'historyBudget', 'tokenBudget', 'maxTokens',
     'depth', 'pov', 'heroAct', 'tense', 'len', 'style', 'genericWorld', 'showHidden',
     'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore',
     'sugFold', 'sugHover', 'thoughtEm', 'optAutoFold', 'fallbackOpts',
@@ -19341,7 +19501,7 @@ const OOC_SAFE_SETTINGS_KEYS = new Set([
 const OOC_KNOWN_PATCH_KEYS = new Set([
     'set', 'create', 'delete', 'rename', 'move', 'del_attr', 'attr_meta', 'entity_flags',
     'statuses', 'quests_edit', 'time', 'loc', 'mood', 'present', 'timers', 'fx', 'cells', 'map',
-    'weather', 'eco', 'factions', 'rumors', 'quests', 'log', 'log_delete', 'npc_knows',
+    'weather', 'eco', 'factions', 'rumors', 'quests', 'log', 'log_who', 'log_tags', 'log_pin', 'log_imp', 'log_delete', 'npc_knows',
     'npc_knows_remove', 'npc_mem_add', 'npc_mem_remove', 'lore_add', 'lore_delete',
     'anchor_add', 'anchor_delete', 'base', 'secrets', 'tactical', 'notes', 'director_note', 'narrator_brief',
     'macros_add', 'macros_delete', 'settings', 'actions',
@@ -20161,7 +20321,9 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
     // 4. Применяем правки состояния мира (карточки, переименования, переносы, таймеры, трекер fx, подвал, карта, база, тайны, тактика, память)
     let createdNames = [];
     await mutate(st => {
-        const info = applyPatch(st, p, { allowBack: true, forceDelete: true });
+        const info = applyPatch(st, p, { allowBack:true, forceDelete:true,
+            ...(p.log ? {logIdx:(c.chat||[]).filter(m=>!m.is_system).length} : {}) });
+        if (info.logEntry) { info.logEntry.id='arc_note_'+Date.now().toString(36); info.logEntry.src='note'; }
         createdNames = info?.created || [];
         for (const cn of createdNames) {
             const ce = findEnt(st, cn);
@@ -20264,7 +20426,7 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
             const type = typeof act === 'string' ? act : String(act?.type || '');
             if (type === 'sync_all') await syncAllNow();
             else if (type === 'refresh_memory_book') await refreshMemoryBookCache(true);
-            else if (type === 'crystallize' && act?.name) await crystallizeEntityCore(String(act.name), { skipUndo: true });
+            else if (type === 'crystallize' && act?.name) await crystallizeEntityCore(String(act.name), { skipUndo: true, preview:true });
             else if (type === 'rebuild_card' && act?.name) await rebuildEntityByTemplateCore(String(act.name), { skipUndo: true, hint: String(act.hint || '') });
             else if (type === 'rebuild_all') {
                 const targets = (findState().state.ents || []).filter(e => e && e.g !== 'Механики' && e.g !== 'Таймеры' && !/^мир\s*\/\s*время$/i.test(e.n)).map(e => e.n);
@@ -20379,7 +20541,7 @@ function buildOocFullContext(st, c) {
     const oocRec = recallList(null, st).slice(0, 4);
     const oocArcTxt = oocRec.length ? ('\n\nРЕЛЕВАНТНЫЕ ЗАПИСИ АРХИВА v3:\n' + oocRec.map(x => `• [${x.t ? stamp(x.t) : 'Архив'}] ${x.s}${x.q ? ` | «${x.q.slice(0, 140)}»` : ''}`).join('\n')) : '';
     const mbBook = mbDetectBookName();
-    const mbTxt = (mbBook && _mbPromptCache.book === mbBook && _mbPromptCache.entries.length)
+    const mbTxt = (mbBook && _mbPromptCache.md===C().chatMetadata && _mbPromptCache.book === mbBook && _mbPromptCache.entries.length)
         ? `Книга «${mbBook}» (глав: ${_mbPromptCache.entries.length}):\n` + _mbPromptCache.entries.slice(-4).map(en => `• ${en.title}: ${en.body.slice(0, 320)}`).join('\n')
         : (mbBook ? `Книга «${mbBook}» (кэш пуст)` : 'не подключена');
 
@@ -20951,6 +21113,19 @@ function registerCommands() {
 }
 
 // ---------- события ----------
+const pendingTurns=new WeakMap();
+function scheduleTurn(idx) {
+    const c=C(), msg=c.chat[idx];
+    if (!msg) return;
+    const sig=messageHash(msg), sid=Number(msg.swipe_id)||0;
+    const key=sid+':'+sig;
+    if (pendingTurns.get(msg)===key) return;
+    pendingTurns.set(msg,key);
+    return queueUpdate(()=>{
+        if (c.chat[idx]===msg && messageHash(msg)===sig && (Number(msg.swipe_id)||0)===sid &&
+            !(msg.extra?.hw_state && sourceMatches(msg,msg.extra.hw_src))) return doUpdate(idx);
+    }).finally(()=>{if (pendingTurns.get(msg)===key) pendingTurns.delete(msg);});
+}
 function onCharMessage(id, type) {
     generating = false;
     if (!isActive()) { refreshSoon(); return; }
@@ -20965,8 +21140,8 @@ function onCharMessage(id, type) {
         const warns = checkCanonContradictions(prevSt, stripNarr(m.mes || ''), { getCharLocationInfo, getItemHolders, strictPowers: cfg().strictPowers, antiParanoia: cfg().antiParanoia, hasPowerTrigger, lastUserText: lastU });
         lastCanonWarnings = { mesId: id, list: warns };
     }
-    if (cfg().autoUpdate && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && type !== 'first_message' && !(m.extra?.hw_state && m.extra.hw_src === hashOf(m))) {
-        queueUpdate(() => doUpdate(id));
+    if (cfg().autoUpdate && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && type !== 'first_message' && !(m.extra?.hw_state && sourceMatches(m,m.extra.hw_src))) {
+        scheduleTurn(id);
     } else refreshSoon();
     if (cfg().fallbackOpts && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && !/<options>/i.test(m.mes || '')) {
         setTimeout(() => { if (!generating && !parseOptions().length) generateFallbackOptions(true); }, 900);
@@ -21149,6 +21324,8 @@ function onClick(ev) {
         case 'outfit-ai': outfitAiDialog(entName); break;
         case 'opt-gen': generateFallbackOptions(false); break;
         case 'scan-chat': scanChatEntitiesDialog(); break;
+        case 'nfact-edit': editNpcRecall(entName,Number(t.dataset.fi),true); break;
+        case 'nmem-edit': editNpcRecall(entName,Number(t.dataset.mi),false); break;
         case 'nfact-add': npcFactAddDialog(entName); break;
         case 'nfact-del': { const fi = Number(t.dataset.fi); if (entName && Number.isFinite(fi)) mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e?.knows?.[fi]) return false; e.knows.splice(fi, 1); }); break; }
         case 'nmem-add': npcMemAddDialog(entName); break;
@@ -21209,7 +21386,7 @@ function onClick(ev) {
 const BINDS = [
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_confirmauto', 'confirmAutoCreate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
-    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
+    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_history_budget', 'historyBudget', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_emben', 'embEnabled', 'b'], ['#hw_embaitags', 'embAiTags', 'b'], ['#hw_emburl', 'embUrl', 's'], ['#hw_embmodel', 'embModel', 's'], ['#hw_embkey', 'embKey', 's'], ['#hw_embminsim', 'embMinSim', 'n'], ['#hw_embtopk', 'embTopK', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
@@ -21272,7 +21449,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.5.1.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.6.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -21291,7 +21468,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.6.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -21399,15 +21576,18 @@ function buildDom() {
               <h4>Долгая память HW Engine</h4>
               <label class='checkbox_label'><input type='checkbox' id='hw_memory'> Вести хронику (отключите, если используете Memory Books, чтобы не дублировать память)</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_autorecap'> Показывать сводку «Ранее в истории» при возвращении в старый чат</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_recall'> <b>Архив v3 (гибридная семантическая память)</b> — работает даже при выключенной Хронике, полностью заменяет Vector Storage без нагрузки на сервер</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_recall'> <b>Архив v3 (гибридная семантическая память)</b> — работает и при выключенной хронике. Без эмбеддингов используется локальный поиск по словам и тегам.</label>
               <div class='flex-container'>
-                <div class='flex1'><label for='hw_keep'>Дословно последних ходов (0 = все)</label><input type='number' id='hw_keep' class='text_pole' min='0' max='400'></div>
+                <div class='flex1'><label for='hw_keep'>Оставить сообщений (0 = все)</label><input type='number' id='hw_keep' class='text_pole' min='0' max='400'></div>
                 <div class='flex1'><label for='hw_recallmax'>Лимит символов архива</label><input type='number' id='hw_recallmax' class='text_pole' min='400' max='10000' step='100'></div>
-                <div class='flex1'><label for='hw_tokbudget'>Бюджет токенов движка (0 = без лимита)</label><input type='number' id='hw_tokbudget' class='text_pole' min='0' max='32000' step='250'></div>
+                <div class='flex1'><label for='hw_tokbudget'>Целевой бюджет HW, токены (0 = авто)</label><input type='number' id='hw_tokbudget' class='text_pole' min='0' max='32000' step='250'></div>
               </div>
+              <label for='hw_history_budget'>Хроника и архив · лимит токенов (0 = авто)</label>
+              <input type='number' id='hw_history_budget' class='text_pole' min='0' max='32000' step='100'>
+              <div class='hw-ed-note'>Оценка для блока hw_mem. Сначала выбираются подходящие события, затем цитаты. Полная история остаётся в чате. Проверьте результат во вкладке «В контексте».</div>
               <h4>ИИ-эмбеддинги Архива v3 (Qwen3-Embedding-8B / OpenAI-API → IndexedDB)</h4>
               <datalist id='hw_embmodels_dl'><option value='Qwen/Qwen3-Embedding-8B'><option value='Qwen/Qwen3-Embedding-4B'><option value='Qwen/Qwen3-Embedding-0.6B'><option value='BAAI/bge-m3'><option value='text-embedding-3-large'><option value='text-embedding-3-small'><option value='gemini-embedding-001'></datalist>
-              <label class='checkbox_label'><input type='checkbox' id='hw_emben'> Включить векторный поиск через ИИ-эмбеддинги (векторы хранятся в IndexedDB браузера, 0 байт в .jsonl)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_emben'> Включить векторный поиск через ИИ-эмбеддинги (текст запроса и записей отправляется выбранному API, векторы хранятся в браузере)</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_embaitags'> Генерировать смысловые теги (<code>log_tags</code>) и живые цитаты на каждом ходе (без лишних запросов)</label>
               <div class='flex-container'>
                 <div class='flex1'><label for='hw_emburl'>Endpoint API эмбеддингов</label><input type='text' id='hw_emburl' class='text_pole' placeholder='https://api.nano-gpt.com/api/v1/embeddings'></div>
@@ -21545,7 +21725,7 @@ function buildDom() {
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
             else if (key === 'enabled') { $('#hw_enabled_mini').prop('checked', !!v); refreshAll(); }
             else if (key === 'genericWorld') { applyScenario(); refreshAll(); }
-            else if (['tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
+            else if (['historyBudget','memory','keepMsgs','recall','recallMax','tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
             else if (key === 'imgCleanNonChar' || key === 'imgStyle') { renderStudioImgTypesPane(); }
             else if (key === 'optAutoFold') { if (v) { s.optOpen = false; saveCfg(); } renderOptions(); }
             else if (key === 'backGuard' || key === 'hideTopBar' || key === 'fsFloat') { syncMobileUi(); applyLayout(); refreshSoon(); }
@@ -22224,10 +22404,12 @@ function bindEdgeSwipeGestures() {
 }
 
 function bindEvents() {
-    const { eventSource, eventTypes } = C();
+    const {eventSource, eventTypes, event_types} = C();
     bindEdgeSwipeGestures();
-    const on = (name, fn) => { if (eventTypes[name]) eventSource.on(eventTypes[name], fn); };
-    on('CHAT_CHANGED', () => { hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+    const on = (name, fn) => { const key=eventTypes?.[name] ?? event_types?.[name]; if (key) eventSource.on(key, fn); };
+    on('CHAT_CHANGED', () => { lastMemoryPlan=null; hwPendingCut=null;
+        for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
+        hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -22265,9 +22447,14 @@ function bindEvents() {
     on('CHARACTER_MESSAGE_RENDERED', onCharMessage);
     on('USER_MESSAGE_RENDERED', refreshSoon);
     on('MESSAGE_SWIPED', onMessageSwiped);
-    on('MESSAGE_DELETED', refreshSoon);
-    on('MESSAGE_EDITED', refreshSoon);
-    on('MESSAGE_UPDATED', refreshSoon);
+    const afterEdit=()=>{
+        invalidateStateCache();
+        _promptStatsCache.st=null;
+        refreshSoon();
+    };
+    on('MESSAGE_DELETED', afterEdit);
+    on('MESSAGE_EDITED', afterEdit);
+    on('MESSAGE_UPDATED', afterEdit);
     on('MORE_MESSAGES_LOADED', refreshSoon);
     on('CONNECTION_PROFILE_LOADED', refreshSoon);
     on('GENERATION_STARTED', (type, _opts, dryRun) => {
@@ -22331,6 +22518,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.5.1.1.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.6.0 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
