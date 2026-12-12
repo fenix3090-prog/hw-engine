@@ -1,11 +1,13 @@
+import {confinement,syncCare,personCare,recordCare,custodyPrompt} from './modules/custody.js';
+import {agencyPrompt,checkBonds,guardPersona,personaSnapshot} from './modules/agency.js';
 import {mountSurvey} from './modules/survey.js';
 import {illuminate,parchment,vignette} from './modules/cartography.js';
-import {regionIn,siteHistory,localKind,lockedPoint,pickParent,regionFor,parentOf,locateSite,localNodes,relocate,reconcile,mapContext,setSite} from './modules/geography.js';
+import {bringHome,departure,regionPosition,discoverLocation,regionIn,siteHistory,localKind,lockedPoint,pickParent,regionFor,parentOf,locateSite,localNodes,relocate,reconcile,mapContext,setSite} from './modules/geography.js';
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v25.0.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -1150,6 +1152,7 @@ function retitle(st, a, b) {
             if (Array.isArray(c?.occupants)) c.occupants = c.occupants.map(x => (x === a ? b : x));
         }
     }
+    for(const p of [...st.hwCustody?.active||[],...st.hwCustody?.released||[]])if(p.name===a)p.name=b;
     if(st.map?.placements?.[a]){st.map.placements[b]=st.map.placements[a];delete st.map.placements[a];}
     if (st.map?.pins && a in st.map.pins) { st.map.pins[b] = st.map.pins[a]; delete st.map.pins[a]; }
 }
@@ -2135,38 +2138,29 @@ function getOccupiedCells(st) {
     for (let n = 1; n <= 6; n++) {
         const code = `К${n}`;
         const key = `Подвал / ${code}`;
-        const occ = getLocOccupants(st, manor, key);
+        const occ = getLocOccupants(st, manor, key).filter(x=>x.isCaptive);
         if (occ.length) out.push({ code, key, occ, cell: ensureCell(st, code) });
     }
     return out;
 }
-function syncCellsFromState(st) {
-    if (!st) return;
-    st.cells = (st.cells && typeof st.cells === 'object') ? st.cells : {};
-    const manor = getManorEnt(st);
-    if (!manor) return;
-    for (let n = 1; n <= 6; n++) {
-        const code = `К${n}`;
-        const key = `Подвал / ${code}`;
-        if (!(key in (manor.a || {}))) continue;
-        const occ = getLocOccupants(st, manor, key);
-        const names = occ.map(o => o.ent.n);
-        if (names.length) {
-            const existed = !!(st.cells[code] && typeof st.cells[code] === 'object');
-            const c = ensureCell(st, code);
-            const prevOcc = Array.isArray(c.occupants) ? c.occupants : null;
-            // Если комната была пуста (prevOcc === []) или в ней полностью сменился узник — сбрасываем таймеры голода/жажды на st.time, сохраняя температуру и обстановку комнаты
-            if (existed && prevOcc && !names.some(nm => prevOcc.includes(nm))) {
-                const fresh = defaultCellData(st.time);
-                c.since = fresh.since;
-                c.food = fresh.food;
-                c.water = fresh.water;
-            }
-            c.occupants = names;
-        } else if (st.cells[code]) {
-            st.cells[code].occupants = [];
-        }
+function syncCellsFromState(st){
+    const manor=getManorEnt(st);if(!manor)return;
+    const groups=[];
+    st.cells??={};
+    const residents=new Map();
+    for(const e of mapPeople(st)){
+        const pos=getCharLocationInfo(st,e);
+        if(!pos?.isCaptive||!pos.cellCode||pos.locName!==manor.n)continue;
+        if(!residents.has(pos.cellCode))residents.set(pos.cellCode,[]);
+        residents.get(pos.cellCode).push(e.n);
     }
+    for(let i=1;i<=6;i++){
+        const code='К'+i,names=residents.get(code)||[];
+        if(!names.length&&!st.cells[code])continue;
+        const cell=ensureCell(st,code);
+        groups.push({code,names,cell});
+    }
+    syncCare(st,manor,groups,defaultCellData);
 }
 function cellMetrics(st, cell) {
     const foodH = elapsedMins(cell.food.lastAt || cell.since, st.time) / 60;
@@ -2196,38 +2190,9 @@ function cellMetrics(st, cell) {
         foodSev, waterSev, tempSev, comfSev, notes,
     };
 }
-function cellsPromptForNarrator(st) {
-    const occupied = getOccupiedCells(st);
-    if (!occupied.length) return '';
-    const lines = occupied.map(({ code, occ, cell }) => {
-        const m = cellMetrics(st, cell);
-        const who = occ.map(o => o.ent.n).join(', ');
-        const fTxt = cell.food.ever
-            ? `ела ${m.foodDur} назад (${cell.food.lastWhat || 'обычная еда'}, всего кормлений: ${cell.food.count})`
-            : `НЕ ЕЛА вообще с момента заточения (${m.foodDur})`;
-        const wTxt = cell.water.ever
-            ? `пила ${m.waterDur} назад (${cell.water.lastAmount || 'вода'}, всего: ${cell.water.count})`
-            : `НЕ ПИЛА вообще с момента заточения (${m.waterDur})`;
-        const tTxt = `${cell.temp.current} — уже ${m.tempDur}`;
-        const cTxt = `${cell.comfort.score}/10 (${cell.comfort.room}; сон: ${cell.comfort.sleep})`;
-        const sym = m.notes.length ? `\n  Физиология сейчас: ${m.notes.join('; ')}.` : '';
-        return `• Комната ${code} (${who}, в заточении ${m.totalDur}):\n  Еда: ${fTxt}\n  Вода: ${wTxt}\n  Температура: ${tTxt}\n  Удобство и сон: ${cTxt}${sym}`;
-    });
-    const wOut = weatherObjOf(st);
-    const wNote = wOut.tempDelta !== 0 ? `\nПоправка уличной погоды (${wOut.label}): ${wOut.tempDelta > 0 ? `+${wOut.tempDelta}°C (в помещениях теплее/душнее)` : `${wOut.tempDelta}°C (от сырых стен и пола тянет дополнительным холодом)`}.` : '';
-    return '[ЗАТОЧЁННЫЕ В ПОДВАЛЕ — ТОЧНЫЕ УСЛОВИЯ СОДЕРЖАНИЯ (УЧИТЫВАЙ В РЕАКЦИЯХ И ОПИСАНИИ)]\n' + lines.join('\n') + wNote;
-}
-function cellsPromptForTracker(st) {
-    const occupied = getOccupiedCells(st);
-    const configuredKeys = Object.keys(st?.cells || {}).filter(k => /^К[1-6]$/.test(k));
-    if (!occupied.length && !configuredKeys.length) return '';
-    const summary = occupied.map(({ code, occ, cell }) => {
-        const m = cellMetrics(st, cell);
-        return `• ${code} (${occ.map(o => firstWord(o.ent.n)).join(', ')}): еда=${cell.food.ever ? `${m.foodDur} назад (${cell.food.lastWhat})` : `не ела ${m.foodDur}`}; вода=${cell.water.ever ? `${m.waterDur} назад (${cell.water.lastAmount})` : `не пила ${m.waterDur}`}; темп=${cell.temp.current} (${m.tempDur}); удобство=${cell.comfort.score}/10 (${cell.comfort.room}; сон: ${cell.comfort.sleep})`;
-    }).join('\n');
-    return `\n\nУСЛОВИЯ В КОМНАТАХ ПОДВАЛА (поле JSON "cells": {"К1": ...}):\n`
-        + (summary || 'Занятых комнат сейчас нет.')
-        + `\nЕсли в ходе заточённого в К1–К6 покормили, напоили, изменили температуру или обустройство комнаты, верни "cells": {"К1": {"fed": {"what": "что дали"}, "watered": {"amount": "сколько и чего"}, "temp": {"current": "Тепло (~20°C)", "level": "cold|chilly|cool|warm|hot"}, "comfort": {"room": "обстановка", "sleep": "качество сна", "score": 1-10}}} (указывай только изменившиеся поля; время движок посчитает сам).`;
+function cellsPromptForTracker(st){
+    const names=(st.hwCustody?.active||[]).map(x=>x.code+' '+x.name).join(', ').slice(0,200);
+    return '\nПодвал '+names+'. Меняй «Состояние и место» при переводе и освобождении. Явный уход cells:{"К1":{"who":"имя","fed":"еда","watered":"вода"}}. Для всей комнаты опусти who. Условия temp:{level,current}, comfort:{score,room,sleep}.';
 }
 function applyCellsPatch(st, cellsPatch) {
     if (!cellsPatch || typeof cellsPatch !== 'object') return;
@@ -2236,11 +2201,13 @@ function applyCellsPatch(st, cellsPatch) {
         const code = String(rawCode || '').trim().toUpperCase().replace(/^K/, 'К');
         if (!/^К[1-6]$/.test(code) || !upd || typeof upd !== 'object') continue;
         if (upd.clear || upd.reset) {
+            if(st.hwCustody?.active.some(x=>x.code===code))continue;
             delete st.cells[code];
             continue;
         }
         const c = ensureCell(st, code);
-        if (upd.since && parseT(upd.since)) c.since = fmtT(parseT(upd.since));
+        const prev=clone(c);
+        if (upd.since && parseT(upd.since)&&parseT(upd.since)<=parseT(st.time)) c.since = fmtT(parseT(upd.since));
         if (upd.fed) {
             c.food.ever = true;
             c.food.lastAt = st.time;
@@ -2267,7 +2234,24 @@ function applyCellsPatch(st, cellsPatch) {
             if (upd.comfort.sleep !== undefined) c.comfort.sleep = String(upd.comfort.sleep).trim().slice(0, 140);
             if (Number.isFinite(Number(upd.comfort.score))) c.comfort.score = clamp(Math.round(Number(upd.comfort.score)), 1, 10);
         }
+        recordCare(st,code,c,prev,upd.who||'');
     }
+}
+function releaseResident(st,name,code,to){
+    const prev=st.hwCustody?.active?.find(p=>p.name===name&&p.code===code);
+    const e=st.ents.find(x=>x.n===name);
+    if(!prev||!e||!to?.trim())throw Error('Состав комнаты изменился.');
+    const tags=String(e.a?.['Состояние и место']||'').match(/\[[^\]]+\]/g)||[];
+    e.a['Состояние и место']=['На свободе. '+to.trim().slice(0,145),...tags].join(' ');
+    unpin(st,name);st.here=(st.here||[]).filter(n=>n!==name);
+    syncCellsFromState(st);
+}
+async function releaseDialog(code,name){
+    const ctx=C(),base=findState();
+    const to=await ask('Подтвердить освобождение · '+esc(name)+'<br>Новое место вместо текущего поля «Состояние и место»',getManorEnt(base.state).n+' · Двор',1);
+    if(!to?.trim())return;
+    mapChangeAllowed(ctx,base);
+    await mutate(st=>releaseResident(st,name,code,to));renderMapModal();
 }
 function renderCellPanel(st, roomCode, hasOccupants) {
     const code = String(roomCode || '').trim().toUpperCase().replace(/^K/, 'К');
@@ -2284,8 +2268,10 @@ function renderCellPanel(st, roomCode, hasOccupants) {
     const waterVal = cell.water.ever
         ? `${m.waterDur} назад · ${cell.water.lastAmount || 'вода'} (${cell.water.count}×)`
         : `Не поили · ${m.waterDur}`;
-    return `<div class='hw-cell-box' data-cell='${esc(code)}'>`
-        + `<div class='hw-cell-head'><span><i class='fa-solid fa-dungeon'></i> Условия содержания · ${esc(code)}${hasOccupants ? ` <small>(в комнате ${esc(m.totalDur)})</small>` : ' <small>(пуста)</small>'}</span>`
+    const roster=(st.hwCustody?.active||[]).filter(x=>x.code===code);
+    const people=roster.map(x=>`<div class="hw-care"><b>${esc(x.name)}</b> · с ${esc(x.since)}${x.arrived&&x.arrived!==x.since?' · здесь с '+esc(x.arrived):''}<br>Еда · ${esc(x.food.ever?x.food.lastAt:'нет записи')} / Вода · ${esc(x.water.ever?x.water.lastAt:'нет записи')}<button type="button" data-act="cell-release" data-cell="${esc(code)}" data-name="${esc(x.name)}">Освобождение</button></div>`).join('');
+    return `<div class='hw-cell-box' data-cell='${esc(code)}'>`+people+(roster.length>1?'<small>Показаны самые ранние отметки. Быстрые действия относятся ко всей комнате.</small>':'')
+        + `<div class='hw-cell-head'><span><i class='fa-solid fa-dungeon'></i> Условия содержания · ${esc(code)}${hasOccupants ? ` <small>(с начала учёта ${esc(m.totalDur)})</small>` : ' <small>(пуста)</small>'}</span>`
         + `<button type='button' class='hw-cell-cfgbtn' data-act='cell-cfg' data-cell='${esc(code)}' title='Настроить все параметры или заполнить через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Настроить</button></div>`
         + `<div class='hw-cell-grid'>`
         + `<div class='hw-cell-stat sev-${m.foodSev}'><i class='fa-solid fa-utensils'></i><div><b>Еда</b><span>${esc(foodVal)}</span></div></div>`
@@ -2303,7 +2289,7 @@ function renderCellPanel(st, roomCode, hasOccupants) {
 function renderCharCellMini(st, charEnt) {
     const info = getCharLocationInfo(st, charEnt);
     if (!info || !info.isCaptive || !info.cellCode) return '';
-    const cell = ensureCell(st, info.cellCode);
+    const cell = personCare(st,charEnt.n,ensureCell(st, info.cellCode));
     if (!cell) return '';
     const m = cellMetrics(st, cell);
     const fTxt = cell.food.ever ? m.foodDur : `нет ${m.foodDur}`;
@@ -2366,34 +2352,18 @@ function renderActiveFxList(st, targetName = null) {
             + `</div>`;
     }).join('');
 }
-async function quickCellFeed(code) {
-    const what = await ask(`Покормить заточённого в комнате <b>${esc(code)}</b>.<br><small>Что именно дали поесть? Таймер голода сбросится на текущее время игры.</small>`, 'хлеб и тёплая похлёбка', 2);
-    if (what === null) return;
-    await mutate(st => {
-        const c = ensureCell(st, code);
-        if (!c) return false;
-        c.food.ever = true;
-        c.food.lastAt = st.time;
-        c.food.lastWhat = what.trim().slice(0, 140) || 'еда';
-        c.food.count = (Number(c.food.count) || 0) + 1;
-    });
-    toast('success', `Комната ${code}: кормление записано`);
+async function quickCare(code,field,prompt){
+    const ctx=C(),base=findState();
+    const value=await ask(prompt+' · '+esc(code),'',1);
+    if(value===null)return;
+    mapChangeAllowed(ctx,base);
+    await mutate(st=>applyCellsPatch(st,{[code]:{[field]:value.trim()||true}}));
+    renderMapModal();
 }
-async function quickCellWater(code) {
-    const amt = await ask(`Напоить заточённого в комнате <b>${esc(code)}</b>.<br><small>Сколько и чего дали выпить? Таймер жажды сбросится на текущее время игры.</small>`, 'кружка чистой воды', 2);
-    if (amt === null) return;
-    await mutate(st => {
-        const c = ensureCell(st, code);
-        if (!c) return false;
-        c.water.ever = true;
-        c.water.lastAt = st.time;
-        c.water.lastAmount = amt.trim().slice(0, 140) || 'вода';
-        c.water.count = (Number(c.water.count) || 0) + 1;
-    });
-    toast('success', `Комната ${code}: питьё записано`);
-}
+const quickCellFeed=code=>quickCare(code,'fed','Записать еду для всей комнаты').catch(e=>toast('warning',e.message));
+const quickCellWater=code=>quickCare(code,'watered','Записать воду для всей комнаты').catch(e=>toast('warning',e.message));
 async function cellConfigDialog(code) {
-    const c = C();
+    const c = C(),base=findState();
     const st0 = clone(findState().state);
     const cell = ensureCell(st0, code);
     if (!cell) return;
@@ -2484,8 +2454,10 @@ async function cellConfigDialog(code) {
 
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
     if (!ok) return;
+    if(!sameChat(c)||base.idx!==findState().idx||(base.idx!==-2&&base.state!==findState().state))return toast('warning','Сцена изменилась.');
     await mutate(st => {
         const cl = ensureCell(st, code);
+        const before=clone(cl);
         if (!cl) return false;
         const g = (k) => String(root.querySelector(`[data-cl='${k}']`)?.value || '').trim();
         if (parseT(g('since'))) cl.since = fmtT(parseT(g('since')));
@@ -2503,6 +2475,7 @@ async function cellConfigDialog(code) {
         cl.comfort.room = g('c-room').slice(0, 220);
         cl.comfort.sleep = g('c-sleep').slice(0, 140);
         cl.comfort.score = clamp(parseInt(g('c-score'), 10) || 2, 1, 10);
+        recordCare(st,code,cl,before);
     });
     toast('success', `Условия комнаты ${code} сохранены`);
 }
@@ -2695,7 +2668,7 @@ function defaultKingdomSchematic() {
                 id: 'node_manor',
                 name: 'Усадьба Сильверов',
                 kind: 'manor',
-                x: 270, y: 225,
+                x: 249, y: 244,
                 status: 'known',
                 drillId: 'manor',
                 locEntity: 'Усадьба Сильверов',
@@ -2705,7 +2678,7 @@ function defaultKingdomSchematic() {
                 id: 'node_wasteland',
                 name: 'Пустырь и дорога',
                 kind: 'road',
-                x: 375, y: 215,
+                x: 308, y: 188,
                 status: 'known',
                 drillId: '',
                 locEntity: '',
@@ -2715,7 +2688,7 @@ function defaultKingdomSchematic() {
                 id: 'node_village',
                 name: 'Ближняя деревня',
                 kind: 'settlement',
-                x: 490, y: 205,
+                x: 391, y: 232,
                 status: 'known',
                 drillId: 'loc:Ближняя деревня',
                 locEntity: 'Ближняя деревня',
@@ -2957,6 +2930,7 @@ const mapOps={ensure:ensureMapLevel,spot:findFreeMapSpot,link:addEdgeUnique,acti
 function syncMapFromState(st,ctx={}) {
     if (!st) return;
     const kd = ensureMapLevel(st, 'kingdom');
+    bringHome(kd);
     const locs = (st.ents || []).filter(e => e.g === 'Локации');
     locs.sort((a,b)=>Number(!!localKind(a.n))-Number(!!localKind(b.n)));
     const manorNode = kd.nodes.find(n => n.drillId === 'manor') || kd.nodes[0];
@@ -2969,8 +2943,11 @@ function syncMapFromState(st,ctx={}) {
         let kNode = site?.n || kd.nodes.find(n => n.name.toLowerCase() === loc.n.toLowerCase() || (n.locEntity && n.locEntity.toLowerCase() === loc.n.toLowerCase()));
         if (!kNode) {
             const dCode = freeDirs[dirCursor++ % freeDirs.length];
-            const pos = findFreeMapSpot(kd, manorNode ? manorNode.x : 320, manorNode ? manorNode.y : 210, dCode, true);
-            const k = localKind(loc.n)||inferMapKind('', `${loc.n} ${briefOf(loc)}`);
+            const namedKind=inferMapKind('',loc.n);
+            const k = localKind(loc.n)||(namedKind!=='place'?namedKind:inferMapKind('', briefOf(loc)));
+            const recent=ctx.created?.some(x=>same(x,loc.n));
+            const source=(recent&&departure(st,ctx.previous))||manorNode;
+            const pos = source&&regionPosition(kd,source,{kind:k,name:loc.n})||findFreeMapSpot(kd,source?.x??320,source?.y??210,dCode,true);
             const drillable = isDrillableKind(k, loc.n) || Object.keys(loc.a || {}).length >= 2;
             kNode = {
                 id: 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5),
@@ -2985,7 +2962,7 @@ function syncMapFromState(st,ctx={}) {
             kd.nodes.push(kNode);
             const parent=pickParent(st,kNode,{...ctx,legacy:!ctx.created?.some(x=>same(x,loc.n))});
             if(!parent||!relocate(st,'kingdom',kNode.id,parent.id,mapOps,parent.why)){
-            if (manorNode) addEdgeUnique(kd, manorNode.id, kNode.id, ['anomaly', 'dungeon', 'wild'].includes(k) ? 'path' : 'road', '');
+            if (source) addEdgeUnique(kd, source.id, kNode.id, ['anomaly', 'dungeon', 'wild'].includes(k) ? 'path' : 'road', '');
             pruneClearedFog(kd);
             ensureFrontierFog(kd, kNode);
             }
@@ -3092,7 +3069,7 @@ function applyMapPatch(st, mp, ctx={}) {
             }
             continue;
         }
-        const nearNode = findNode(lvl, item.near) || lvl.nodes[0] || { id: '', x: 320, y: 210 };
+        const nearNode = findNode(lvl, item.near) || (lvlId==='kingdom'&&item.status!=='rumored'&&departure(st,ctx.previous)) || lvl.nodes[0] || { id: '', x: 320, y: 210 };
         const k = localKind(cleanName,item.kind)||inferMapKind(item.kind, cleanName);
         const isKd = lvlId === 'kingdom';
         const explicitXY = lvlId===requested&&Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) && (isKd || (Number(item.x) > 15 && Number(item.y) > 15));
@@ -3106,7 +3083,7 @@ function applyMapPatch(st, mp, ctx={}) {
             slot = claimBestSlotForNode(lvl, nearNode.x, nearNode.y, item.dir || 'E', k);
             pos = slot ? { x: slot.x, y: slot.y } : findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E', false);
         } else {
-            pos = findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E', isKd);
+            pos = isKd&&regionPosition(kd,nearNode,{...item,kind:k})||findFreeMapSpot(lvl, nearNode.x, nearNode.y, item.dir || 'E', isKd);
         }
         const canDrill = lvlId === 'kingdom' && isDrillableKind(k, cleanName);
         const nid = 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
@@ -3633,6 +3610,8 @@ function mapPlace(st,text){
         const {id,n}=local[0];
         return {locName:id.slice(4),tab:n.name,zone:id,point:n.id,attrKey:n.attrKey,label:id.slice(4)+' · '+n.name};
     }
+    const point=st.map?.levels?.kingdom?.nodes?.find(n=>same(n.name,text)&&n.kind!=='manor');
+    if(point)return {locName:point.name,zone:'kingdom',point:point.id,label:point.name};
     const old=matchLocSectionInText(st,text);
     if(!old)return null;
     const p=parseBuildingAttrKey(old.attrKey,old.tab);
@@ -3844,12 +3823,12 @@ function resolveCharsByNode(st, levelId, subKey, items) {
 function mapPromptForTracker(st, sceneText = '') {
     const kd = ensureMapLevel(st, 'kingdom');
     const txt = String(sceneText || '').toLowerCase();
-    const mapRelevant = !txt || /(?:заш[её]л|магазин|скупщик|пош[ёе]л|уш[ёе]л|приш[ёе]л|выш[ёе]л|прибы|отправи|переш[ёе]л|вернул|дорог|тракт|деревн|город|столиц|лес|руин|подземел|башн|храм|лагер|лавк|таверн|аномал|разлом|карт|локац|улиц|площад|здани|постройк|пустыр|застав|пещер|горы)/i.test(txt);
+    const mapRelevant = !txt || /(?:шве[яеию]|портн|ателье|рынок|рынк|грот|базар|мастерск|кузниц|катакомб|заш[её]л|магазин|скупщик|пош[ёе]л|уш[ёе]л|приш[ёе]л|выш[ёе]л|прибы|отправи|переш[ёе]л|вернул|дорог|тракт|деревн|город|столиц|лес|руин|подземел|башн|храм|лагер|лавк|таверн|аномал|разлом|карт|локац|улиц|площад|здани|постройк|пустыр|застав|пещер|горы)/i.test(txt);
     if (!mapRelevant) {
         return `\n\nКАРТА МИРА ("map"): в ходе не было перемещений за пределы текущей комнаты — поле "map" не возвращай, если только не открылось новое место.`;
     }
     const nearby=mapContext(st);
-    if(nearby&&/(?:магазин|лавк|скупщик|таверн|кузниц|мастерск)/i.test(txt)&&!/(?:покин|уех|выех|прибы|тракт|деревн|город|дорог|путеш|границ|караван)/i.test(txt))
+    if(nearby&&/(?:шве[яеию]|портн|ателье|рынок|рынк|базар|магазин|лавк|скупщик|таверн|кузниц|мастерск)/i.test(txt)&&!/(?:покин|уех|выех|прибы|тракт|деревн|город|дорог|путеш|границ|караван)/i.test(txt))
         return '\n'+nearby+' Только новое. map:{add:[{level,name,kind,near,desc}],move:[{char,to}]}. Не угадывай комнату.';
     const known=kd.nodes.filter(n=>matchesWordExact(txt,n.name)||matchesWordExact(st.loc,n.name)).map(n=>n.name).slice(0,8).join(', ').slice(0,160);
     return '\nКарта. '+nearby+(known?' Уже есть '+known+'.':'')+' Только новые места и переходы. map:{add:[{level:"kingdom" или "loc:Название",name,near,dir:"N|NE|E|SE|S|SW|W|NW",travel,road:"road|path|secret",kind,status:"known|rumored",desc}],connect:[{level,from,to,road,travel}],move:[{char,to:"Локация · Здание · Этаж · Комната"}]}. Не угадывай комнату.';
@@ -6547,9 +6526,10 @@ async function findOnMap(){
 function onMapClick(ev) {
     if (mapDragMoved) { mapDragMoved = false; return; }
     const cellAct = ev.target.closest('[data-act]');
-    if (cellAct && ['cell-feed', 'cell-water', 'cell-cfg'].includes(cellAct.dataset.act)) {
+    if (cellAct && ['cell-feed', 'cell-water', 'cell-cfg','cell-release'].includes(cellAct.dataset.act)) {
         ev.stopPropagation();
-        if (cellAct.dataset.act === 'cell-feed') quickCellFeed(cellAct.dataset.cell);
+        if(cellAct.dataset.act==='cell-release')releaseDialog(cellAct.dataset.cell,cellAct.dataset.name).catch(e=>toast('warning',e.message));
+        else if (cellAct.dataset.act === 'cell-feed') quickCellFeed(cellAct.dataset.cell);
         else if (cellAct.dataset.act === 'cell-water') quickCellWater(cellAct.dataset.cell);
         else if (cellAct.dataset.act === 'cell-cfg') cellConfigDialog(cellAct.dataset.cell);
         return;
@@ -9987,7 +9967,7 @@ function storyView(st){const c=C();return viewStory(c.chatMetadata,st,c.chat);}
 function sceneBehaviorAnchorPrompt(st, fullEnts) {
     const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
     const allNpcs = (fullEnts || []).filter(e => !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
-    const presentNpcs = hereSet.size ? allNpcs.filter(e => hereSet.has(e.n)) : allNpcs.slice(0, 5);
+    const presentNpcs = hereSet.size ? st.ents.filter(e=>!e.p&&hereSet.has(e.n)&&['Characters','Спутники и творения'].includes(e.g)) : allNpcs.slice(0, 5);
     if (!presentNpcs.length) return '';
 
     const BINDING_TAG_RE = /^(?:ВНУШЕНИЕ|УСТАНОВКА|ЗАКЛАДКА|ПРИКАЗ|ЗАПРЕТ|ТРИГГЕР|РУНА|ПЕЧАТЬ|ПРОКЛЯТИЕ)$/i;
@@ -10196,7 +10176,7 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     pushSec('Статус заданий', questMemoryText(st.ents,text,compactLevel));
     pushSec('Активные механики (fx)', activeFxPromptForNarrator(st, list));
     if (s.modCells !== false && compactLevel < 3) {
-        pushSec('Подвал К1–К6', cellsPromptForNarrator(st));
+        pushSec('Подвал К1–К6', custodyPrompt(st,extraQuery||lastUserTextOf(list)));
     }
     const sceneQuery = ((lastUserTextOf(list)||text)+' '+extraQuery).trim();
     const chatForMemory=C().chat;
@@ -10468,7 +10448,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     if (!routine && (powerAllowedPre || (st.fx || []).some(x => x && x.active !== false))) {
         user += activeFxPromptForTracker(st, powerAllowedPre);
     }
-    if (s.modCells !== false&&!routine) user += cellsPromptForTracker(st);
+    if(s.modCells!==false&&(/подвал|камер[ауе]|плен|заточ|освобо|узни|под страж|[кk][1-6]/i.test([userText,narr,st.loc].join(' '))||st.hwCustody?.active?.some(x=>hasName(narr,x.name))))user+=cellsPromptForTracker(st);
     if (s.modMap !== false) user += mapPromptForTracker(st, isImport ? '' : `${userText}\n${narr}`);
 
     const powerAllowed = isImport || !cfg().strictPowers || hasPowerTrigger(userText);
@@ -10486,6 +10466,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     }
     if (isImport) user += `\n\n=== 5. ДАННЫЕ ПЕРЕНОСА / СВЕРКИ ===\n${narr}\n\nПриведи карточки в соответствие и верни только JSON.`;
     else user += `\n\n=== 5. ТЕКУЩИЙ ХОД ===\nХОД ИГРОКА:\n${userText || '(нет)'}\n\nОТВЕТ РАССКАЗЧИКА:\n${narr}\n\nВерни только корректный JSON.`;
+    if(!isImport&&playOpts().agency!=='off')user+='\nСохрани характер. Благодарность и уступка не дают доверия. Рост bond требует цитаты рассказчика с действующим лицом и поступком.';
     return { system: sub(system+(!isImport && playOpts().auto?'\n'+trackerGuide:'')), user: sub(user) };
 }
 
@@ -10797,6 +10778,8 @@ function createEnt(st, name, tplName, group) {
 // opt.allowBack — разрешить перевод часов назад (импорт/ручная правка); opt.logIdx — номер хода для хроники
 function applyPatch(st, p, opt = {}) {
     const previousLoc=st.loc;
+    const protect=(opt.sourceHash||opt.guardCumulative)&&!opt.allowBack&&playOpts().agency!=='off';
+    const personalities=protect?personaSnapshot(st):null;
     const info = { created: [], locChanged: false };
     if (!p || typeof p !== 'object') return info;
     invalidateNorm(st);
@@ -10981,6 +10964,10 @@ function applyPatch(st, p, opt = {}) {
     applySimulationPatch(st, p, { findEnt, parseT, fmtT });
     const mapTurn={created:info.created,previous:previousLoc,text:opt.turnText||p.log||''};
     if(p.map)applyMapPatch(st,p.map,mapTurn);
+    if(info.locChanged&&cfg().modMap!==false&&playOpts().auto&&!opt.isImport&&!opt.allowBack){
+        const add=discoverLocation(st,previousLoc,p);
+        if(add.length)applyMapPatch(st,{add},mapTurn);
+    }
     syncMapFromState(st,mapTurn);
     if(opt.sourceHash&&playOpts().auto){
         const perception=cfg().modMap===false?null:perceptionFor(st,opt.turnText);
@@ -10991,6 +10978,10 @@ function applyPatch(st, p, opt = {}) {
             const hit=perception(e);
             return !hit||hit.see||hit.hear||!isClearlyElsewhere(e,st);
         });
+    }
+    if(personalities){
+        const blocked=guardPersona(st,personalities,playOpts().agency);
+        if(blocked.length)info.issues=[...(info.issues||[]),...blocked];
     }
     info.logEntry = ingestLogEntryV2(st, p, opt, { findEnt });
     return info;
@@ -11480,6 +11471,7 @@ async function doUpdate(idx) {
     }
     if (stale() || base!==msg.extra?.hw_state) return;
     if(prepared){
+        checkBonds(prepared,st,storyView(previous),stripNarr(msg.mes),o.agency);
         rememberClarification(prepared,st,userText,stripNarr(msg.mes));
         commitNode(c.chatMetadata,st,prepared);
     }
@@ -11656,7 +11648,8 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         if (!sameChat(c) || !isActive()) return;
         const rulesTxt = staticNarratorRules();
         const stateTxt = narratorText(st, list,0,null,view,intent);
-        const styleTxt = type === 'quiet' ? '' : [povText(list),narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time))].filter(Boolean).join('\n');
+        const styleTxt = type === 'quiet' ? '' : [povText(list),narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
+            type!=='impersonate'?agencyPrompt(st,view,play.agency,list,stripNarr):''].filter(Boolean).join('\n');
         const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
         const dirTxt = type !== 'quiet' && directorNote.text.trim() ? sub(`[РЕЖИССЁРСКАЯ ЗАМЕТКА ИГРОКА НА ЭТОТ ХОД. Учти без цитирования.\n${directorNote.text.trim()}]`) : '';
         const oocBriefTxt = type !== 'quiet' ? oocBriefPromptForNarrator(c.chatMetadata) : '';
@@ -12541,34 +12534,23 @@ function getCharLocationInfo(st, charEnt) {
     const placeClause = extractCurrentPlaceClause(rawPlace);
     const captiveRe = /заперт|заточ|прикован|в\s+плен|узник|узниц|в\s+оковах|на\s+цепи|в\s+камер/i;
 
-    // 1) Проверяем комнаты подвала К1–К6 в карточках локаций (кроме самого героя и пустых комнат)
-    const locs = (st.ents || []).filter(e => e.g === 'Локации');
-    for (const loc of locs) {
-        for (const [k, v] of Object.entries(loc.a || {})) {
-            const cellM = /^подвал\s*\/\s*[кk]([1-6])$/i.exec(k.trim());
-            if (!cellM) continue;
-            const txt = String(v ?? '');
-            if (!txt || /^[^.\n]*сейчас\s+пуст/i.test(txt)) continue;
-            if (!charEnt.p && hasName(txt, charEnt.n) && !isNegatedMention(txt, charEnt.n)) {
-                const code = `К${cellM[1]}`;
-                return {
-                    locName: loc.n, attrKey: k, tab: 'Подвал', sub: code,
-                    label: `Подвал · ${code}`, cellCode: code, isCaptive: true, floor:'Подвал',zone:'basement',room:'Комната '+code,point:'b_k'+cellM[1],
-                };
-            }
-        }
+    const manor=getManorEnt(st),status=confinement(st,charEnt,manor,placeClause);
+    if(status.code){
+        const code=status.code;
+        return {locName:manor.n,attrKey:'Подвал / '+code,tab:'Подвал',sub:code,label:'Подвал · '+code,
+            cellCode:code,isCaptive:true,floor:'Подвал',zone:'basement',room:'Комната '+code,point:'b_k'+code.slice(1)};
     }
-
     // 2) Если персонаж сейчас в сцене (st.here) или это сам герой — сначала проверяем актуальное st.loc
     const isHereNow = charEnt.p || (Array.isArray(st.here) && st.here.includes(charEnt.n));
     const sceneMatch = (isHereNow && st.loc) ? mapPlace(st, st.loc) : null;
-    const cardMatch = placeClause ? mapPlace(st, placeClause) : null;
+    let cardMatch = placeClause ? mapPlace(st, placeClause) : null;
+    if(status.released&&cardMatch?.isCell)cardMatch=null;
     const manual=pinned(st,charEnt);
     const legacy=st.map?.placements?.[charEnt.n]?'':String(st.map?.pins?.[charEnt.n]||'').trim();
     const explicit=manual||(!/^(?:зал|холл|спальня|комната|коридор|этаж|кухня|двор)$/i.test(legacy)&&mapPlace(st,legacy));
     const matched=explicit||(charEnt.p?(sceneMatch||(st.loc?null:cardMatch)):(cardMatch||(!rawPlace?sceneMatch:null)));
     if(matched?.ambiguous)return {label:matched.label,ambiguous:true,unopened:true};
-    const isCaptive = !charEnt.p && (Boolean(matched?.isCell) || captiveRe.test(placeClause));
+    const isCaptive = !charEnt.p&&!status.free&&!status.visitor&&(status.captive||captiveRe.test(placeClause));
 
     if (matched) {
         return attachSystemRoom(st,charEnt,{
@@ -12578,7 +12560,7 @@ function getCharLocationInfo(st, charEnt) {
             tab: matched.tab,
             sub: matched.sub,
             label: matched.label,
-            cellCode: matched.cellCode || '',
+            cellCode: isCaptive&&matched.cellCode || '',
             isCaptive,
         });
     }
@@ -14523,7 +14505,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v25.0.0</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.0</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -18145,6 +18127,8 @@ async function openPlayHub(tab='play'){
     const valid=()=>sameChat(c)&&isActive();
     const refresh=async()=>{if(valid())await Promise.race([refreshMemoryBookCache(true),new Promise(r=>setTimeout(r,3500))]);};
     try {
+        if(c.chatMetadata.hw_arc_gz)await hydrateArchiveAsync(c.chatMetadata).catch(e=>warnArchive(c,e));
+        if(!valid())return;
         if(!books23.current() || tab==='sources'||Date.now()-_mbPromptCache.at>45000)await refresh();
         if(!valid())return;
         await playDialog({c,cache:_mbPromptCache,read:()=>findState().state,valid,refresh,save:savePlay,bookNames:getWorldInfoNames,
@@ -21812,6 +21796,7 @@ function onClick(ev) {
         case 'q-due': editQuestDueDialog(entName); break;
         case 'new-mech': grimEditDialog(null, 'mind', 'Закладка'); break;
         case 'mech-migrate': migrateLegacyMechToGrim(t.dataset.ent || entName); break;
+        case 'cell-release': releaseDialog(t.dataset.cell,t.dataset.name).catch(e=>toast('warning',e.message)); break;
         case 'cell-feed': quickCellFeed(t.dataset.cell); break;
         case 'cell-water': quickCellWater(t.dataset.cell); break;
         case 'cell-cfg': ev.stopPropagation(); cellConfigDialog(t.dataset.cell); break;
@@ -21992,7 +21977,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v25.0.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22012,7 +21997,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v25.0.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -23069,6 +23054,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v25.0.0 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.0 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

@@ -5125,7 +5125,7 @@ body.hw-on #hw-left > * {
 #hw-map.hw-fantasy .hw-mp-side h4 {font-family:Georgia,serif;color:#f6dfa8;}
 .hw-atlas .hw-rg-node:is(.sel,:hover) .cart-title {fill:#255853;stroke:#f6dd91;stroke-width:1.75;}
 .hw-atlas .hw-rg-node:is(.sel,:hover) .cart-caption {fill:#fff0c0;}
-.hw-atlas .hw-td-slot:is(.sel,:hover) path:first-of-type,.hw-atlas .hw-rg-fog:is(.sel,:hover) circle {fill:#ffd37a;stroke:#943d26;stroke-width:2;}
+.hw-atlas .hw-rg-fog:is(.sel,:hover) circle {fill:#ffd37a;stroke:#943d26;stroke-width:2;}
 .hw-atlas [data-mact] {cursor:pointer;}
 .hw-atlas text {pointer-events:none;text-shadow:none;}
 .hw-sheet.hw-scroll .limits {stroke:#8a6439;}
@@ -5168,4 +5168,10 @@ body.hw-on #hw-left > * {
   .hw-survey .survey-board,.hw-survey .survey-board svg {max-height:40vh;}
   .hw-survey aside {max-height:35vh;margin-top:8px;}
 }
+
+
+/* HW 26. План с высоты и личная история. */
+.hw-atlas .hw-td-slot:is(.sel,:hover) .plot-target {stroke:#ffed9f;stroke-width:2.4;fill:#ffd68233}
+.hw-care {padding:8px 10px;margin:6px 0;border-left:2px solid #c9a265;border-radius:4px;background:#b4986320;line-height:1.55}
+.hw-care button {margin:4px 0}
 
