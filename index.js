@@ -1,4 +1,4 @@
-// HW Engine v22.2.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.3 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -8360,31 +8360,60 @@ function startGrimDrag(ev) {
     ev.preventDefault();
 }
 // ---------- тексты для моделей ----------
-function entBlock(e, withRules, st = null, eco = false, sceneHint = '') {
+function trimFieldPreservingTags(val, maxLen) {
+    const str = String(val ?? '');
+    if (str.length <= maxLen) return str;
+    const tags = extractTags(normalizeBareTags(str)).map(t => t.raw).filter(Boolean);
+    const prose = str.replace(/\[[^\[\]\n]+:[^\[\]\n]+\]/g, ' ').replace(/\s+/g, ' ').trim();
+    const tagsStr = tags.join(' ');
+    if (!tagsStr) return str.slice(0, Math.max(80, maxLen - 1)).replace(/\s+\S*$/, '') + '…';
+    if (tagsStr.length >= maxLen - 60) {
+        // Если ярлыков много — убираем «|| Подробности» внутри ярлыков, сохраняя ВСЕ названия и суть!
+        const shortTags = tagsStr.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
+        const rem = Math.max(60, maxLen - shortTags.length - 4);
+        const pCut = prose.length > rem ? (prose.slice(0, rem - 1).replace(/\s+\S*$/, '') + '…') : prose;
+        return pCut ? `${pCut}\n${shortTags}` : shortTags;
+    }
+    const rem = Math.max(80, maxLen - tagsStr.length - 4);
+    const pCut = prose.length > rem ? (prose.slice(0, rem - 1).replace(/\s+\S*$/, '') + '…') : prose;
+    return pCut ? `${pCut}\n${tagsStr}` : tagsStr;
+}
+
+function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactLevel = 0) {
     const allAttrs = attrList(e);
     let picked = allAttrs;
     let omitted = [];
-    // В экономном режиме для больших многокомнатных локаций (>5 разделов) передаём только текущую/упомянутые комнаты и «Облик и устав»
-    if (eco && e.g === 'Локации' && allAttrs.length > 5) {
-        const hay = `${st?.loc || ''}\n${sceneHint || ''}`.toLowerCase();
+    // Для многокомнатных локаций (>4 разделов) в промпте рассказчика передаём ТОЛЬКО текущую комнату (по st.loc) + «Облик и устав»,
+    // а не все комнаты, чьи 4-буквенные обрывки («двор», «дом», «комн») случайно встретились в диалоге!
+    if ((eco || !withRules) && e.g === 'Локации' && allAttrs.length > 4) {
+        const locLow = String(st?.loc || '').toLowerCase();
+        const hay = withRules ? `${locLow}\n${sceneHint || ''}`.toLowerCase() : locLow;
         picked = [];
         for (const a of allAttrs) {
             const kLow = a.name.toLowerCase();
-            const isCore = /^облик\s+и\s+устав$/i.test(a.name.trim());
+            const isCore = /^(?:облик\s+и\s+устав|общее|описание)$/i.test(a.name.trim());
             const segs = kLow.split(/\s+\/\s+/).map(x => x.trim()).filter(x => x.length >= 2);
-            const hit = isCore || (hay && segs.some(seg => hay.includes(seg) || (seg.length >= 4 && hay.includes(seg.slice(0, 4)))));
+            const hit = isCore || (hay && segs.some(seg => seg.length >= 3 && hay.includes(seg)));
             if (hit) picked.push(a);
             else omitted.push(a.name);
         }
-        if (!picked.length) picked = allAttrs.slice(0, 4);
+        if (picked.length > 5 && !withRules) {
+            omitted.push(...picked.slice(5).map(a => a.name));
+            picked = picked.slice(0, 5);
+        }
+        if (!picked.length) picked = allAttrs.slice(0, 3);
     }
+    const stripDetails = !withRules && (cfg().ecoStripDetails || compactLevel >= 1);
+    const fieldLimit = withRules ? 0 : (compactLevel >= 3 ? 360 : (compactLevel === 2 ? 520 : (compactLevel === 1 ? 760 : (eco ? 950 : 1400))));
     const ruleHints = [];
     const lines = picked.map(a => {
         let val = stripLeakedRuleMeta(String(a.value ?? ''));
-        if (!withRules && cfg().ecoStripDetails && val.includes('||')) {
+        if (stripDetails && val.includes('||')) {
             val = val.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
         }
-        if (eco && !withRules && val.length > 1100) val = val.slice(0, 1080) + '…';
+        if (fieldLimit > 0 && val.length > fieldLimit) {
+            val = trimFieldPreservingTags(val, fieldLimit);
+        }
         if (withRules) {
             if (a.meta.rule) {
                 const rClean = String(a.meta.rule).replace(/\s+/g, ' ').trim();
@@ -8634,73 +8663,216 @@ function recentLogPromptForNarrator(st) {
     });
     return sub('[НЕДАВНИЕ СОБЫТИЯ СЦЕНЫ (хронология последних ходов) — всё это УЖЕ СВЕРШИЛОСЬ; продолжай историю строго после последнего пункта, не повторяя и не откатывая уже пройденные встречи и сделки]\n' + lines.join('\n'));
 }
-function narratorText(st, list, compactLevel = 0) {
+function detectStMaxContextTokens() {
+    try {
+        const c = C();
+        const cand = [
+            Number(c.chatCompletionSettings?.openai_max_context),
+            Number(c.maxContext),
+        ].filter(n => Number.isFinite(n) && n >= 2048);
+        return cand.length ? Math.max(...cand) : 0;
+    } catch (_) {
+        return 0;
+    }
+}
+
+// Безопасный лимит hw_state в кириллических оценках (~3.1 симв./токен; в GPT-токенизаторе кириллица ≈ в 1.65× тяжелее).
+// Гарантирует, что hw_state НИКОГДА не раздуется до 35–40k токенов и не выбьет историю чата (Chat History) в SillyTavern!
+function effectiveHwStateTokenCap() {
+    const userBudget = Math.max(0, Number(cfg().tokenBudget) || 0);
+    const stMaxCtx = detectStMaxContextTokens();
+    // Авто-предохранитель: не более ~8500 кирил. токенов (~14k GPT-токенов), либо не более ~20% от maxContext
+    const autoCap = stMaxCtx > 0
+        ? clamp(Math.round((stMaxCtx * 0.20) / 1.65), 3200, 9500)
+        : 8500;
+    if (userBudget > 0) return Math.min(Math.round(userBudget * 0.65), autoCap);
+    return autoCap;
+}
+
+const GENERIC_ITEM_FIRST_WORDS = new Set([
+    'список', 'записка', 'письмо', 'книга', 'дневник', 'свиток', 'документ', 'договор', 'ключ', 'ключи',
+    'кольцо', 'зелье', 'флакон', 'мешок', 'сумка', 'сундук', 'ларь', 'монеты', 'деньги', 'одежда',
+    'плащ', 'сапоги', 'нож', 'кинжал', 'меч', 'топор', 'камень', 'кристалл', 'амулет', 'талисман', 'руна',
+    'часть', 'набор', 'лист', 'бумага', 'карта', 'старый', 'новая', 'новый', 'большой', 'малый',
+]);
+
+function itemExplicitlyInScene(e, textLast2, st, hereSet) {
+    if (!e || e.g !== 'Предметы') return false;
+    const h = String(e.holder || '').trim();
+    if (h) {
+        const hero = (st?.ents || []).find(x => x.p);
+        if (hero && sameEntityName(hero.n, h)) return true;
+        for (const hn of hereSet) if (sameEntityName(hn, h)) return true;
+    }
+    const nmLow = String(e.n || '').trim().toLowerCase();
+    if (!nmLow || !textLast2) return false;
+    if (nmLow.length >= 4 && textLast2.includes(nmLow)) return true;
+    const fw = firstWord(nmLow);
+    if (fw.length >= 5 && !GENERIC_ITEM_FIRST_WORDS.has(fw) && hasName(textLast2, e.n)) return true;
+    return false;
+}
+
+function partitionEntitiesForNarrator(st, list, text, compactLevel) {
+    const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
+    const last2 = recentText(2, list);
+    const locLow = String(st?.loc || '').toLowerCase();
+    const full = [];
+    const mentionedBrief = [];
+    const distantBrief = [];
+
+    for (const e of st?.ents || []) {
+        if (!e) continue;
+        // 1. Герой игрока — всегда полностью
+        if (e.p) { full.push(e); continue; }
+
+        // 2. Персонажи и спутники: ПОЛНАЯ карточка только для физически присутствующих сейчас (st.here);
+        //    упомянутые в диалоге, но отсутствующие в комнате — компактной 1 строкой (экономит 10 000+ токенов!)
+        if (e.g === 'Characters' || e.g === 'Спутники и творения') {
+            if (hereSet.has(e.n)) {
+                full.push(e);
+            } else if (compactLevel === 0 && hasName(last2, e.n) && !isClearlyElsewhere(e, st)) {
+                full.push(e);
+            } else if (hasName(text, e.n)) {
+                mentionedBrief.push(e);
+            } else {
+                distantBrief.push(e);
+            }
+            continue;
+        }
+
+        // 3. Локации: в full — только ТЕКУЩАЯ локация (по st.loc); остальные упомянутые — кратко
+        if (e.g === 'Локации') {
+            const isCurLoc = !!(locLow && (
+                hasName(locLow, e.n)
+                || (/усадьб|сильвер/i.test(e.n) && /(?:усадьб|сильвер|поместь|дом\s+прислуг|1-?й\s+этаж|2-?й\s+этаж|подвал|купальн|мастерск|склад|чердак)/i.test(locLow))
+            ));
+            if (isCurLoc) full.push(e);
+            else if (hasName(text, e.n)) mentionedBrief.push(e);
+            else distantBrief.push(e);
+            continue;
+        }
+
+        // 4. Предметы: в full — только носимые героем/присутствующими или прямо названные полным именем в последних 2 репликах
+        if (e.g === 'Предметы') {
+            if (compactLevel < 2 && itemExplicitlyInScene(e, last2, st, hereSet)) {
+                full.push(e);
+            } else if (itemExplicitlyInScene(e, last2, st, hereSet) || hasName(last2, e.n)) {
+                mentionedBrief.push(e);
+            } else {
+                distantBrief.push(e);
+            }
+            continue;
+        }
+
+        // 5. Задания: активные в full (до 6), завершённые и проваленные — не раздувают промпт!
+        if (e.g === 'Quests') {
+            const qst = questStatusOf(e);
+            if (qst === 'done' || qst === 'failed') distantBrief.push(e);
+            else if (compactLevel >= 2) mentionedBrief.push(e);
+            else full.push(e);
+            continue;
+        }
+
+        // 6. Механики и прочие всегда-активные группы
+        if (e.g === 'Механики') {
+            if (compactLevel >= 2) mentionedBrief.push(e);
+            else full.push(e);
+            continue;
+        }
+
+        if (inScene(e, text, st)) full.push(e);
+        else distantBrief.push(e);
+    }
+
+    // Ограничиваем число не-ключевых предметов в full, если у героя накоплен огромный инвентарь
+    const maxFullItems = compactLevel >= 1 ? 4 : 8;
+    let itemCnt = 0;
+    const finalFull = [];
+    for (const e of full) {
+        if (e.g === 'Предметы') {
+            itemCnt++;
+            if (itemCnt > maxFullItems) { mentionedBrief.push(e); continue; }
+        }
+        finalFull.push(e);
+    }
+    return { full: finalFull, mentionedBrief, distantBrief };
+}
+
+let _lastAutoCompactNoticeAt = 0;
+
+function narratorText(st, list, compactLevel = 0, breakdownOut = null) {
     const s = cfg();
     const eco = !!s.ecoMode;
-    const text = recentText(eco ? 4 : 6, list);
-    const full = [], brief = [];
-    for (const e of st.ents) (inScene(e, text, st) ? full : brief).push(e);
-    let out = `[ПАМЯТЬ МИРА — состояние на ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)})]\n\n`
-        + full.map(e => entBlock(e, false, st, eco, text)).join('\n\n');
-    if (brief.length) {
-        if (compactLevel >= 1 || eco) {
-            out += '\n\n### Вне сцены: ' + brief.map(e => e.n).join(', ');
-        } else {
-            out += '\n\n### Вне сцены (кратко)\n' + brief.map(e => `- ${e.n}: ${briefOf(e)}`).join('\n');
+    const text = recentText(eco ? 3 : 5, list);
+    const { full, mentionedBrief, distantBrief } = partitionEntitiesForNarrator(st, list, text, compactLevel);
+
+    const sections = [];
+    const pushSec = (label, content) => {
+        if (!content) return;
+        sections.push(content);
+        if (Array.isArray(breakdownOut)) {
+            breakdownOut.push({ label, chars: content.length, tokens: estimateTokens(content) });
         }
+    };
+
+    pushSec('Заголовок и время', `[ПАМЯТЬ МИРА — состояние на ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)})]`);
+    for (const e of full) {
+        const blk = entBlock(e, false, st, eco || compactLevel >= 1, text, compactLevel);
+        pushSec(`Карточка: ${e.n} [${GROUP_TITLES[e.g] || e.g}]`, blk);
     }
-    const fxBlock = activeFxPromptForNarrator(st, list);
-    if (fxBlock) out += '\n\n' + fxBlock;
-    if (s.modCells !== false) {
-        const cellBlock = cellsPromptForNarrator(st);
-        if (cellBlock) out += '\n\n' + cellBlock;
+    if (mentionedBrief.length) {
+        const mbLines = mentionedBrief.slice(0, compactLevel >= 2 ? 12 : 24).map(e => `- ${e.n}: ${briefOf(e).slice(0, compactLevel >= 2 ? 110 : 180)}`).join('\n');
+        pushSec(`Упомянуты в сцене (кратко, ${mentionedBrief.length})`, `### Упомянуты / в инвентаре (кратко)\n${mbLines}`);
     }
-    const recentLogBlock = recentLogPromptForNarrator(st);
-    if (recentLogBlock) out += '\n\n' + recentLogBlock;
-    const mbBlock = compactLevel < 2 ? memoryBookPromptForNarrator(st, list, text) : '';
-    if (mbBlock) out += '\n\n' + mbBlock;
-    const npcMemBlock = npcMemoryPromptForNarrator(st, full, { stamp, sub });
-    if (npcMemBlock) out += '\n\n' + npcMemBlock;
-    if (s.modLore !== false) {
-        const ancBlock = anchorsPromptForNarrator(st, { stamp, sub });
-        if (ancBlock) out += '\n\n' + ancBlock;
-        const loreBlock = lorePromptForNarrator(st, text + ' ' + (st.loc || ''), { sub });
-        if (loreBlock) out += '\n\n' + loreBlock;
+    if (distantBrief.length && compactLevel < 3) {
+        pushSec(`Вне сцены (${distantBrief.length})`, '### Вне сцены: ' + distantBrief.map(e => e.n).join(', '));
     }
-    if (s.modSim !== false) {
-        const wBlock = weatherPromptForNarrator(st);
-        if (wBlock) out += '\n\n' + wBlock;
+
+    pushSec('Активные механики (fx)', activeFxPromptForNarrator(st, list));
+    if (s.modCells !== false && compactLevel < 3) {
+        pushSec('Подвал К1–К6', cellsPromptForNarrator(st));
     }
-    const stChipsBlock = statusesPromptForNarrator(st);
-    if (stChipsBlock) out += '\n\n' + stChipsBlock;
+    pushSec('Недавние события сцены', recentLogPromptForNarrator(st));
+
+    // Если в ST уже подключена книга World Info / Memory Book, она подгружается самим SillyTavern (World Info);
+    // при compactLevel >= 1 не дублируем её повторно внутри hw_state!
+    if (compactLevel < 1) {
+        pushSec('Книга памяти (Memory_Chat)', memoryBookPromptForNarrator(st, list, text));
+    }
+    pushSec('Знания и память NPC в сцене', npcMemoryPromptForNarrator(st, full, { stamp, sub }));
+
+    if (s.modLore !== false && compactLevel < 2) {
+        pushSec('Несгораемые якоря', anchorsPromptForNarrator(st, { stamp, sub }));
+        pushSec('Канон мира', lorePromptForNarrator(st, text + ' ' + (st.loc || ''), { sub }));
+    }
+    if (s.modSim !== false && compactLevel < 2) {
+        pushSec('Погода', weatherPromptForNarrator(st));
+    }
+    pushSec('Статусы и образы', statusesPromptForNarrator(st));
     if (s.modTactical !== false) {
-        const tacBlock = tacticalPromptForNarrator(st);
-        if (tacBlock) out += '\n\n' + tacBlock;
+        pushSec('Тактический режим', tacticalPromptForNarrator(st));
     }
-    if (s.modBase !== false) {
-        const baseBlock = basePromptForNarrator(st);
-        if (baseBlock) out += '\n\n' + baseBlock;
+    if (s.modBase !== false && compactLevel < 2) {
+        pushSec('База и персонал', basePromptForNarrator(st));
     }
-    if (s.modSecrets !== false) {
-        const secBlock = secretsPromptForNarrator(st);
-        if (secBlock) out += '\n\n' + secBlock;
+    if (s.modSecrets !== false && compactLevel < 2) {
+        pushSec('Журнал тайн', secretsPromptForNarrator(st));
     }
-    if (s.modSim !== false) {
-        const ecoBlock = economyPromptForNarrator(st);
-        if (ecoBlock) out += '\n\n' + ecoBlock;
-        const facBlock = factionsPromptForNarrator(st);
-        if (facBlock) out += '\n\n' + facBlock;
-        const schBlock = schedulesPromptForNarrator(st);
-        if (schBlock) out += '\n\n' + schBlock;
+    if (s.modSim !== false && compactLevel < 2) {
+        pushSec('Казна', economyPromptForNarrator(st));
+        pushSec('Фракции', factionsPromptForNarrator(st));
+        pushSec('Распорядок', schedulesPromptForNarrator(st));
     }
     if (s.modMap !== false && compactLevel < 2) {
-        const mapBlock = mapPromptForNarrator(st);
-        if (mapBlock) out += '\n\n' + mapBlock;
+        pushSec('Карта и радар', mapPromptForNarrator(st));
     } else if (st.loc) {
-        out += `\n\n[Текущая позиция {{user}}: ${st.loc}]`;
+        pushSec('Позиция героя', `[Текущая позиция {{user}}: ${st.loc}]`);
     }
-    if (st.tm?.length) out += '\n\n### Таймеры (точный счёт ведёт движок)\n' + timersText(st);
-    if (st.pend?.length) out += '\n\n[СОБЫТИЯ ПО РАСПИСАНИЮ И ИСТЁКШИЕ СРОКИ — наступили к этому моменту; естественно вплети их в ближайший ход:\n' + st.pend.map(p => `• ${p.t}: ${p.d}`).join('\n') + ']';
+    if (st.tm?.length) pushSec('Таймеры', '### Таймеры (точный счёт ведёт движок)\n' + timersText(st));
+    if (st.pend?.length) {
+        pushSec('Сработавшие сроки', '[СОБЫТИЯ ПО РАСПИСАНИЮ И ИСТЁКШИЕ СРОКИ — наступили к этому моменту; естественно вплети их в ближайший ход:\n' + st.pend.map(p => `• ${p.t}: ${p.d}`).join('\n') + ']');
+    }
+
     const lastU = lastUserTextOf(list);
     const mrMode = String(cfg().mindRead || 'off');
     if (mrMode !== 'off') {
@@ -8717,24 +8889,29 @@ function narratorText(st, list, compactLevel = 0) {
             let mrHint = `[ПАССИВНОЕ ЧТЕНИЕ МЫСЛЕЙ (${mrMode === 'deep' ? 'ГЛУБОКОЕ' : 'ПОВЕРХНОСТНОЕ'}) — ОБЯЗАТЕЛЬНО В ЭТОМ ОТВЕТЕ]: `;
             if (readable.length) mrHint += `покажи в формате *«текст мысли»* живые скрытые мысли для: ${readable.join(', ')} (сами NPC об этом не знают).`;
             if (shielded.length) mrHint += `${readable.length ? ' ' : ''}ЗАКРЫТЫ МЕНТАЛЬНЫМ БАРЬЕРОМ (их мысли НЕ слышны): ${shielded.join(', ')}.`;
-            if (readable.length || shielded.length) out += '\n\n' + mrHint;
+            if (readable.length || shielded.length) pushSec('Телепатия', mrHint);
         }
     }
     if (cfg().strictPowers && !hasPowerTrigger(lastU)) {
-        out += mrMode !== 'off'
-            ? '\n\n[БЛОКИРОВКА АКТИВНЫХ СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение активных Аспектов. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования или меняет плоть/материю. Отыгрывай ход обычными действиями и диалогом (пассивное чтение мыслей *«...»* при этом продолжает работать)!]'
-            : '\n\n[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение Аспектов или способностей. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования, читает мысли или меняет плоть/материю. Отыгрывай ход строго обычными человеческими действиями и диалогом без применения сил!]';
+        const lockTxt = mrMode !== 'off'
+            ? '[БЛОКИРОВКА АКТИВНЫХ СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение активных Аспектов. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования или меняет плоть/материю. Отыгрывай ход обычными действиями и диалогом (пассивное чтение мыслей *«...»* при этом продолжает работать)!]'
+            : '[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение Аспектов или способностей. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования, читает мысли или меняет плоть/материю. Отыгрывай ход строго обычными человеческими действиями и диалогом без применения сил!]';
+        pushSec('Блокировка самовольных сил', lockTxt);
     }
-    const grimRef = referencedGrimoireText(list, '', st, false);
-    if (grimRef) out += '\n\n' + grimRef;
-    if (compactLevel < 2) {
-        const behAnchor = sceneBehaviorAnchorPrompt(st, full);
-        if (behAnchor) out += '\n\n' + behAnchor;
+    pushSec('Справка Гримуара', referencedGrimoireText(list, '', st, false));
+    pushSec('Якоря поведения NPC', sceneBehaviorAnchorPrompt(st, full));
+
+    const finalOut = sub(sections.join('\n\n'));
+    const safeCap = effectiveHwStateTokenCap();
+    const curEst = estimateTokens(finalOut);
+
+    if (curEst > safeCap && compactLevel < 3) {
+        if (Array.isArray(breakdownOut)) breakdownOut.length = 0;
+        return narratorText(st, list, compactLevel + 1, breakdownOut);
     }
-    const finalOut = sub(out);
-    const budget = Math.max(0, Number(cfg().tokenBudget) || 0);
-    if (budget > 0 && compactLevel < 2 && estimateTokens(finalOut) > budget * 0.65) {
-        return narratorText(st, list, compactLevel + 1);
+    if (compactLevel >= 2 && !breakdownOut && (Date.now() - _lastAutoCompactNoticeAt) > 120000) {
+        _lastAutoCompactNoticeAt = Date.now();
+        console.info(`[HW] Автозащита контекста (уровень ${compactLevel}): hw_state сжат до ~${curEst} кирил. ток. (лимит ${safeCap}), чтобы не обрезать историю чата.`);
     }
     return finalOut;
 }
@@ -9949,7 +10126,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         const real = Array.isArray(chat);
         let list = (real ? chat : (c.chat || [])).filter(m => m && !m.is_system);
         if (type === 'continue' && list.length && !list[list.length - 1].is_user) list = list.slice(0, -1);
-        const f = stateIn(list) || { idx: -1, state: (c.chatMetadata?.hw_init && Array.isArray(c.chatMetadata.hw_init.ents)) ? norm(c.chatMetadata.hw_init) : initialState() };
+        const f = stateIn(list) || stateIn(c.chat || []) || { idx: -1, state: (c.chatMetadata?.hw_init && Array.isArray(c.chatMetadata.hw_init.ents)) ? norm(c.chatMetadata.hw_init) : initialState() };
         const st = f.state;
         let cut = 0;
         if (real && (st.log.length + st.sum.length) > 0) {
@@ -12411,9 +12588,10 @@ function tokenStatsDialog() {
     const list = (c.chat || []).filter(m => m && !m.is_system);
     const cut = cutPoint(list.length);
     const memBase = chronicleText(st, cut);
+    const stateBreakdown = [];
     const blocks = {
         hw_rules: staticNarratorRules(),
-        hw_state: narratorText(st, list),
+        hw_state: narratorText(st, list, 0, stateBreakdown),
         hw_mem: [memBase, recallText(list, st)].filter(Boolean).join('\n'),
         hw_style: povText(list),
         hw_director: directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '',
@@ -12422,18 +12600,28 @@ function tokenStatsDialog() {
         hw_notes: sub(notesPromptForNarrator(c.chatMetadata)),
         hw_antislop: cfg().antiSlop ? buildAntiSlopPrompt(list, stripNarr) : '',
     };
+    const stMaxCtx = detectStMaxContextTokens();
+    const safeCap = effectiveHwStateTokenCap();
+    const gptEstTotal = Math.round(stats.totalTokens * 1.65);
+    const topHeavy = [...stateBreakdown].sort((a, b) => b.tokens - a.tokens).slice(0, 8);
+    const topHeavyHtml = topHeavy.length
+        ? `<details class='hw-group' style='margin-top:8px'><summary>Что именно занимает место внутри <code>hw_state</code> (Топ-${topHeavy.length})</summary><table>`
+          + topHeavy.map(x => `<tr><td>${esc(x.label)}</td><td>${x.chars} симв.</td><td><b>~${x.tokens}</b> кирил. ток. (~${Math.round(x.tokens * 1.65)} GPT)</td></tr>`).join('')
+          + `</table></details>`
+        : '';
     const root = document.createElement('div');
     root.className = 'hw-aside';
     root.innerHTML = `<h3><i class='fa-solid fa-gauge-high'></i> Расход токенов и Инспектор промпта</h3>`
-        + `<p>Ориентировочный объём служебных блоков, добавляемых движком к запросу рассказчика (~3.1 симв./токен для кириллицы). Стабильный <code>hw_rules</code> вынесен в начало для Prompt Caching.</p>`
+        + `<p>Ориентировочный объём блоков движка. <b>Автозащита контекста активна:</b> потолок <code>hw_state</code> — <b>~${safeCap}</b> кирил. ток. (~${Math.round(safeCap * 1.65)} в токенизаторе GPT${stMaxCtx ? `, при Max Context ST = ${stMaxCtx}` : ''}), чтобы SillyTavern никогда не обрезал историю чата.</p>`
         + `<table>`
         + `<tr><td><b>Стабильные правила</b> (<code>hw_rules</code>)</td><td>${stats.rules.chars} симв.</td><td><b>~${stats.rules.tokens}</b> ток. (${pct(stats.rules.tokens)}%)</td></tr>`
-        + `<tr><td><b>Карточки, карта, погода, fx, таймеры</b> (<code>hw_state</code>)</td><td>${stats.state.chars} симв.</td><td><b>~${stats.state.tokens}</b> ток. (${pct(stats.state.tokens)}%)</td></tr>`
+        + `<tr><td><b>Карточки, карта, погода, fx, таймеры</b> (<code>hw_state</code>)</td><td>${stats.state.chars} симв.</td><td><b>~${stats.state.tokens}</b> ток. (~${Math.round(stats.state.tokens * 1.65)} GPT)</td></tr>`
         + `<tr><td><b>Хроника и архив</b> (<code>hw_mem</code>)</td><td>${stats.mem.chars} симв.</td><td><b>~${stats.mem.tokens}</b> ток. (${pct(stats.mem.tokens)}%)</td></tr>`
         + `<tr><td><b>Стиль и лицо</b> (<code>hw_style</code>)</td><td>${stats.style.chars} симв.</td><td><b>~${stats.style.tokens}</b> ток. (${pct(stats.style.tokens)}%)</td></tr>`
         + (stats.director?.tokens ? `<tr><td><b>Режиссёрская заметка</b> (<code>hw_director</code>)</td><td>${stats.director.chars} симв.</td><td><b>~${stats.director.tokens}</b> ток.</td></tr>` : '')
-        + `<tr><td><b>ИТОГО движок</b></td><td><b>${stats.totalChars} симв.</b></td><td><b>~${stats.totalTokens} токенов</b>${stats.budget ? ` (лимит: ${stats.budget})` : ''}</td></tr>`
+        + `<tr><td><b>ИТОГО движок</b></td><td><b>${stats.totalChars} симв.</b></td><td><b>~${stats.totalTokens} кирил. / ~${gptEstTotal} GPT-ток.</b>${stats.budget ? ` (лимит: ${stats.budget})` : ''}</td></tr>`
         + `</table>`
+        + topHeavyHtml
         + `<details class='hw-group' style='margin-top:10px'><summary>Инспектор промпта — посмотреть точный текст, который увидит ИИ</summary>`
         + `<div class='hw-mx-bar' style='margin-top:8px'>`
         + Object.keys(blocks).map((k, i) => `<button type='button' class='${i === 1 ? 'on' : ''}' data-pinsp='${k}'>${k}</button>`).join('')
@@ -12822,7 +13010,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.2.1</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.3</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -19708,7 +19896,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.2.1.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.3.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -19727,7 +19915,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.2.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -20767,6 +20955,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.2.1.1.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.3.1.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
