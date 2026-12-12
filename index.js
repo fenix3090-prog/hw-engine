@@ -1,4 +1,4 @@
-// HW Engine v22.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.2.1.1.1 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -8434,7 +8434,7 @@ function staticNarratorRules() {
     const custom = String(s.customRules || '').trim();
     return sub('[HW ENGINE — ПРАВИЛА СЦЕНЫ (стабильный блок для кеширования промпта):\n'
         + 'Карточки мира ниже — каноничное состояние на данный момент: опирайся на них и не противоречь им. Карточки ведёт технический модуль — не выводи их в ответе.\n'
-        + '1) Активная память, Memory_Chat и анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали. Всё, что указано в главах «Памяти из Memory_Chat», «Недавних событиях сцены», «Подтверждённых знаниях» и «Личной памяти» NPC, персонажи ЕСТЕСТВЕННО ПОМНЯТ как свой прожитый опыт и активно учитывают в диалоге, решениях и реакциях БЕЗ необходимости напоминать им «вспомни». Никогда не заставляй NPC повторно удивляться или забывать то, что уже обсуждалось.\n'
+        + '1) Активная память, непрерывность сюжета и анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали. Всё, что указано в «Недавних событиях сцены», «Памяти из Memory_Chat», «Подтверждённых знаниях» и «Личной памяти» NPC, персонажи ЕСТЕСТВЕННО ПОМНЯТ как прожитый опыт БЕЗ команды «вспомни». СТРОГИЙ ЗАПРЕТ ОТКАТА И ПОВТОРНОГО ЗНАКОМСТВА: последние сообщения чата и свежие итоги имеют высший приоритет над старыми справками и архивом; при возвращении {{user}} к знакомым NPC НИКОГДА не разыгрывай знакомство, представление или уже решённую сделку/выкуп заново — продолжай строго с актуальной точки истории.\n'
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
         + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ И ДОПРОСОВ — NPC НЕ обвиняют {{user}}, НЕ намекают на его вину и НЕ засыпают вопросами вроде «Это твоих рук дело?», «Ты тут ни при чём?», «Не ты ли это подстроил?», «Что ты скрываешь?», если в сцене нет прямых, наблюдаемых улик против {{user}}. Скрытые силы и действия {{user}} выглядят для остальных естественно: обычные люди и близкие ищут бытовое объяснение или совпадение, а не подозревают {{user}}.\n' : '')
@@ -8627,12 +8627,12 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
 function recentLogPromptForNarrator(st) {
     const logs = Array.isArray(st?.log) ? st.log : [];
     if (!logs.length) return '';
-    const tail = logs.slice(-7);
+    const tail = logs.slice(-12);
     const lines = tail.map(x => {
-        const whoStr = Array.isArray(x.who) && x.who.length ? ` (${x.who.map(firstWord).join(', ')})` : '';
+        const whoStr = Array.isArray(x.who) && x.who.length ? ` (${[...new Set(x.who.map(shortEntityLabel))].join(', ')})` : '';
         return `• [${stamp(x.t)}]${whoStr}: ${x.s}`;
     });
-    return sub('[НЕДАВНИЕ СОБЫТИЯ СЦЕНЫ — то, что только что произошло; персонажи это помнят и не забывают]\n' + lines.join('\n'));
+    return sub('[НЕДАВНИЕ СОБЫТИЯ СЦЕНЫ (хронология последних ходов) — всё это УЖЕ СВЕРШИЛОСЬ; продолжай историю строго после последнего пункта, не повторяя и не откатывая уже пройденные встречи и сделки]\n' + lines.join('\n'));
 }
 function narratorText(st, list, compactLevel = 0) {
     const s = cfg();
@@ -9953,11 +9953,16 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         const st = f.state;
         let cut = 0;
         if (real && (st.log.length + st.sum.length) > 0) {
-            cut = cutPoint(chat.length);
-            if (cut > 0 && f.idx >= cut - 1) {
-                const vecOn = !!c.extensionSettings?.vectors?.enabled_chats && ensureVectorHook() && !chat._hwVecDone;
-                if (vecOn) hwPendingCut = { chat, anchor: chat[cut], keepN: chat.length - cut };
-                else chat.splice(0, cut);
+            cut = cutPoint(list.length);
+            if (cut > 0 && f.idx >= cut - 1 && list[cut]) {
+                const rawCutIdx = chat.indexOf(list[cut]);
+                if (rawCutIdx > 0) {
+                    const vecOn = !!c.extensionSettings?.vectors?.enabled_chats && ensureVectorHook() && !chat._hwVecDone;
+                    if (vecOn) hwPendingCut = { chat, anchor: chat[rawCutIdx], keepN: chat.length - rawCutIdx };
+                    else chat.splice(0, rawCutIdx);
+                } else {
+                    cut = 0;
+                }
             } else cut = 0;
         }
         await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2500))]);
@@ -9989,9 +9994,10 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         }
         const stDepth = Number(cfg().depth) || 1;
         c.setExtensionPrompt('hw_rules', rulesTxt, 0, 0, false, 0);
-        // При cacheFriendly переносим динамическую хронику (hw_mem) в конец истории (depth+1), чтобы НЕ ломать префиксный Prompt Cache рассказчика!
+        // При cacheFriendly держим хронику/Архив v3 на глубине depth+3 (минимум 4 сообщения от конца),
+        // чтобы старые эпизоды из архива НЕ вклинивались прямо между двумя последними репликами и не сбивали сцену в повтор!
         if (cfg().cacheFriendly) {
-            c.setExtensionPrompt('hw_mem', memFull, 1, Math.max(2, stDepth + 1), false, 0);
+            c.setExtensionPrompt('hw_mem', memFull, 1, Math.max(4, stDepth + 3), false, 0);
         } else {
             c.setExtensionPrompt('hw_mem', memFull, 0, 0, false, 0);
         }
@@ -10672,6 +10678,9 @@ function stripNonCurrentLocClauses(text) {
     // Убираем упоминания прошлого расположения и происхождения («раньше лежал на 1 этаже», «поднят с 1-го этажа», «выкован в мастерской»)
     s = s.replace(/(?:взят|перенес|унес|поднят|спущен|забран|снят|вынесен|выкован|создан|сделан|куплен|найден|добыт|привез|принес|украден)[а-яёa-z]*\s+(?:из|с|со|в|во|на)\s+(?:(?:1|2|перв[а-яё]*|втор[а-яё]*)(?:-(?:й|м|ом|го|му|е))?\s+этаж[а-яё]*|общ[а-яё]*\s+зал[а-яё]*|кухн[а-яё]*|столов[а-яё]*|чулан[а-яё]*|прихож[а-яё]*|спальн[а-яё]*|комнат[а-яё]*(?:\s+[а-яёa-z{}]+)?|сара[а-яё]*|склад[а-яё]*|мастерск[а-яё]*|подвал[а-яё]*|чердак[а-яё]*|купальн[а-яё]*|бан[еию]|двор[а-яё]*|деревн[а-яё]*|город[а-яё]*|рынк[а-яё]*)/gi, ' ');
     s = s.replace(/(?:раньше|ранее|прежде|изначально|до\s+этого|бывш[а-яё]*)\s+(?:(?:лежал|стоял|находил|хранил|висел|был|принадлеж)[а-яё]*\s+)?[^.,;()\n—–]+/gi, ' ');
+    // Убираем чужие поручения / куда персонаж ПОСЛАЛ другого человека («к сараю эльфиек послал мальчишку от двора», «отправил слугу в лавку»)
+    s = s.replace(/(?:к|ко|в|во|на)\s+[^.,;\n]{2,38}?\s+(?:послал|отправил|выслал|направил)[а-яё]*\s+[^.,;\n]*/gi, ' ');
+    s = s.replace(/(?:послал|отправил|выслал|направил)[а-яё]*\s+[^.,;\n]*/gi, ' ');
     // Убираем функциональные ссылки («ключи от склада и подвала», «лестница на 1 этаж», «дверь в купальню»)
     s = s.replace(/(?:ключ|отмычк|двер|замок|вход|лестниц|окн|проход)[а-яё]*\s+(?:от|в|во|на|к|из)\s+[^.,;()\n—–]+/gi, ' ');
     s = s.replace(/(?:^|[^а-яёa-z0-9_])(?:от|для)\s+(?:склад[а-яё]*|подвал[а-яё]*|мастерск[а-яё]*|бан[ие]|сара[яе]|купальн[а-яё]*|чердак[а-яё]*|ворот[а-яё]*|калитк[а-яё]*|дом[а-яё]*|комнат[а-яё]*|1(?:-[ймгое]{1,2})?\s+этаж[а-яё]*|2(?:-[ймгое]{1,2})?\s+этаж[а-яё]*)/gi, ' ');
@@ -10680,14 +10689,21 @@ function stripNonCurrentLocClauses(text) {
 function matchLocSectionInText(st, text) {
     const cleaned = stripNonCurrentLocClauses(text);
     const low = cleaned.toLowerCase();
+    const rawLow = String(text ?? '').toLowerCase();
     if (!low.trim()) return null;
     const locs = (st?.ents || []).filter(e => e.g === 'Локации');
     const manor = locs.find(e => /усадьб|сильвер/i.test(e.n)) || locs[0] || null;
     const isManorEnt = (e) => !!e && (e === manor || /усадьб|сильвер/i.test(e.n));
 
-    // Явный уход за пределы усадьбы («Вне усадьбы Сильверов, ушла через калитку по двору в сторону деревни»)
-    const leftManorRe = /(?:вне\s+(?:усадьб[а-яё]*|дома|поместь[а-яё]*)|за\s+пределами\s+(?:усадьб[а-яё]*|дома)|покинул[а-яё]*\s+(?:усадьб[а-яё]*|дом)|уш[ёе]л[а-яё]*\s+(?:из\s+усадьб[а-яё]*|из\s+дома|через\s+калитку|через\s+ворота|в\s+сторону|в\s+деревн[а-яё]*|в\s+город[а-яё]*)|выш[ёе]?л[а-яё]*\s+(?:из\s+усадьб[а-яё]*|из\s+дома|за\s+ворота|за\s+калитку)|в\s+сторону\s+(?:деревн[а-яё]*|город[а-яё]*|леса|тракт[а-яё]*)|на\s+пути\s+в|по\s+дороге\s+в)/i;
-    const outsideManor = leftManorRe.test(low);
+    const explicitManorMention = /(?:усадьб[а-яё]*|сильвер[а-яё]*|поместь[а-яё]*)/i.test(rawLow);
+
+    // Явный уход за пределы усадьбы
+    const leftManorRe = /(?:вне\s+(?:усадьб[а-яё]*|дома|поместь[а-яё]*)|за\s+пределами\s+(?:усадьб[а-яё]*|дома)|покинул[а-яё]*\s+(?:усадьб[а-яё]*|дом)|уш[ёе]л[а-яё]*\s+(?:с\s+|со\s+|из\s+усадьб[а-яё]*|из\s+дома|через\s+калитку|через\s+ворота|в\s+сторону|в\s+деревн[а-яё]*|в\s+город[а-яё]*)|выш[ёе]?л[а-яё]*\s+(?:из\s+усадьб[а-яё]*|из\s+дома|за\s+ворота|за\s+калитку)|в\s+сторону\s+(?:деревн[а-яё]*|город[а-яё]*|леса|тракт[а-яё]*)|на\s+пути\s+в|по\s+дороге\s+в)/i;
+
+    // Явные внешние ориентиры / чужие постройки (рынок, лавка, деревня, окраина, околица, овраг, чужой дом/сарай/двор)
+    const externalPlaceRe = /(?:(?:^|[^а-яё])лавк[аеиуой](?![а-яё])|за\s+прилавк[а-яё]*|(?:у|на|возле|около|рядом\s+с)\s+рынк[а-яё]*|на\s+базар[а-яё]*|на\s+окраин[а-яё]*|за\s+околиц[а-яё]*|(?:у|возле|за|в)\s+овраг[а-яё]*|(?:в|на|по)\s+деревн[а-яё]*|(?:в|по|из)\s+город[а-яё]*|в\s+столиц[а-яё]*|в\s+квартал[а-яё]*|на\s+площад[а-яё]*|на\s+тракт[а-яё]*|в\s+таверн[а-яё]*|в\s+трактир[а-яё]*|в\s+гильди[а-яё]*|в\s+храм[а-яё]*|в\s+лесу(?![а-яё])|на\s+посту|на\s+застав[а-яё]*|(?:караванн|прачечн|постоял|гостин|скотн|церковн|купеческ|рыночн|городск)[а-яё]*\s+двор[а-яё]*|(?:своего|сво[её]м|у\s+себя|чуж[а-яё]*|их|его|е[её])\s+дом[аеу]?(?![а-яё])|(?:стар[а-яё]*|заброшенн[а-яё]*|чуж[а-яё]*|ветх[а-яё]*|дальн[а-яё]*)\s+сара[йяею]|сара[йяею]\s+(?!усадьб|сильвер)[а-яё]{4,})/i;
+
+    const outsideManor = leftManorRe.test(rawLow) || (!explicitManorMention && externalPlaceRe.test(rawLow));
     const transitYard = /(?:уш[ёе]л|выш[ёе]?л|прош[ёе]?л|беж|идёт|направля)[а-яё]*\s+(?:через|по)\s+(?:двор|калитк|ворот)/i.test(low);
 
     // 1) Приоритет: конкретная комната подвала К1–К6 (только при позитивном нахождении, не после «не/без/о/из»)
@@ -10719,14 +10735,24 @@ function matchLocSectionInText(st, text) {
     // Явные указания этажа (любые падежи и форматы: «2 этаж», «2-й этаж», «на 2 этаже», «на 2-м этаже», «на втором этаже»)
     const reF1Explicit = /(?:^|[^0-9])(?:1(?:-(?:й|м|ом|го|му|е))?|перв(?:ый|ом|ого|ому|ым|ой))\s+этаж[а-яё]*/i;
     const reF2Explicit = /(?:^|[^0-9])(?:2(?:-(?:й|м|ом|го|му|е))?|втор(?:ой|ом|ого|ому|ым))\s+этаж[а-яё]*/i;
-    const reF1Room = /общ[а-яё]*\s+зал[а-яё]*|кухн[а-яё]*|столов[а-яё]*|прихож[а-яё]*|чулан[а-яё]*|(?:спальн[а-яё]*|комнат[а-яё]*)\s+(?:альберт|лили|родител)|внизу/i;
-    const reF2Room = new RegExp(`спальн[а-яё]*(?!\\s+(?:альберт|лили|родител))|комнат[а-яё]*\\s+(?:геро|роз|\\{\\{user\\}\\}|наш[а-яё]*|сво[а-яё]*|гостев[а-яё]*|пуст[а-яё]*${heroPat})|гостев[а-яё]*\\s+комнат[а-яё]*|наверху`, 'i');
+    // «внизу»/«наверху» не должны срабатывать на «внизу своего дома» / «внизу оврага» / «внизу улицы»
+    const reF1Room = /общ[а-яё]*\s+зал[а-яё]*|кухн[а-яё]*|столов[а-яё]*|прихож[а-яё]*|чулан[а-яё]*|(?:спальн[а-яё]*|комнат[а-яё]*)\s+(?:альберт|лили|родител)|(?:^|[^а-яё])внизу(?!\s+(?:своего|его|е[её]|их|чуж|овраг|улиц|склон|холм|деревн|город|рынк))(?![а-яё])/i;
+    const reF2Room = new RegExp(`спальн[а-яё]*(?!\\s+(?:альберт|лили|родител))|комнат[а-яё]*\\s+(?:геро|роз|\\{\\{user\\}\\}|наш[а-яё]*|сво[а-яё]*|гостев[а-яё]*|пуст[а-яё]*${heroPat})|гостев[а-яё]*\\s+комнат[а-яё]*|(?:^|[^а-яё])наверху(?!\\s+(?:своего|его|е[её]|их|чуж|холм|улиц|башн))(?![а-яё])`, 'i');
+
+    // Убираем составные внешние дворы при поиске двора усадьбы
+    const manorYardText = low.replace(/(?:караванн|прачечн|постоял|гостин|скотн|церковн|купеческ|рыночн|городск)[а-яё]*\s+двор[а-яё]*/gi, ' ');
+    const lastHitPosIn = (str, rx) => {
+        let m, pos = -1;
+        const r = new RegExp(rx.source, rx.flags.includes('g') ? rx.flags : rx.flags + 'g');
+        while ((m = r.exec(str)) !== null) pos = m.index;
+        return pos;
+    };
 
     // 2) Совпадение по разделам всех открытых локаций
     let best = null, bestScore = 0, bestPos = -1;
     for (const loc of locs) {
         if (outsideManor && isManorEnt(loc)) continue;
-        const rawMention = hasName(low, loc.n) || (isManorEnt(loc) && /(?:в\s+доме|усадьб|сильвер|поместь)/i.test(low));
+        const rawMention = hasName(low, loc.n) || (isManorEnt(loc) && /(?:усадьб|сильвер|поместь)/i.test(low));
         const stwLoc = stem(loc.n);
         const awayFromLoc = stwLoc && new RegExp(`(?:вне|из|от|мимо|в\\s+сторону|на\\s+пути\\s+в|по\\s+дороге\\s+в)\\s+[^.,;\\n]{0,22}${escRe(stwLoc)}`, 'i').test(low);
         const locMention = rawMention && !awayFromLoc && !isNegatedMention(low, loc.n);
@@ -10761,11 +10787,13 @@ function matchLocSectionInText(st, text) {
                     if (pos >= 0) score = 9;
                 } else if (/оград/i.test(subN)) {
                     if (!transitYard) {
-                        pos = lastHitPos(/(?:во\s+двор[а-яё]*|на\s+двор[а-яё]*|(?:^|[^а-яё])двор[еу]?(?![а-яё])|у\s+ворот|у\s+калитки)/i);
+                        pos = lastHitPosIn(manorYardText, /(?:во\s+двор[а-яё]*|на\s+двор[а-яё]*|(?:^|[^а-яё])двор[еу]?(?![а-яё])|у\s+ворот|у\s+калитки)/i);
                         if (pos >= 0) score = 7;
                     }
                 } else if (/сарай|сад/i.test(subN)) {
-                    pos = lastHitPos(/сара[йяею]|(?:^|[^а-яё])сад[уае]?(?![а-яё])|грядк|стойк[еу]/i);
+                    // Для сарая/сада усадьбы игнорируем внешние упоминания («к сараю», «старый сарай», «сарай эльфиек»)
+                    const manorShedText = low.replace(/(?:(?:стар[а-яё]*|заброшенн[а-яё]*|чуж[а-яё]*|ветх[а-яё]*)\s+сара[йяею]|сара[йяею]\s+(?!усадьб|сильвер)[а-яё]{4,}|(?:к|от|у)\s+сара[яею])/gi, ' ');
+                    pos = lastHitPosIn(manorShedText, /(?:^|[^а-яё])сара[йяею](?![а-яё])|(?:^|[^а-яё])сад[уае]?(?![а-яё])|грядк|стойк[еу]/i);
                     if (pos >= 0) score = 9;
                 } else {
                     const tabHit = tab.length >= 3 && hasName(low, tab);
@@ -10807,12 +10835,17 @@ function extractShortPlacePhrase(raw) {
     const explicit = /(?:местоположение|локация|место|находится|сейчас\s+в|сейчас\s+на)\s*[:—–-]?\s*([^.;,\n]{3,42})/i.exec(clean);
     let out = explicit ? explicit[1].trim() : clean.split(/[.;\n]/)[0].trim();
     out = out.replace(/^(?:сейчас\s+|в\s+данный\s+момент\s+)/i, '').trim();
+    // Для сложных предложений через запятую берём первую информативную часть, если строка длинная
+    if (out.length > 40 && out.includes(',')) {
+        const firstPart = out.split(',')[0].trim();
+        if (firstPart.length >= 10) out = firstPart;
+    }
     if (/^вне\s+усадьб[а-яё]*/i.test(out)) {
         const destM = /(?:в\s+сторону\s+([а-яёa-z\s-]{3,24})|в\s+(деревн[а-яё]*|город[а-яё]*)|к\s+([а-яёa-z\s-]{3,24}))/i.exec(clean);
         const dest = (destM?.[1] || destM?.[2] || destM?.[3] || '').trim();
         out = dest ? `Вне усадьбы (${dest})` : 'Вне усадьбы';
     }
-    if (out.length > 36) out = out.slice(0, 35).replace(/\s+\S*$/, '').trimEnd() + '…';
+    if (out.length > 38) out = out.slice(0, 37).replace(/\s+\S*$/, '').trimEnd() + '…';
     return out;
 }
 function getCharLocationInfo(st, charEnt) {
@@ -12789,7 +12822,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.2</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.2.1</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -19675,7 +19708,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.2.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.2.1.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -19694,7 +19727,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.2.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -20734,6 +20767,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.2.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.2.1.1.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
