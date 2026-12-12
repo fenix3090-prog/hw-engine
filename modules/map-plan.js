@@ -651,7 +651,47 @@ function autoDoorSideBetween(rm, targets) {
     return bestOverlap >= 16 ? bestSide : 'none';
 }
 
-export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName = '', corridorName = 'Коридор', exitLabel = 'Выход во двор' } = {}) {
+export const PORTAL_POS_LABELS = {
+    bottom: 'Стена ↓',
+    top: 'Стена ↑',
+    left: 'Стена ←',
+    right: 'Стена →',
+    bl: 'Угол ↙',
+    br: 'Угол ↘',
+    tl: 'Угол ↖',
+    tr: 'Угол ↗',
+};
+
+export function computeOverlayPortalRect(rm, pos = 'bottom', kind = 'exit', label = '') {
+    if (!rm) return null;
+    const shortLbl = String(label || (kind === 'exit' ? 'Выход' : (kind === 'stairs_up' ? 'Наверх' : 'Вниз'))).trim();
+    const isStairs = kind === 'stairs_up' || kind === 'stairs_down';
+    const estW = Math.min(118, Math.max(isStairs ? 78 : 74, shortLbl.length * 6.0 + (isStairs ? 30 : 24)));
+    const w = Math.round(Math.min(estW, Math.max(66, rm.w - 8)));
+    const h = isStairs ? 24 : 22;
+
+    if (pos === 'bottom') {
+        return { x: Math.round(rm.x + (rm.w - w) / 2), y: Math.round(rm.y + rm.h - Math.round(h / 2) + 2), w, h };
+    }
+    if (pos === 'top') {
+        return { x: Math.round(rm.x + (rm.w - w) / 2), y: Math.round(rm.y - Math.round(h / 2) - 2), w, h };
+    }
+    if (pos === 'left') {
+        const lw = Math.min(w, 86);
+        return { x: Math.round(rm.x - 10), y: Math.round(rm.y + (rm.h - h) / 2), w: lw, h };
+    }
+    if (pos === 'right') {
+        const rw = Math.min(w, 86);
+        return { x: Math.round(rm.x + rm.w - rw + 10), y: Math.round(rm.y + (rm.h - h) / 2), w: rw, h };
+    }
+    if (pos === 'tl') return { x: Math.round(rm.x + 6), y: Math.round(rm.y + 6), w, h };
+    if (pos === 'tr') return { x: Math.round(rm.x + rm.w - w - 6), y: Math.round(rm.y + 6), w, h };
+    if (pos === 'bl') return { x: Math.round(rm.x + 6), y: Math.round(rm.y + rm.h - h - 6), w, h };
+    // default 'br'
+    return { x: Math.round(rm.x + rm.w - w - 6), y: Math.round(rm.y + rm.h - h - 6), w, h };
+}
+
+export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName = '', corridorName = 'Коридор', exitLabel = 'Выход во двор', exitJump = 'yard' } = {}) {
     const cleanRooms = (Array.isArray(roomsData) ? roomsData : []).filter(r => r && r.name);
     const list = cleanRooms.length
         ? cleanRooms
@@ -684,6 +724,7 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
     }
 
     const cells = [];
+    const portals = [];
     const corrKey = hallItem ? hallItem.name : corridorName;
 
     if (effMode === 'compact') {
@@ -695,19 +736,20 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
             cells.push({ key: r.name, kind: 'room', gx: curX, gy: 0, gw, gh: 4, door: 'bottom' });
             curX += gw;
         });
-        cells.push({ key: corrKey, kind: 'corridor', gx: 0, gy: 4, gw: 8, gh: 2, door: 'right' });
-        cells.push({ key: exitLabel, kind: 'exit', gx: 8, gy: 4, gw: 4, gh: 2, door: 'bottom' });
-        return { resolvedMode: 'compact', cells };
+        // Коридор занимает всю ширину снизу — выход ставится компактной накладной дверью на нижнюю стену!
+        cells.push({ key: corrKey, kind: 'corridor', gx: 0, gy: 4, gw: 12, gh: 2, door: 'none' });
+        portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'bottom', jumpSub: exitJump });
+        return { resolvedMode: 'compact', cells, portals };
     }
 
     if (effMode === 't_corridor') {
-        // Т-план (как на эскизе): верхний общий зал на всю ширину + вертикальный коридор по центру + левое и правое крылья!
+        // Т-план: верхний зал на всю ширину + вертикальный коридор по центру НА ВСЮ ВЫСОТУ + левое/правое крылья;
+        // выход — накладной портал на нижней стене коридора (не съедает клетку!)
         const topIdx = mainHallIdx >= 0 ? mainHallIdx : 0;
         const topRoom = bodyRooms[topIdx];
         const wingRooms = bodyRooms.filter((_, idx) => idx !== topIdx);
         const leftRooms = [];
         const rightRooms = [];
-        // Сначала распределяем комнаты с явным zone, затем остальные чередуем/делим поровну
         const unassigned = [];
         for (const r of wingRooms) {
             if (r.zone === 'left') leftRooms.push(r);
@@ -726,11 +768,8 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
         const totalWingGridH = wingRows * rmH;
 
         cells.push({ key: topRoom.name, kind: 'room', gx: 0, gy: 0, gw: 12, gh: topH, door: 'arch_bottom' });
-
-        // Центральный вертикальный коридор + выход внизу коридора
-        const corrH = Math.max(1, totalWingGridH - 1);
-        cells.push({ key: corrKey, kind: 'corridor', gx: 5, gy: topH, gw: 2, gh: corrH, door: 'none' });
-        cells.push({ key: exitLabel, kind: 'exit', gx: 5, gy: topH + corrH, gw: 2, gh: 1, door: 'bottom' });
+        cells.push({ key: corrKey, kind: 'corridor', gx: 5, gy: topH, gw: 2, gh: totalWingGridH, door: 'none' });
+        portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'bottom', jumpSub: exitJump });
 
         leftRooms.forEach((r, idx) => {
             const gy = topH + idx * rmH;
@@ -746,7 +785,7 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
                 : rmH;
             cells.push({ key: r.name, kind: 'room', gx: 7, gy, gw: 5, gh, door: 'left' });
         });
-        return { resolvedMode: 't_corridor', cells };
+        return { resolvedMode: 't_corridor', cells, portals };
     }
 
     if (effMode === 'v_corridor') {
@@ -766,10 +805,9 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
         const wingRows = Math.max(1, leftRooms.length, rightRooms.length);
         const rmH = 2;
         const totalH = wingRows * rmH;
-        const corrH = Math.max(1, totalH - 1);
 
-        cells.push({ key: corrKey, kind: 'corridor', gx: 5, gy: 0, gw: 2, gh: corrH, door: 'none' });
-        cells.push({ key: exitLabel, kind: 'exit', gx: 5, gy: corrH, gw: 2, gh: 1, door: 'bottom' });
+        cells.push({ key: corrKey, kind: 'corridor', gx: 5, gy: 0, gw: 2, gh: totalH, door: 'none' });
+        portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'bottom', jumpSub: exitJump });
         leftRooms.forEach((r, idx) => {
             const gy = idx * rmH;
             const gh = (idx === leftRooms.length - 1 && leftRooms.length < wingRows) ? (totalH - gy) : rmH;
@@ -780,10 +818,10 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
             const gh = (idx === rightRooms.length - 1 && rightRooms.length < wingRows) ? (totalH - gy) : rmH;
             cells.push({ key: r.name, kind: 'room', gx: 7, gy, gw: 5, gh, door: 'left' });
         });
-        return { resolvedMode: 'v_corridor', cells };
+        return { resolvedMode: 'v_corridor', cells, portals };
     }
 
-    // h_corridor (горизонтальный коридор: верхний и нижний ряд комнат)
+    // h_corridor (горизонтальный коридор на всю ширину + накладной выход на левой стене коридора)
     const topCnt = Math.ceil(total / 2);
     const botCnt = Math.max(0, total - topCnt);
     const gridCols = Math.max(12, Math.max(topCnt, botCnt) * 3);
@@ -798,10 +836,10 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
         });
     };
     placeRow(bodyRooms.slice(0, topCnt), 0, 'bottom');
-    cells.push({ key: exitLabel, kind: 'exit', gx: 0, gy: 3, gw: 3, gh: 1, door: 'left' });
-    cells.push({ key: corrKey, kind: 'corridor', gx: 3, gy: 3, gw: gridCols - 3, gh: 1, door: 'left' });
+    cells.push({ key: corrKey, kind: 'corridor', gx: 0, gy: 3, gw: gridCols, gh: 1, door: 'none' });
+    portals.push({ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: corrKey, pos: 'left', jumpSub: exitJump });
     placeRow(bodyRooms.slice(topCnt), 4, 'top');
-    return { resolvedMode: 'h_corridor', cells };
+    return { resolvedMode: 'h_corridor', cells, portals };
 }
 
 export function buildCustomBuildingBlueprint({
@@ -825,11 +863,51 @@ export function buildCustomBuildingBlueprint({
 
     const reqMode = String(layoutConfig?.mode || 'auto');
     let useCells = null;
+    let portalSpecs = null;
     let resolvedMode = reqMode;
 
     if (reqMode === 'custom' && Array.isArray(layoutConfig?.cells) && layoutConfig.cells.length) {
-        useCells = layoutConfig.cells.map(c => ({ ...c }));
-        // Добавляем новые комнаты, которых ещё нет в сохранённой сетке (под нижней границей)
+        // Автомиграция старых ячеек kind:'exit' из v22.2–v22.3 в накладной портал + расширение смежного коридора!
+        const rawCells = layoutConfig.cells.map(c => ({ ...c }));
+        const legacyExits = rawCells.filter(c => c.kind === 'exit');
+        useCells = rawCells.filter(c => c.kind !== 'exit');
+        portalSpecs = Array.isArray(layoutConfig?.portals) ? layoutConfig.portals.map(p => ({ ...p })) : [];
+
+        for (const le of legacyExits) {
+            let host = null;
+            let pos = le.door || 'bottom';
+            // Ищем смежный коридор, чтобы вернуть ему освободившееся место
+            const adjCorr = useCells.find(c =>
+                c.kind === 'corridor' && (
+                    (c.gx === le.gx && c.gw === le.gw && (c.gy + c.gh === le.gy || le.gy + le.gh === c.gy))
+                    || (c.gy === le.gy && c.gh === le.gh && (c.gx + c.gw === le.gx || le.gx + le.gw === c.gx))
+                )
+            );
+            if (adjCorr) {
+                if (adjCorr.gx === le.gx && adjCorr.gw === le.gw) {
+                    if (adjCorr.gy + adjCorr.gh === le.gy) { adjCorr.gh += le.gh; pos = 'bottom'; }
+                    else { adjCorr.gy = le.gy; adjCorr.gh += le.gh; pos = 'top'; }
+                } else {
+                    if (adjCorr.gx + adjCorr.gw === le.gx) { adjCorr.gw += le.gw; pos = 'right'; }
+                    else { adjCorr.gx = le.gx; adjCorr.gw += le.gw; pos = 'left'; }
+                }
+                host = adjCorr;
+            } else {
+                host = useCells.find(c => c.kind === 'corridor') || useCells[useCells.length - 1] || null;
+            }
+            if (host && !portalSpecs.some(p => p.kind === 'exit')) {
+                portalSpecs.push({
+                    id: 'p_exit_main',
+                    kind: 'exit',
+                    label: le.key || exitLabel,
+                    anchorRoom: host.key,
+                    pos: ['bottom', 'top', 'left', 'right'].includes(pos) ? pos : 'bottom',
+                    jumpSub: exitJump,
+                });
+            }
+        }
+
+        // Добавляем новые комнаты, которых ещё нет в сохранённой сетке
         const placedKeys = new Set(useCells.map(c => String(c.key || '').trim().toLowerCase()));
         let maxY = useCells.reduce((m, c) => Math.max(m, (Number(c.gy) || 0) + (Number(c.gh) || 1)), 0);
         let curX = 0;
@@ -846,9 +924,13 @@ export function buildCustomBuildingBlueprint({
             topHallName: layoutConfig?.topHall || '',
             corridorName: 'Коридор',
             exitLabel,
+            exitJump,
         });
         useCells = gen.cells;
         resolvedMode = gen.resolvedMode;
+        portalSpecs = (Array.isArray(layoutConfig?.portals) && layoutConfig.portals.length)
+            ? layoutConfig.portals.map(p => ({ ...p }))
+            : gen.portals;
     }
 
     const rooms = [];
@@ -873,18 +955,7 @@ export function buildCustomBuildingBlueprint({
         const keyStr = String(cell.key || '').trim();
         const matchRoom = roomByLow.get(keyStr.toLowerCase()) || null;
 
-        if (kind === 'exit') {
-            rooms.push({
-                id: makeId('__exit__', idx),
-                name: keyStr || exitLabel,
-                ...rect,
-                gx, gy, gw, gh, cellKind: 'exit', doorSide: cell.door || 'bottom',
-                jumpSub: exitJump,
-                desc: `Выход из постройки «${bldPrefix}».`,
-                glyph: '🚪',
-                portal: true,
-            });
-        } else if (kind === 'corridor') {
+        if (kind === 'corridor') {
             rooms.push({
                 id: makeId(matchRoom?.attrKey || '__hall__', idx),
                 name: matchRoom ? matchRoom.name : (keyStr || 'Коридор'),
@@ -915,15 +986,53 @@ export function buildCustomBuildingBlueprint({
         }
     });
 
-    const corridors = rooms.filter(r => r.isCorridor || r.portal);
+    // Гарантируем наличие хотя бы одного накладного выхода (если пользователь не удалял все порталы вручную)
+    if (!Array.isArray(portalSpecs) || (!portalSpecs.length && !Array.isArray(layoutConfig?.portals))) {
+        const defHost = rooms.find(r => r.isCorridor) || rooms[rooms.length - 1];
+        portalSpecs = defHost
+            ? [{ id: 'p_exit_main', kind: 'exit', label: exitLabel, anchorRoom: defHost.name, pos: 'bottom', jumpSub: exitJump }]
+            : [];
+    }
+
+    const portals = [];
+    portalSpecs.forEach((ps, pIdx) => {
+        if (!ps) return;
+        const hostLow = String(ps.anchorRoom || '').trim().toLowerCase();
+        const host = rooms.find(r => r.name.toLowerCase() === hostLow)
+            || rooms.find(r => r.isCorridor)
+            || rooms[0];
+        if (!host) return;
+        const pKind = ['exit', 'stairs_up', 'stairs_down'].includes(ps.kind) ? ps.kind : 'exit';
+        const pPos = ps.pos || (pKind === 'exit' ? 'bottom' : 'br');
+        const pLabel = String(ps.label || (pKind === 'exit' ? exitLabel : (pKind === 'stairs_up' ? 'Лестница вверх' : 'Лестница вниз'))).trim();
+        const rect = computeOverlayPortalRect(host, pPos, pKind, pLabel);
+        if (!rect) return;
+        const glyph = pKind === 'exit' ? '🚪' : (pKind === 'stairs_up' ? '▲' : '▼');
+        portals.push({
+            id: ps.id || `pt_${pIdx}_${mapHashStr(`${bldPrefix}|${pLabel}|${host.name}`).toString(36)}`,
+            kind: pKind,
+            label: pLabel,
+            name: pLabel,
+            glyph,
+            anchorRoom: host.name,
+            pos: pPos,
+            jumpSub: ps.jumpSub !== undefined ? ps.jumpSub : (pKind === 'exit' ? exitJump : ''),
+            desc: String(ps.desc || (pKind === 'exit'
+                ? `Выход из постройки «${bldPrefix}» (${host.name}). Двойной клик для перехода.`
+                : `Лестница в помещении «${host.name}» (${pLabel}). Двойной клик для перехода.`)).trim(),
+            ...rect,
+        });
+    });
+
+    const corridors = rooms.filter(r => r.isCorridor);
     const allRooms = rooms;
 
-    // Расставляем двери и открытые арки (в Т-плане арка соединяет верхний зал с центральным коридором)
+    // Расставляем двери и открытые арки
     for (const rm of rooms) {
         const dSide = rm.doorSide || 'auto';
         if (dSide === 'none') continue;
         if (dSide === 'arch_bottom') {
-            const corr = corridors.find(c => c.isCorridor && Math.abs((rm.y + rm.h) - c.y) <= 14);
+            const corr = corridors.find(c => Math.abs((rm.y + rm.h) - c.y) <= 14);
             if (corr) {
                 const ax1 = Math.max(rm.x + 8, corr.x + 4);
                 const ax2 = Math.min(rm.x + rm.w - 8, corr.x + corr.w - 4);
@@ -942,9 +1051,8 @@ export function buildCustomBuildingBlueprint({
             if (effSide === 'none') effSide = autoDoorSideBetween(rm, allRooms);
         }
         if (effSide && effSide !== 'none') {
-            // Если это нижняя комната Т-плана и выход прямо под коридором, прижимаем дверь чуть выше центра, чтобы попадала строго в коридор
             if ((effSide === 'left' || effSide === 'right') && rm.cellKind === 'room') {
-                const corr = corridors.find(c => c.isCorridor && (Math.abs((rm.x + rm.w) - c.x) <= 14 || Math.abs(rm.x - (c.x + c.w)) <= 14));
+                const corr = corridors.find(c => (Math.abs((rm.x + rm.w) - c.x) <= 14 || Math.abs(rm.x - (c.x + c.w)) <= 14));
                 if (corr) {
                     const ovTop = Math.max(rm.y + 8, corr.y + 8);
                     const ovBot = Math.min(rm.y + rm.h - 8, corr.y + corr.h - 8);
@@ -968,14 +1076,21 @@ export function buildCustomBuildingBlueprint({
     const shellW = Math.max(240, Math.round(((Number.isFinite(maxX) ? maxX : 592) - shellX) + 12));
     const shellH = Math.max(200, Math.round(((Number.isFinite(maxY) ? maxY : 380) - shellY) + 12));
 
-    // Автоматический идеальный масштаб, чтобы высокий Т-план или широкий чертёж сразу влезал целиком в окно карты!
-    const fitZoomX = MAP_VB_W / (shellW + 56);
-    const fitZoomY = MAP_VB_H / (shellH + 46);
+    let viewMinX = shellX, viewMinY = shellY, viewMaxX = shellX + shellW, viewMaxY = shellY + shellH;
+    for (const pt of portals) {
+        viewMinX = Math.min(viewMinX, pt.x - 6);
+        viewMinY = Math.min(viewMinY, pt.y - 6);
+        viewMaxX = Math.max(viewMaxX, pt.x + pt.w + 6);
+        viewMaxY = Math.max(viewMaxY, pt.y + pt.h + 6);
+    }
+
+    const fitZoomX = MAP_VB_W / ((viewMaxX - viewMinX) + 52);
+    const fitZoomY = MAP_VB_H / ((viewMaxY - viewMinY) + 46);
     const autoZoom = Math.min(1.0, Math.max(0.48, Math.round(Math.min(fitZoomX, fitZoomY) * 100) / 100));
     const defaultView = {
         zoom: autoZoom,
-        cx: Math.round(shellX + shellW / 2),
-        cy: Math.round(shellY + shellH / 2),
+        cx: Math.round((viewMinX + viewMaxX) / 2),
+        cy: Math.round((viewMinY + viewMaxY) / 2),
     };
 
     return {
@@ -986,10 +1101,12 @@ export function buildCustomBuildingBlueprint({
         resolvedMode,
         defaultView,
         gridCells: useCells,
+        portalSpecs: portals.map(p => ({ id: p.id, kind: p.kind, label: p.label, anchorRoom: p.anchorRoom, pos: p.pos, jumpSub: p.jumpSub, desc: p.desc })),
         walls: [{ x: shellX, y: shellY, w: shellW, h: shellH, cls: 'house-shell' }],
         archways,
         doors,
         props,
         rooms,
+        portals,
     };
 }
