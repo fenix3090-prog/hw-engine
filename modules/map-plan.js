@@ -1,3 +1,4 @@
+import {normalizeCells} from './atlas.js';
 // HW Engine v19.0 — детерминированный генератор top-down планов и кеш карт (не сохраняется в chat.jsonl)
 export const MAP_VB_W = 640;
 export const MAP_VB_H = 420;
@@ -489,7 +490,7 @@ export function claimBestSlotForNode(lvl, anchorX, anchorY, dirCode, kind, level
 
 
 // ---------- v22.1: Расширенный двор Усадьбы (свободные участки под застройку) и динамические архитектурные чертежи построек ----------
-export const MANOR_YARD_BOUNDS = { x: -160, y: -120, w: 960, h: 660 };
+export const MANOR_YARD_BOUNDS = { x: -340, y: -220, w: 1320, h: 760 };
 
 export const MANOR_YARD_PLOTS = [
     { id: 'plot_w1', label: 'Западный участок 1', x: -134, y: 18, w: 150, h: 96, pathTo: [46, 66] },
@@ -502,6 +503,8 @@ export const MANOR_YARD_PLOTS = [
     { id: 'plot_e3', label: 'Юго-восточный участок', x: 616, y: 312, w: 158, h: 102, pathTo: [594, 363] },
     { id: 'plot_n1', label: 'Северный участок · запад', x: -134, y: -98, w: 184, h: 86, pathTo: [120, -55] },
     { id: 'plot_n2', label: 'Северный участок · восток', x: 590, y: -98, w: 184, h: 86, pathTo: [520, -55] },
+    ...Array.from({length:8},(_,i)=>({id:'plot_outer'+i,label:'Участок '+(11+i),x:i<4?-316:800,y:-98+i%4*135,w:155,h:102,pathTo:[i<4?-150:790,-47+i%4*135]})),
+    ...Array.from({length:6},(_,i)=>({id:'plot_north'+i,label:'Север '+(i+1),x:-200+176*i,y:-205,w:156,h:84,pathTo:[-122+176*i,-108]})),
 ];
 
 export const BUILDING_TYPE_PRESETS = [
@@ -728,6 +731,7 @@ export function generatePresetGridCells(roomsData, mode = 'auto', { topHallName 
     const portals = [];
     const corrKey = hallItem ? hallItem.name : corridorName;
 
+    if ((effMode==='compact' && total>6)||(effMode==='h_corridor'&&total>12))effMode='v_corridor';
     if (effMode === 'compact') {
         const cols = Math.max(1, total);
         const baseW = Math.floor(12 / cols);
@@ -911,9 +915,7 @@ export function buildCustomBuildingBlueprint({
         }
 
         // Убираем из сохранённой сетки комнаты, которые были удалены из карточки локации
-        if (cleanRooms.length) {
-            useCells = useCells.filter(c => c.kind === 'corridor' || roomByLow.has(String(c.key || '').trim().toLowerCase()));
-        }
+        useCells=useCells.filter(c=>c?.key && ((c.kind==='corridor'&&!c.authored)||roomByLow.has(String(c.key).trim().toLowerCase())));
         // Добавляем новые комнаты, которых ещё нет в сохранённой сетке
         const placedKeys = new Set(useCells.map(c => String(c.key || '').trim().toLowerCase()));
         let maxY = useCells.reduce((m, c) => Math.max(m, (Number(c.gy) || 0) + (Number(c.gh) || 1)), 0);
@@ -941,6 +943,7 @@ export function buildCustomBuildingBlueprint({
             : gen.portals;
     }
 
+    useCells=normalizeCells(useCells);
     const rooms = [];
     const doors = [];
     const archways = [];

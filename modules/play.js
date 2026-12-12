@@ -54,7 +54,7 @@ export function narrationGuide(st,view,o,scenario,messages,clean,day) {
     if(o.auto){
         lines.push('Проверяй, что персонаж действительно мог видеть или слышать происходящее. Учитывай комнаты, этажи, двери, изоляцию и громкость. Не приписывай знание сюжета из книг. Прошлое без подтверждения оставь неопределённым.');
         const pace=o.director==='low'?13:o.director==='often'?5:0;
-        if(pace && view.valid.length>=pace && view.valid.length%pace===0 && (scenario.id!=='pravo-vladyki'||day>=4)){
+        if(!st.hwLife && pace && view.valid.length>=pace && view.valid.length%pace===0 && (scenario.id!=='pravo-vladyki'||day>=4)){
             const open=[...view.latest.values()].filter(r=>!r.closed && ['goal','promise','emotion','rumor'].includes(r.kind)
                 && st.here?.includes(r.who) && !view.valid.slice(0,4).some(v=>v.id===r.node));
             if(open.length){
@@ -137,6 +137,13 @@ export function filterWitnesses(st,p,opt) {
         const explicit=memoryKey(proof).includes(memoryKey(firstWord(e.n)));
         const exception=explicit && proof.split(/[.!?\n]/).some(s=>memoryKey(s).includes(memoryKey(firstWord(e.n))) &&
             /телепат|слышал|слышит|подслуш|увидел|подош[её]л|вош[её]л|пересказ|вошла|вошли|по связи/i.test(s) && !/не (?:слыш|вид|подслуш|вош|был)/i.test(s));
+        const result=opt.perception?.(e);
+        if(result){
+            const speech=privateTalk||/[«»]|сказа|говори|спроси|крикнул|ответи/i.test(proof);
+            const visual=/увид|молча|беззвуч|показал|заметил|видел|прочитал|кивнул|посмотр/i.test(proof);
+            if(!exception&&!(speech?result.hear:visual?result.see:result.see||result.hear))deny.add(e.n);
+            continue;
+        }
         if(!exception && ((far&&(!here.has(e.n)||privateTalk||!explicit))||(!here.has(e.n)&&privateTalk&&!explicit)))deny.add(e.n);
     }
     const ok=x=>!deny.has(resolvePerson(st,x));
@@ -182,7 +189,7 @@ export function elapsedEvents(prev,st,scenario,parse,view,options){
     const due=threads.filter(r=>r.due && parse(r.due)>from && parse(r.due)<=to).sort((a,b)=>b.priority-a.priority);
     for(const r of due.slice(0,5))send((r.kind==='goal'?'План':'Обещание')+' · '+r.who+' · '+r.topic,
         'Подошёл срок. Проверь итог и реакцию участников. Не считай выполненным без подтверждения. '+r.text);
-    if(options.director==='off'||to-from<6*3600000 || due.length)return;
+    if(st.hwLife || options.director==='off'||to-from<6*3600000 || due.length)return;
     const next=threads.filter(r=>r.kind==='goal'&&!st.here?.includes(r.who)).sort((a,b)=>b.priority-a.priority)[0];
     if(next)send('За кадром · '+next.who,'Когда это станет наблюдаемо, покажи один естественный шаг по плану «'+next.text+'». Учитывай распорядок. Не объявляй цель достигнутой без оснований.');
 }

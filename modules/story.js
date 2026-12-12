@@ -4,7 +4,7 @@ import {hashArchiveText,messageHash} from './archive-v3.js';
 import {memoryKey,sceneScorer} from './memory-context.js';
 import {clamp,firstWord,estimateTokens} from './utils.js';
 
-export const playDefaults = Object.freeze({auto:true, compact:true, strict:true, pace:'normal', director:'low',
+export const playDefaults = Object.freeze({auto:true, compact:true, strict:true,life:true,leanTracker:true,economy:true,news:true,worldBudget:'90', pace:'normal', director:'low',
     booksMode:'auto', booksAuto:true, books:[], excludeBooks:[], globalBooks:false, intent:'local', repeats:true, rules:true});
 export function preferences(md){
     const o={...playDefaults,...md?.hw_play};
@@ -74,6 +74,10 @@ function parseInsight(x,st,proof) {
         const {stock,capacity,price,restock,unit}=x.market;
         if([stock,capacity,price,restock].every(v=>Number.isFinite(v)&&v>=0&&v<1e8) && capacity>0 && stock<=capacity && price>0)
             r.market={stock,capacity,price,restock,unit:txt(unit,20)};
+    }
+    if(kind==='rumor'&&x.public===true&&!/не (?:объяв|говор|расска|сообщ|зна|разнес)|не при всех|втайне|секрет|ш[её]пот/i.test(quote)&&/публичн|при всех|весь город|по городу|при народе|на площади|всем извест|все знают|по деревне|толп|на весь|люди говорят|вслух при|разнесл|объяви|ходят слухи/i.test(quote))r.public=true;
+    if(r.market)for(const prop of ['cash','demand']){
+        const v=x.market[prop];if(Number.isFinite(v)&&v>=0&&v<1e8)r.market[prop]=v;
     }
     if(kind==='emotion') r.strength=clamp(Number(x.strength)||50,1,100);
     if(txt(x.trigger))r.trigger=txt(x.trigger,70);
@@ -216,9 +220,9 @@ export function storyPrompt(view,st,query,level,full) {
     }
     return lines.length>1?lines.join('\n'):'';
 }
-export const trackerGuide = [
-    'Дополнительно к log, только при наличии явных новых сведений этого хода верни "insights":[{"kind":"promise","who":"Лили","target":"Рушан","topic":"встреча","text":"обещала прийти","quote":"дословный фрагмент текущего хода","due":"ГГГГ-ММ-ДД ЧЧ:ММ"}]. Пример вымышлен. Если ничего нет, пропусти.',
-    'Виды kind: promise (обещание), goal (личный план), belief (мнение), emotion, rumor (слух), bond (отношение), voice (характерная манера речи), place (изменение места), item (судьба вещи), trade (факт сделки). Для последних трёх who = название места, вещи или рынка. Для остальных who = носитель, target = другой участник. Не придумывай намерения. До 4 записей, кратко. Сохраняй topic/имена при обновлении, done:true закрывает план или обещание, priority 1..5.',
-    'Для trade только при известных числах можно добавить market:{stock,capacity,price,restock,unit} (остаток, максимум, базовая цена, пополнение за сутки, валюта). Не выдумывай числа.',
-    'У belief и rumor укажи source (видел/слышал/пересказ/догадка/обман/изменено/забыл), confidence 0..100. Не дублируй их в npc_knows. Для emotion — strength 1..100, trigger. Для bond — topic (доверие/уважение/привязанность/страх/благодарность/подозрение/обида/долг), delta от -25 до 25, reason. Только обоснованные изменения. В quote копируй 4–100 символов из текущей реплики игрока или рассказчика. Отсутствующие NPC не получают знания по умолчанию.',
+export const trackerGuide=[
+    'Если есть новые сведения, добавь до 4 кратких insights:[{kind,who,topic,text,quote}] с дословной quote 4–100 знаков из хода. Не додумывай. who = носитель, target = участник. При обновлении сохрани topic и имена.',
+    'kind: goal (план), promise (обещание), для них due "ГГГГ-ММ-ДД ЧЧ:ММ", priority 1..5, done:true при исполнении. emotion: strength 1..100, trigger. voice: речь. bond: topic доверие/уважение/привязанность/страх/благодарность/подозрение/обида/долг, delta ±1..25, reason.',
+    'belief и rumor: source видел/слышал/пересказ/догадка/обман/изменено/забыл, confidence 0..100. Не дублируй в npc_knows. rumor public:true только при цитате о публичной огласке. Не передавай тайны отсутствующим.',
+    'place/item/trade: who = место/вещь/рынок. trade: topic = товар, target = торговец, market:{stock,capacity,price,restock,unit,cash,demand} (остаток, максимум, цена, производство в сутки, валюта, бюджет NPC, суточный спрос). Только известные числа, два последних необязательны.'
 ].join('\n');

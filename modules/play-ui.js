@@ -1,9 +1,10 @@
+import {liveWorld} from './life.js';
 import {preferences,types,describe,viewStory} from './story.js';
-import {paces,audit,markets} from './play.js';
+import {paces,audit} from './play.js';
 import {activeArchiveEntry} from './archive-v3.js';
 import {esc} from './utils.js';
 
-const tabs={play:'Игра',story:'История',sources:'Книги',check:'Проверка',branches:'Ветки'};
+const tabs={play:'Игра',life:'Мир',story:'История',sources:'Книги',check:'Проверка',branches:'Ветки'};
 const btn=(a,t,extra='')=>'<button type="button" data-do="'+a+'" '+extra+'>'+esc(t)+'</button>';
 const option=(v,t,yes)=>'<option value="'+esc(v)+'"'+(yes?' selected':'')+'>'+esc(t)+'</option>';
 const row=(t,d='')=>'<section><b>'+esc(t)+'</b><small>'+esc(d)+'</small></section>';
@@ -11,6 +12,7 @@ const stat=(value,label)=>'<div><strong>'+esc(value)+'</strong><span>'+esc(label
 export function playStrip(o,ready) {
     return '<div class="hw-play-strip"><button type="button" data-act="play-hub" title="Открыть управление игрой"><i class="fa-solid fa-compass"></i> Игра · '+esc(paces[o.pace]||paces.normal)+'</button>'+
         '<button type="button" data-act="play-story" title="История и источники">'+(ready?'История · авто':'История')+'</button>'+
+        '<button type="button" data-act="map">Карта</button>'+
         '<button type="button" data-act="play-toggle" title="Свернуть или вернуть все инструменты">'+(o.compact?'Все функции':'Свернуть')+'</button></div>';
 }
 export async function playDialog(api,tab='play') {
@@ -48,7 +50,27 @@ export async function playDialog(api,tab='play') {
                 checked(o,'compact','Компактная панель','Скрыть дополнительные инструменты до нажатия «Все функции».')+
                 '<h4>Ближайшие обязательства</h4>'+open.sort((a,b)=>(a.due||'я').localeCompare(b.due||'я')).slice(0,5).map(r=>row(r.who+' · '+(r.due||'Без срока'),r.text)).join('')+
                 (!open.length?'<small>Новые обещания появятся здесь после учёта хода.</small>':'')+
-                markets(view,st.time).slice(0,8).map(m=>row(m.location+' · '+m.product,m.stock+' шт. · ориентир '+m.price+' '+m.unit)).join('');
+                btn('life','Планы, слухи и рынки');
+        }
+        if(tab==='life'){
+            const w=liveWorld(st,view),lookup=new Map(view.rows.map(r=>[r.id,r]));
+            const group=(title,rows)=>rows?.length?'<details open><summary>'+title+' · '+rows.length+'</summary>'+rows.join('')+'</details>':'';
+            content=checked(o,'leanTracker','Короткий учёт обычных сцен','Для сценария «Право Владыки» с включённым экономным режимом. При магии и активных эффектах действует полный протокол.')+
+                checked(o,'life','Жизнь мира','При автоучёте хода. Расчёты и планы хранятся отдельно от фактов. Казна героя не меняется.')+
+                checked(o,'news','Публичные слухи','Только при явной огласке. Сведения о тайнах не передаются.')+
+                checked(o,'economy','Торговля','Использует сведения о рынках из сюжета и открытые дороги.')+
+                select(o,'worldBudget','Лимит подсказок миру',{0:'Только расчёт',50:'Около 50 токенов',90:'Около 90 токенов',180:'Около 180 токенов'})+
+                (!o.auto||!o.life?row('Симуляция приостановлена','Включи автоматическую историю и жизнь мира.'):
+                !w?row('Расчёт появится после нового хода','Старые тома повторно не обрабатываются.'):
+                row('Прогнозы · '+st.time,'Расчёт по известным планам, расписаниям и сделкам. Пустые разделы скрыты.')+
+                group('Действия',w.actors.map(x=>row(x.who+' · '+x.task,x.action)))+
+                group('Совместные планы',w.contacts.map(x=>row(x.a+' и '+x.b,x.topic+' · '+x.result)))+
+                group('Сюжетные линии',w.arcs.map(x=>row((lookup.get(x.id)?.topic||'Тема')+' · '+x.phase,lookup.get(x.id)?.who||'')))+
+                group('Черты',w.traits.map(x=>row(x.who+' · наблюдений '+x.n,'Осторожность '+x.caution+' · открытость '+x.warmth)))+
+                (o.news?group('Слухи',w.news.map(x=>row(lookup.get(x.id)?.topic||'Слух',x.chain.map(y=>y.who+' '+y.value+'%'+(y.variant?' ('+y.variant+')':'')).join(' → ')))):'')+
+                (o.economy?group('Рынки',w.shops.map(x=>row(x.place+' · '+x.item+' · '+x.price+' '+x.unit,'Остаток '+x.stock+' / '+x.capacity+' · в сутки +'+x.restock+' −'+x.demand+' · индекс цен '+Math.round(x.inflation*100)+'%')))+
+                group('Кассы',w.wallets.map(x=>row(x.owner,(x.estimated?'Оценка · ':'')+x.balance+' '+x.unit))):'')+
+                group('Последние изменения',w.journal.map(x=>row(x))));
         }
         if(tab==='story'){
             const q=term.trim().toLowerCase();
@@ -118,6 +140,7 @@ export async function playDialog(api,tab='play') {
     root.addEventListener('click',ev=>{
         const el=ev.target.closest('[data-do]');if(!el)return;
         const {do:act,key}=el.dataset;
+        if(act==='life'){tab='life';return render();}
         return run(async()=>{
             if(act==='tab'){tab=key;page=0;const section=root.querySelector('article');if(section)section.scrollTop=0;}
             if(act==='enable')api.enable();

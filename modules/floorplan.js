@@ -1,3 +1,4 @@
+export const NON_ROOM_META_RE = /^(?:облик(?:\s+и\s+устав)?|общее(?:\s+описание)?|описание(?:\s+и\s+свойства|\s+и\s+возраст)?|расположение(?:\s+и\s+облик)?|владелец(?:\s+и\s+место)?|состояние(?:\s+и\s+место)?|особенности|статус(?:\s+и\s+прогресс)?|обитатели(?:\s+и\s+опасности)?|опасности|тайники(?:,\s*вещи\s+и\s+люди)?|вещи\s+и\s+люди|инвентарь|заметки|история|атмосфера|чары(?:\s+и\s+руны)?|руны(?:\s+и\s+защита)?|защита|устав|прогресс|содержимое|секреты|связи|характер|цели|примечания)$/i;
 // HW Engine v19.3 — Конструктор поэтажных планов для любой базы / локации игрока
 import { esc } from './utils.js';
 
@@ -7,8 +8,9 @@ export function buildFloorsFromLocEnt(locEnt) {
         const cleanK = String(k || '').trim();
         if (!cleanK) continue;
         const parts = cleanK.split(/\s+\/\s+/);
-        const floor = parts.length > 1 ? parts[0].trim() : 'Основной план';
-        const room = parts.length > 1 ? parts.slice(1).join(' / ').trim() : cleanK;
+        if (NON_ROOM_META_RE.test(parts[0]) || NON_ROOM_META_RE.test(parts.at(-1))) continue;
+        const floor = parts.length > 2 ? parts.slice(0,2).join(' / ') : parts.length > 1 ? parts[0].trim() : 'Основной план';
+        const room = parts.length > 1 ? parts.slice(parts.length>2?2:1).join(' / ').trim() : cleanK;
         if (!floors.has(floor)) floors.set(floor, []);
         floors.get(floor).push({ key: cleanK, room, desc: String(v ?? '').trim() });
     }
