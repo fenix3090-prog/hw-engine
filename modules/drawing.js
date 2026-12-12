@@ -57,7 +57,12 @@ export function drawing(plan,{fantasy=false,selected='',grid=true,edit=false,vb,
             const k=tries++;tx=14+(k%Math.max(1,Math.floor(w/28)))*28;ty=11+20*Math.floor(k/Math.max(1,Math.floor(w/28)));
         }
         used.push([x+tx,y+ty]);
-        const mark=p.kind==='exit'?'ВЫХ':p.kind==='stairs_up'?'↑':'↓';
+        if(p.kind==='exit'){
+            const left=['left','tl','bl'].includes(pos),right=['right','tr','br'].includes(pos);
+            const sx=left?x:right?x+w:x+w/2,sy=y+(['tl','tr'].includes(pos)?14:['bl','br'].includes(pos)?h-14:left||right?h/2:pos==='top'?0:h);
+            out+=`<g pointer-events="none" transform="translate(${sx} ${sy}) rotate(${left?-90:right?90:pos==='top'?180:0})"><path d="M-11 0H11" stroke="${fantasy?'#fff1c4':'#122835'}" stroke-width="7"/><path d="M-10 0V-16M-10 -16A16 16 0 0 1 6 0M-12 -4V4M12 -4V4" stroke="${fantasy?'#863d26':'#81e3c9'}" stroke-width="2" fill="none"/></g>`;
+        }
+        const mark=p.kind==='exit'?'ВХ':p.kind==='stairs_up'?'↑':'↓';
         out+=`<g transform="translate(${x+tx} ${y+ty})" class="hw-bp-portal${p.id===selected?' sel':''}" ${edit?'data-port="'+i+'"':'data-mact="pick-portal" data-prid="'+esc(p.id)+'" data-jump="'+esc(p.jumpSub)+'"'}><title>${esc(p.label)}</title>${edge(-13,-9,26,18,'mark')}${text(0,4,mark,'markText')}</g>`;
     });
     return out+text(X+276,Y+H*G+19,scale?'1 клетка = '+fmt(scale)+' м':'Размеры в клетках','scale')+'</svg>';
@@ -96,6 +101,18 @@ export function disconnected(plan){
     return plan.cells.filter(c=>!reachable.has(c.key)).map(c=>c.key);
 }
 
+// Предпочитаем внешнюю сторону комнаты, свободную от других входов.
+const wallNames={bottom:'Юг',top:'Север',left:'Запад',right:'Восток'};
+function freeSide(plan,c){
+    const others=plan.cells.filter(other=>other!==c);
+    const midX=c.gx+c.gw/2,midY=c.gy+c.gh/2;
+    const tips={bottom:[midX,c.gy+c.gh+.1],top:[midX,c.gy-.1],left:[c.gx-.1,midY],right:[c.gx+c.gw+.1,midY]};
+    for(const [side,[x,y]] of Object.entries(tips)){
+        if(plan.portals.some(p=>p.anchorRoom===c.key&&p.pos===side))continue;
+        if(!others.some(a=>x>=a.gx&&x<a.gx+a.gw&&y>=a.gy&&y<a.gy+a.gh))return side;
+    }
+    return '';
+}
 // Изменения попадают в состояние только при подтверждении всего чертежа.
 export async function studio(api){
     const {ctx,title,meta,initial,occupants,exits}=api;
@@ -103,6 +120,17 @@ export async function studio(api){
     const root=document.createElement('div'),past=[],future=[];
     root.className='hw-studio';
     const current=()=>plan.cells[selected];
+    const outside=exits.find(p=>p.kind==='exit');
+    const canDrop=p=>!api.fixed||(p?.kind==='exit'&&/^door_\d+$/.test(p.id));
+    function entrance(){
+        if(!outside)return;
+        const c=current(),pos=freeSide(plan,c);
+        if(!pos)throw Error('Нет свободной внешней стороны. Выбери комнату у наружной стены или перемести действующий вход.');
+        let id='door_1',i=1;
+        while(plan.portals.some(p=>p.id===id))id='door_'+(++i);
+        plan.portals.push({kind:'exit',jumpSub:outside.jumpSub,anchorRoom:c.key,pos,id,label:outside.label});
+        api.portsOpen=true;
+    }
     const snap=()=>structuredClone({plan,selected});
     const undo=(from,to)=>{if(!from.length)return;to.push(snap());({plan,selected}=from.pop());error='';render();};
     function edit(fn){
@@ -117,8 +145,16 @@ export async function studio(api){
         const adj=links(plan).filter(d=>[d.a,d.b].includes(c.key));
         const lost=disconnected(plan);
         const info=occupants(c.original||c.key);
-        const ports=plan.portals.map((p,i)=>sel('anchor'+i,p.label||'Переход',names,p.anchorRoom)+
-            sel('pos'+i,'Положение',{top:'Север',bottom:'Юг',left:'Запад',right:'Восток',tl:'СЗ',tr:'СВ',bl:'ЮЗ',br:'ЮВ'},p.pos)+btn('drop'+i,'Убрать переход',plan.portals.length===1)).join('');
+        const entries=plan.portals.filter(p=>p.kind==='exit');
+        const panel=(p,i)=>sel('anchor'+i,p.kind==='exit'?'Входная дверь · '+(p.jumpSub==='yard'?'во двор':'на улицу'):p.label||'Переход',names,p.anchorRoom)+
+            sel('pos'+i,'Положение',{...wallNames,tl:'СЗ',tr:'СВ',bl:'ЮЗ',br:'ЮВ'},p.pos)+
+            (!canDrop(p)?'':btn('drop'+i,p.kind==='exit'?'Убрать дверь':'Убрать переход',plan.portals.length===1));
+        const ports=plan.portals.map((p,i)=>p.kind==='exit'?'':panel(p,i)).join('');
+        const entryPanel=entries.length||outside?`<section class="hw-entrances"><b>Входные двери · ${entries.length}</b>
+            ${plan.portals.map((p,i)=>p.kind==='exit'?panel(p,i):'').join('')}
+            ${outside?btn('entry','+ Входная дверь')+'<small>Добавить в «'+esc(c.key)+'». Для переноса существующей двери измени комнату выше.</small>':'<small>Вход дома связан со двором. Можно перенести его в другую комнату.</small>'}
+            </section>`:'<small>Вход с улицы находится на первом этаже. Для перехода между этажами выбери лестницу.</small>';
+        const stairs=exits.map((p,i)=>['p'+i,p]).filter(([,p])=>p.kind!=='exit');
         const removal=initial.cells.filter(x=>x.original&&!plan.cells.some(y=>y.original===x.original));
         root.innerHTML=`<header><strong>${esc(title)}</strong> ${btn('undo','↶ Отменить',!past.length)}${btn('redo','↷ Вернуть',!future.length)}
         ${btn('add','+ Комната')}${btn('corr','+ Коридор')}${btn('out','−',zoom<=80)}${btn('in','+',zoom>=210)}</header>
@@ -128,6 +164,7 @@ export async function studio(api){
         <output role="status">${esc(error||(lost.length?'Нет пути от входа или лестницы · '+lost.join(', '):'Все комнаты доступны'))}</output>
         ${removal.length?'<output>Будут удалены комнаты · '+esc(removal.map(x=>x.key).join(', '))+'</output>':''}</main>
         <aside>${sel('select','Помещение',Object.fromEntries(plan.cells.map((r,i)=>[i,r.key])),selected)}
+        ${entryPanel}
         ${input('key','Название',c.key)}
         <div class="hw-coord">${['gx','gy','gw','gh'].map((k,i)=>input(k,['X','Y','Ширина','Длина'][i],c[k],'number')).join('')}</div>
         <strong>${esc(sizeText(c,plan.scale))} · ${esc(areaText(c,plan.scale))}</strong>
@@ -137,13 +174,13 @@ export async function studio(api){
         <label><input type="checkbox" data-field="silent" ${c.silent?'checked':''}> Звукоизоляция</label>
         <h4>Смежные комнаты</h4>${adj.map((d,i)=>sel('door'+i,d.a===c.key?d.b:d.a,doorNames,d.state)).join('')||'<small>Нет общей стены</small>'}
         ${btn('delete',armed?'Подтвердить удаление':'Удалить комнату',plan.cells.length===1||!!info.length)}
-        <details ${api.portsOpen?'open':''}><summary>Входы и лестницы · ${plan.portals.length}</summary>${ports}
-        ${sel('extra','Добавить переход',{'':'Выбери назначение',...Object.fromEntries(exits.map((p,i)=>['p'+i,p.label]))},'')}</details>
+        <details ${api.portsOpen?'open':''}><summary>Лестницы и переходы · ${plan.portals.length-entries.length}</summary>${ports}
+        ${stairs.length?sel('extra','Добавить переход',{'':'Выбери назначение',...Object.fromEntries(stairs.map(([k,p])=>[k,p.label]))},''):ports?'':'<small>Добавь этаж, чтобы связать его лестницей.</small>'}</details>
         <details><summary>Масштаб и автопланировка</summary>${sel('scale','Одна клетка',{'0':'Без масштаба','0.5':'0,5 м','1':'1 м','1.5':'1,5 м','2':'2 м'},plan.scale)}
         ${btn('auto','Автоматически')}${btn('v_corridor','Два крыла')}${btn('t_corridor','Большой зал')}
         <small>Меняет геометрию и подбирает двери заново. Можно отменить.</small></details></aside></div>`;
         if(api.fixed){
-            root.querySelectorAll('[data-action="add"],[data-action="corr"],[data-action="delete"],[data-field="key"],[data-field="desc"],[data-field="extra"],[data-action^="drop"],[data-action$="corridor"],[data-action="auto"]').forEach(el=>(el.closest('label')||el).remove());
+            root.querySelectorAll('[data-action="add"],[data-action="corr"],[data-action="delete"],[data-field="key"],[data-field="desc"],[data-field="extra"],[data-action$="corridor"],[data-action="auto"]').forEach(el=>(el.closest('label')||el).remove());
             const note=root.querySelector('main small');
             if(note)note.textContent='Системные комнаты связаны с карточками сценария. Перетаскивай их и меняй размеры, свет, изоляцию и двери.';
         }
@@ -201,9 +238,10 @@ export async function studio(api){
         if(a==='in'||a==='out'){zoom+=a==='in'?20:-20;return render();}
         if(a==='delete'&&!armed){armed=true;return render();}
         edit(()=>{
+            if(a==='entry')return entrance();
             if(a==='add'||a==='corr')add(a==='corr');
             if(['auto','v_corridor','t_corridor'].includes(a))rearrange(plan,a);
-            if(a.startsWith('drop')){plan.portals.splice(+a.slice(4),1);api.portsOpen=true;}
+            if(a.startsWith('drop')&&canDrop(plan.portals[+a.slice(4)])&&plan.portals.length>1){plan.portals.splice(+a.slice(4),1);api.portsOpen=true;}
             if(a==='delete'){
                 const [c]=plan.cells.splice(selected,1);selected=0;
                 const host=plan.cells.find(x=>x.kind==='corridor')||current();

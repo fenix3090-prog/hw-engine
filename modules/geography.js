@@ -1,4 +1,5 @@
 // Адреса локальных карточек. Уровень хранится в самом снимке, справочники не меняются.
+import {minutes} from './survey.js';
 import {same} from './atlas.js';
 import {MAP_DIR_VEC,ptSegDistAndAngle,inferMapKind,mapHashStr,claimBestSlotForNode,profileForMapKind} from './map-plan.js';
 
@@ -162,9 +163,9 @@ export function setSite(st,n,id){
     }
     n.siteCard=card.n;n.locEntity=card.n;
     if(!n.drillId||n.drillId==='loc:'+card.n){
-        const separate=st.map.levels['loc:'+card.n];
         const withRooms=Object.keys(card.a||{}).some(k=>same(k.split(' / ')[0],card.n)&&k.includes(' / '));
-        n.drillId=withRooms&&!separate?'int:'+card.n+'::'+card.n:'loc:'+card.n;
+        const indoor=['shop','building','tavern'].includes(localKind(n.name,n.kind))&&!/рынок|базар|торговые ряды|площадь/i.test(n.name);
+        n.drillId=withRooms||indoor?'int:'+card.n+'::'+card.n:'loc:'+card.n;
     }
 }
 export function chooseSlot(lvl,k,api){
@@ -300,9 +301,8 @@ export function regionPosition(kd,source,item){
     const target={wild:3.5,mountain:4.7,anomaly:5.48,dungeon:3.95,city:0,settlement:.35,camp:2.52,road:0};
     const bias=Number.isFinite(target[item.kind])?target[item.kind]:hash%360*Math.PI/180;
     const origin=vec?Math.atan2(vec[1],vec[0]):bias+((hash%35)-17)*.011;
-    const time=/^\s*(\d+(?:[.,]\d+)?)\s*(мин|ч|час|дн|сут)/i.exec(String(item.travel||''));
-    const mins=time?Number(time[1].replace(',','.'))*(time[2][0]==='ч'?60:time[2][0]==='м'?1:1440):0;
-    const length=mins?Math.min(385,67+Math.sqrt(mins)*17):item.kind==='city'?212:item.kind==='road'?87:138;
+    const mins=minutes(item.travel);
+    const length=mins?Math.min(8500,67+Math.sqrt(mins)*17):item.kind==='city'?212:item.kind==='road'?87:138;
     const points=kd.nodes.filter(n=>n!==source);
     let best,score=Infinity;
     for(const factor of [1,1.26,.78,1.66,2.2,3.2]){
@@ -311,11 +311,11 @@ export function regionPosition(kd,source,item){
             const x=Math.round(source.x+length*factor*Math.cos(angle)),y=Math.round(source.y+length*factor*Math.sin(angle));
             const delta=Math.hypot(x-source.x,y-source.y);
             let weight=Math.abs(1-factor)*170+index*5;
-            if(x<54||x>586||y<55||y>372)weight+=35;
+            if(!mins&&source.x>=0&&source.x<=640&&source.y>=0&&source.y<=420&&(x<54||x>586||y<55||y>372))weight+=15;
             for(const n of points){
                 const d=Math.hypot(x-n.x,y-n.y);
                 if(d<87)weight+=(87-d)*18;
-                if(d<51)weight+=10000;
+                if(d<76)weight+=10000;
                 if(Math.abs(x-n.x)<105&&Math.abs(y-n.y)<53)weight+=120;
                 if(ptSegDistAndAngle(n.x,n.y,source.x,source.y,x,y).d<33)weight+=82;
             }
@@ -358,5 +358,23 @@ export function discoverLocation(st,previous,p){
     if(kd.nodes.some(n=>same(n.name,last)&&n.manualParent))return additions;
     additions.push({name:last,kind,level:id,status:'known'});
     return additions;
+}
+
+
+// Область навигации вычисляется по фактическим объектам. Сохранять её в чате не требуется.
+export function kingdomFrame(kd){
+    let x0=0,y0=0,x1=640,y1=420;
+    function include(x,y,px,py){
+        if(!Number.isFinite(x)||!Number.isFinite(y))return;
+        x0=Math.min(x0,x-px);x1=Math.max(x1,x+px);
+        y0=Math.min(y0,y-py);y1=Math.max(y1,y+py);
+    }
+    for(const n of kd?.nodes||[])include(n.x,n.y,100,86);
+    for(const f of kd?.fog||[])include(f.x,f.y,83,42);
+    for(const t of kd?.terrain||[])for(const p of t.points||[])include(p?.[0],p?.[1],85,45);
+    for(const e of kd?.edges||[])for(const p of e.bends||[])include(p?.[0],p?.[1],55,52);
+    const zoom=Math.min(640/(x1-x0),420/(y1-y0));
+    return {view:{cx:(x0+x1)/2,cy:(y0+y1)/2,zoom},min:Math.min(.45,zoom*.85),
+        limX:Math.max(3600,320-x0+860,x1-320+860),limY:Math.max(2800,210-y0+640,y1-210+640)};
 }
 

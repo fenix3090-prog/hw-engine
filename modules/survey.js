@@ -46,7 +46,7 @@ export function addFeature(state,form,index=-1){
     const {type,points,from,to,name,road,travel,closed}=form;
     const need=type==='road'?0:type==='note'?1:['forest','ward'].includes(type)?3:2;
     if(!Object.hasOwn(kinds,type)||!Array.isArray(points)||points.length>32||points.some(p=>!Array.isArray(p)||p.length!==2||p.some(x=>!Number.isFinite(x))))return 'Укажи до 32 точек.';
-    const a=points.map(p=>p.map(x=>Math.max(-10000,Math.min(10000,Math.round(x)))));
+    const a=points.map(p=>p.map(x=>Math.round(x)));
     if(new Set(a.map(String)).size<need)return 'Укажи на карте минимум '+need+' т.';
     const label=String(name||'').trim().slice(0,42);
     if(type==='road'){
