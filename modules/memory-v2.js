@@ -1,10 +1,13 @@
 // HW Engine v20.5 — Многослойная память для длинных кампаний (1000+ ходов):
 // личная память NPC со свидетелями, несгораемые якоря, дневные дайджесты без двойного сжатия, Канон мира, Recall v2 и gzip-архив.
 import { esc, firstWord, shortEntityLabel, stem, clamp } from './utils.js';
+import { memoryKey, relevantRows, sceneScorer } from './memory-context.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 export function ensureMemoryV2(st) {
     if (!st || typeof st !== 'object') return st;
+    st.log = Array.isArray(st.log) ? st.log : [];
+    st.sum = Array.isArray(st.sum) ? st.sum : [];
     st.days = Array.isArray(st.days) ? st.days : [];
     st.anchors = Array.isArray(st.anchors) ? st.anchors : [];
     st.lore = Array.isArray(st.lore) ? st.lore : [];
@@ -13,60 +16,75 @@ export function ensureMemoryV2(st) {
 
 export function addNpcFact(ent, factText) {
     if (!ent) return false;
-    const txt = String(factText || '').trim().slice(0, 220);
+    const txt = String(factText || '').trim();
     if (!txt) return false;
     ent.knows = Array.isArray(ent.knows) ? ent.knows : [];
-    const key = txt.slice(0, 38).toLowerCase();
-    if (ent.knows.some(f => String(f || '').slice(0, 38).toLowerCase() === key)) return false;
+    const key = memoryKey(txt);
+    if (ent.knows.some(f => memoryKey(f) === key)) return false;
     ent.knows.push(txt);
-    if (ent.knows.length > 18) ent.knows = ent.knows.slice(-18);
+    // Подтверждённые знания храним до явной правки. Лимит применяем только к промпту.
     return true;
 }
 
 export function addNpcMemory(ent, entry) {
     if (!ent || !entry?.s) return;
     ent.mem = Array.isArray(ent.mem) ? ent.mem : [];
-    const txt = String(entry.s).trim().slice(0, 320);
+    const txt = String(entry.s).trim();
     if (!txt) return;
-    const key = txt.slice(0, 42).toLowerCase();
-    if (ent.mem.some(m => String(m?.s || '').slice(0, 42).toLowerCase() === key)) return;
+    const key = memoryKey(txt);
+    const same = ent.mem.find(m => memoryKey(m?.s) === key);
+    if (same) {
+        if (entry.pin) same.pin = true;
+        if (entry.sourceHash && same.sourceHash) {
+            same.chatIdx=entry.chatIdx;
+            same.sourceHash=entry.sourceHash;
+        }
+        same.imp = clamp(Math.max(Number(same.imp)||1, Number(entry.imp)||1), 1, 5);
+        return;
+    }
     ent.mem.push({
         t: String(entry.t || ''),
         s: txt,
         imp: clamp(Number(entry.imp) || 3, 1, 5),
         pin: !!entry.pin,
+        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash} : {}),
     });
-    if (ent.mem.length > 35) {
+    if (ent.mem.length > 80) {
         const pinned = ent.mem.filter(m => m.pin || m.imp >= 5);
-        const rest = ent.mem.filter(m => !m.pin && m.imp < 5).sort((a, b) => (b.imp - a.imp) || (a.t < b.t ? 1 : -1)).slice(0, Math.max(10, 35 - pinned.length));
+        const rest = ent.mem.filter(m => !m.pin && m.imp < 5).sort((a, b) => (b.imp - a.imp) || (a.t < b.t ? 1 : -1)).slice(0, Math.max(12, 80 - pinned.length));
         ent.mem = [...pinned, ...rest].sort((a, b) => (a.t < b.t ? -1 : 1));
     }
 }
 
 export function addAnchor(st, entry) {
     ensureMemoryV2(st);
-    const txt = String(entry?.s || '').trim().slice(0, 360);
+    const txt = String(entry?.s || '').trim();
     if (!txt) return;
-    const key = txt.slice(0, 48).toLowerCase();
-    if (st.anchors.some(a => String(a?.s || '').slice(0, 48).toLowerCase() === key)) return;
+    const key = memoryKey(txt);
+    const same = st.anchors.find(a=>memoryKey(a?.s)===key);
+    if (same) {
+        if (entry.sourceHash && same.sourceHash) Object.assign(same,{sourceId:entry.id,chatIdx:entry.chatIdx,sourceHash:entry.sourceHash});
+        return;
+    }
     st.anchors.push({
         t: String(entry.t || st.time || ''),
         s: txt,
-        who: Array.isArray(entry.who) ? entry.who.slice(0, 8) : [],
+        who: Array.isArray(entry.who) ? entry.who.slice() : [],
+        ...(entry.id ? {sourceId:entry.id} : {}),
+        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash} : {}),
     });
-    if (st.anchors.length > 40) st.anchors = st.anchors.slice(-40);
+
 }
 
 export function addLoreFact(st, factObj) {
     ensureMemoryV2(st);
     const title = String(factObj?.title || factObj?.k || '').trim().slice(0, 80);
-    const text = String(factObj?.text || factObj?.v || (typeof factObj === 'string' ? factObj : '')).trim().slice(0, 420);
+    const text = String(factObj?.text || factObj?.v || (typeof factObj === 'string' ? factObj : '')).trim();
     if (!text) return;
     const keys = Array.isArray(factObj?.keys)
         ? factObj.keys.map(x => String(x || '').trim()).filter(Boolean).slice(0, 8)
         : (title ? [title, firstWord(title)] : []);
-    const low = (title || text.slice(0, 40)).toLowerCase();
-    const exist = st.lore.find(x => String(x.title || x.text.slice(0, 40)).toLowerCase() === low);
+    const exist = st.lore.find(x => title ? memoryKey(x.title) === memoryKey(title) : memoryKey(x.text) === memoryKey(text));
     if (exist) {
         exist.text = text;
         if (keys.length) exist.keys = [...new Set([...(exist.keys || []), ...keys])];
@@ -80,7 +98,7 @@ export function addLoreFact(st, factObj) {
             always: !!factObj?.always,
         });
     }
-    if (st.lore.length > 120) st.lore = st.lore.slice(-120);
+
 }
 
 export function ingestLogEntryV2(st, p, opt, { findEnt }) {
@@ -94,15 +112,25 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
         if (Number.isFinite(Number(p.log.imp))) imp = clamp(Number(p.log.imp), 1, 5);
         pin = !!p.log.pin;
     }
-    if (Array.isArray(p?.log_who) && p.log_who.length) whoRaw = p.log_who;
+    if (Array.isArray(p?.log_who)) whoRaw = p.log_who;
     if (Number.isFinite(Number(p?.log_imp))) imp = clamp(Number(p.log_imp), 1, 5);
     if (p?.log_pin) pin = true;
 
     const witnesses = [];
-    const srcWho = whoRaw.length ? whoRaw : (Array.isArray(st.here) ? st.here : []);
-    for (const rawNm of srcWho) {
-        const e = findEnt(st, rawNm);
-        if (e && !e.p && !witnesses.includes(e.n)) witnesses.push(e.n);
+    // Пустой список означает, что подтверждённых свидетелей нет.
+    const npc = e => e && !e.p && ['Characters', 'Спутники и творения'].includes(e.g);
+    const resolve = name => {
+        if (typeof name !== 'string' || !name.trim()) return null;
+        const e = findEnt(st, name);
+        if (!npc(e)) return null;
+        const key = memoryKey(name);
+        if (memoryKey(e.n) === key) return e;
+        const matches = (st.ents || []).filter(x => npc(x) && memoryKey(firstWord(x.n)) === memoryKey(firstWord(name)));
+        return matches.length > 1 ? null : e;
+    };
+    for (const rawNm of whoRaw) {
+        const e = resolve(rawNm);
+        if (e && !witnesses.includes(e.n)) witnesses.push(e.n);
     }
 
     const rawTags = Array.isArray(p?.log_tags) ? p.log_tags : (Array.isArray(p?.log?.tags) ? p.log.tags : []);
@@ -110,9 +138,12 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     let createdEntry = null;
     if (lgText && opt?.logIdx !== undefined) {
         const entry = {
-            id: `arc_m${opt.logIdx}`,
+            id: Number.isInteger(opt.chatIdx) ? `arc_c${opt.chatIdx}` : `arc_m${opt.logIdx}`,
+            chatIdx: Number.isInteger(opt.chatIdx) ? opt.chatIdx : null,
+            sourceHash: opt.sourceHash || '',
+
             t: st.time,
-            s: lgText.slice(0, 700),
+            s: lgText,
             i: opt.logIdx,
             who: witnesses,
             tags,
@@ -137,7 +168,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
             const who = String(item?.who || item?.name || '').trim();
             const fact = String(item?.fact || item?.text || '').trim();
             if (!who || !fact) continue;
-            const ent = findEnt(st, who);
+            const ent = resolve(who);
             if (ent && !ent.p) addNpcFact(ent, fact);
         }
     }
@@ -147,36 +178,24 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     return createdEntry;
 }
 
-export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub }) {
-    const factBlocks = [];
-    const memBlocks = [];
+export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub, query = '', level = 0, recent = [], active = ()=>true }) {
+    const score = sceneScorer(query);
+
+    const blocks = [];
     for (const e of fullEnts || []) {
-        if (e.p || e.g !== 'Characters') continue;
-        if (Array.isArray(e.knows) && e.knows.length) {
-            factBlocks.push(`• ${e.n}: ` + e.knows.slice(-10).join('; '));
-        }
-        if (Array.isArray(e.mem) && e.mem.length) {
-            const recentMems = e.mem.slice(-4);
-            const seenMem = new Set(recentMems);
-            const topImportant = [...e.mem]
-                .filter(m => !seenMem.has(m))
-                .sort((a, b) => (Number(!!b.pin) - Number(!!a.pin)) || (b.imp - a.imp) || (a.t < b.t ? 1 : -1))
-                .slice(0, 4);
-            const picked = [...recentMems, ...topImportant].sort((a, b) => (a.t < b.t ? -1 : 1));
-            memBlocks.push(`• ${e.n}: ` + picked.map(m => `[${stamp(m.t)}] ${m.s}`).join(' | '));
-        }
+        if (e.p || !['Characters','Спутники и творения'].includes(e.g)) continue;
+        const represented = new Set(recent.filter(a=>a.who?.includes(e.n)).map(a=>memoryKey(a.s)));
+        const facts = relevantRows((Array.isArray(e.knows)?e.knows:[]).filter(Boolean), [8,6,4,3][level], score, 2);
+        const pool = (Array.isArray(e.mem)?e.mem:[]).filter(m => m?.s && active(m) && !represented.has(memoryKey(m.s)));
+        const picked = relevantRows(pool, [6,5,4,3][level], m =>
+            (m.pin ? 10 : 0) + (Number(m.imp)||2) + score(m.s)*2, 1);
+        const lines = [...facts.map(f=>'✓ '+f), ...picked.map(m => '[' + stamp(m.t) + '] ' + m.s)];
+        if (lines.length) blocks.push('• ' + e.n + ' — ' + lines.join(' | '));
     }
-    const out = [];
-    if (factBlocks.length) {
-        out.push('[ПОДТВЕРЖДЁННЫЕ ЗНАНИЯ ПРИСУТСТВУЮЩИХ NPC — им это УЖЕ говорили и уточняли; НЕ заставляй их повторно удивляться, переспрашивать или «открывать» это заново!]\n' + factBlocks.join('\n'));
-    }
-    if (memBlocks.length) {
-        out.push('[ЛИЧНАЯ ПАМЯТЬ ПРИСУТСТВУЮЩИХ NPC — каждый помнит ТОЛЬКО эти свои эпизоды и НЕ знает чужих тайн]\n' + memBlocks.join('\n'));
-    }
-    return out.length ? sub(out.join('\n\n')) : '';
+    return blocks.length ? sub('[ЛИЧНАЯ ПАМЯТЬ NPC. Каждый помнит свои эпизоды и подтверждённые факты ✓. Не разыгрывай их заново и не передавай другим.]\n'+blocks.join('\n')) : '';
 }
 
-export function lorePromptForNarrator(st, sceneText, { sub }) {
+export function lorePromptForNarrator(st, sceneText, { sub, limit = 12 }) {
     const lore = Array.isArray(st?.lore) ? st.lore : [];
     if (!lore.length) return '';
     const low = String(sceneText || '').toLowerCase();
@@ -193,14 +212,17 @@ export function lorePromptForNarrator(st, sceneText, { sub }) {
     }
     if (!matched.length) return '';
     return sub('[КАНОН МИРА — зафиксированные факты и законы, которым нельзя противоречить]\n'
-        + matched.slice(0, 12).map(f => `• ${f.title}: ${f.text}`).join('\n'));
+        + matched.sort((a,b) => Number(!!b.always)-Number(!!a.always)).slice(0, limit).map(f => `• ${f.title}: ${f.text}`).join('\n'));
 }
 
-export function anchorsPromptForNarrator(st, { stamp, sub }) {
-    const anc = Array.isArray(st?.anchors) ? st.anchors : [];
+export function anchorsPromptForNarrator(st, { stamp, sub, query='', limit=15, active = ()=>true }) {
+    const anc = Array.isArray(st?.anchors) ? st.anchors.filter(active) : [];
     if (!anc.length) return '';
+    const score = sceneScorer(query);
+    const here = new Set((st.here || []).map(memoryKey));
+    const rows = relevantRows(anc, limit, a=>score(a.s)*2+(a.who?.some(n=>here.has(memoryKey(n)))?3:0));
     return sub('[НЕСГОРАЕМЫЕ ЯКОРЯ ИСТОРИИ — ключевые клятвы, переломы и факты, которые помнят их участники]\n'
-        + anc.slice(-15).map(a => `★ ${stamp(a.t)}${a.who?.length ? ` (${a.who.map(firstWord).join(', ')})` : ''}: ${a.s}`).join('\n'));
+        + rows.map(a => `★ ${stamp(a.t)}${a.who?.length ? ` (${a.who.map(shortEntityLabel).join(', ')})` : ''}: ${a.s}`).join('\n'));
 }
 
 export function dayDigestsPrompt(st, { sub }) {
@@ -211,103 +233,137 @@ export function dayDigestsPrompt(st, { sub }) {
 
 const _arcMemCache = new WeakMap();
 const _arcIdxCache = new WeakMap();
+const _writes = new WeakMap();
+const source = md => md.hw_arc_gz || md.hw_arc;
+const valid = a => Array.isArray(a) && a.every(e => e && typeof e === 'object' && typeof e.s === 'string');
 
-export async function hydrateArchiveAsync(chatMetadata) {
-    if (!chatMetadata) return [];
-    if (chatMetadata.hw_arc_gz) {
-        const dec = await decompressJsonObj(chatMetadata.hw_arc_gz);
-        if (Array.isArray(dec)) {
-            _arcMemCache.set(chatMetadata, dec);
-            return dec;
-        }
-    }
-    const legacy = Array.isArray(chatMetadata.hw_arc) ? chatMetadata.hw_arc : [];
-    _arcMemCache.set(chatMetadata, legacy);
-    return legacy;
+function serialized(md, job) {
+    const next = (_writes.get(md) || Promise.resolve()).then(job,job);
+    _writes.set(md, next);
+    const clear = () => { if (_writes.get(md) === next) _writes.delete(md); };
+    next.then(clear,clear);
+    return next;
 }
 
-export function getArchiveSync(chatMetadata) {
-    if (!chatMetadata) return [];
-    const cached = _arcMemCache.get(chatMetadata);
-    if (Array.isArray(cached)) return cached;
-    return Array.isArray(chatMetadata.hw_arc) ? chatMetadata.hw_arc : [];
+export async function hydrateArchiveAsync(md) {
+    if (!md) return [];
+    const key = source(md);
+    const hit = _arcMemCache.get(md);
+    if (hit && hit.key === key) return hit.arc;
+    const arc = md.hw_arc_gz ? await decompressJsonObj(md.hw_arc_gz) : (md.hw_arc ?? []);
+    if (source(md) !== key) return hydrateArchiveAsync(md);
+    if (!valid(arc)) throw new Error('Архив не прочитан. Исходные данные сохранены. Проверьте копию чата и поддержку gzip.');
+    const ready = _arcMemCache.get(md);
+    if (ready && ready.key === key) return ready.arc;
+    _arcMemCache.set(md, {key, arc});
+    return arc;
 }
 
-export async function archiveAddV2(chatMetadata, entries, opt = {}) {
-    const list = (entries || []).filter(x => x && String(x.s || '').trim());
-    if (!list.length || !chatMetadata) return [];
-    let arc = await hydrateArchiveAsync(chatMetadata);
-    if (opt.truncateFromMinIdx) {
-        const nums = list.map(x => x.i).filter(Number.isFinite);
-        if (nums.length) {
-            const lo = Math.min(...nums);
-            arc = arc.filter(y => !(Number.isFinite(y.i) && y.i >= lo));
-        }
-    }
-    const added = [];
-    for (const x of list) {
-        const rec = {
-            id: String(x.id || (Number.isFinite(x.i) ? `arc_m${x.i}` : ('arc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6)))),
-            t: String(x.t || ''),
-            i: Number.isFinite(x.i) ? x.i : null,
-            chatIdx: Number.isFinite(x.chatIdx) ? x.chatIdx : null,
-            s: String(x.s).trim().slice(0, 500),
-            q: String(x.q || '').trim().slice(0, 280),
-            who: Array.isArray(x.who) ? x.who.slice(0, 8) : [],
-            tags: Array.isArray(x.tags) ? [...new Set(x.tags.map(t => String(t || '').trim().toLowerCase()).filter(Boolean))].slice(0, 8) : [],
-            imp: clamp(Number(x.imp) || 2, 1, 5),
-            pin: !!x.pin,
-            loc: String(x.loc || '').slice(0, 60),
-            src: String(x.src || 'turn'),
-        };
-        const exIdx = arc.findIndex(y =>
-            (rec.id && y?.id === rec.id)
-            || (Number.isFinite(rec.chatIdx) && Number.isFinite(y?.chatIdx) && y.chatIdx === rec.chatIdx)
-            || (Number.isFinite(rec.i) && Number.isFinite(y?.i) && y.i === rec.i)
-            || (y?.s && String(y.s).slice(0, 48).toLowerCase() === rec.s.slice(0, 48).toLowerCase())
-        );
-        if (exIdx >= 0) {
-            const prev = arc[exIdx];
-            arc[exIdx] = {
-                ...prev,
-                ...rec,
-                q: rec.q || prev.q || '',
-                tags: [...new Set([...(prev.tags || []), ...(rec.tags || [])])].slice(0, 8),
-                pin: !!(prev.pin || rec.pin),
-                imp: Math.max(Number(prev.imp) || 2, rec.imp),
-            };
-            added.push(arc[exIdx]);
-        } else {
-            arc.push(rec);
-            added.push(rec);
-        }
-    }
-    if (arc.length > 15000) arc = arc.slice(-15000);
-    arc = [...arc];
-    _arcMemCache.set(chatMetadata, arc);
-    const gz = await compressJsonObj(arc);
-    if (gz) {
-        chatMetadata.hw_arc_gz = gz;
-        delete chatMetadata.hw_arc;
-    } else {
-        chatMetadata.hw_arc = arc;
-        delete chatMetadata.hw_arc_gz;
-    }
-    return added;
+export function getArchiveSync(md) {
+    if (!md) return [];
+    const hit = _arcMemCache.get(md);
+    if (hit && hit.key === source(md)) return hit.arc;
+    return !md.hw_arc_gz && Array.isArray(md.hw_arc) ? md.hw_arc : [];
 }
 
-export async function archiveSaveAllV2(chatMetadata, arcArr) {
-    if (!chatMetadata || !Array.isArray(arcArr)) return;
-    const next = [...arcArr].slice(-15000);
-    _arcMemCache.set(chatMetadata, next);
+async function commit(md, next, key, guard) {
+    if (!valid(next)) throw new Error('Некорректная запись архива');
     const gz = await compressJsonObj(next);
-    if (gz) {
-        chatMetadata.hw_arc_gz = gz;
-        delete chatMetadata.hw_arc;
-    } else {
-        chatMetadata.hw_arc = next;
-        delete chatMetadata.hw_arc_gz;
-    }
+    if (guard && !guard()) return false;
+    if (source(md) !== key) throw new Error('Архив изменился во время записи. Повторите операцию.');
+    if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
+    else { md.hw_arc = next; delete md.hw_arc_gz; }
+    _arcMemCache.set(md, {key:source(md), arc:next});
+    return true;
+}
+
+// i — номер среди видимых сообщений. После /hide он меняется, в отличие от chatIdx.
+// У дневной сводки не должно быть возможности перезаписать живую цитату.
+export async function archiveAddV2(md, entries, opt = {}) {
+    const list = (entries || []).filter(x => x && String(x.s || '').trim());
+    if (!list.length || !md) return [];
+    return serialized(md, async () => {
+        if (opt.guard && !opt.guard()) return [];
+        const current = await hydrateArchiveAsync(md);
+        const key = source(md);
+        let arc = current.slice();
+        if (opt.truncateFromMinIdx) {
+            const nums = list.map(x=>x.i).filter(Number.isFinite);
+            if (nums.length) {
+                const lo = Math.min(...nums);
+                arc = arc.filter(y => !Number.isFinite(y.i) || y.i < lo);
+            }
+        }
+        const byId = new Map(), byIndex = new Map(), byEvent = new Map();
+        const eventKey = e => JSON.stringify([e.t||'',memoryKey(e.s)]);
+        function index(e,i) {
+            if (e.id) byId.set(e.id,i);
+            if (Number.isFinite(e.chatIdx)) byIndex.set(e.chatIdx,i);
+            byEvent.set(eventKey(e),i);
+        }
+        arc.forEach(index);
+        const added = [];
+        for (const x of list) {
+            const raw = Number.isInteger(x.chatIdx) && x.chatIdx>=0 ? x.chatIdx : null;
+            const rec = {
+                id: String(x.id || (raw!==null ? 'arc_c'+raw : 'arc_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10))),
+                t:String(x.t||''), i:Number.isFinite(x.i)?x.i:null, chatIdx:raw, s:String(x.s).trim(),
+                q:String(x.q||'').trim(), who:Array.isArray(x.who)?[...new Set(x.who.filter(n=>typeof n==='string' && n.trim()))]:[],
+                tags:Array.isArray(x.tags)?[...new Set(x.tags.map(memoryKey).filter(Boolean))].slice(0,8):[],
+                imp:clamp(Number(x.imp)||2,1,5), pin:!!x.pin, loc:String(x.loc||''), src:String(x.src||'turn'),
+            };
+            if (x.sourceHash && raw!==null) rec.sourceHash = String(x.sourceHash);
+            let at = raw!==null ? byIndex.get(raw) : undefined;
+            const sameId = byId.get(rec.id);
+            if (at===undefined && sameId!==undefined) {
+                const other = arc[sameId];
+                if ((raw===other.chatIdx && raw!==null) || (eventKey(other)===eventKey(rec) && (raw===null || !Number.isInteger(other.chatIdx)))) at=sameId;
+            }
+            if (at===undefined) {
+                const same = byEvent.get(eventKey(rec));
+                const other = arc[same];
+                if (other && (raw===null || !Number.isFinite(other.chatIdx)) &&
+                    (rec.src===other.src || (rec.src==='turn' && Number.isFinite(other.chatIdx)))) at=same;
+            }
+            if (at===undefined) {
+                if (byId.has(rec.id)) rec.id+='_'+Math.random().toString(36).slice(2,10);
+                at=arc.length;
+                arc.push(rec);
+            } else {
+                const prev=arc[at];
+                // Не переносим закрепление, теги и цитату с отвергнутого варианта ответа.
+                const changed = (prev.sourceHash && rec.sourceHash && prev.sourceHash!==rec.sourceHash)
+                    || (raw!==null && !prev.sourceHash && eventKey(prev)!==eventKey(rec) && rec.src==='turn');
+                if (opt.consolidating && Number.isFinite(prev.chatIdx)) continue;
+                if (changed) arc[at]=rec;
+                else arc[at]={
+                    ...prev,...rec, id:raw===null ? prev.id||rec.id : rec.id, chatIdx:raw??prev.chatIdx??null,
+                    i:rec.i??prev.i??null, q:rec.q||prev.q||'', loc:rec.loc||prev.loc||'',
+                    who:Array.isArray(x.who)?rec.who:prev.who||[],
+                    tags:[...new Set([...rec.tags,...(prev.tags||[])])].slice(0,8),
+                    pin:!!(prev.pin||rec.pin), imp:Math.max(Number(prev.imp)||2,rec.imp),
+                };
+                byId.delete(prev.id);
+                byEvent.delete(eventKey(prev));
+            }
+            index(arc[at],at);
+            added.push(arc[at]);
+        }
+        if (!added.length && arc.length===current.length) return [];
+        return await commit(md,arc,key,opt.guard) ? added : [];
+    });
+}
+
+// Для длительных операций передаём снимок, на котором основана правка.
+export async function archiveSaveAllV2(md, arcArr, expected = undefined, guard = null) {
+    if (!md || !Array.isArray(arcArr)) throw new Error('Некорректный архив');
+    const before=source(md);
+    const next = arcArr.map(({_rawTurn, _score, _sim, _lex, _witnessMatch, ...e})=>e);
+    return serialized(md, async () => {
+        const original = await hydrateArchiveAsync(md);
+        if (expected===undefined ? source(md)!==before : original!==expected) throw new Error('Архив уже изменён. Откройте его заново и повторите правку.');
+        return commit(md,next,source(md),guard);
+    });
 }
 
 export function recallListV2(chatMetadata, list, st, { stripNarr, sub, wordsOf, sameWord, recallMax = 2400 }) {
@@ -383,8 +439,13 @@ export function recallListV2(chatMetadata, list, st, { stripNarr, sub, wordsOf, 
 }
 
 export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, logMax, logPack, sumMax, sumPack, SUM_SYS }) {
-    ensureMemoryV2(st);
     const arc = [];
+    // Все запросы выполняются на черновике. При ошибке второго дня первый не пропадает.
+    const dest = st;
+    st = ensureMemoryV2({...dest});
+    st.log=st.log.slice();
+    st.sum=st.sum.slice();
+    st.days=st.days.map(d=>({...d}));
     const curDay = dayNo(st.time);
     const pack = async (text, title) => cleanText(await callTech(SUM_SYS, sub(`${title}\n${text}\n\nСожми строго по фактам: события, сдвиги отношений, полученные вещи/силы, обещания и незакрытые хвосты.`), 950, 0.2));
 
@@ -403,8 +464,8 @@ export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp,
             if (txt.length > 30) {
                 const exist = st.days.find(dd => dd.day === dNum);
                 const dateStr = String(entries[0]?.t || '').slice(0, 10);
-                if (exist) exist.s = (exist.s + ' ' + txt).slice(0, 2200);
-                else st.days.push({ day: dNum, date: dateStr, s: txt.slice(0, 2000) });
+                if (exist) exist.s = exist.s + ' ' + txt;
+                else st.days.push({ day: dNum, date: dateStr, s: txt });
                 arc.push(...entries);
                 const dropSet = new Set(entries);
                 st.log = st.log.filter(x => !dropSet.has(x));
@@ -433,6 +494,7 @@ export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp,
             st.sum = [{ a: part[0].a, b: part[part.length - 1].b, s: txt.slice(0, 2400) }].concat(st.sum.slice(n));
         }
     }
+    Object.assign(dest, {days:st.days, log:st.log, sum:st.sum});
     return arc;
 }
 
@@ -443,6 +505,7 @@ export function renderNpcMemStripHtml(ent, { stamp, sub }) {
         `<div class='hw-nmem-row pin'>`
         + `<span class='hw-nmem-t'>✓ Факт</span>`
         + `<span class='hw-nmem-s'>${esc(sub(f))}</span>`
+        + `<button type='button' class='hw-nmem-btn' data-act='nfact-edit' data-fi='${idx}' title='Изменить факт'>✎</button>`
         + `<button type='button' class='hw-nmem-btn' data-act='nfact-del' data-fi='${idx}' title='Удалить факт'>×</button>`
         + `</div>`
     ).join('');
@@ -452,6 +515,7 @@ export function renderNpcMemStripHtml(ent, { stamp, sub }) {
             + `<span class='hw-nmem-t'>${esc(stamp(m.t))}</span>`
             + `<span class='hw-nmem-s'>${esc(sub(m.s))}</span>`
             + `<button type='button' class='hw-nmem-btn${m.pin ? ' on' : ''}' data-act='nmem-pin' data-mi='${realIdx}' title='Закрепить / открепить воспоминание'>★</button>`
+            + `<button type='button' class='hw-nmem-btn' data-act='nmem-edit' data-mi='${realIdx}' title='Изменить воспоминание'>✎</button>`
             + `<button type='button' class='hw-nmem-btn' data-act='nmem-del' data-mi='${realIdx}' title='Удалить воспоминание'>×</button>`
             + `</div>`;
     }).join('');

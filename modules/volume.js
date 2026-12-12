@@ -1,11 +1,12 @@
 // HW Engine v20.6 — Перенос мира в «Том 2» (с метаданными SillyTavern/расширений) и Оптимизатор веса чата
+import { hashArchiveText, activeArchiveEntry } from './archive-v3.js';
 import { esc, clone } from './utils.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 const SKIP_EXT_META_KEYS = new Set([
     'chat_id', 'integrity', 'tainted', 'timedWorldInfo',
     'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache',
-    'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
+    'hw_bgs', 'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
     'note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role',
     'world_info', 'memory', 'summary', 'vectors',
 ]);
@@ -17,14 +18,11 @@ export function collectExternalMetaKeys(chatMetadata) {
 
 export function detachArchiveForTransfer(entries, volTag = '') {
     if (!Array.isArray(entries)) return [];
-    const tag = String(volTag || Date.now().toString(36)).replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'v1';
     return entries.filter(x => x && String(x.s || '').trim()).map((x, idx) => {
-        const rec = clone(x);
-        const origId = String(rec.id || '');
-        if (!origId) {
-            rec.id = `arc_pv_${tag}_${idx}`;
-        } else if (/^arc_[mc]\d+$/i.test(origId)) {
-            rec.id = `arc_pv_${tag}_${origId.slice(4)}`;
+        const { _rawTurn, sourceHash, ...rec } = clone(x);
+        const origId=String(rec.id||'');
+        if (!origId || (rec.src!=='prev_vol' && rec.src!=='mb')) {
+            rec.id='arc_pv_'+hashArchiveText(JSON.stringify([origId||idx,rec.t,rec.s,rec.q,rec.loc]));
         }
         rec.i = null;
         rec.chatIdx = null;
@@ -36,12 +34,20 @@ export function detachArchiveForTransfer(entries, volTag = '') {
 export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsync, stripNarr, sub }) {
     const md = ctx?.chatMetadata || {};
     const arcRaw = await hydrateArchiveAsync(md);
-    const arc = detachArchiveForTransfer(arcRaw, 'v1');
+    const arc = detachArchiveForTransfer(arcRaw.filter(x=>activeArchiveEntry(x,ctx.chat,st)));
     const arcGz = arc.length ? await compressJsonObj(arc) : null;
     const cleanSt = clone(st);
+    // В другом томе номера и подписи локальных сообщений больше не действуют.
+    const detachPersonal = items => (items||[]).filter(e=>activeArchiveEntry(e,ctx.chat,st)).map(e=>{
+        delete e.sourceHash; delete e.chatIdx; return e;
+    });
+    if (Array.isArray(cleanSt.anchors)) cleanSt.anchors=detachPersonal(cleanSt.anchors);
+    for(const ent of cleanSt.ents||[]) if (Array.isArray(ent.mem)) ent.mem=detachPersonal(ent.mem);
+    delete cleanSt.hwSkippedTurns;
+    cleanSt.log = detachArchiveForTransfer((cleanSt.log||[]).filter(x=>activeArchiveEntry(x,ctx.chat,st)));
     const stGz = await compressJsonObj(cleanSt);
 
-    const prologueCount = Math.max(0, Math.min(20, Number(opts.prologueCount) || 6));
+    const prologueCount = Math.max(0, Math.min(20, Number.isFinite(Number(opts.prologueCount)) ? Math.floor(Number(opts.prologueCount)) : 6));
     const coreMsgs = (ctx?.chat || []).filter(m => m && !m.is_system);
     const prologue = prologueCount > 0
         ? coreMsgs.slice(-prologueCount).map(m => ({
@@ -73,7 +79,7 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
 
     return {
         format: 'hw-engine-volume',
-        version: '20.6',
+        version: '22.6',
         exportedAt: new Date().toISOString(),
         sourceChat: String(ctx?.getCurrentChatId?.() || ''),
         charName: String(ctx?.characters?.[ctx?.characterId]?.name || ''),
@@ -121,6 +127,18 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     const st = pkg.hw.gzState ? await decompressJsonObj(pkg.hw.gzState) : clone(pkg.hw.state);
     if (!st || !Array.isArray(st.ents)) throw new Error('В файле тома повреждено состояние мира');
 
+    let importedArc = pkg.hw.hw_arc ?? [];
+    if (pkg.hw.hw_arc_gz) importedArc = await decompressJsonObj(pkg.hw.hw_arc_gz);
+    if (!Array.isArray(importedArc) || importedArc.some(e=>typeof e?.s!=='string')) {
+        throw new Error('В файле тома повреждён архив. Состояние чата не изменено.');
+    }
+    const detached=detachArchiveForTransfer(importedArc);
+    const gz=detached.length ? await compressJsonObj(detached) : null;
+    delete st.hwSkippedTurns;
+    st.log=detachArchiveForTransfer(st.log||[]);
+    const current=()=>globalThis.SillyTavern?.getContext?.() || ctx;
+    if (current().chatMetadata!==ctx.chatMetadata || current().chat!==ctx.chat)
+        throw new Error('Чат сменился. Перенос отменён.');
     const md = ctx.chatMetadata = ctx.chatMetadata || {};
     md.hw_init = st;
     if (pkg.hw.hw_img) md.hw_img = clone(pkg.hw.hw_img);
@@ -133,15 +151,8 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     if (pkg.hw.hw_notes) md.hw_notes = clone(pkg.hw.hw_notes);
     if (pkg.hw.hw_names) md.hw_names = clone(pkg.hw.hw_names);
     if (pkg.hw.hw_force !== undefined) md.hw_force = pkg.hw.hw_force;
-    let importedArc = null;
-    if (pkg.hw.hw_arc_gz) importedArc = await decompressJsonObj(pkg.hw.hw_arc_gz);
-    else if (Array.isArray(pkg.hw.hw_arc)) importedArc = pkg.hw.hw_arc;
-    if (Array.isArray(importedArc)) {
-        const detached = detachArchiveForTransfer(importedArc, 'imp');
-        const gz = detached.length ? await compressJsonObj(detached) : null;
-        if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
-        else { md.hw_arc = detached; delete md.hw_arc_gz; }
-    }
+    if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
+    else { md.hw_arc = detached; delete md.hw_arc_gz; }
 
     let restoredExtCount = 0;
     if (opts.applyStMeta !== false && pkg.stMeta && typeof pkg.stMeta === 'object') {
@@ -165,7 +176,13 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     for (let i = chat.length - 1; i >= 0; i--) {
         if (chat[i] && !chat[i].is_user && !chat[i].is_system) { lastAiIdx = i; break; }
     }
-    if (opts.insertPrologue !== false && Array.isArray(pkg.prologue) && pkg.prologue.length && chat.length <= 2 && lastAiIdx >= 0) {
+    const prologueUsed=!!(opts.insertPrologue !== false && Array.isArray(pkg.prologue) && pkg.prologue.length && chat.length <= 2 && lastAiIdx >= 0);
+    if (lastAiIdx>=0 && chat[lastAiIdx].extra) {
+        delete chat[lastAiIdx].extra.hw_swipes;
+        delete chat[lastAiIdx].extra.hw_src;
+        delete chat[lastAiIdx].extra.hw_sugs;
+    }
+    if (prologueUsed) {
         const recapText = `[ТОМ 2 — ПРОДОЛЖЕНИЕ ИСТОРИИ (${pkg.gameTime || st.time}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
             + pkg.prologue.map(p => (p.is_user ? `> **${p.name || 'Герой'}:** ${p.text}` : p.text)).join('\n\n---\n\n');
         chat[lastAiIdx].mes = recapText;
@@ -177,14 +194,14 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     }
 
     await hydrateArchiveAsync(md);
-    await scheduleSaveMetadata(() => ctx, true);
-    await scheduleSaveChat(() => ctx, true);
-    return { st, restoredExtCount, prologueUsed: !!(opts.insertPrologue !== false && pkg.prologue?.length && chat.length <= 2) };
+    if (current().chatMetadata!==md || await scheduleSaveChat(current,true)===false) throw new Error('Не удалось подтвердить сохранение тома.');
+    return {st,restoredExtCount,prologueUsed};
 }
 
 export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadDataUrl = null, keepStates = 5, milestoneEvery = 40 } = {}) {
     const chat = ctx?.chat || [];
     const md = ctx?.chatMetadata || {};
+    await hydrateArchiveAsync(md);
     const sizeOf = (o) => { try { return JSON.stringify(o || {}).length; } catch (_) { return 0; } };
     const beforeBytes = sizeOf(chat) + sizeOf(md);
 
@@ -195,8 +212,12 @@ export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadData
     chat.forEach((m, i) => { if (m?.extra?.hw_state) stateIdxs.push(i); });
     const keepSet = new Set(stateIdxs.slice(-Math.max(3, keepStates)));
     const keepSwipeSet = new Set(stateIdxs.slice(-2));
+    const milestones = new Set();
     for (const i of stateIdxs) {
-        if (!keepSet.has(i) && (milestoneEvery <= 0 || i % milestoneEvery !== 0)) {
+        const bucket = Math.floor(i/milestoneEvery);
+        const milestone = milestoneEvery>0 && (!milestones.has(bucket) || i%milestoneEvery===0);
+        milestones.add(bucket);
+        if (!keepSet.has(i) && !milestone) {
             delete chat[i].extra.hw_state;
             delete chat[i].extra.hw_src;
             prunedStates++;
@@ -208,9 +229,10 @@ export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadData
     }
 
     // 2. Сжатие несжатого архива hw_arc -> hw_arc_gz
-    if (Array.isArray(md.hw_arc) && md.hw_arc.length) {
-        const gz = await compressJsonObj(md.hw_arc);
-        if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; compressedItems++; }
+    if (!md.hw_arc_gz && Array.isArray(md.hw_arc) && md.hw_arc.length) {
+        const original=md.hw_arc;
+        const gz = await compressJsonObj(original);
+        if (gz && original===md.hw_arc && !md.hw_arc_gz) { md.hw_arc_gz = gz; delete md.hw_arc; compressedItems++; }
     }
 
     // 3. Сжатие старых несжатых сейвов в hw_saves

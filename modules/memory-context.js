@@ -1,0 +1,94 @@
+// HW Engine 22.6. Подбор контекста никогда не меняет сохранённые события.
+import { estimateTokens, ruStem, clamp } from './utils.js';
+
+export const memoryKey = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase();
+const stop = new Set('или или как для мне нас вас уже тут был были было что кто когда где ещё его она они это этот есть только все про при чтобы потом после свои сейчас'.split(' '));
+function terms(text) {
+    return new Set((memoryKey(text).match(/[а-яёa-z0-9]{3,}/g) || []).filter(w => !stop.has(w)).map(ruStem));
+}
+export function sceneScorer(query) {
+    const q = terms(query);
+    return text => {
+        if (!q.size) return 0;
+        let points = 0;
+        for (const word of terms(text)) if (q.has(word)) points += word.length >= 5 ? 2 : 1;
+        return Math.min(12, points);
+    };
+}
+
+// Порядок вывода остаётся хронологическим даже при выборе по релевантности.
+export function relevantRows(rows, limit, score, recent = 1) {
+    if (rows.length <= limit) return rows;
+    const tail = Math.max(0, rows.length - Math.min(limit, recent));
+    const selected = rows.slice(0, tail).map((v,i) => ({ i, w:score(v) }))
+        .sort((a,b) => b.w-a.w || b.i-a.i).slice(0,limit-(rows.length-tail)).sort((a,b) => a.i-b.i);
+    return [...selected.map(x => rows[x.i]), ...rows.slice(tail)];
+}
+
+export function memoryLimit({context, budget, used, limit}) {
+    const auto = context > 0 ? clamp(Math.floor(context * 0.095), 180, 6000) : 3600;
+    return Math.max(0, Math.min(Number(limit) > 0 ? Number(limit) : auto,
+        budget > 0 ? Math.floor(budget-used) : Infinity));
+}
+
+const header = '[ПАМЯТЬ РАССКАЗЧИКА. Это прошлое. Продолжай последнюю сцену. Актуальные карточки и поздние изменения важнее. Знания NPC ограничены их свидетельствами и личными фактами.]';
+export function selectMemory({ st, history, recall, query, limit, stamp, sub, stateText = '', recallMax = 2600 }) {
+    if (!(limit>0)) return {text:'',tokens:0,limit:0,total:0,chosen:[]};
+    const score = sceneScorer(query);
+    const rows = [];
+    function add(kind, a, date, label, priority) {
+        const s = sub(String(a?.s || '')).trim();
+        if (!s || stateText.includes(s)) return;
+        const witnesses = Array.isArray(a.who) && a.who.length ? ' · свидетели: ' + a.who.join(', ') : '';
+        const where = a.loc ? ' · '+ a.loc : '';
+        const prefix = sub('• [' + label + where + witnesses + '] ');
+        const line = prefix + s;
+        const quote = a.q && !s.includes(a.q) ? ' | Цитата: ' + sub(a.q) : '';
+        const rank = priority + score(s + ' ' + (a.tags || []).join(' ')) * 2 + (a.pin ? 10 : 0) + (Number(a.imp)||0);
+        rows.push({kind, date: String(date || ''), line, prefix, quote, rank, key:memoryKey(s), seq:rows.length});
+    }
+    const days = history ? (st.days || []) : [];
+    const periods = history ? (st.sum || []) : [];
+    days.forEach((a,i)=>add('days', a, a.date, 'День '+a.day, i===days.length-1 ? 17 : 1));
+    periods.forEach((a,i)=>add('sum', a, a.b, stamp(a.a)+' — '+stamp(a.b), i===periods.length-1 ? 12 : 1));
+    (history?.logs || []).forEach((a,i,arr)=>add('log', a, a.t, stamp(a.t), 4+Math.max(0,8-(arr.length-i))));
+    for (const a of recall) {
+        add('archive', a, a.t, (a.t ? stamp(a.t) : a.src==='mb' ? 'Книга' : 'Архив') +
+            (a.who?.length ? '' : ' · знания NPC не подтверждены'), 10 + Math.min(16, 95*(a._score||0)));
+    }
+    rows.sort((a,b)=>b.rank-a.rank || b.seq-a.seq);
+    const chosen=[], seen=new Set();
+    let remaining=limit-estimateTokens(header), arcSpace=clamp(Number(recallMax)||2600,400,10000);
+    function pick(r) {
+        if (!r || seen.has(r.key)) return;
+        if (remaining<5) return;
+        const fits=line=>estimateTokens('\n'+line)<=remaining && (r.kind!=='archive' || line.length+1<=arcSpace);
+        if (!fits(r.line)) {
+            // В длинной главе ищем целое предложение с темой вопроса. Исходная глава остаётся целой.
+            if (r.line.length<420 || r.kind==='log') return;
+            const sentences=r.line.slice(r.prefix.length).split(/(?<=[.!?…])\s+/u);
+            const excerpt=sentences.map((s,i)=>({s,i,rank:score(s)})).filter(t=>t.rank>0)
+                .sort((a,b)=>b.rank-a.rank || b.i-a.i)
+                .find(t=>fits(r.prefix+'(фрагмент) '+t.s));
+            if (!excerpt) return;
+            r={...r,line:r.prefix+'(фрагмент) '+excerpt.s,quote:''};
+        }
+        const cost=estimateTokens('\n'+r.line);
+        if (r.kind==='archive') arcSpace-=r.line.length+1;
+        seen.add(r.key);
+        remaining-=cost;
+        chosen.push(r);
+    }
+    // Сначала оставляем место для подходящего архивного факта, затем добираем сводки.
+    for(const r of rows) if(r.kind==='archive') { pick(r); if(chosen.length) break; }
+    for(const r of rows) pick(r);
+    for(const r of chosen) {
+        if (!r.quote || r.quote.length>arcSpace || estimateTokens(r.quote)>remaining) continue;
+        remaining-=estimateTokens(r.quote);
+        arcSpace-=r.quote.length;
+        r.line+=r.quote;
+    }
+    chosen.sort((a,b)=>a.date.localeCompare(b.date)||a.seq-b.seq);
+    const text=chosen.length ? [header,...chosen.map(r=>r.line)].join('\n') : '';
+    return { text, tokens:estimateTokens(text), limit, total:rows.length, chosen };
+}

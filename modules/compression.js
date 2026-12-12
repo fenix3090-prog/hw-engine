@@ -20,11 +20,8 @@ export async function compressJsonObj(obj) {
     const raw = JSON.stringify(obj);
     if (typeof CompressionStream !== 'function' || raw.length < 512) return null;
     try {
-        const cs = new CompressionStream('gzip');
-        const writer = cs.writable.getWriter();
-        writer.write(new TextEncoder().encode(raw));
-        writer.close();
-        const buf = await new Response(cs.readable).arrayBuffer();
+        const stream = new Blob([new TextEncoder().encode(raw)]).stream().pipeThrough(new CompressionStream('gzip'));
+        const buf = await new Response(stream).arrayBuffer();
         const b64 = bytesToB64(new Uint8Array(buf));
         return b64.length < raw.length ? b64 : null;
     } catch (_) {
@@ -35,11 +32,8 @@ export async function compressJsonObj(obj) {
 export async function decompressJsonObj(gzB64) {
     if (!gzB64 || typeof DecompressionStream !== 'function') return null;
     try {
-        const ds = new DecompressionStream('gzip');
-        const writer = ds.writable.getWriter();
-        writer.write(b64ToBytes(gzB64));
-        writer.close();
-        const text = await new Response(ds.readable).text();
+        const stream = new Blob([b64ToBytes(gzB64)]).stream().pipeThrough(new DecompressionStream('gzip'));
+        const text = await new Response(stream).text();
         return JSON.parse(text);
     } catch (_) {
         return null;

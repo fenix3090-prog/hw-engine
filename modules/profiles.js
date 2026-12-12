@@ -6,7 +6,7 @@ export const PROFILE_FIELDS = [
     'asideTech', 'maxTokens', 'depth', 'pov', 'tense', 'len', 'style',
     'antiSlop', 'antiParanoia', 'canonGuard', 'mindRead', 'mindReadBarrier',
     'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'customRules',
-    'memory', 'autoRecap', 'keepMsgs', 'recall', 'recallMax', 'embEnabled', 'embUrl', 'embModel', 'embMinSim', 'embTopK', 'embAiTags', 'tokenBudget',
+    'memory', 'autoRecap', 'keepMsgs', 'recall', 'recallMax', 'embEnabled', 'embUrl', 'embModel', 'embMinSim', 'embTopK', 'embAiTags', 'historyBudget', 'tokenBudget',
     'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore',
     'autoPortrait', 'autoThing', 'autoBg', 'bgCache', 'webpCompress', 'imgLLM', 'imgAsk',
     'imgProfileId', 'imgCleanNonChar', 'imgTypes', 'imgStyle', 'imgPortrait', 'imgScene', 'imgBg', 'imgWish', 'imgNeg',

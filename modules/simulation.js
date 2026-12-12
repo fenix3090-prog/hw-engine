@@ -421,8 +421,9 @@ export function applySimulationPatch(st, p, { findEnt, parseT, fmtT }) {
             const nm = String(q?.name || '').trim();
             if (!nm) continue;
             const ent = findEnt(st, nm);
-            if (!ent) continue;
+            if (!ent || ent.g!=='Quests') continue;
             if (['active', 'done', 'failed'].includes(q.status)) ent.qStatus = q.status;
+            if (q.due==='') ent.qDue='';
             if (q.due) { const dt = parseT(q.due); if (dt) ent.qDue = fmtT(dt); }
             if (q.addStep) {
                 ent.qSteps = Array.isArray(ent.qSteps) ? ent.qSteps : [];
@@ -431,7 +432,9 @@ export function applySimulationPatch(st, p, { findEnt, parseT, fmtT }) {
             }
             if (q.doneStep && Array.isArray(ent.qSteps)) {
                 const needle = String(q.doneStep).trim().toLowerCase();
-                const hitStep = ent.qSteps.find(s => s.text.toLowerCase().includes(needle));
+                if (!needle) continue;
+                const hits=ent.qSteps.filter(s=>String(s.text||'').toLowerCase().includes(needle));
+                const hitStep=hits.find(s=>s.text.toLowerCase()===needle) || (hits.length===1 ? hits[0] : null);
                 if (hitStep) hitStep.done = true;
             }
         }

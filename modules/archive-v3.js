@@ -2,6 +2,30 @@
 // Все плотные векторы хранятся локально в IndexedDB браузера (0 байт в .jsonl и 0 нагрузки на сервер SillyTavern).
 import { firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, ruStem, clamp } from './utils.js';
 
+import { memoryKey } from './memory-context.js';
+
+// Не включаем служебное меню и автоматически вставленную картинку в идентичность ответа.
+const sourceCache = new WeakMap();
+export function messageHash(m) {
+    if (!m || typeof m!=='object') return '';
+    const raw = String(m.mes || '');
+    const cached = sourceCache.get(m);
+    if (cached?.raw === raw) return cached.hash;
+    const hash = hashArchiveText(raw.replace(/<options>[\s\S]*?(?:<\/options>|$)/gi,'').replace(/\n*!\[сцена\]\([^)\n]*\)/g,'').trim());
+    sourceCache.set(m,{raw,hash});
+    return hash;
+}
+
+export function activeArchiveEntry(e, chat, st) {
+    if (!e?.s) return false;
+    if (e.src==='prev_vol' || e.src==='mb') return true;
+    if (!Number.isInteger(e.chatIdx)) return true;
+    const k=e.chatIdx;
+    if (st?.hwSkippedTurns?.some(([lo,hi])=> k>=lo && k<=hi)) return false;
+    const m=chat?.[k];
+    return !!m && !m.is_user && (!e.sourceHash || messageHash(m)===e.sourceHash);
+}
+
 export const DEFAULT_EMB_URL = 'https://api.nano-gpt.com/api/v1/embeddings';
 export const DEFAULT_EMB_MODEL = 'Qwen/Qwen3-Embedding-8B';
 export const EMBEDDING_MODELS = [
@@ -346,10 +370,10 @@ export async function fetchEmbeddingsBatch(texts, { url, model, apiKey, isQuery 
         const timer = setTimeout(() => ctrl.abort(), timeoutMs);
         try {
             const res = await fetch(cleanUrl, { method: 'POST', headers, body, signal: ctrl.signal });
-            clearTimeout(timer);
             if (!res.ok) {
                 const errTxt = await res.text().catch(() => '');
                 const err = new Error(`Embeddings API HTTP ${res.status}${errTxt ? `: ${errTxt.slice(0, 140)}` : ''}`);
+                err.status=res.status;
                 if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
                     lastErr = err;
                     await new Promise(r => setTimeout(r, 900));
@@ -361,16 +385,21 @@ export async function fetchEmbeddingsBatch(texts, { url, model, apiKey, isQuery 
             const rows = Array.isArray(json?.data) ? json.data : [];
             if (!rows.length) throw new Error('Пустой ответ от Embeddings API');
             rows.sort((a, b) => (Number(a.index) || 0) - (Number(b.index) || 0));
-            return rows.map(r => quantizeL2(r.embedding));
+            if (rows.length !== inputs.length || rows.some((r,i) => r.index != null && Number(r.index)!==i)) {
+                throw new Error('В ответе нет вектора для каждой записи');
+            }
+            const result = rows.map(r => quantizeL2(r.embedding));
+            if (result.some(v => !v || v.length!==result[0].length)) throw new Error('Получены несовместимые векторы');
+            return result;
         } catch (e) {
             clearTimeout(timer);
             lastErr = e;
-            if (attempt === 0 && !String(e?.name || '').includes('Abort')) {
+            if (attempt === 0 && !e?.status && !String(e?.name || '').includes('Abort')) {
                 await new Promise(r => setTimeout(r, 700));
                 continue;
             }
             throw lastErr;
-        }
+        } finally { clearTimeout(timer); }
     }
     throw lastErr || new Error('Не удалось получить эмбеддинги');
 }
@@ -420,7 +449,7 @@ export async function getQueryEmbeddingCached(queryText, cfgObj, timeoutMs = 320
     const ec = resolveEmbConfig(cfgObj);
     const q = String(queryText || '').trim();
     if (!ec.ready || q.length < 4) return null;
-    const cacheKey = `${ec.model}::${hashArchiveText(q)}`;
+    const cacheKey = `${ec.url}::${ec.model}::${hashArchiveText(q)}`;
     const hit = _queryVecCache.get(cacheKey);
     if (hit && (Date.now() - hit.at) < 300000) return hit.vec;
     try {
@@ -450,8 +479,8 @@ export function peekCachedQueryVector(queryText, cfgObj) {
     const ec = resolveEmbConfig(cfgObj);
     const q = String(queryText || '').trim();
     if (!ec.ready || q.length < 4) return null;
-    const hit = _queryVecCache.get(`${ec.model}::${hashArchiveText(q)}`);
-    return hit ? hit.vec : null;
+    const hit = _queryVecCache.get(`${ec.url}::${ec.model}::${hashArchiveText(q)}`);
+    return hit && Date.now()-hit.at<300000 ? hit.vec : null;
 }
 
 // ---------- Live Quote Extractor & Lexical Tokenization ----------
@@ -562,7 +591,7 @@ export function isStoryMessageForArchive(m) {
     return true;
 }
 
-export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat = null, queryText = '', queryVec = null, isManualSearch = false }) {
+export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat = null, queryText = '', queryVec = null, isManualSearch = false, deferBudget = false }) {
     if (!Array.isArray(arc) || !arc.length) return [];
     const ec = resolveEmbConfig(cfgObj);
     const core = (list || []).filter(m => m && !m.is_system);
@@ -573,7 +602,8 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     // чтобы движок не дублировал сцены, которые и так уже видны рассказчику в текущем чате
     // (и не провоцировал «зацикливание» сюжета с повторным знакомством при возвращении к NPC).
     // Скрытые через /hide (STMemoryBooks) старые сообщения при этом ВСЕГДА участвуют в поиске!
-    const RECENT_VISIBLE_SKIP = 16;
+    const keep = Number(cfgObj?.keepMsgs)||0;
+    const RECENT_VISIBLE_SKIP = keep>0 && cfgObj?.memory!==false ? Math.min(16,Math.max(6,keep)) : 16;
     const lastVisibleChatIdxs = new Set();
     if (!isManualSearch && fullLen > 0) {
         let foundVis = 0;
@@ -599,11 +629,13 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     const k1 = 1.4, b = 0.65;
     const qVec = queryVec || peekCachedQueryVector(qStr, cfgObj);
 
+    const focus = new Set(tokenizeRuV3(isManualSearch ? qStr : String(core.at(-1)?.mes || '')));
     const cands = [];
     for (let i = 0; i < arc.length; i++) {
         const y = arc[i];
         if (!y || !y.s) continue;
-        if (!isManualSearch && y.src !== 'prev_vol' && y.src !== 'mb' && y.src !== 'chat_hid') {
+        if (!isManualSearch && !activeArchiveEntry(y,fc,st)) continue;
+        if (!isManualSearch && y.src !== 'prev_vol' && y.src !== 'mb') {
             if (Number.isFinite(y.chatIdx)) {
                 if (fullLen > 0 && y.chatIdx >= fullLen) continue;
                 if (lastVisibleChatIdxs.has(y.chatIdx)) continue;
@@ -615,11 +647,12 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
 
         const doc = idx.docs[i];
         let lexScore = 0;
-        let tagHits = 0;
+        let tagHits = 0, focusHits = 0;
         if (doc && doc.len > 0) {
             for (const qt of qToks) {
                 const tf = doc.tf.get(qt) || 0;
                 if (tf <= 0) continue;
+                if (focus.has(qt)) focusHits++;
                 const dfVal = idx.df.get(qt) || 1;
                 const idf = Math.log(1 + (N - dfVal + 0.5) / (dfVal + 0.5));
                 lexScore += idf * ((tf * (k1 + 1)) / (tf + k1 * (1 - b + b * (doc.len / Math.max(1, idx.avgLen)))));
@@ -639,12 +672,12 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
         const imp = clamp(Number(y.imp) || 2, 1, 5);
 
         const passesVec = qVec && vecSim >= (isManualSearch ? Math.max(0.24, ec.minSim - 0.1) : ec.minSim);
-        const passesLex = lexScore >= (isManualSearch ? 0.65 : 1.55) || (tagHits >= 1 && lexScore >= 0.9);
+        const passesLex = (focusHits>0 && (isManualSearch || N<=6 || lexScore>=0.65)) || lexScore >= (isManualSearch ? 0.65 : 1.55) || (tagHits >= 1 && lexScore >= 0.9);
         const passesWitnessPin = !isManualSearch && witnessMatch && (y.pin || (imp >= 4 && (lexScore >= 0.5 || vecSim >= ec.minSim - 0.06)));
 
         if (!passesVec && !passesLex && !passesWitnessPin) continue;
 
-        cands.push({ y, i, lexScore, vecSim, witnessMatch, locMatch, imp, tagHits });
+        cands.push({ y, i, lexScore, vecSim, witnessMatch, locMatch, imp, tagHits, focusHits });
     }
 
     if (!cands.length) return [];
@@ -659,7 +692,8 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
         const vr = vecRank.get(c);
         let score = 0;
         if (lr) score += 1.0 / (28 + lr);
-        if (vr) score += 1.85 / (22 + vr);
+        if (vr && c.vecSim >= (isManualSearch ? Math.max(0.24,ec.minSim-0.1) : ec.minSim)) score += 1.85 / (22 + vr);
+        score += Math.min(c.focusHits,4)*0.018 + Math.min(c.tagHits,3)*0.007;
         if (c.vecSim >= ec.minSim) score += (c.vecSim - ec.minSim) * 0.22;
         if (c.witnessMatch) score += 0.016;
         if (c.locMatch && c.imp >= 3) score += 0.008;
@@ -677,10 +711,10 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     let used = 0;
 
     for (const c of cands) {
-        const sig = String(c.y.s || '').slice(0, 44).toLowerCase();
+        const sig = memoryKey(c.y.s);
         if (seenSig.has(sig)) continue;
         const estLen = (c.y.s?.length || 0) + (c.y.q?.length || 0) + 52;
-        if (!isManualSearch && out.length > 0 && (used + estLen) > maxChars) continue;
+        if (!deferBudget && !isManualSearch && out.length > 0 && (used + estLen) > maxChars) continue;
         seenSig.add(sig);
         out.push({ ...c.y, _sim: c.vecSim, _lex: c.lexScore, _score: c.finalScore, _witnessMatch: c.witnessMatch });
         used += estLen;
@@ -736,19 +770,19 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
     const nameMatcher = buildCharacterNameMatcher(st, extraNames);
     const rawChat = Array.isArray(chat) ? chat : [];
     if (!rawChat.length) return [];
+    const excerpt=(text,max)=>text.length<=max ? text : text.slice(0,Math.floor(max*0.55))+' … '+text.slice(-Math.floor(max*0.45));
 
     const existingChatIdxs = new Set();
     const existingIds = new Set();
     const existingSigs = new Set();
-    const existingQuotes = new Set();
+    let coreIdx = -1;
     for (const a of existingArc || []) {
+        if (!activeArchiveEntry(a,rawChat,st)) continue;
         if (Number.isFinite(a?.chatIdx)) existingChatIdxs.add(a.chatIdx);
         if (a?.id) existingIds.add(String(a.id));
-        if (a?.s) existingSigs.add(String(a.s).slice(0, 42).toLowerCase());
-        if (a?.q && String(a.q).length >= 24) existingQuotes.add(String(a.q).slice(0, 48).toLowerCase());
+        if (a?.s && !Number.isInteger(a.chatIdx)) existingSigs.add(memoryKey(a.s));
     }
 
-    const npcs = (st?.ents || []).filter(e => e && !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
     const out = [];
     let lastKnownTime = '';
     let lastKnownLoc = '';
@@ -756,6 +790,8 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
 
     for (let rawIdx = 0; rawIdx < rawChat.length; rawIdx++) {
         const m = rawChat[rawIdx];
+        if (m && !m.is_system) coreIdx++;
+        if (st?.hwSkippedTurns?.some(([lo,hi])=>rawIdx>=lo && rawIdx<=hi)) continue;
         if (!isStoryMessageForArchive(m)) continue;
         if (m.extra?.hw_state?.time) lastKnownTime = m.extra.hw_state.time;
         if (m.extra?.hw_state?.loc) lastKnownLoc = m.extra.hw_state.loc;
@@ -772,34 +808,28 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
         if (existingChatIdxs.has(rawIdx) || existingIds.has(id)) continue;
 
         const narrTxt = sub(stripNarr(m.mes || '')).trim();
-        if (narrTxt.length < 35) continue;
+        if (!narrTxt) continue;
 
         const turnBlob = `${userTxt}\n${narrTxt}`;
-        const stHere = Array.isArray(m.extra?.hw_state?.here) ? m.extra.hw_state.here : [];
-        const who = stHere.length
-            ? stHere.slice(0, 6)
-            : npcs.filter(e => hasName(turnBlob, e.n)).map(e => e.n).slice(0, 6);
-
         const stateLogs = Array.isArray(m.extra?.hw_state?.log) ? m.extra.hw_state.log : [];
-        const matchedLog = stateLogs.find(x => x && (x.chatIdx === rawIdx || x.i === rawIdx)) || null;
+        const matchedLog = stateLogs.find(x=>x?.chatIdx===rawIdx && (!x.sourceHash || x.sourceHash===messageHash(m)))
+            || (!m.is_system && stateLogs.find(x=>x && !Number.isInteger(x.chatIdx) && x.i===coreIdx && x.t===m.extra.hw_state.time));
+        // Одно упоминание имени в тексте не подтверждает личного участия.
+        const who = Array.isArray(matchedLog?.who) ? matchedLog.who.slice() : [];
         const summary = (matchedLog && matchedLog.s)
             ? String(matchedLog.s).trim()
-            : `${userTxt ? `Игрок: ${userTxt.slice(0, 140)}. ` : ''}${narrTxt.replace(/\s+/g, ' ').slice(0, 260)}`;
+            : `${userTxt ? `Игрок: ${userTxt.slice(0, 140)}. ` : ''}${excerpt(narrTxt.replace(/\s+/g, ' '),650)}`;
 
         const liveQ = extractLiveQuoteFromTurn(userTxt, narrTxt, 260);
-        const sig = summary.slice(0, 42).toLowerCase();
-        const qSig = liveQ.length >= 24 ? liveQ.slice(0, 48).toLowerCase() : '';
-        if (existingSigs.has(sig) || (qSig && existingQuotes.has(qSig))) continue;
-        existingSigs.add(sig);
-        if (qSig) existingQuotes.add(qSig);
-
+        if (existingSigs.has(memoryKey(summary))) continue;
         const isHidden = !!m.is_system;
         out.push({
             id,
             t: m.extra?.hw_state?.time || lastKnownTime || '',
             i: null,
             chatIdx: rawIdx,
-            s: summary.slice(0, 500),
+            sourceHash: messageHash(m),
+            s: summary,
             q: liveQ,
             who,
             tags: sanitizeArchiveTags(matchedLog?.tags, { who, matcher: nameMatcher }),
@@ -808,7 +838,7 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
             loc: m.extra?.hw_state?.loc || lastKnownLoc || '',
             src: isHidden ? 'chat_hid' : 'chat',
             // Временное полное содержимое хода для качественной обработки техмоделью (не сохраняется в .jsonl)
-            _rawTurn: `${userTxt ? `ИГРОК: ${userTxt.slice(0, 350)}\n` : ''}СЦЕНА: ${narrTxt.slice(0, 850)}`,
+            _rawTurn: `${userTxt ? `ИГРОК: ${userTxt.slice(0, 350)}\n` : ''}СЦЕНА: ${excerpt(narrTxt,1050)}`,
         });
     }
     return out;
@@ -818,28 +848,27 @@ export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName
     const nameMatcher = buildCharacterNameMatcher(st, extraNames);
     if (!Array.isArray(mbEntries) || !mbEntries.length) return [];
     const existingIds = new Set((existingArc || []).map(x => String(x?.id || '')).filter(Boolean));
-    const existingSigs = new Set((existingArc || []).map(x => String(x?.s || '').slice(0, 42).toLowerCase()));
-    const npcs = (st?.ents || []).filter(e => e && !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
+    const existingSigs = new Set((existingArc || []).map(x => memoryKey(x?.s)));
     const out = [];
 
     for (const en of mbEntries) {
         const body = String(en?.body || '').trim();
         if (body.length < 25) continue;
-        const id = `arc_mb_${en.uid ?? hashArchiveText(en.title + body.slice(0, 60))}`;
-        const summary = `[${en.title}] ${body.slice(0, 460)}`;
-        const sig = summary.slice(0, 42).toLowerCase();
+        const id = `arc_mb_${hashArchiveText((en.book||"")+"|"+en.title+"|"+body)}`;
+        const summary = `[${en.title}] ${body}`;
+        const sig = memoryKey(summary);
         if (existingIds.has(id) || existingSigs.has(sig)) continue;
         existingIds.add(id);
         existingSigs.add(sig);
 
-        const who = npcs.filter(e => hasName(body, e.n)).map(e => e.n).slice(0, 8);
+        const who = [];
         const tags = sanitizeArchiveTags(en.keys, { who, matcher: nameMatcher });
         out.push({
             id,
             t: '',
             i: null,
-            s: summary.slice(0, 500),
-            q: body.length > 460 ? body.slice(460, 720).trim() : '',
+            s: summary,
+            q: '',
             who,
             tags,
             imp: 4,
@@ -892,23 +921,8 @@ export function upgradeLegacyArchiveEntries(arc, chat, st, { stripNarr, sub, has
     }
     const nameMatcher = buildCharacterNameMatcher(st, extraNames);
     const npcs = (st?.ents || []).filter(e => e && !e.p && (e.g === 'Characters' || e.g === 'Спутники и творения'));
-    const tokenSetOf = (txt) => new Set(tokenizeRuV3(sub(txt || '')));
-    const overlapRatio = (aSet, bSet) => {
-        if (!aSet.size || !bSet.size) return 0;
-        let hit = 0;
-        for (const t of aSet) if (bSet.has(t)) hit++;
-        return hit / Math.min(aSet.size, bSet.size);
-    };
-    const sameDayKey = (t) => String(t || '').slice(0, 10);
-    const parseMinDiff = (t1, t2) => {
-        if (!t1 || !t2) return Infinity;
-        const d1 = Date.parse(String(t1).replace(' ', 'T'));
-        const d2 = Date.parse(String(t2).replace(' ', 'T'));
-        if (!Number.isFinite(d1) || !Number.isFinite(d2)) return Infinity;
-        return Math.abs(d1 - d2) / 60000;
-    };
-
-    const chatTurns = [];
+    arc = arc.map(e => e && ({...e, who: Array.isArray(e.who) ? [...e.who] : []}));
+    const chatTurns = new Map();
     const rawChat = Array.isArray(chat) ? chat : [];
     let lastUser = '';
     for (let rawIdx = 0; rawIdx < rawChat.length; rawIdx++) {
@@ -919,51 +933,45 @@ export function upgradeLegacyArchiveEntries(arc, chat, st, { stripNarr, sub, has
         const uTxt = lastUser;
         lastUser = '';
         if (narr.length < 30) continue;
-        chatTurns.push({
+        chatTurns.set(rawIdx,{
             rawIdx,
             t: m.extra?.hw_state?.time || '',
             loc: m.extra?.hw_state?.loc || '',
             here: Array.isArray(m.extra?.hw_state?.here) ? m.extra.hw_state.here.slice(0, 8) : [],
             uTxt,
             narr,
-            toks: tokenSetOf(`${uTxt}\n${narr.slice(0, 900)}`),
+
         });
     }
 
     const isRichV3 = (e) => !!(e && ((e.q && String(e.q).trim().length >= 10) || (Array.isArray(e.tags) && e.tags.length > 0)));
 
     const richEntries = arc.filter(isRichV3);
-    const richMeta = richEntries.map(e => ({ e, toks: tokenSetOf(`${e.s || ''} ${e.q || ''}`), day: sameDayKey(e.t) }));
+    const richMeta = new Map();
+    const eventSig=e=>JSON.stringify([e.t||'',memoryKey(e.s)]);
+    for (const e of richEntries) {
+        const key=eventSig(e);
+        if (!richMeta.has(key)) richMeta.set(key,[]);
+        richMeta.get(key).push({e});
+    }
     const dropSet = new Set();
     const modifiedSet = new Set();
     let removedDups = 0;
 
     for (const entry of arc) {
         if (!entry || isRichV3(entry)) continue;
-        const eToks = tokenSetOf(entry.s || '');
-        const eDay = sameDayKey(entry.t);
+
         let dupOf = null;
-        for (const rm of richMeta) {
-            if (Number.isFinite(entry.chatIdx) && Number.isFinite(rm.e.chatIdx) && entry.chatIdx === rm.e.chatIdx) {
-                dupOf = rm.e; break;
-            }
-            const minDiff = parseMinDiff(entry.t, rm.e.t);
-            const ov = overlapRatio(eToks, rm.toks);
-            if (minDiff <= 3 && ov >= 0.36) { dupOf = rm.e; break; }
-            if ((!eDay || !rm.day || eDay === rm.day) && ov >= 0.62) { dupOf = rm.e; break; }
+        for (const rm of richMeta.get(eventSig(entry))||[]) {
+            if (entry.src==='mb' || entry.src==='prev_vol' || rm.e.src==='prev_vol' || rm.e.src==='mb') continue;
+            if (Number.isInteger(entry.chatIdx) && Number.isInteger(rm.e.chatIdx) && entry.chatIdx!==rm.e.chatIdx) continue;
+            if (entry.sourceHash && rm.e.sourceHash && entry.sourceHash!==rm.e.sourceHash) continue;
+            dupOf = rm.e;
+            break;
         }
         if (dupOf) {
             if (entry.pin && !dupOf.pin) { dupOf.pin = true; modifiedSet.add(dupOf); }
             if ((Number(entry.imp) || 2) > (Number(dupOf.imp) || 2)) { dupOf.imp = Number(entry.imp); modifiedSet.add(dupOf); }
-            if (Array.isArray(entry.who) && entry.who.length) {
-                const curWho = Array.isArray(dupOf.who) ? dupOf.who : [];
-                const curKeys = new Set(curWho.map(entityKey));
-                for (const w of entry.who) {
-                    const k = entityKey(w);
-                    if (k && !curKeys.has(k)) { curWho.push(w); curKeys.add(k); modifiedSet.add(dupOf); }
-                }
-                dupOf.who = curWho.slice(0, 8);
-            }
             dropSet.add(entry);
             removedDups++;
         }
@@ -991,45 +999,12 @@ export function upgradeLegacyArchiveEntries(arc, chat, st, { stripNarr, sub, has
         }
 
         const needsQuote = !String(entry.q || '').trim();
-        const needsWho = !Array.isArray(entry.who) || !entry.who.length;
-        if ((needsQuote || needsWho) && chatTurns.length) {
-            let bestTurn = null;
-            if (Number.isFinite(entry.chatIdx)) {
-                bestTurn = chatTurns.find(ct => ct.rawIdx === entry.chatIdx) || null;
-            }
-            if (!bestTurn) {
-                const eToks = tokenSetOf(entry.s || '');
-                let bestScore = 0;
-                for (const ct of chatTurns) {
-                    const mDiff = parseMinDiff(entry.t, ct.t);
-                    const ov = overlapRatio(eToks, ct.toks);
-                    const sc = ov + (mDiff <= 3 ? 0.35 : (mDiff <= 20 ? 0.15 : 0));
-                    if (sc > bestScore && ov >= 0.42) { bestScore = sc; bestTurn = ct; }
-                }
-            }
-            if (bestTurn) {
-                if (needsQuote) {
-                    const qNew = extractLiveQuoteFromTurn(bestTurn.uTxt, bestTurn.narr, 260);
-                    if (qNew) { entry.q = qNew; changed = true; }
-                }
-                if (needsWho) {
-                    const fromTurn = bestTurn.here.length
-                        ? bestTurn.here
-                        : npcs.filter(e => hasName(`${bestTurn.uTxt}\n${bestTurn.narr}`, e.n)).map(e => e.n);
-                    if (fromTurn.length) { entry.who = fromTurn.slice(0, 8); changed = true; }
-                }
-                if (!entry.loc && bestTurn.loc) { entry.loc = bestTurn.loc; changed = true; }
-                if (!Number.isFinite(entry.chatIdx)) { entry.chatIdx = bestTurn.rawIdx; }
-                entry._rawTurn = `${bestTurn.uTxt ? `ИГРОК: ${bestTurn.uTxt.slice(0, 350)}\n` : ''}СЦЕНА: ${bestTurn.narr.slice(0, 850)}`;
-            }
-        }
-
-        if (!Array.isArray(entry.who) || !entry.who.length) {
-            const blob = `${entry.s || ''}\n${entry.q || ''}`;
-            const foundWho = npcs.filter(e => hasName(blob, e.n)).map(e => e.n).slice(0, 8);
-            if (foundWho.length) {
-                entry.who = foundWho;
-                changed = true;
+        if (needsQuote && Number.isInteger(entry.chatIdx) && activeArchiveEntry(entry,rawChat,st)) {
+            const turn = chatTurns.get(entry.chatIdx);
+            if (turn) {
+                const quote = extractLiveQuoteFromTurn(turn.uTxt,turn.narr,260);
+                if (quote) { entry.q=quote; changed=true; }
+                if (!entry.loc && turn.loc) { entry.loc=turn.loc; changed=true; }
             }
         }
 

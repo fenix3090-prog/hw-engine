@@ -7,6 +7,7 @@ export function buildProfileBackup(settingsObj) {
     const copy = clone(settingsObj || {});
     const hasKey = !!copy.nanoKey;
     delete copy.nanoKey;
+    delete copy.embKey;
     return {
         format: BACKUP_FORMAT,
         version: '21.0',
@@ -50,6 +51,7 @@ export function applyProfileBackup(targetCfg, parsedSettings, options = { keepNa
     const prevGrim = Array.isArray(targetCfg.grimoire) ? clone(targetCfg.grimoire) : [];
     const incoming = clone(parsedSettings || {});
     delete incoming.nanoKey;
+    delete incoming.embKey;
     Object.assign(targetCfg, incoming);
     if (options.keepNanoKey && prevKey) targetCfg.nanoKey = prevKey;
     if (options.mergeGrimoire && Array.isArray(incoming.grimoire)) {

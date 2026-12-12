@@ -9,9 +9,15 @@ export const QUEST_STATUSES = [
 
 export function questStatusOf(ent) {
     if (ent?.qStatus && QUEST_STATUSES.some(s => s.id === ent.qStatus)) return ent.qStatus;
-    const raw = Object.values(ent?.a || {}).join(' ').toLowerCase();
-    if (/выполнен|завершен|завершён|сделано|успешно\s+закрыт/.test(raw)) return 'done';
-    if (/провален|отменен|отменён|сорван/.test(raw)) return 'failed';
+    // Не принимаем условия будущего выполнения или отдельные пункты списка за итог задания.
+    const fields = Object.entries(ent?.a||{});
+    const status = fields.filter(([k])=>/^(?:статус|состояние|итог|прогресс)(?: задания| квеста)?$/i.test(k));
+    for (const [k,v] of status.length ? status : fields) {
+        const raw=String(v??'').trim().toLowerCase().replace(/ё/g,'е');
+        if (/^(?:задача |квест |задание |договор |миссия )?(?:еще |пока )?не\s+(?:выполнен|завершен|сделан|закрыт)/.test(raw)) return 'active';
+        if (/^(?:задача |квест |задание |договор |миссия )?(?:успешно )?(?:выполнен|завершен|сделан|закрыт)(?:о|а|ы)?(?:$|[.!,:;\s—-])/.test(raw)) return 'done';
+        if (/^(?:задача |квест |задание |договор |миссия )?(?:провален|отменен|сорван)(?:о|а|ы)?(?:$|[.!,:;\s—-])/.test(raw)) return 'failed';
+    }
     return 'active';
 }
 
@@ -86,4 +92,24 @@ export function renderQuestHeadBadge(ent, st, { leftStr }) {
     const prog = steps.length ? ` ${steps.filter(s => s.done).length}/${steps.length}` : '';
     const due = ent.qDue ? ` · ${leftStr(st.time, ent.qDue)}` : '';
     return `<div class='hw-q-headrow'><span class='hw-q-badge q-${status}'><i class='fa-solid ${stObj.icon}'></i> ${esc(stObj.label)}${esc(prog)}${esc(due)}</span></div>`;
+}
+
+// Состояние из qStatus, qSteps и qDue хранится отдельно от e.a.
+export function questMemoryText(ents, query, compactLevel=0) {
+    const words=new Set((String(query||'').toLowerCase().match(/[а-яёa-z0-9]{4,}/g)||[]).map(w=>w.slice(0,4)));
+    const candidates=(ents||[]).filter(e=>e.g==='Quests').map((e,i)=>{
+        const status=questStatusOf(e);
+        const steps=extractQuestChecklist(e).filter(x=>x.src==='qSteps' && x.text);
+        const keywords=String(e.n+' '+steps.map(s=>s.text).join(' ')).toLowerCase().match(/[а-яёa-z0-9]{4,}/g)||[];
+        const relevant=keywords.some(w=>words.has(w.slice(0,4)));
+        const label=QUEST_STATUSES.find(x=>x.id===status)?.label||status;
+        const line='• '+e.n+' — '+label+(e.qDue && status==='active'?' · до '+e.qDue:'');
+        const open=steps.filter(x=>!x.done).slice(0,compactLevel>=2?1:3);
+        const done=steps.filter(x=>x.done).slice(-2);
+        const detail=status==='active'?[...done,...open].map(x=>(x.done?'✓ ':'○ ')+x.text.slice(0,150)):[];
+        return {line:[line,...detail].join(' · '),i,priority:(relevant?5:0)+(status==='active'?1:0)};
+    });
+    if(!candidates.length) return '';
+    const chosen=candidates.sort((a,b)=>b.priority-a.priority || b.i-a.i).slice(0,compactLevel>=2?6:12);
+    return '[ЗАДАНИЯ И ДОГОВОРЁННОСТИ. ✓ выполнено, ○ осталось. Закрытое не начинай заново.]\n'+chosen.map(x=>x.line).join('\n');
 }
