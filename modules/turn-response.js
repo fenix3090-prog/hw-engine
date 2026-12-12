@@ -89,28 +89,74 @@ function normalize(obj,depth=0){
     return p;
 }
 
-// Узкий набор исправлений без исполнения текста. Внутри строк запятые, скобки и разметка сохраняются.
-function decodeOne(src,start) {
+// Синтаксические исправления ограничены разделителями. Внутри строки служебная
+// пунктуация, в том числе запятые и квадратные скобки в названиях, остаётся текстом.
+function decodeOne(src,start,offset=0) {
     let i=start, steps=0;
-    const skip=()=>{
-        while(i<src.length){
-            if(/\s/.test(src[i])){i++;continue;}
-            if(src.startsWith('//',i)){const end=src.indexOf('\n',i+2);i=end<0?src.length:end+1;continue;}
-            if(src.startsWith('/*',i)){const end=src.indexOf('*/',i+2);if(end<0)invalid('оборван комментарий');i=end+2;continue;}
+    const space=c=>c!==undefined&&/[\s\u200B\u2060]/u.test(c);
+    const colon=c=>c===':'||c==='：';
+    const separator=c=>c!==undefined&&',;，；、'.includes(c);
+    const closing={'"':'"',"'":"'",'“':'”','‘':'’','«':'»','„':'“','＂':'＂'};
+    const quote=c=>Object.hasOwn(closing,c);
+    const wordChar=c=>c!==undefined&&/[\p{L}\d_.$+-]/u.test(c);
+    const position=(reason,at=i)=>{
+        const absolute=offset+Math.min(at,src.length);
+        const err=Object.assign(new Error(reason),{turnIssue:reason+' на позиции '+(absolute+1),turnIndex:absolute});
+        err.message=err.turnIssue;
+        throw err;
+    };
+    function after(pos){
+        while(pos<src.length){
+            if(space(src[pos])){pos++;continue;}
+            if(src.startsWith('//',pos)){const stop=src.indexOf('\n',pos+2);pos=stop<0?src.length:stop+1;continue;}
+            if(src.startsWith('/*',pos)){const stop=src.indexOf('*/',pos+2);if(stop<0)position('оборван комментарий',pos);pos=stop+2;continue;}
             break;
         }
-    };
-    const quote=c=>c==='"'||c==="'"||c==='“';
-    function string(key){
-        const open=src[i++], close=open==='“'?'”':open;
-        let result='';
+        return pos;
+    }
+    const skip=()=>{i=after(i);};
+    function keyAhead(at){
+        const open=src[at];
+        let k=at;
+        if(quote(open)){
+            const end=Math.min(src.length,at+512);
+            for(k=at+1;k<end;k++){
+                if(src[k]==='\\'){k++;continue;}
+                if(src[k]===closing[open])return colon(src[after(k+1)]);
+                if(src[k]==='\n')return false;
+            }
+            return false;
+        }
+        while(k<src.length&&k-at<512&&wordChar(src[k]))k++;
+        return k>at&&colon(src[after(k)]);
+    }
+    function string(key,arr=false) {
+        const open=src[i++], close=closing[open];
+        let result='',embedded=false;
         while(i<src.length){
             let ch=src[i++];
             if(ch===close){
-                let j=i;
-                while(j<src.length&&/\s/.test(src[j]))j++;
-                if(key || j===src.length || ',]}'.includes(src[j])||src.startsWith('//',j)||src.startsWith('/*',j)||
-                    (quote(src[j]) && src.slice(i,j).includes('\n'))|| (open==='“' && src[j]===':'))return result;
+                const j=after(i),next=src[j];
+                if(embedded){
+                    embedded=false;
+                }else if(key){
+                    if(colon(next))return result;
+                    if(next==null||separator(next)||next==='}'||next===']'||quote(next))position('пропущено двоеточие',j);
+                    embedded=true;
+                }else if(next==null||separator(next)||next==='}'||next===']'){
+                    return result;
+                }else if((!arr&&keyAhead(j)&&(i<j||quote(next))) || (arr&&i<j&&quote(next))){
+                    // Пропуск запятой между двумя независимо ограниченными значениями.
+                    return result;
+                }else if(next==='{'||next==='['||colon(next)){
+                    position('неоднозначная граница строки',j);
+                }else{
+                    // Вторую кавычку в «сказал "да", затем…» нельзя считать концом поля.
+                    // Не склеиваем следующее поле с повреждённым окончанием первого.
+                    if(!result || /[\s([{:—\-«]/u.test(result.at(-1)) || open==="'"&&/[\p{L}]/u.test(result.at(-1))&&/[\p{L}]/u.test(next)){
+                        if(open!=="'" || !/[\p{L}]/u.test(result.at(-1)||'') || !/[\p{L}]/u.test(next))embedded=true;
+                    }else position('неоднозначная граница строки',j);
+                }
             }
             if(ch==='\\'){
                 const next=src[i++];
@@ -121,43 +167,49 @@ function decodeOne(src,start) {
             }
             result+=ch;
         }
-        invalid('ответ оборвался внутри строки');
+        position('ответ оборвался внутри строки');
     }
     function word(){
         const pos=i;
-        while(i<src.length&&/[\p{L}\d_.$+-]/u.test(src[i]))i++;
-        if(i===pos)invalid('ошибка JSON на позиции '+(i+1));
+        while(i<src.length&&wordChar(src[i]))i++;
+        if(i===pos)position('ошибка JSON');
         return src.slice(pos,i);
     }
-    function read(depth){
+    function read(depth,fromArray=false){
         if(depth>60||++steps>50000)invalid('ответ слишком сложный');
         skip();
         const ch=src[i];
-        if(quote(ch))return string(false);
+        if(quote(ch))return string(false,fromArray);
         if(ch!=='['&&ch!=='{'){
-            if(ch==null)invalid('ответ оборвался до конца JSON');
+            if(ch==null)position('ответ оборвался до конца JSON');
             const w=word();
             if(/^(?:true|false|null|none)$/i.test(w))return /^true$/i.test(w)?true:/^false$/i.test(w)?false:null;
             if(/^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(w)&&Number.isFinite(Number(w)))return Number(w);
-            invalid('ошибка JSON на позиции '+i);
+            position('ошибка JSON',i-w.length);
         }
         const arr=ch==='[', close=arr?']':'}', out=arr?[]:{};
         i++;skip();
         while(src[i]!==close){
-            if(i>=src.length)invalid('ответ оборвался до конца JSON');
-            if(arr)out.push(read(depth+1));
+            if(i>=src.length)position('ответ оборвался до конца JSON');
+            if(arr)out.push(read(depth+1,true));
             else{
                 const key=quote(src[i])?string(true):word();
-                if(Object.hasOwn(out,key))invalid('два одинаковых ключа JSON');
-                skip();if(src[i++]!==':')invalid('пропущено двоеточие на позиции '+i);
+                if(Object.hasOwn(out,key))position('два одинаковых ключа JSON');
+                skip();if(!colon(src[i]))position('пропущено двоеточие');
+                i++;
                 Object.defineProperty(out,key,{enumerable:true,configurable:true,writable:true,value:read(depth+1)});
             }
             const pos=i;skip();
-            if(src[i]===','){i++;skip();}
-            else if(src[i]!==close){
-                if(i>=src.length)invalid('ответ оборвался до конца JSON');
-                if(!(arr&&src[i]==='{'||!arr&&quote(src[i])&&(i>pos||/[}\]]/.test(src[pos-1]))))
-                    invalid('нарушена структура JSON на позиции '+(i+1));
+            if(separator(src[i])){
+                i++;skip();
+                // Пропущенный элемент массива недопустим. В объекте лишняя запятая не меняет порядок полей.
+                if(!arr&&separator(src[i])&&keyAhead(after(i+1))){i++;skip();}
+            }else if(src[i]!==close){
+                if(i>=src.length)position('ответ оборвался до конца JSON');
+                const missing=arr
+                    ? src[i]==='{' || (quote(src[i]) && i>pos && quote(src[pos-1]))
+                    : keyAhead(i) && (i>pos || /[}\]"'”»’＂]/.test(src[pos-1]));
+                if(!missing)position('нарушена структура JSON');
             }
         }
         i++;
@@ -166,26 +218,44 @@ function decodeOne(src,start) {
     const value=read(0);
     return {value,end:i};
 }
+
+// Возвращаем только один завершённый ход. Номер ошибки привязан к исходной строке,
+// включая заголовок блока кода и удалённые из анализа служебные размышления.
 export function parseTurnResponse(raw,depth=0){
     if(depth>6)invalid('слишком много вложенных ответов');
     if(typeof raw!=='string')return normalize(raw,depth);
     if(raw.length>limit)invalid('слишком длинный ответ');
-    let body=raw.trim();
-    // Корректные JSON-строки пропускаем без правки и без замены текста внутри полей.
-    let parsed;
-    try{parsed=JSON.parse(body);}catch{}
-    if(parsed!==undefined)return normalize(parsed,depth);
-    body=body.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi,'').trim();
-    if(/^<(?:think|thinking|reasoning)>/i.test(body))invalid('ответ содержит только рассуждение');
-    const blocks=[...body.matchAll(/```[ \t]*(?:json|jsonc)?\s*([\s\S]*?)```/gi)].map(m=>m[1]).filter(x=>/[{[]/.test(x));
-    const sources=blocks.length?blocks:[body];
+    const start=raw.search(/\S/);
+    if(start<0)invalid('в ответе нет JSON с изменениями');
+    if(raw[start]==='"'){
+        let decoded;
+        try{decoded=JSON.parse(raw);}catch{}
+        if(typeof decoded==='string')return normalize(decoded,depth);
+    }
+    // Сначала разбираем весь объект. Это сохраняет теги и Markdown внутри строк.
+    if(raw[start]==='{'||raw[start]==='['){
+        let direct;
+        try{direct=decodeOne(raw,start);}catch(e){
+            if(raw[start]==='{'||! /^\[[\p{L} ]+\]\s*\{/u.test(raw.slice(start)))throw e;
+        }
+        if(direct&&!raw.slice(direct.end).trim())return normalize(direct.value,depth);
+    }
+    const body=raw.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi,s=>' '.repeat(s.length));
+    if(/^\s*<(?:think|thinking|reasoning)>/i.test(body))invalid('ответ содержит только рассуждение');
+    const blocks=[];
+    for(const m of body.matchAll(/```[ \t]*(?:jsonc?)?\s*([\s\S]*?)```/gi)){
+        if(!/[{[]/.test(m[1]))continue;
+        blocks.push({source:m[1],offset:m.index+m[0].length-3-m[1].length});
+        if(blocks.length>8)invalid('слишком много блоков JSON');
+    }
+    const sources=blocks.length?blocks:[{source:body,offset:0}];
     let best=null,last;
-    for(const source of sources.slice(0,8)){
+    for(const {source,offset} of sources){
         let at=source.search(/[{\[]/), count=0;
         if(at>=0&&source[at]==='['&&/^\[[\p{L} ]+\]\s*\{/u.test(source.slice(at)))at=source.indexOf('{',at);
-        while(at>=0 && count++<8){
-            let val;
-            try{val=decodeOne(source,at);}catch(e){if(best)throw e;last=e;break;}
+        while(at>=0){
+            if(++count>8)invalid('слишком много фрагментов JSON');
+            const val=decodeOne(source,at,offset);
             let candidate;
             try{candidate=normalize(val.value,depth);}catch(e){last=e;}
             if(candidate){

@@ -67,14 +67,14 @@ function guarded(action,signal) {
             .then(resolve,reject).finally(()=>signal.removeEventListener('abort',onAbort));
     });
 }
-export async function requestTech(c,{id,messages,limit,temperature,controller,parse,valid,compact,probe=false,timeoutMs=120000}) {
+export async function requestTech(c,{id,messages,limit,temperature,controller,parse,valid,compact,fallback,probe=false,timeoutMs=120000}) {
     const {signal}=controller;
     const service=c.ConnectionManagerRequestService;
     const profiles=c.extensionSettings?.connectionManager?.profiles;
     const route=id?'Технический профиль':'Основная модель';
     let timedOut=false;
     const timer=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
-    let extract=true;
+    let extract=true, alternate=false;
     const check=()=>{if(signal.aborted||!valid())throw aborted();};
     try {
         if(id&&typeof service?.sendRequest!=='function')throw failure('missing','Сервис профилей SillyTavern недоступен. Проверь Connection Manager');
@@ -103,7 +103,7 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                 try{return parse(text);}
                 catch(err){
                     const reason=err?.turnIssue||'не удалось разобрать изменения';
-                    throw failure('json','JSON учёта — '+reason+' (ответ '+text.length+' симв.). Изменения не применены.');
+                    throw failure('json',(alternate?'Резервный учёт (строки/JSON) — ':'JSON учёта — ')+reason+' (ответ '+text.length+' симв.). Изменения не применены.');
                 }
             }catch(err){
                 check();
@@ -112,6 +112,11 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                 if(e.kind==='limit'&&compact){
                     messages=compact();
                     limit=Math.min(limit,2048);
+                }else if((e.kind==='json'||e.kind==='truncated')&&fallback){
+                    messages=fallback();
+                    alternate=true;
+                    extract=false;
+                    temperature=0.1;
                 }else if((e.kind==='json'||e.kind==='truncated')&&compact){
                     messages=compact();
                     extract=false;

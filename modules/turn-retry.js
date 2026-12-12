@@ -1,0 +1,135 @@
+// Независимый повтор учёта. Повреждённый ответ не пересылается модели и не сливается с повтором.
+import {parseTurnResponse} from './turn-response.js';
+
+export function retryPrompt({cards,templates,rules,allowPowers,action,narrative}){
+    const system=[
+        'Ты ведёшь учёт совершившихся событий. Ответь без JSON. Каждая запись на отдельной строке без нумерации. Не цитируй эти инструкции. Первая строка HW-TURN, последняя END.',
+        'Обязательны TIME|ГГГГ-ММ-ДД ЧЧ:ММ (новое время по длительности действия) и LOG|итог одним предложением.',
+        'Между ними по необходимости используй следующие строки. Не подставляй заглушки и не удаляй данные. Имена и поля переписывай точно.',
+        'LOC|новый адрес героя',
+        'HERE|имена находящихся рядом NPC через ; (либо -, если герой один)',
+        'NEW|группа|имя новой карточки',
+        'SET|имя карточки|поле|полное новое значение с накопленными фактами, числами и метками ||',
+        'KNOW|имя NPC|новый известный ему факт',
+        'WHO|имена очевидцев через ;',
+        'TIMER|ГГГГ-ММ-ДД ЧЧ:ММ|название срока|описание',
+        allowPowers?'GRIM|подтип|название нового магического эффекта|его описание':'Не добавляй силы и магические эффекты.',
+        'Для новых карточек укажи NEW перед SET. Руны, установки и печати являются эффектами. В Предметы заноси только физические вещи. Сохрани характер персонажей, не повышай доверие за вежливость.',
+        'Доступные группы и поля',
+        ...templates.map(t=>t.target_group+' → '+(t.attributes||[]).map(a=>a.name).join(', ')),
+        rules||''
+    ].filter(Boolean).join('\n');
+    const user=[cards,'ХОД ИГРОКА',action||'(нет)','ОТВЕТ РАССКАЗЧИКА',narrative,
+        'Верни только строки от HW-TURN до END без Markdown. Не пропусти TIME и LOG.'].join('\n');
+    return {system,user};
+}
+function fail(reason){
+    throw Object.assign(new Error(reason),{turnIssue:reason});
+}
+
+export function parseTurnRetry(raw,{st,templates,parseT,allowPowers}){
+    if(typeof raw!=='string')return parseTurnResponse(raw);
+    if(raw.length>384000)fail('слишком длинный ответ');
+    const body=raw.trim().replace(/^(?:<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*)+/i,'')
+        .replace(/^```(?:txt|text)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i,'$1').trim();
+    // Некоторые профили принудительно возвращают JSON и на второй запрос.
+    if(!/^HW-TURN\b/i.test(body)){
+        if(/^(?:HW-TURN|END)\s*$|^(?:TIME|LOG|SET|NEW|LOC|KNOW|HERE|GRIM|WHO|TIMER)\s*\|/im.test(body))
+            fail('пропущен заголовок повторного ответа');
+        return parseTurnResponse(raw);
+    }
+    const lines=body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    if(lines.length>512)fail('слишком много строк учёта');
+    if(lines.shift()!=='HW-TURN'||lines.pop()!=='END')fail('оборван повторный ответ');
+    const p={}, created=new Map(), fields=new Map(), seen=new Set(), timers=new Set();
+    const groups=new Set(templates.map(t=>t.target_group));
+    const key=x=>x.toLowerCase().replace(/ё/g,'е');
+    const cards=st.ents.map(e=>({name:e.n,group:e.g,hero:e.p}));
+    function resolve(name,person=false){
+        const id=key(name);
+        let matches=cards.filter(e=>key(e.name)===id);
+        if(!matches.length)matches=cards.filter(e=>key(e.name.split(/\s+[—–-]\s+/)[0])===id);
+        if(matches.length!==1)fail('нет однозначного совпадения с именем карточки');
+        const e=matches[0];
+        if(person&&(e.hero||!['Characters','Спутники и творения'].includes(e.group)))fail('ожидалось имя NPC');
+        return e.name;
+    }
+    const list=value=>value==='-'?[]:[...new Set(value.split(';').map(x=>resolve(x.trim(),true)))];
+    function date(value){
+        if(!/^\d{1,4}-\d\d-\d\d \d\d:\d\d$/.test(value)||!parseT(value))fail('неверная дата или время');
+        return value;
+    }
+    const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
+    const records=lines.map((row,i)=>{
+        const parts=row.split('|');
+        const op=parts.shift().trim(), size=sizes.get(op);
+        const bad=()=>fail('неверная запись в строке '+(i+2));
+        if(!size||parts.length<size)bad();
+        // В последнем текстовом поле могут быть ||, кавычки, JSON-подобные метки и запятые.
+        if(parts.length>size&&!['LOG','LOC','SET','KNOW','GRIM','TIMER'].includes(op))bad();
+        const args=[...parts.slice(0,size-1),parts.slice(size-1).join('|')].map(v=>v.trim());
+        if(args.some(v=>!v)||size===1&&seen.has(op))bad();
+        seen.add(op);
+        return {op,args,bad};
+    });
+    // В списке очевидцев может встретиться имя, объявленное ниже на том же ходе.
+    for(const {op,args:[a,b],bad} of records){
+        if(op!=='NEW')continue;
+        if(!groups.has(a)||cards.some(x=>key(x.name)===key(b)||key(x.name.split(/\s+[—–-]\s+/)[0])===key(b)))bad();
+        const entry={name:b,group:a,attributes:{}};
+        cards.push(entry);
+        created.set(b,entry);
+    }
+    for(const {op,args:[a,b,c],bad} of records){
+        switch(op){
+            case 'TIME': p.time=date(a);break;
+            case 'LOG': p.log=a;break;
+            case 'LOC': p.loc=a;break;
+            case 'HERE': p.present=list(a);break;
+            case 'WHO': p.log_who=list(a);break;
+            case 'NEW': break;
+            case 'SET':{
+                const name=resolve(a);
+                if(!fields.has(name))fields.set(name,new Map());
+                const attrs=fields.get(name);
+                if([...attrs.keys()].some(x=>key(x)===key(b)))bad();
+                attrs.set(b,c);
+                break;
+            }
+            case 'KNOW': (p.npc_knows??=[]).push({who:resolve(a,true),fact:b});break;
+            case 'GRIM':
+                if(!allowPowers)bad();
+                (p.grimoire_add??=[]).push({sub:a,name:b,full:c});break;
+            case 'TIMER':
+                if(timers.has(key(b)))bad();
+                timers.add(key(b));
+                (p.timers??={set:[]}).set.push({until:date(a),name:b,note:c});break;
+        }
+    }
+    if(!p.time||!p.log)fail('в повторе отсутствует время или итог хода');
+    if(parseT(st.time)&&parseT(p.time)<=parseT(st.time))fail('время в повторе не продвинулось');
+    if(p.timers?.set.some(t=>parseT(t.until)<=parseT(p.time)))fail('срок в повторе уже истёк');
+    const changes=[];
+    for(const [name,attrs] of fields){
+        const values=Object.fromEntries(attrs);
+        if(created.has(name))created.get(name).attributes=values;
+        else changes.push([name,values]);
+    }
+    if(changes.length)p.set=Object.fromEntries(changes);
+    if(created.size)p.create=[...created.values()];
+    return parseTurnResponse(p);
+}
+
+
+// Храним только окружение ошибки на текущем ходе. В логи и снимок игры фрагмент не входит.
+export function issueSnapshot(raw,error,mode){
+    const info={mode,reason:error?.turnIssue||'не удалось прочитать изменения',length:raw.length};
+    const pos=error?.turnIndex;
+    if(!Number.isInteger(pos)||pos<0||pos>raw.length||raw.length>384000)return info;
+    const visible=raw.replace(/<(think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi,x=>' '.repeat(x.length));
+    const a=visible.slice(Math.max(0,pos-60),pos),b=visible.slice(pos,pos+61);
+    const mask=s=>s.replace(/[\p{L}\p{N}\p{M}]+/gu,'•');
+    info.masked=mask(a)+'⟶'+mask(b);
+    info.snippet=a+'⟶'+b;
+    return info;
+}
