@@ -569,12 +569,15 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     const fc = Array.isArray(fullChat) && fullChat.length ? fullChat : (Array.isArray(list) ? list : []);
     const fullLen = fc.length;
 
-    // Индексы последних 6 НЕ скрытых сообщений в полном массиве чата — только их исключаем,
-    // чтобы скрытые через /hide (STMemoryBooks) старые сообщения ВСЕГДА участвовали в поиске!
+    // Исключаем последние 16 НЕ скрытых сообщений из автоподгрузки Архива v3,
+    // чтобы движок не дублировал сцены, которые и так уже видны рассказчику в текущем чате
+    // (и не провоцировал «зацикливание» сюжета с повторным знакомством при возвращении к NPC).
+    // Скрытые через /hide (STMemoryBooks) старые сообщения при этом ВСЕГДА участвуют в поиске!
+    const RECENT_VISIBLE_SKIP = 16;
     const lastVisibleChatIdxs = new Set();
     if (!isManualSearch && fullLen > 0) {
         let foundVis = 0;
-        for (let k = fullLen - 1; k >= 0 && foundVis < 6; k--) {
+        for (let k = fullLen - 1; k >= 0 && foundVis < RECENT_VISIBLE_SKIP; k--) {
             const m = fc[k];
             if (m && !m.is_system) {
                 lastVisibleChatIdxs.add(k);
@@ -582,7 +585,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
             }
         }
     }
-    const recentCutoff = isManualSearch ? Infinity : Math.max(0, core.length - 6);
+    const recentCutoff = isManualSearch ? Infinity : Math.max(0, core.length - RECENT_VISIBLE_SKIP);
 
     const qStr = String(queryText || '').trim() || buildSceneArchiveQuery(core, st, { stripNarr, sub });
     if (!qStr) return [];
@@ -720,10 +723,10 @@ export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
 
     const blocks = [];
     if (sharedLines.length) {
-        blocks.push('[АРХИВ ПАМЯТИ v3 — события прошлого, которые ПОМНЯТ присутствующие участники сцены. Это БЫЛО; опирайся естественно, не пересказывая механически:]\n' + sharedLines.join('\n'));
+        blocks.push('[АРХИВ ПАМЯТИ v3 — УЖЕ ЗАВЕРШЁННЫЕ события прошлого, которые ПОМНЯТ присутствующие участники сцены. СТРОГИЙ АНТИ-ОТКАТ: это свершившаяся предыстория, а НЕ текущая сцена; запрещено заново разыгрывать знакомство, повторять пройденные переговоры или откатывать сюжет к этим моментам — последние сообщения чата всегда главнее:]\n' + sharedLines.join('\n'));
     }
     if (heroOnlyLines.length) {
-        blocks.push('[ЛИЧНЫЕ ВОСПОМИНАНИЯ {{user}} ИЗ АРХИВА v3 — присутствующие сейчас NPC НЕ были свидетелями этих событий (строгий анти-метагейминг: помнит только {{user}}, остальные NPC этого НЕ знают):]\n' + heroOnlyLines.join('\n'));
+        blocks.push('[ЛИЧНЫЕ ВОСПОМИНАНИЯ {{user}} ИЗ АРХИВА v3 — завершённые события прошлого, свидетелями которых присутствующие сейчас NPC НЕ были (строгий анти-метагейминг: помнит только {{user}}, остальные NPC этого НЕ знают; не откатывай к ним сюжет):]\n' + heroOnlyLines.join('\n'));
     }
     return sub('\n' + blocks.join('\n\n'));
 }
