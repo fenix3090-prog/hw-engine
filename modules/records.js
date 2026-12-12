@@ -49,15 +49,22 @@ export function recoverCard(e,templateGroup) {
 
 // Поля владельца или общее упоминание книги в описании не делают вещь документом.
 const documentWords=/(?:^|[^\p{L}\p{N}])(?:книг[аиуеой]?|записка|записки|записок|запись|записи|записей|список|списк[аиу]|списков|перечень|реестр|письм[оа]|дневник|свиток|документ[аы]?|журнал|трактат|договор|контракт|бумаг[аи]|манускрипт|рукопись|указ|грамот[аы]|архив|отч[её]т|заметк[аи]|послание|расписка|пергамент|фолиант|летопись|тетрадь|блокнот|гримуар|рецепт|черт[её]ж|карта)(?![\p{L}\p{N}])/iu;
+export function isBookSchema(fields) {
+    const names=fields.map(k=>String(k||'').trim().toLowerCase());
+    return names.includes('автор или источник') && names.includes('краткое описание содержимого') &&
+        (names.includes('название') || names.includes('полное описание'));
+}
 export function isDocumentTemplate(t) {
     const title=String(t?.title||'').trim();
-    return documentWords.test(title) && !/персонаж|локаци|местност|спутник|творени|задани|квест|монстр|питомец|магазин|лавка|библиотек|важны[ей] предмет|(?:^|\s)npc(?:$|\s)/i.test(title);
+    const byFields=isBookSchema(t?.attributes?.map(a=>a?.name||'')||[]);
+    return byFields || documentWords.test(title) && !/персонаж|локаци|местност|спутник|творени|задани|квест|монстр|питомец|магазин|лавка|библиотек|важны[ей] предмет|(?:^|\s)npc(?:$|\s)/i.test(title);
 }
 export function importantTemplate(t) {
     return /^(?:важны[ей] предмет[ы]?|предмет\s*\/\s*артефакт|предметы?$|артефакт$)/i.test(String(t?.title||'').trim());
 }
 export function isDocumentRecord(n,attrs={}) {
     if(matter.test(n)&&!documentWords.test(n))return false;
+    if(/^описание и свойства\s*:/i.test(value(attrs?.Название))&&!documentWords.test(n))return false;
     return documentWords.test(n) || Object.entries(attrs||{}).some(([k,v])=>value(v)&&/^(?:автор (?:книги|записки)|тип документа|текст (?:письма|записки|документа)|страницы|список записей|главы|содержание (?:книги|списка))$/i.test(k));
 }
 export function selectItemTemplate(templates,n,attrs,proposed) {
@@ -68,5 +75,5 @@ export function selectItemTemplate(templates,n,attrs,proposed) {
         const paper=templates.find(isDocumentTemplate);
         if(paper)return paper;
     }
-    return templates.find(importantTemplate)||templates.find(t=>!isDocumentTemplate(t))||templates[0];
+    return templates.find(t=>importantTemplate(t)&&!isDocumentTemplate(t))||templates.find(t=>!isDocumentTemplate(t))||templates[0];
 }

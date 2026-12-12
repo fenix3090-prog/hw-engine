@@ -21,7 +21,7 @@ function explain(e) {
     return failure('other','Ошибка запроса. Проверь подключение и модель в профиле',code);
 }
 function contentOf(value,depth=0) {
-    if(depth>7 || value==null)return '';
+    if(depth>9 || value==null)return '';
     if(typeof value==='string')return value.trim();
     if(Array.isArray(value))return value.filter(x=>!/reasoning|thinking/i.test(x?.type||'')).map(x=>contentOf(x,depth+1)).join('').trim();
     if(typeof value!=='object')return '';
@@ -32,7 +32,13 @@ function contentOf(value,depth=0) {
     const choice=value.choices?.[0];
     if(['length','max_tokens'].includes(value.finish_reason||value.stop_reason||choice?.finish_reason))
         throw failure('truncated','Ответ оборвался на лимите вывода. Увеличь лимит ответа технической модели');
-    for(const v of [value.content,choice?.message,choice?.text,value.output_text,value.text?.value,value.text,value.message?.content,
+    const args=choice?.message?.tool_calls?.[0]?.function?.arguments??choice?.message?.function_call?.arguments??value.function_call?.arguments;
+    const structured=choice?.message?.parsed??value.parsed??args;
+    if(structured!=null)return typeof structured==='string'?structured:JSON.stringify(structured);
+    if(Object.hasOwn(value,'set')||Object.hasOwn(value,'create')||Object.hasOwn(value,'patch')||Object.hasOwn(value,'hw_patch')||
+        typeof value.log==='string'||typeof value.time==='string' && /^\d{1,4}-\d/.test(value.time)||
+        Array.isArray(value.present)||Array.isArray(value.insights)||Array.isArray(value.grimoire_add))return JSON.stringify(value);
+    for(const v of [value.content,choice?.message,choice?.text,choice?.delta?.content,value.output_text,value.text?.value,value.text,value.message?.content,
         value.data,value.output,value.candidates?.[0]?.content?.parts,value.parts,value.result,value.response]){
         const out=contentOf(v,depth+1);
         if(out)return out;
@@ -82,10 +88,23 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                     ?service.sendRequest(id,input,limit,{stream:false,extractData:extract,includePreset:false,includeInstruct:false,signal},temperature==null?{}:{temperature})
                     :c.generateRaw({prompt:input,responseLength:limit,signal});},signal);
                 check();
-                const text=readTechResponse(r);
+                let response=r;
+                if(typeof Response!=='undefined' && r instanceof Response){
+                    if(!r.ok)throw explain({status:r.status});
+                    response=await guarded(()=>r.text(),signal);
+                    try{
+                        const obj=JSON.parse(response);
+                        if(obj && typeof obj==='object' && ('content' in obj||'choices' in obj||'candidates' in obj||'data' in obj||'output' in obj||'error' in obj))response=obj;
+                    }catch{}
+                    check();
+                }
+                const text=readTechResponse(response);
                 if(!parse)return text;
                 try{return parse(text);}
-                catch{throw failure('json','Модель не вернула корректный JSON для учёта. Повтори обновление карточек');}
+                catch(err){
+                    const reason=err?.turnIssue||'не удалось разобрать изменения';
+                    throw failure('json','JSON учёта — '+reason+' (ответ '+text.length+' симв.). Изменения не применены.');
+                }
             }catch(err){
                 check();
                 const e=explain(err);
@@ -93,6 +112,10 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                 if(e.kind==='limit'&&compact){
                     messages=compact();
                     limit=Math.min(limit,2048);
+                }else if((e.kind==='json'||e.kind==='truncated')&&compact){
+                    messages=compact();
+                    extract=false;
+                    messages=messages.map(m=>m.role==='user'?{...m,content:m.content+'\nТолько короткий JSON без Markdown, анализа и вступления. Пропускай пустые блоки. set — объект по именам, create — массив. Обязательно дай log и время. Закрой все скобки.'}:m);
                 }else if(e.kind==='json'){
                     messages=messages.map(m=>m.role==='user'?{...m,content:m.content+'\nВерни один JSON-объект без Markdown и пояснений.'}:m);
                 }else if(e.kind==='temperature'&&id)temperature=null;
