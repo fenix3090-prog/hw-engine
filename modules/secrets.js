@@ -1,4 +1,5 @@
 // HW Engine v20.6 — Журнал тайн и дедукции (Secrets Ledger) с интеграцией в анти-метагейминг
+import {sceneScorer} from './memory-context.js';
 import { esc, firstWord } from './utils.js';
 
 export const SECRET_STATUSES = [
@@ -12,16 +13,21 @@ export function ensureSecrets(st) {
     return st.secrets;
 }
 
-export function secretsPromptForNarrator(st) {
+export function secretsPromptForNarrator(st,query='',level=0) {
     const list = ensureSecrets(st);
     if (!list.length) return '';
     const lines = ['[ЖУРНАЛ ТАЙН И ОСВЕДОМЛЁННОСТИ — СТРОГО СОБЛЮДАЙ КТО ЗНАЕТ КАЖДУЮ ТАЙНУ]'];
-    for (const s of list.slice(0, 14)) {
+    const score=sceneScorer(query);
+    const here=new Set(st.here||[]);
+    const relevant=list.map((s,i)=>({s,i,rank:score(s.title+' '+s.desc+' '+(s.clues||[]).join(' '))*3+
+        ([...(s.knowers||[]),...(s.suspects||[])].some(n=>here.has(n))?4:0)+(s.status==='hidden'?1:0)}))
+        .sort((a,b)=>b.rank-a.rank||b.i-a.i).slice(0,[14,10,5,3][level]);
+    for (const {s} of relevant) {
         const stObj = SECRET_STATUSES.find(x => x.id === s.status) || SECRET_STATUSES[0];
         const kn = (s.knowers || []).length ? `знают: ${s.knowers.join(', ')}` : 'знает только {{user}}';
         const sp = (s.suspects || []).length ? `; подозревают: ${s.suspects.join(', ')}` : '';
-        const cl = (s.clues || []).length ? ` | Улики: ${s.clues.join('; ')}` : '';
-        lines.push(`• «${s.title}» [${stObj.label}] (${kn}${sp}) — ${s.desc || ''}${cl}`);
+        const cl = level<2 && (s.clues || []).length ? ` | Улики: ${s.clues.join('; ')}` : '';
+        lines.push(`• «${s.title}» [${stObj.label}] (${kn}${sp}) — ${level>=2 ? String(s.desc||'').slice(0,160) : s.desc || ''}${cl}`);
     }
     return lines.join('\n');
 }

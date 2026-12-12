@@ -1,10 +1,11 @@
 // HW Engine v20.6 — Перенос мира в «Том 2» (с метаданными SillyTavern/расширений) и Оптимизатор веса чата
+import {detachStory,validateStory,viewStory} from './story.js';
 import { hashArchiveText, activeArchiveEntry } from './archive-v3.js';
 import { esc, clone } from './utils.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 const SKIP_EXT_META_KEYS = new Set([
-    'chat_id', 'integrity', 'tainted', 'timedWorldInfo',
+    'hw_story','hw_play','hw_volume','main_chat','stmembooks','stmemorybooks','memory_books','chat_id', 'integrity', 'tainted', 'timedWorldInfo',
     'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache',
     'hw_bgs', 'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
     'note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role',
@@ -19,7 +20,7 @@ export function collectExternalMetaKeys(chatMetadata) {
 export function detachArchiveForTransfer(entries, volTag = '') {
     if (!Array.isArray(entries)) return [];
     return entries.filter(x => x && String(x.s || '').trim()).map((x, idx) => {
-        const { _rawTurn, sourceHash, ...rec } = clone(x);
+        const { _rawTurn, sourceHash, userHash, userIdx, ...rec } = clone(x);
         const origId=String(rec.id||'');
         if (!origId || (rec.src!=='prev_vol' && rec.src!=='mb')) {
             rec.id='arc_pv_'+hashArchiveText(JSON.stringify([origId||idx,rec.t,rec.s,rec.q,rec.loc]));
@@ -39,12 +40,17 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     const cleanSt = clone(st);
     // В другом томе номера и подписи локальных сообщений больше не действуют.
     const detachPersonal = items => (items||[]).filter(e=>activeArchiveEntry(e,ctx.chat,st)).map(e=>{
-        delete e.sourceHash; delete e.chatIdx; return e;
+        delete e.sourceHash; delete e.chatIdx; delete e.userHash;delete e.userIdx; return e;
     });
     if (Array.isArray(cleanSt.anchors)) cleanSt.anchors=detachPersonal(cleanSt.anchors);
     for(const ent of cleanSt.ents||[]) if (Array.isArray(ent.mem)) ent.mem=detachPersonal(ent.mem);
     delete cleanSt.hwSkippedTurns;
     cleanSt.log = detachArchiveForTransfer((cleanSt.log||[]).filter(x=>activeArchiveEntry(x,ctx.chat,st)));
+    const vol=Number(md.hw_volume)||((ctx.chat||[]).slice(0,3).some(m=>/\[ТОМ 2/i.test(m?.mes))||arcRaw.some(x=>x.src==='prev_vol')?2:1);
+    const view=viewStory(md,st,ctx.chat);
+    if(view.invalid.length)for(const e of cleanSt.ents)if(Array.isArray(e.knows))e.knows=e.knows.filter(x=>view.accepted(e,x));
+    const history=detachStory(md,cleanSt,ctx.chat,vol);
+    const historyGz=await compressJsonObj(history);
     const stGz = await compressJsonObj(cleanSt);
 
     const prologueCount = Math.max(0, Math.min(20, Number.isFinite(Number(opts.prologueCount)) ? Math.floor(Number(opts.prologueCount)) : 6));
@@ -79,13 +85,16 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
 
     return {
         format: 'hw-engine-volume',
-        version: '22.6',
+        version: '23.0',
         exportedAt: new Date().toISOString(),
         sourceChat: String(ctx?.getCurrentChatId?.() || ''),
         charName: String(ctx?.characters?.[ctx?.characterId]?.name || ''),
         gameTime: String(st?.time || ''),
         loc: String(st?.loc || ''),
         hw: {
+            hw_volume:vol+1,
+            hw_play:clone(md.hw_play||{}),
+            hw_story_gz:historyGz||undefined,hw_story:historyGz?undefined:history,
             gzState: stGz || undefined,
             state: stGz ? undefined : cleanSt,
             hw_img: clone(md.hw_img || {}),
@@ -127,6 +136,10 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     const st = pkg.hw.gzState ? await decompressJsonObj(pkg.hw.gzState) : clone(pkg.hw.state);
     if (!st || !Array.isArray(st.ents)) throw new Error('В файле тома повреждено состояние мира');
 
+    const story = pkg.hw.hw_story_gz ? await decompressJsonObj(pkg.hw.hw_story_gz) : clone(pkg.hw.hw_story);
+    if(pkg.hw.hw_story_gz&&!story)throw Error('Повреждена история тома');
+    validateStory(story,st.hwHead);
+    const volume=Number.isInteger(pkg.hw.hw_volume)&&pkg.hw.hw_volume>1?pkg.hw.hw_volume:2;
     let importedArc = pkg.hw.hw_arc ?? [];
     if (pkg.hw.hw_arc_gz) importedArc = await decompressJsonObj(pkg.hw.hw_arc_gz);
     if (!Array.isArray(importedArc) || importedArc.some(e=>typeof e?.s!=='string')) {
@@ -140,6 +153,9 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     if (current().chatMetadata!==ctx.chatMetadata || current().chat!==ctx.chat)
         throw new Error('Чат сменился. Перенос отменён.');
     const md = ctx.chatMetadata = ctx.chatMetadata || {};
+    md.hw_story=story||{version:1,nodes:{}};
+    md.hw_volume=volume;
+    if(pkg.hw.hw_play)md.hw_play=clone(pkg.hw.hw_play);
     md.hw_init = st;
     if (pkg.hw.hw_img) md.hw_img = clone(pkg.hw.hw_img);
     if (pkg.hw.hw_img_hist) md.hw_img_hist = clone(pkg.hw.hw_img_hist);
@@ -157,6 +173,8 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     let restoredExtCount = 0;
     if (opts.applyStMeta !== false && pkg.stMeta && typeof pkg.stMeta === 'object') {
         for (const [k, v] of Object.entries(pkg.stMeta)) {
+            if(!['world_info','memory','summary','note_prompt','note_interval','note_position','note_depth','note_role'].includes(k))continue;
+            if(k==='world_info' && md.world_info && md.world_info!==v)continue;
             md[k] = clone(v);
             restoredExtCount++;
         }
@@ -183,7 +201,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
         delete chat[lastAiIdx].extra.hw_sugs;
     }
     if (prologueUsed) {
-        const recapText = `[ТОМ 2 — ПРОДОЛЖЕНИЕ ИСТОРИИ (${pkg.gameTime || st.time}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
+        const recapText = `[ТОМ ${volume} — ПРОДОЛЖЕНИЕ ИСТОРИИ (${pkg.gameTime || st.time}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
             + pkg.prologue.map(p => (p.is_user ? `> **${p.name || 'Герой'}:** ${p.text}` : p.text)).join('\n\n---\n\n');
         chat[lastAiIdx].mes = recapText;
         chat[lastAiIdx].extra = chat[lastAiIdx].extra || {};

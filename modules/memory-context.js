@@ -3,7 +3,7 @@ import { estimateTokens, ruStem, clamp } from './utils.js';
 
 export const memoryKey = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase();
 const stop = new Set('или или как для мне нас вас уже тут был были было что кто когда где ещё его она они это этот есть только все про при чтобы потом после свои сейчас'.split(' '));
-function terms(text) {
+export function terms(text) {
     return new Set((memoryKey(text).match(/[а-яёa-z0-9]{3,}/g) || []).filter(w => !stop.has(w)).map(ruStem));
 }
 export function sceneScorer(query) {
@@ -45,7 +45,7 @@ export function selectMemory({ st, history, recall, query, limit, stamp, sub, st
         const line = prefix + s;
         const quote = a.q && !s.includes(a.q) ? ' | Цитата: ' + sub(a.q) : '';
         const rank = priority + score(s + ' ' + (a.tags || []).join(' ')) * 2 + (a.pin ? 10 : 0) + (Number(a.imp)||0);
-        rows.push({kind, date: String(date || ''), line, prefix, quote, rank, key:memoryKey(s), seq:rows.length});
+        rows.push({kind, bookText:a.origin?s:'',date: String(date || ''), line, prefix, quote, rank, key:memoryKey(s), seq:rows.length});
     }
     const days = history ? (st.days || []) : [];
     const periods = history ? (st.sum || []) : [];
@@ -53,7 +53,7 @@ export function selectMemory({ st, history, recall, query, limit, stamp, sub, st
     periods.forEach((a,i)=>add('sum', a, a.b, stamp(a.a)+' — '+stamp(a.b), i===periods.length-1 ? 12 : 1));
     (history?.logs || []).forEach((a,i,arr)=>add('log', a, a.t, stamp(a.t), 4+Math.max(0,8-(arr.length-i))));
     for (const a of recall) {
-        add('archive', a, a.t, (a.t ? stamp(a.t) : a.src==='mb' ? 'Книга' : 'Архив') +
+        add('archive', a, a.t, (a.t ? stamp(a.t) : a.src==='mb' ? a.origin || 'Книга' : 'Архив') +
             (a.who?.length ? '' : ' · знания NPC не подтверждены'), 10 + Math.min(16, 95*(a._score||0)));
     }
     rows.sort((a,b)=>b.rank-a.rank || b.seq-a.seq);

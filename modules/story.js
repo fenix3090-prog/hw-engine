@@ -1,0 +1,224 @@
+// История мира хранится в метаданных чата один раз. Снимки содержат только ID вершины.
+// Узлы альтернативных ответов не удаляются, запрос идёт по цепочке активного снимка.
+import {hashArchiveText,messageHash} from './archive-v3.js';
+import {memoryKey,sceneScorer} from './memory-context.js';
+import {clamp,firstWord,estimateTokens} from './utils.js';
+
+export const playDefaults = Object.freeze({auto:true, compact:true, strict:true, pace:'normal', director:'low',
+    booksMode:'auto', booksAuto:true, books:[], excludeBooks:[], globalBooks:false, intent:'local', repeats:true, rules:true});
+export function preferences(md){
+    const o={...playDefaults,...md?.hw_play};
+    for(const k of ['books','excludeBooks'])o[k]=Array.isArray(o[k])?o[k].filter(x=>typeof x==='string'):[];
+    return o;
+}
+const txt=(s,n=240)=>typeof s==='string' ? s.replace(/\s+/g,' ').trim().slice(0,n) : '';
+const short=v=>{ const x=String(v??'').trim();return x.length>420?x.slice(0,200)+' […] '+x.slice(-180):x; };
+const list=v=>Array.isArray(v)?v:[];
+export const types={change:'Изменение',belief:'Мнение',emotion:'Переживание',promise:'Обещание',goal:'План',rumor:'Слух',
+    bond:'Отношение',place:'Место',item:'Предмет',voice:'Манера речи',trade:'Сделка',event:'Событие',known:'Узнал'};
+const kinds=Object.keys(types).filter(k=>!['known','change','event'].includes(k));
+const sources=['видел','слышал','пересказ','догадка','обман','изменено','забыл'];
+const axes=['доверие','уважение','привязанность','страх','благодарность','подозрение','обида','долг'];
+const keyOf=r=>JSON.stringify([r.kind,r.who,r.target||'',memoryKey(r.topic)]);
+export function resolvePerson(st,name) {
+    const people=st.ents.filter(e=>['Characters','Спутники и творения'].includes(e.g));
+    const key=memoryKey(name);
+    if(!key)return '';
+    const match=people.find(e=>memoryKey(e.n)===key);
+    if(match)return match.n;
+    const pool=people.filter(e=>memoryKey(firstWord(e.n))===key);
+    return pool.length===1 ? pool[0].n : '';
+}
+const valueFields=e=>({...e.a,...Object.fromEntries(['holder','locKey','qStatus','qDue'].filter(k=>e[k]!=null).map(k=>[k,e[k]]))});
+function deltaRows(prev,st) {
+    const out=[],old=new Map(prev.ents.map(e=>[e.n,e]));
+    for(const e of st.ents) {
+        const last=old.get(e.n);
+        if(!last){out.push({kind:'change',who:e.n,topic:'Карточка',text:'Создана'}); continue;}
+        old.delete(e.n);
+        const a=valueFields(last), b=valueFields(e);
+        for(const k of new Set([...Object.keys(a),...Object.keys(b)])) {
+            if(String(a[k]??'')===String(b[k]??'')) continue;
+            out.push({kind:'change',who:e.n,topic:k,old:short(a[k]),text:short(b[k])||'∅'});
+        }
+        for(const x of list(e.knows)) if(!list(last.knows).includes(x)) out.push({kind:'known',who:e.n,topic:'Знание',text:x});
+    }
+    for(const e of old.values())out.push({kind:'change',who:e.n,topic:'Карточка',text:'Удалена'});
+    if (st.loc!==prev.loc) out.push({kind:'change',who:'Герой',topic:'Место',old:prev.loc,text:st.loc});
+    return out;
+}
+function parseInsight(x,st,proof) {
+    if(!kinds.includes(x?.kind))return null;
+    const kind=x.kind, text=txt(x.text), quote=txt(x.quote,140), topic=txt(x.topic,75)||text.slice(0,75);
+    if(!text || quote.length<4 || !proof.includes(memoryKey(quote)))return null;
+    const who=['place','item','trade'].includes(kind)?txt(x.who,100)||st.loc:resolvePerson(st,x.who);
+    if(!who)return null;
+    const target=resolvePerson(st,x.target)||txt(x.target,80);
+    const r={kind,who,text,topic,quote};
+    if(target)r.target=target;
+    if(['belief','rumor'].includes(kind)){
+        r.source=sources.includes(x.source)?x.source:'догадка';
+        r.confidence=Number.isFinite(x.confidence)?clamp(x.confidence,0,100):50;
+        if(r.source==='забыл')r.closed=true;
+    }
+    if(['promise','goal'].includes(kind)) {
+        if(x.done===true)r.closed=true;
+        if(/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(x.due))r.due=x.due;
+        r.priority=clamp(Number(x.priority)||3,1,5);
+    }
+    if(kind==='bond'){
+        if(!axes.includes(topic) || !resolvePerson(st,x.target) || !Number.isFinite(x.delta) || !x.delta)return null;
+        r.delta=clamp(Math.round(x.delta),-25,25);
+    }
+    if(kind==='trade' && x.market) {
+        const {stock,capacity,price,restock,unit}=x.market;
+        if([stock,capacity,price,restock].every(v=>Number.isFinite(v)&&v>=0&&v<1e8) && capacity>0 && stock<=capacity && price>0)
+            r.market={stock,capacity,price,restock,unit:txt(unit,20)};
+    }
+    if(kind==='emotion') r.strength=clamp(Number(x.strength)||50,1,100);
+    if(txt(x.trigger))r.trigger=txt(x.trigger,70);
+    if(txt(x.reason))r.reason=txt(x.reason,140);
+    return r;
+}
+
+export function prepareNode(prev,st,patch,ctx,idx,userIdx,entry,issues=[]) {
+    const msg=ctx.chat[idx], user=userIdx>=0?ctx.chat[userIdx]:null;
+    const proof=memoryKey([user?.mes,msg?.mes].join(' '));
+    const rows=deltaRows(prev,st);
+    const seen=new Set();
+    for(const x of list(patch.insights).slice(0,12)){
+        const r=parseInsight(x,st,proof);
+        if(!r || seen.has(keyOf(r)))continue;
+        seen.add(keyOf(r));rows.push(r);
+    }
+    const node={prev:prev.hwHead||'',idx,hash:messageHash(msg),t:st.time,loc:st.loc||'',s:txt(entry?.s||patch.log,600),
+        who:list(entry?.who),rows};
+    if(user) Object.assign(node,{userIdx,userHash:messageHash(user)});
+    if(issues.length)node.issues=issues.slice(0,8);
+    if(!rows.length && !issues.length && !node.s)return null;
+    return node;
+}
+export function commitNode(md,st,node){
+    if(!node)return;
+    const log=md.hw_story??={version:1,nodes:{}};
+    if(log.version!==1 || !log.nodes || typeof log.nodes!=='object' || Array.isArray(log.nodes))throw Error('Неизвестный формат истории. Исходные данные сохранены.');
+    const id='n'+hashArchiveText(JSON.stringify(node));
+    log.nodes[id]=node;
+    st.hwHead=id;
+}
+export function lineage(md,st,chat) {
+    const nodes=md?.hw_story?.nodes;
+    const valid=[],invalid=[],visited=new Set();
+    let id=st.hwHead;
+    while(id && !visited.has(id)){
+        visited.add(id);
+        const n=nodes?.[id];
+        if(!n || !Array.isArray(n.rows)){invalid.push({id,broken:true});break;}
+        const active=n.detached || (Number.isInteger(n.idx) && chat[n.idx] && !chat[n.idx].is_user
+            && messageHash(chat[n.idx])===n.hash && (!n.userHash || (chat[n.userIdx]?.is_user && messageHash(chat[n.userIdx])===n.userHash))
+            && !st.hwSkippedTurns?.some(([lo,hi])=>n.idx>=lo&&n.idx<=hi));
+        (active?valid:invalid).push({id,n});
+        id=n.prev;
+    }
+    if(id && nodes?.[id]?.rows)invalid.push({id,broken:true});
+    return {valid,invalid};
+}
+export function detachStory(md,st,chat,vol) {
+    const {valid,invalid}=lineage(md,st,chat);
+    if(invalid.some(x=>x.broken))throw Error('Неполная цепочка истории. Перенос прерван.');
+    const nodes={};
+    let prev='';
+    for(const {id,n} of valid.reverse()){
+        const {idx,userHash,hash,userIdx,...data}=n;
+        nodes[id]={...data,prev,detached:true,volume:n.volume||vol,original:n.original??idx};
+        prev=id;
+    }
+    if(prev)st.hwHead=prev;else delete st.hwHead;
+    if(Array.isArray(st.hwMuted))st.hwMuted=st.hwMuted.filter(k=>nodes[k.split('.')[0]]);
+    return {version:1,nodes};
+}
+export function validateStory(log,head){
+    if(!log && !head)return;
+    if(log?.version!==1||!log.nodes||Array.isArray(log.nodes))throw Error('Неверный формат истории');
+    const seen=new Set();
+    while(head){
+        const n=log.nodes[head];
+        if(seen.has(head)||!/^n[a-z0-9_]+$/.test(head)||!n?.detached||!Array.isArray(n.rows)||n.rows.some(r=>!r||!Object.hasOwn(types,r.kind)||typeof r.text!=='string'))throw Error('Повреждена история тома');
+        seen.add(head);head=n.prev;
+    }
+}
+
+export function viewStory(md,st,chat) {
+    const {valid,invalid}=lineage(md,st,chat);
+    const latest=new Map(),bonds=new Map(),rejected=new Set(),confirmed=new Set(),hidden=new Set(list(st.hwMuted));
+    const rows=[],alerts=[];
+    for(const {id,n} of invalid){
+        alerts.push(n?'Изменён источник #'+n.idx+'. Его записи исключены.':'Обрыв истории '+id);
+        for(const r of list(n?.rows)) if(r.kind==='known')rejected.add(JSON.stringify([r.who,r.text]));
+    }
+    for(const {id,n} of valid){
+        for(let i=n.rows.length-1;i>=0;i--){
+            const r=n.rows[i], key=keyOf(r), rid=id+'.'+i;
+            if(r.kind==='known'){
+                (hidden.has(rid)?rejected:confirmed).add(JSON.stringify([r.who,r.text]));
+            }
+            if(hidden.has(rid))continue;
+            const historic=latest.has(key) && !['emotion','trade','known','bond'].includes(r.kind);
+            const row={...r,id:rid,node:id,t:n.t,idx:n.idx,volume:n.volume,loc:n.loc,cause:r.reason||n.s,historic};
+            if(!historic && !latest.has(key))latest.set(key,row);
+            if(r.kind==='bond')bonds.set(key,(bonds.get(key)||0)+r.delta);
+            rows.push(row);
+        }
+    }
+    for(const [key,amount] of bonds) latest.get(key).total=clamp(amount,-100,100);
+    for(const k of confirmed)rejected.delete(k);
+    for(const r of latest.values())if(r.kind==='belief' && r.source==='забыл')rejected.add(JSON.stringify([r.who,r.text]));
+    const accepted=(e,x)=>!rejected.has(JSON.stringify([e.n,x]));
+    return {valid,invalid,rows,alerts,latest,accepted,hidden};
+}
+export function describe(r) {
+    const prefix=types[r.kind]+' · '+r.who+(r.target?' → '+r.target:'');
+    const detail=r.topic && !r.text.startsWith(r.topic)?' · '+r.topic:'';
+    const extra=[r.source,r.confidence!=null?r.confidence+'%':'',r.strength&&'сила '+r.strength,r.closed?'закрыто':r.due,
+        r.delta && 'Δ '+r.delta+(r.total!=null?' (сумма '+r.total+')':'')].filter(Boolean).join(', ');
+    return prefix+detail+(extra?' ('+extra+')':'')+' — '+(r.old?r.old+' → ':'')+r.text;
+}
+const personal=new Set(['belief','voice','emotion','rumor','bond','goal']);
+export function storyPrompt(view,st,query,level,full) {
+    const score=sceneScorer(query),place=memoryKey(st.loc);
+    const here=new Set([...list(st.here),...full.filter(e=>e.p).map(e=>e.n)]);
+    const past=/раньше|было|вспом|помни|прежн|истори|почему|обещ|тогда|куда дел|как менял/i.test(query);
+    const rows=[];
+    for(const r of view.rows){
+        if(r.kind==='known' || (r.closed && !past) || (r.historic && (!past || ['belief','promise','goal','rumor'].includes(r.kind))))continue;
+        const nearby=here.has(r.who)||here.has(r.target);
+        if(personal.has(r.kind) && !here.has(r.who) && r.kind!=='goal')continue;
+        if(r.kind==='bond' && r.total==null) continue;
+        const now=r.due && r.due<=st.time && !r.historic;
+        const atPlace=place && (memoryKey(r.loc)===place||memoryKey(r.who)===place);
+        const due=r.kind==='promise'||r.kind==='goal';
+        if(r.kind==='change' && !past) continue;
+        const hit=score([r.who,r.target,r.topic,r.text,r.trigger,past?r.old:''].join(' '));
+        if(!hit && !now && !(nearby && r.kind!=='change') && !(atPlace && ['place','item','trade'].includes(r.kind)))continue;
+        const rank=hit*4+(now?15:0)+(nearby?5:0)+(due?r.priority||3:0)+(r.trigger&&score(r.trigger)?10:0)
+            +(r.strength||0)/30+(r.kind==='voice'?3:0)-(r.historic?4:0);
+        rows.push({r,rank});
+    }
+    if(!rows.length)return '';
+    const lines=['[История. Изменения датированы, текущее состояние смотри в карточках. Мнения и слухи субъективны и доступны только носителю. Срок не означает выполнения.]'];
+    let budget=[1250,900,570,370][level];
+    for(const {r} of rows.sort((a,b)=>b.rank-a.rank)){
+        const line='• '+r.t+(r.historic?' (прежде)':'')+' '+describe(r)+(r.cause && r.cause!==r.text?' · '+r.cause.slice(0,95):'');
+        const cost=estimateTokens(line);
+        if(cost>budget)continue;
+        lines.push(line); budget-=cost;
+        if(lines.length>10||budget<18)break;
+    }
+    return lines.length>1?lines.join('\n'):'';
+}
+export const trackerGuide = [
+    'Дополнительно к log, только при наличии явных новых сведений этого хода верни "insights":[{"kind":"promise","who":"Лили","target":"Рушан","topic":"встреча","text":"обещала прийти","quote":"дословный фрагмент текущего хода","due":"ГГГГ-ММ-ДД ЧЧ:ММ"}]. Пример вымышлен. Если ничего нет, пропусти.',
+    'Виды kind: promise (обещание), goal (личный план), belief (мнение), emotion, rumor (слух), bond (отношение), voice (характерная манера речи), place (изменение места), item (судьба вещи), trade (факт сделки). Для последних трёх who = название места, вещи или рынка. Для остальных who = носитель, target = другой участник. Не придумывай намерения. До 4 записей, кратко. Сохраняй topic/имена при обновлении, done:true закрывает план или обещание, priority 1..5.',
+    'Для trade только при известных числах можно добавить market:{stock,capacity,price,restock,unit} (остаток, максимум, базовая цена, пополнение за сутки, валюта). Не выдумывай числа.',
+    'У belief и rumor укажи source (видел/слышал/пересказ/догадка/обман/изменено/забыл), confidence 0..100. Не дублируй их в npc_knows. Для emotion — strength 1..100, trigger. Для bond — topic (доверие/уважение/привязанность/страх/благодарность/подозрение/обида/долг), delta от -25 до 25, reason. Только обоснованные изменения. В quote копируй 4–100 символов из текущей реплики игрока или рассказчика. Отсутствующие NPC не получают знания по умолчанию.',
+].join('\n');

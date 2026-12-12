@@ -38,6 +38,7 @@ export function addNpcMemory(ent, entry) {
         if (entry.sourceHash && same.sourceHash) {
             same.chatIdx=entry.chatIdx;
             same.sourceHash=entry.sourceHash;
+            same.userHash=entry.userHash; same.userIdx=entry.userIdx;
         }
         same.imp = clamp(Math.max(Number(same.imp)||1, Number(entry.imp)||1), 1, 5);
         return;
@@ -47,7 +48,7 @@ export function addNpcMemory(ent, entry) {
         s: txt,
         imp: clamp(Number(entry.imp) || 3, 1, 5),
         pin: !!entry.pin,
-        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash} : {}),
+        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash,...(entry.userHash?{userHash:entry.userHash,userIdx:entry.userIdx}:{})} : {}),
     });
     if (ent.mem.length > 80) {
         const pinned = ent.mem.filter(m => m.pin || m.imp >= 5);
@@ -63,7 +64,7 @@ export function addAnchor(st, entry) {
     const key = memoryKey(txt);
     const same = st.anchors.find(a=>memoryKey(a?.s)===key);
     if (same) {
-        if (entry.sourceHash && same.sourceHash) Object.assign(same,{sourceId:entry.id,chatIdx:entry.chatIdx,sourceHash:entry.sourceHash});
+        if (entry.sourceHash && same.sourceHash) Object.assign(same,{sourceId:entry.id,chatIdx:entry.chatIdx,sourceHash:entry.sourceHash,...(entry.userHash?{userHash:entry.userHash,userIdx:entry.userIdx}:{})});
         return;
     }
     st.anchors.push({
@@ -71,7 +72,7 @@ export function addAnchor(st, entry) {
         s: txt,
         who: Array.isArray(entry.who) ? entry.who.slice() : [],
         ...(entry.id ? {sourceId:entry.id} : {}),
-        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash} : {}),
+        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash,...(entry.userHash?{userHash:entry.userHash,userIdx:entry.userIdx}:{})} : {}),
     });
 
 }
@@ -141,6 +142,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
             id: Number.isInteger(opt.chatIdx) ? `arc_c${opt.chatIdx}` : `arc_m${opt.logIdx}`,
             chatIdx: Number.isInteger(opt.chatIdx) ? opt.chatIdx : null,
             sourceHash: opt.sourceHash || '',
+            ...(opt.userHash?{userHash:opt.userHash,userIdx:opt.userIdx}:{}),
 
             t: st.time,
             s: lgText,
@@ -178,14 +180,14 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     return createdEntry;
 }
 
-export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub, query = '', level = 0, recent = [], active = ()=>true }) {
+export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub, query = '', level = 0, recent = [], active = ()=>true, acceptFact = ()=>true }) {
     const score = sceneScorer(query);
 
     const blocks = [];
     for (const e of fullEnts || []) {
         if (e.p || !['Characters','Спутники и творения'].includes(e.g)) continue;
         const represented = new Set(recent.filter(a=>a.who?.includes(e.n)).map(a=>memoryKey(a.s)));
-        const facts = relevantRows((Array.isArray(e.knows)?e.knows:[]).filter(Boolean), [8,6,4,3][level], score, 2);
+        const facts = relevantRows((Array.isArray(e.knows)?e.knows:[]).filter(x=>x && acceptFact(e,x)), [8,6,4,3][level], score, 2);
         const pool = (Array.isArray(e.mem)?e.mem:[]).filter(m => m?.s && active(m) && !represented.has(memoryKey(m.s)));
         const picked = relevantRows(pool, [6,5,4,3][level], m =>
             (m.pin ? 10 : 0) + (Number(m.imp)||2) + score(m.s)*2, 1);

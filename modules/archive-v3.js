@@ -22,6 +22,7 @@ export function activeArchiveEntry(e, chat, st) {
     if (!Number.isInteger(e.chatIdx)) return true;
     const k=e.chatIdx;
     if (st?.hwSkippedTurns?.some(([lo,hi])=> k>=lo && k<=hi)) return false;
+    if(e.userHash && (!chat?.[e.userIdx]?.is_user || messageHash(chat[e.userIdx])!==e.userHash))return false;
     const m=chat?.[k];
     return !!m && !m.is_user && (!e.sourceHash || messageHash(m)===e.sourceHash);
 }
@@ -874,7 +875,7 @@ export function buildEntriesFromMemoryBook(mbEntries, existingArc, st, { hasName
             imp: 4,
             pin: false,
             loc: '',
-            src: 'mb',
+            src: 'mb', book:en.book||'', bookUid:en.uid,
         });
     }
     return out;
