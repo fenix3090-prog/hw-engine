@@ -5175,3 +5175,7 @@ body.hw-on #hw-left > * {
 .hw-care {padding:8px 10px;margin:6px 0;border-left:2px solid #c9a265;border-radius:4px;background:#b4986320;line-height:1.55}
 .hw-care button {margin:4px 0}
 
+
+.hw-studio .hw-entrances{display:grid;gap:6px;border:1px solid #8e7751;border-radius:6px;padding:8px;margin:6px 0;background:#bc9b6220}
+.hw-studio .hw-entrances [data-action="entry"]{background:#215c50;color:#fff4d2;border-color:#76aa94}
+.hw-studio .hw-entrances b{color:#f1d29a}
