@@ -1,3 +1,4 @@
+import {parentOf,regionFor} from './geography.js';
 // Снимок локальной симуляции. В журнал фактов и кошелёк игрока не пишет.
 import {hashArchiveText} from './archive-v3.js';
 import {estimateTokens,clamp} from './utils.js';
@@ -27,7 +28,7 @@ export function roads(st){
     }
     const cache=new Map();
     return (from,to)=>{
-        const src=memoryKey(from),dst=memoryKey(to);
+        const src=memoryKey(parentOf(st,from)||from),dst=memoryKey(parentOf(st,to)||to);
         if(!src||!dst)return Infinity;
         if(src===dst)return 0;
         if(!cache.has(src)){
@@ -248,7 +249,8 @@ export function localGuide(st,view,o,query){
             lines.push(recipient.who+' мог услышать неподтверждённый слух «'+detail+'» ('+recipient.value+'%).');
         }
     }
-    for(const m of o.economy===false?[]:w.shops)if(memoryKey(st.loc).includes(memoryKey(m.place))&&
+    const village=w.shops.length?regionFor(st,st.loc)?.name:'';
+    for(const m of o.economy===false?[]:w.shops)if((memoryKey(st.loc).includes(memoryKey(m.place))||village&&same(village,m.place))&&
         (/куп|цен|торг|рын|прода|дефицит/i.test(query)||memoryKey(query).includes(memoryKey(m.item))))
         lines.push(m.item+' · '+m.stock+' шт. по '+m.price+' '+m.unit+'.');
     for(const p of w.traits.filter(p=>p.n>=2&&here.has(p.who))){

@@ -1,3 +1,4 @@
+import {locateSite,localNodes} from './geography.js';
 // Сведения о завершённых разговорах. Ничего не отправляем от лица игрока.
 import {firstWord,hasName,estimateTokens} from './utils.js';
 import {memoryKey,sceneScorer} from './memory-context.js';
@@ -13,7 +14,8 @@ export function continuity(st,view,chat,query,archive,active=activeArchiveEntry)
     const here=new Set(st.here||[]);
     const relevant=st.ents.filter(e=>!e.p && (e.g==='Characters'||e.g==='Спутники и творения') &&
         (here.has(e.n)||hasName(query,e.n))).sort((a,b)=>Number(here.has(b.n))-Number(here.has(a.n))).slice(0,7);
-    if(!relevant.length)return '';
+    const revisit=/вернул|возвращ|снова|опять|помни|в прошлый раз|забрать заказ|забираю заказ|за долгом|как договаривались/i.test(query)&&locateSite(st,st.loc);
+    if(!relevant.length&&!revisit)return '';
     const lines=[],seen=new Set();
     const known=r=>r?.s&&active(r,chat,st);
     const evidence=(st.log||[]).filter(known);
@@ -46,6 +48,20 @@ export function continuity(st,view,chat,query,archive,active=activeArchiveEntry)
         if(last)add(name+' участвовал(а) в прежнем разговоре или был(а) его свидетелем. Учитывай уже состоявшееся знакомство, если оно следует из эпизода · '+last.s.slice(0,200),e.n+last.s);
         const fixed=pool.filter(x=>correction.test(x.s)).sort((a,b)=>String(b.t||'').localeCompare(String(a.t||'')))[0];
         if(fixed && fixed!==last)add(name+' помнит уточнение · '+fixed.s.slice(0,200),e.n+fixed.s);
+    }
+    if(revisit){
+        const address=revisit.tab||revisit.locName;
+        const samePlace=x=>{const a=locateSite(st,x.loc);return a?.nodeId===revisit.nodeId&&a?.region===revisit.region;};
+        const history=view.valid.map(x=>x.n);
+        let away=false;
+        if(localNodes(st,address).length===1)for(const x of (history.length?history:evidence.slice().reverse())){
+            if(!x.loc||!x.s)continue;
+            if(!samePlace(x)){away=true;continue;}
+            if(!away||x.s.length>180||/тайн|ш[её]пот|секрет|возможно|по слухам|предполож/i.test(x.s))continue;
+            if(!/купил|продал|заказал|обещал|договорил|оставил|взял|передал|заплатил|долг|встретил|отказал/i.test(x.s))continue;
+            if(!lines.some(l=>l.includes(x.s)))add('Прошлый визит в «'+address+'» · '+x.s+' Это контекст героя, не общее знание.',address+x.s);
+            break;
+        }
     }
     if(!lines.length)return '';
     return '[ПРОДОЛЖЕНИЕ СЦЕНЫ. Не начинай заново уже состоявшиеся разговоры и не повторяй удивление. Сведения личные, даты и последние изменения в карточках приоритетны.]\n'+lines.join('\n');

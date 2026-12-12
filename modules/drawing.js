@@ -1,3 +1,4 @@
+import {parchment} from './cartography.js';
 import {esc} from './utils.js';
 import {fit,links,pair,doorNames,same,normalizeCells} from './atlas.js';
 import {generatePresetGridCells} from './map-plan.js';
@@ -9,13 +10,14 @@ const color={open:'#58ebc6',closed:'#ffbf69',locked:'#ff8079',arch:'#98d5ff'};
 const tiny=(s,n)=>esc(s.length>n?s.slice(0,Math.max(1,n-1))+'…':s);
 const text=(x,y,t,cls='')=>`<text x="${x}" y="${y}" class="${cls}" pointer-events="none" text-anchor="middle">${t}</text>`;
 const edge=(x,y,w,h,cls='')=>`<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
-export function drawing(plan,{selected='',grid=true,edit=false,vb,tokens=()=>'',zoom=100}={}){
+export function drawing(plan,{fantasy=false,selected='',grid=true,edit=false,vb,tokens=()=>'',zoom=100}={}){
     const {cells,portals=[],scale}=plan;
     const G=46,X=44,Y=33,H=Math.max(6,...cells.map(c=>c.gy+c.gh))+(edit?4:0);
     const id=edit?'hwEditGrid':'hwSheetGrid',box=vb||{x:0,y:0,w:640,h:Y+H*G+32};
-    let out=`<svg xmlns="http://www.w3.org/2000/svg" class="hw-sheet ${edit?'hw-draft':'hw-mp-svg hw-mp-svg-bp'}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}" ${edit?'style="width:'+zoom+'%"':''}>
-    <defs><pattern id="${id}" x="${X}" y="${Y}" width="46" height="46" patternUnits="userSpaceOnUse"><path d="M46 0H0V46" stroke="#5486a3" opacity=".52" fill="none"/></pattern></defs>
-    <rect class="hw-vb-cover" x="${box.x-180}" y="${box.y-180}" width="${box.w+360}" height="${box.h+360}" fill="#101e2b"/>`;
+    let out=`<svg xmlns="http://www.w3.org/2000/svg" class="hw-sheet ${fantasy?'hw-scroll ':''}${edit?'hw-draft':'hw-mp-svg hw-mp-svg-bp'}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}" ${edit?'style="width:'+zoom+'%"':''}>
+    <defs>${fantasy?parchment('hwFloor'):''}<pattern id="${id}" x="${X}" y="${Y}" width="46" height="46" patternUnits="userSpaceOnUse"><path d="M46 0H0V46" stroke="${fantasy?'#95603b':'#5486a3'}" opacity=".52" fill="none"/></pattern></defs>
+    <rect class="hw-vb-cover" x="${box.x-180}" y="${box.y-180}" width="${box.w+360}" height="${box.h+360}" fill="${fantasy?'url(#hwFloorwash)':'#101e2b'}"/>`;
+    if(fantasy)out+=`<rect class="hw-vb-cover" x="${box.x-180}" y="${box.y-180}" width="${box.w+360}" height="${box.h+360}" fill="url(#hwFloorpaper)" pointer-events="none"/>`;
     if(grid){
         out+=edge(X,Y,552,H*G,'limits')+`<rect x="${X}" y="${Y}" width="552" height="${H*G}" fill="url(#${id})"/>`;
         for(let i=0;i<12;i++)out+=text(X+G*(i+.5),Y-10,String.fromCharCode(i+65),'scale');
@@ -28,6 +30,7 @@ export function drawing(plan,{selected='',grid=true,edit=false,vb,tokens=()=>'',
         const title=esc(c.key+' · '+sizeText(c,scale)+' · '+areaText(c,scale));
         out+=`<g class="${edit?'draft-box':'hw-bp-room'}${isSel?' sel':''}" ${edit?'data-i="'+i+'"':'data-mact="pick-room" data-rid="'+esc(c.id)+'"'}><title>${title}</title>`;
         out+=edge(x+1.4,y+1.4,w-2.8,h-2.8,'outline '+(c.kind==='corridor'?'passage':''));
+        if(fantasy)out+=`<path d="M${x+6} ${y+14}v-8h8M${x+w-6} ${y+14}v-8h-8M${x+6} ${y+h-14}v8h8M${x+w-6} ${y+h-14}v8h-8" stroke="#986a39" fill="none" pointer-events="none"/>`;
         out+=`<g transform="translate(${cx} ${cy})${vertical?' rotate(-90)':''}">`;
         out+=text(0,-2,tiny(c.key,Math.max(3,Math.floor(span/7)-2)),'room-name');
         if(span>75)out+=text(0,13,esc(sizeText(c,scale)),'measure');
@@ -39,7 +42,7 @@ export function drawing(plan,{selected='',grid=true,edit=false,vb,tokens=()=>'',
     });
     for(const d of links(plan)){
         if(d.state==='wall')continue;
-        out+=`<g transform="translate(${X+d.x*G} ${Y+d.y*G}) rotate(${d.vert?90:0})" pointer-events="none"><path d="M-11 0H11" stroke="#101e2b" stroke-width="8"/><path d="${d.state==='open'?'M-10 0V-18 M-10 -18A18 18 0 0 1 8 0':d.state==='arch'?'M-10 -3V3M10 -3V3':'M-11 0H11'+(d.state==='locked'?'M-3 -4L3 4M3 -4L-3 4':'')}" stroke="${color[d.state]}" stroke-width="2" fill="none"/></g>`;
+        out+=`<g transform="translate(${X+d.x*G} ${Y+d.y*G}) rotate(${d.vert?90:0})" pointer-events="none"><path d="M-11 0H11" stroke="${fantasy?'#f6dfaa':'#101e2b'}" stroke-width="8"/><path d="${d.state==='open'?'M-10 0V-18 M-10 -18A18 18 0 0 1 8 0':d.state==='arch'?'M-10 -3V3M10 -3V3':'M-11 0H11'+(d.state==='locked'?'M-3 -4L3 4M3 -4L-3 4':'')}" stroke="${fantasy?({open:'#23674e',locked:'#971c19',closed:'#a25c14',arch:'#275977'})[d.state]:color[d.state]}" stroke-width="2" fill="none"/></g>`;
     }
     const used=[];
     portals.forEach((p,i)=>{
