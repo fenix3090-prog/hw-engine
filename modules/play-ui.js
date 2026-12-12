@@ -1,5 +1,7 @@
+import {getArchiveSync} from './memory-v2.js';
+import {motives,habits} from './agency.js';
 import {liveWorld} from './life.js';
-import {preferences,types,describe,viewStory} from './story.js';
+import {journeys,preferences,types,describe,viewStory} from './story.js';
 import {paces,audit} from './play.js';
 import {activeArchiveEntry} from './archive-v3.js';
 import {esc} from './utils.js';
@@ -55,7 +57,17 @@ export async function playDialog(api,tab='play') {
         if(tab==='life'){
             const w=liveWorld(st,view),lookup=new Map(view.rows.map(r=>[r.id,r]));
             const group=(title,rows)=>rows?.length?'<details open><summary>'+title+' · '+rows.length+'</summary>'+rows.join('')+'</details>':'';
-            content=checked(o,'leanTracker','Короткий учёт обычных сцен','Для сценария «Право Владыки» с включённым экономным режимом. При магии и активных эффектах действует полный протокол.')+
+            const hc=habits(c.chat),scene=motives(st,view),road=journeys(view);
+            const diary=road.length?'<details><summary>Журнал дорог · '+road.length+' мест</summary>'+
+                '<small>Смены сцены активной ветки. Выбери адрес, чтобы увидеть события.</small>'+
+                road.slice(0,40).map(v=>row(v.name,'Посещений · '+v.visits+' · '+(v.visits>1?v.first+' — ':'')+v.last)+btn('visit','Вспомнить','data-key="'+esc(v.name)+'"')).join('')+
+                (road.length>40?'<small>Показаны 40 последних мест. Остальные доступны в истории.</small>':'')+'</details>':'';
+            content=select(o,'agency','Самостоятельность и отношения',{slow:'Медленное сближение',normal:'Обычное сближение',off:'Прежний режим'})+
+                (o.agency!=='off'?'<details><summary>Характеры в сцене · '+scene.length+'</summary>'+
+                row('Повторы в последних шести ответах','Похвала за честность и исключительность · '+hc.praise+' / ожидание разрешения · '+hc.permission+'. Оценка по словам в тексте.')+
+                scene.map(a=>row(a.name,a.basis+' · '+a.line+(a.task?' · '+a.task:''))).join('')+
+                '<small>Считаются только новые изменения. Быстрое согласие, благодарность и доверие различаются. Прежние связи сохраняются. Причины отклонённых изменений есть в «Проверке».</small></details>':'')+
+                diary+checked(o,'leanTracker','Короткий учёт обычных сцен','Для сценария «Право Владыки» с включённым экономным режимом. При магии и активных эффектах действует полный протокол.')+
                 checked(o,'life','Жизнь мира','При автоучёте хода. Расчёты и планы хранятся отдельно от фактов. Казна героя не меняется.')+
                 checked(o,'news','Публичные слухи','Только при явной огласке. Сведения о тайнах не передаются.')+
                 checked(o,'economy','Торговля','Использует сведения о рынках из сюжета и открытые дороги.')+
@@ -86,7 +98,9 @@ export async function playDialog(api,tab='play') {
         }
         if(tab==='sources'){
             const all=[...new Set([...cache.sources,...o.books,...o.excludeBooks,...bookNames()])].filter(x=>x&&x!==cache.book);
-            content=row('Текущий чат · '+(cache.book||'книга не найдена'),'Текст добавляет World Info. Прочитано записей текущей книги · '+cache.entries.length)+
+            const previous=getArchiveSync(c.chatMetadata).filter(x=>x.src==='prev_vol').length;
+            content=row('Архив прошлых томов · '+previous+' записей',previous?'Архив HW уже содержит перенесённые эпизоды. Число не подтверждает полноту истории.':'Архив не загружен или нет помеченных записей. Список глав Memory Books ниже ведётся отдельно.')+
+                row('Текущий чат · '+(cache.book||'книга не найдена'),'Текст добавляет World Info. Прочитано записей текущей книги · '+cache.entries.length)+
                 row('Прошлые тома · '+cache.past.length+' глав',cache.sources.join(' · ')||'Дополнительные книги пока не обнаружены.')+
                 cache.failures.map(n=>row('Не удалось прочитать',n)).join('')+
                 select(o,'booksMode','Добавлять в память HW',{auto:'Только прошлое по теме',st:'Только World Info',search:'Поиск во всех томах'})+
@@ -140,6 +154,7 @@ export async function playDialog(api,tab='play') {
     root.addEventListener('click',ev=>{
         const el=ev.target.closest('[data-do]');if(!el)return;
         const {do:act,key}=el.dataset;
+        if(act==='visit'){tab='story';term=key;kind='';page=0;render();const area=root.querySelector('article');if(area)area.scrollTop=0;return;}
         if(act==='life'){tab='life';return render();}
         return run(async()=>{
             if(act==='tab'){tab=key;page=0;const section=root.querySelector('article');if(section)section.scrollTop=0;}

@@ -4,7 +4,7 @@ import {hashArchiveText,messageHash} from './archive-v3.js';
 import {memoryKey,sceneScorer} from './memory-context.js';
 import {clamp,firstWord,estimateTokens} from './utils.js';
 
-export const playDefaults = Object.freeze({auto:true, compact:true, strict:true,life:true,leanTracker:true,economy:true,news:true,worldBudget:'90', pace:'normal', director:'low',
+export const playDefaults = Object.freeze({agency:'slow',auto:true, compact:true, strict:true,life:true,leanTracker:true,economy:true,news:true,worldBudget:'90', pace:'normal', director:'low',
     booksMode:'auto', booksAuto:true, books:[], excludeBooks:[], globalBooks:false, intent:'local', repeats:true, rules:true});
 export function preferences(md){
     const o={...playDefaults,...md?.hw_play};
@@ -226,3 +226,18 @@ export const trackerGuide=[
     'belief и rumor: source видел/слышал/пересказ/догадка/обман/изменено/забыл, confidence 0..100. Не дублируй в npc_knows. rumor public:true только при цитате о публичной огласке. Не передавай тайны отсутствующим.',
     'place/item/trade: who = место/вещь/рынок. trade: topic = товар, target = торговец, market:{stock,capacity,price,restock,unit,cash,demand} (остаток, максимум, цена, производство в сутки, валюта, бюджет NPC, суточный спрос). Только известные числа, два последних необязательны.'
 ].join('\n');
+
+// Активная ветка уже упорядочена от нового хода к старому. Копии журнала в чате нет.
+export function journeys(view){
+    const places=new Map();
+    for(const r of view.rows){
+        if(r.kind!=='change'||r.topic!=='Место'||!r.text)continue;
+        const name=String(r.text).trim(),key=name.toLowerCase().replace(/ё/g,'е');
+        if(!key)continue;
+        if(!places.has(key))places.set(key,{name,last:r.t,visits:0});
+        const point=places.get(key);
+        point.visits++;point.first=r.t;
+    }
+    return [...places.values()];
+}
+

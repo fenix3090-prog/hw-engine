@@ -1,0 +1,108 @@
+// Именной учёт состояния. Место и бытовые условия комнаты остаются независимыми.
+import {hasName,firstWord,clone} from './utils.js';
+const hold=/заточ[её]н|пленни|под стражей|удержива|под замком|заперт[аы]? (?:в|под)|заключ[её]н|узни[кц]|в плену|в качестве плен/i;
+const free=/(?:^|\s)(?:на свободе|отпущен[аы]?|освобожд[её]н[аы]?|больше не (?:заперт|узни|в плену)|снят[аы]? с уч[её]та|покинул[аи]? подвал|сбежал[аи]? из)/i;
+const guest=/навеща|навестил|в гостях|сопровожда|проверя[ею]т|посети[лт]|приносит|прин[её]с|ухажива|охраня|дежури|сторожит|обход|пришл[аи] (?:к|дать)|вош[её]л (?:к|дать)|спустил[а-яё]* (?:к|дать)/i;
+const empty=/пуст[аоы]?([.,! ]|$)|никого|никто|раньше|прежде|бывш|покинул|перевед[её]н[аы]? из|отсюда перевели|был[аи]? заточен|выш(?:ел|ла|ли)|освобожд|отпущен|пустует|больше нет|нет жильц|не находится|не заперт|планирует/i;
+const current=(s)=>String(s||'').replace(/\[[^\]]+\]/g,'').trim();
+const codes=t=>[...t.matchAll(/(?:^|[^а-яa-z0-9])(?:к|k)\s*([1-6])(?!\d)/gi)].map(m=>'К'+m[1]);
+const identity=(s,e,st)=>hasName(s,e.n)&&(s.toLowerCase().includes(e.n.toLowerCase())||st.ents.filter(x=>firstWord(x.n)===firstWord(e.n)).length===1);
+export function confinement(st,e,manor,clause){
+    if(!manor?.a||e.p)return {code:'',free:true};
+    const place=current(clause),history=st.hwCustody?.released?.find(a=>a.name===e.n);
+    const released=free.test(place)&&!/(?:не |ещё не |если )+(?:освобожд|отпущ|на свободе)/i.test(place);
+    const captive=hold.test(place)&&!empty.test(place)&&!released;
+    const direct=codes(place);
+    const previous=st.hwCustody?.active?.find(p=>p.name===e.n);
+    const transfer=previous&&/(?:перевед[её]н[аы]?|перемещ[её]н[аы]?|перевели|перешл[аи]|переш[её]л|перевод).{0,30}в\s*(?:комнату\s*)?[кk]\s*[1-6]/i.test(place);
+    if(previous&&direct.length&&!released&&!guest.test(place)&&!/(?:если|завтра|не перев|планир|собира|хочет|раньше|ранее|прежде)/i.test(place)&&
+        (transfer||!empty.test(place)&&previous.code===direct.at(-1))&&Object.hasOwn(manor.a,'Подвал / '+direct.at(-1)))
+        return {code:direct.at(-1),captive:true};
+    if(captive&&direct.length&&Object.hasOwn(manor.a,'Подвал / '+direct.at(-1)))
+        return {code:direct.at(-1),captive:true};
+    if(released||!captive&&guest.test(place))return {free:true,released};
+    if(history&&!captive&&current(manor.a['Подвал / '+history.code]).slice(0,480)===history.before)return {free:true,released:true};
+    const hits=[];
+    for(const [k,v] of Object.entries(manor.a||{})){
+        const m=/^Подвал\s*\/\s*[КK]([1-6])$/i.exec(k);
+        if(!m||typeof v!=='string'||!hasName(v,e.n))continue;
+        const lines=current(v).split(/(?<=[.!?;])\s+|\n+/);
+        let hit=false;
+        for(const sentence of lines){
+            if(empty.test(sentence)&&(/сейчас|пуст|никого/i.test(sentence)||identity(sentence,e,st))){hit=false;continue;}
+            if(identity(sentence,e,st)&&!guest.test(sentence)&&!/(?:имя|портрет|вещи|послание|следы|письмо|для |ожидает|вспоминает)/i.test(sentence)&&
+                (hold.test(sentence)||/обитател|жильц|содержится|находится|сидит|помещ[её]н|занята|сейчас (?:здесь|внутри)|внутри[: ]/i.test(sentence)||sentence.trim()===e.n))hit=true;
+        }
+        if(hit)hits.push('К'+m[1]);
+    }
+    const code=hits.length===1?hits[0]:'';
+    return {code,captive:!!code||captive,visitor:!captive&&direct.length>0};
+}
+export function personCare(st,name,room){
+    const p=st.hwCustody?.active?.find(x=>x.name===name);
+    return p?{...room,food:p.food,water:p.water,since:p.since}:room;
+}
+export function syncCare(st,manor,groups,fresh){
+    const old=st.hwCustody?.active||[];
+    let released=(st.hwCustody?.released||[]).filter(x=>st.ents.some(e=>e.n===x.name));
+    const active=[];
+    for(const {code,names,cell} of groups){
+        const legacy=cell.occupants;
+        for(const name of names){
+            const prev=old.find(x=>x.name===name);
+            const reset=Array.isArray(legacy)&&!legacy.includes(name);
+            const source=prev||(!reset?cell:fresh(st.time));
+            active.push({name,code,since:source.since,food:clone(source.food),water:clone(source.water),
+                arrived:prev?.code===code?prev.arrived||prev.since:prev?st.time:source.since});
+        }
+        cell.occupants=names;
+    }
+    released=released.filter(x=>!active.some(y=>y.name===x.name));
+    for(const p of old){
+        if(active.some(a=>a.name===p.name)||released.some(a=>a.name===p.name))continue;
+        const e=st.ents.find(x=>x.n===p.name);
+        if(!e)continue;
+        const place=String(e.a?.['Состояние и место']||e.a?.['Местоположение']||'');
+        if(free.test(place)&&!/(не |если )(освобожд|отпущ|на свободе)/i.test(place))
+            released.push({name:p.name,code:p.code,since:p.since,t:st.time,before:current(manor.a['Подвал / '+p.code]).slice(0,480)});
+    }
+    if(!active.length&&!released.length){delete st.hwCustody;return;}
+    st.hwCustody={active,released:released.slice(-24)};
+    for(const {code,cell} of groups)project(st,code,cell);
+}
+function project(st,code,cell){
+    const all=st.hwCustody?.active?.filter(x=>x.code===code)||[];
+    if(!all.length)return;
+    cell.since=all.map(x=>x.since).sort()[0];
+    for(const field of ['food','water']){
+        const oldest=all.map(x=>x[field]).sort((a,b)=>String(a.lastAt||'').localeCompare(String(b.lastAt||'')))[0];
+        cell[field]=clone(oldest);
+    }
+}
+export function recordCare(st,code,cell,prev,who=''){
+    const all=st.hwCustody?.active?.filter(x=>x.code===code)||[];
+    if(!all.length)return;
+    const named=all.filter(x=>x.name===who);
+    const targets=!who?all:named.length?named:all.filter(x=>firstWord(x.name)===who);
+    if(!who||targets.length===1)for(const p of targets){
+        if(prev.since!==cell.since)p.since=cell.since;
+        for(const field of ['food','water'])if(JSON.stringify(prev[field])!==JSON.stringify(cell[field])){
+            const count=(Number(p[field].count)||0)+(cell[field].count>prev[field].count?1:0);
+            p[field]={...cell[field],count:cell[field].ever?Math.max(1,count):0};
+        }
+    }
+    project(st,code,cell);
+}
+export function custodyPrompt(st,query=''){
+    const active=st.hwCustody?.active||[];
+    if(!active.length)return '';
+    const nearby=/подвал|камер[еау]|плен|заточ|узни|[кk][1-6]/i.test(st.loc+' '+query);
+    const rows=active.filter(p=>nearby||st.here?.includes(p.name)||hasName(query,p.name));
+    if(!rows.length)return '';
+    const lines=['Несвобода не означает доверия. У каждого свои цели и право отказаться.'];
+    for(const p of rows){
+        const room=st.cells[p.code];
+        lines.push([p.name,p.code,'с '+p.since,'еда '+(p.food.ever?p.food.lastAt:'нет записи'),'вода '+(p.water.ever?p.water.lastAt:'нет записи'),room?.temp?.current,'быт '+room?.comfort?.score+'/10'].join(' · '));
+    }
+    return lines.join('\n').slice(0,560);
+}

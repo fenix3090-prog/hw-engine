@@ -1,4 +1,5 @@
 // Атлас. Рисунок существует только в интерфейсе. В снимках остаются точки и штрихи редактора.
+import {localKit,localScene} from './landscape.js';
 import {esc} from './utils.js';
 const ink='#4c3728',light='#ffebba';
 const loop=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
@@ -71,27 +72,25 @@ export function parchment(pre){
 function river(d){
     return d?line(d,'#ad915d',14)+line(d,'#fff0c8',11)+line(d,'#466e73',8)+line(d,'#7baeb0',6.5)+line(d,'#c8dcd0',1.25,'12 3 2 4'):'';
 }
-function decor(pre,plan,world){
+function decor(pre,level){
     const r=rnd(251);
     const ref=k=>`<use xlink:href="#${pre+k}"/>`;
     const wood=(x,y,n,w,h)=>loop(n,i=>at(x+(r()-.5)*w,y+(i/n-.5)*h,.5+r()*.6,ref('pine')));
     const ridge=(x,y,n)=>loop(n,i=>at(x+i*26,y+Math.sin(i*.68)*15+r()*8,.6+r()*.9,ref('peak')));
     let g=loop(42,i=>at(r()*640,r()*420,1,line('M-16 0q16-10 33 0m-26 3q8-5 18 0','#be9559',.5)));
-    if(world){
+    {
         g+=ridge(-15,49,11)+ridge(365,57,12)+ridge(383,363,6)+ridge(-13,395,9);
         g+=wood(166,125,48,105,73)+wood(50,87,28,77,65)+wood(298,126,30,78,59)+wood(575,151,35,99,66)+wood(455,285,22,82,52)+wood(185,300,30,87,39)+wood(68,379,28,112,53)+wood(625,401,42,229,51);
         g+=river('M-120 60C-45 82 72 60 95 137S180 184 160 219S73 238 72 275S167 257 220 315S260 349 285 456Q312 532 395 650');
-        g+=line('M-34 310Q96 285 181 253T255 236M494 196Q434 106 352 77M501 208Q604 216 710 269','#b68b53',1.4,'1 4');
-    }else{
-        for(const f of plan.fields||[])g+=at(f.x,f.y,1,fill('M-27-15h54v30h-54Z','#dbbe6f','#a77944')+loop(9,i=>line('M-26 '+(i*3-12)+'h52','#ae8548',1.1)),f.angle||0);
-        const trees=plan.trees||[];
-        g+=trees.slice(0,100).map(t=>at(t.x,t.y,.6,ref('pine'))).join('');
-        g+=wood(10,32,28,129,67)+wood(604,398,27,142,58)+wood(597,52,16,92,55)+wood(39,373,16,127,59);
-        if(plan.wallPoly)g+=`<polygon points="${esc(plan.wallPoly)}" fill="none" stroke="#765338" stroke-width="5"/>`;
-        g+=river(curve(plan.river));
-        for(const p of plan.roads||[]){
-            const d=curve(p);if(d)g+=line(d,'#c09a64',8)+line(d,'#f3d9a1',6);
+        const town=level.nodes.find(n=>n.id==='node_village'),estate=level.nodes.find(n=>n.id==='node_manor');
+        if(town){
+            for(const [x,y,a] of [[43,-17,-14],[63,6,9],[39,14,9],[-33,3,-12]]){
+                g+=at(town.x+x,town.y+y,.48,fill('M-24-13h48v26h-48Z','#e7c271','#a77944')+
+                    loop(8,i=>line('M-22 '+(i*3-11)+'h44','#ae8548',1.1)),a);
+            }
+            g+=line(`M${town.x} ${town.y}Q450 147 350 72M${town.x} ${town.y}Q485 186 591 215T720 272`,'#b68b53',1.35,'1 4');
         }
+        if(estate)g+=line('M-34 310Q96 285 181 253T'+estate.x+' '+estate.y,'#b68b53',1.4,'1 4');
     }
     return g;
 }
@@ -133,11 +132,12 @@ export function terrain(shape,pre){
 export function illuminate({level,id,slots=[],vb={x:0,y:0,w:640,h:420},grid=false,selected,tokens=()=>'',title=x=>x,edit=false,highlight=[],draft=[]}){
     const pre=edit?'hwSketch':'hwMappa',world=id==='kingdom',nodes=level.nodes,byId=new Map(nodes.map(n=>[n.id,n]));
     const ref=k=>'url(#'+pre+k+')',cover=`class="hw-vb-cover" x="${vb.x-180}" y="${vb.y-180}" width="${vb.w+360}" height="${vb.h+360}"`;
+    const local=world?null:localScene({level,id,slots,edit,selected,title,tokens},pre);
     let out=`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="${vb.x} ${vb.y} ${vb.w} ${vb.h}" class="hw-mp-svg hw-mp-svg-rg hw-sheet hw-atlas" data-lvl="${esc(id)}" font-family="Georgia, DejaVu Serif, serif" stroke-linejoin="round" stroke-linecap="round">
-      <defs>${parchment(pre)}<g id="${pre}pine">${pine}</g><g id="${pre}peak">${peak}</g>
+      <defs>${parchment(pre)}${local?localKit(pre):""}<g id="${pre}pine">${pine}</g><g id="${pre}peak">${peak}</g>
       <pattern id="${pre}grid" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#906130" stroke-width=".65"/></pattern></defs>
       <rect ${cover} fill="${ref('wash')}"/><rect ${cover} fill="${ref('paper')}"/>
-      <g pointer-events="none">${level.plain?'':decor(pre,level.plan||{},world)}${(level.terrain||[]).map(t=>terrain(t,pre)).join('')}</g>`;
+      <g pointer-events="none">${local?local.base:level.plain?'':decor(pre,level)}${(level.terrain||[]).map(t=>terrain(t,pre)).join('')}</g>`;
     if(grid)out+=`<rect ${cover} fill="${ref('grid')}" opacity=".57" pointer-events="none"/>`;
     let times='';
     for(const [i,e] of (level.edges||[]).entries()){
@@ -146,6 +146,7 @@ export function illuminate({level,id,slots=[],vb={x:0,y:0,w:640,h:420},grid=fals
         const bends=pts(e.bends);
         const d=curve([[a.x,a.y],...bends.length?bends:[[x+9,y+(i%2?-17:16)]],[b.x,b.y]]);
         const hot=highlight.includes(i),dash=e.road==='secret'?'1 5':e.road==='path'?'3 3':'';
+        if(local&&!edit&&!hot&&!e.handDrawn&&!bends.length&&!e.closed&&!e.blocked)continue;
         const c=hot?'#136858':e.closed||e.blocked?'#ba4027':'#82502e';
         out+=`<g pointer-events="none">${line(d,c,hot?6:3.5,dash)+line(d,hot?'#d8ffbb':'#ffe6af',hot?2.5:1.75,dash)}</g>`;
         if(e.travel||e.closed||e.blocked){
@@ -155,10 +156,9 @@ export function illuminate({level,id,slots=[],vb={x:0,y:0,w:640,h:420},grid=fals
         }
     }
     out+='<g pointer-events="none">'+times+'</g>';
+    if(local)out+=local.overlay;
+    else {
     if(!edit){
-        for(const s of slots.filter(s=>!nodes.some(n=>n.slotId===s.id||Math.hypot(n.x-s.x,n.y-s.y)<35))){
-            out+=`<g class="hw-td-slot" data-mact="pick-slot" data-sid="${esc(s.id)}"><title>Свободный участок</title>${at(s.x,s.y,1,fill('M-10 0L0-8 10 0 0 8Z','#efdbad','#a77f46')+line('M-3 0H3M0-3V3','#905c32'))}</g>`;
-        }
         for(const f of level.fog||[]){
             out+=`<g class="hw-rg-fog" data-mact="pick-fog" data-fid="${esc(f.id)}"><title>${esc(f.label)}</title>${at(f.x,f.y,1,`<circle r="10" stroke-dasharray="2 2" stroke="#7f613d" fill="#f3e0b5"/>`+word(0,4,'?',12)+word(0,21,cut(f.label||'',19),8.6,'#674b31',500,'font-style="italic" paint-order="stroke" stroke="#f3dba7" stroke-width="2"'))}</g>`;
         }
@@ -173,6 +173,7 @@ export function illuminate({level,id,slots=[],vb={x:0,y:0,w:640,h:420},grid=fals
         out+=`<g class="hw-rg-node ${selected===n.id?'sel':''}" data-mact="pick-node" data-nid="${esc(n.id)}" data-drill="${esc(n.drillId||'')}" data-drilltitle="${esc(n.name)}" data-drillkind="${esc(n.kind)}"><title>${esc(t+(n.status==='rumored'?' · Слухи':''))}</title>${at(x,y,1,badge)}${tokens(n,x,y-46)}</g>`;
     }
     if(!edit&&!level.plain)out+=`<g pointer-events="none">${at(45,46,.95,oval(0,0,35,35,'#f3d9a8',.9)+rose)}</g>`;
+    }
     if(edit&&draft.length)out+=line('M'+draft.join('L'),'#134f68',2,'5 3')+draft.map(([x,y],i)=>`<circle data-vertex="${i}" cx="${x}" cy="${y}" r="5" fill="#fef4d4" stroke="#25434d" stroke-width="2"/>`).join('');
     return out+'</svg>';
 }

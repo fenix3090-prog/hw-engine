@@ -184,12 +184,12 @@ export function inferMapKind(kind, name) {
     if (/город|столиц|крепост|замок|цитадел/.test(h)) return 'city';
     if (/квартал|район|трущоб|рыночн\w*\s+площад/.test(h)) return 'district';
     if (/лагер|стоянк|бивуак|привал|табор/.test(h)) return 'camp';
-    if (/деревн|село|посел|хутор|слобод/.test(h)) return 'settlement';
+    if (/деревн|село|пос[её]л|хутор|слобод/.test(h)) return 'settlement';
     if (/таверн|трактир|постоял|харчевн/.test(h)) return 'tavern';
-    if (/лавк|рынок|кузн|торгов|алхим|мастерск|гильди/.test(h)) return 'shop';
+    if (/лавк|базар|рынок|магазин|скупщик|шве[яиею]|ателье|портн|кузн|торгов|алхим|мастерск|гильди/.test(h)) return 'shop';
     if (/страж|пост|казарм|застав|гарнизон/.test(h)) return 'guard';
     if (/храм|церков|святилищ|часовн|алтар/.test(h)) return 'temple';
-    if (/руин|подземел|склеп|логово|пещер|катакомб|крипт/.test(h)) return 'dungeon';
+    if (/руин|подземел|склеп|логово|пещер|грот|катакомб|крипт/.test(h)) return 'dungeon';
     if (/лес|рощ|чащ|болот|пущ|полян|опушк/.test(h)) return 'wild';
     if (/гор|холм|скал|перевал|ущел/.test(h)) return 'mountain';
     if (/дорог|тракт|пустыр|мост|перекрёст|перекрест|троп/.test(h)) return 'road';
@@ -200,7 +200,7 @@ export function inferMapKind(kind, name) {
 
 export function isDrillableKind(kind, name) {
     if (['manor', 'settlement', 'city', 'anomaly', 'tower', 'dungeon', 'camp', 'temple', 'wild', 'mountain'].includes(kind)) return true;
-    return /деревн|город|столиц|крепост|посел|лагер|стоянк|замок|усадьб|руин|храм|святилищ|подземел|слобод|хутор|аномал|разлом|проклят|башн|шпил|лес|чащ|болот|пещер|горы/i.test(String(name || ''));
+    return /деревн|город|столиц|крепост|посел|лагер|стоянк|замок|усадьб|руин|храм|святилищ|подземел|слобод|хутор|аномал|разлом|проклят|башн|шпил|лес|чащ|болот|пещер|грот|катакомб|горы/i.test(String(name || ''));
 }
 
 // ---------- Детерминированный генератор top-down планов (улицы, реки/мосты, деревья, поля, геометрические постройки) ----------
@@ -470,7 +470,7 @@ export function claimBestSlotForNode(lvl, anchorX, anchorY, dirCode, kind, level
     const plan = lvl?.plan || getLevelPlan(lvl, levelId || `loc:${lvl?.title || ''}`);
     if (!plan || !Array.isArray(plan.slots) || !plan.slots.length) return null;
     const used = new Set((lvl.nodes || []).map(n => n.slotId).filter(Boolean));
-    const free = plan.slots.filter(s => !used.has(s.id));
+    const free = plan.slots.filter(s => !used.has(s.id) && !(lvl.nodes||[]).some(n=>Math.hypot(n.x-s.x,n.y-s.y)<Math.max(31,s.rad+13)));
     if (!free.length) return null;
 
     const [dx, dy] = MAP_DIR_VEC[String(dirCode || 'E').toUpperCase()] || [1, 0];

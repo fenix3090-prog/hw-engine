@@ -52,11 +52,12 @@ function profiles(view,time,people){
     for(const r of view.rows.filter(r=>['emotion','bond'].includes(r.kind)&&valid.has(r.who)).slice(0,320)){
         const d=(time-clock(r.t))/day;if(!Number.isFinite(d)||d<0)continue;
         const p=out.get(r.who)||{who:r.who,caution:0,warmth:0,n:0};
+        if(r.kind==='bond'&&['долг','благодарность','уважение'].includes(r.topic))continue;
         const amount=(r.kind==='bond'?r.delta*.4:r.strength*.085)*Math.pow(.5,d/45);
         const topic=r.kind==='bond'?r.topic:r.topic+' '+r.text;
         if(/страх|подозр|тревог|испуг|стыд|опасен|насторож/i.test(topic))p.caution+=amount;
         else if(/обид|ярост|гнев|злост|предат|горе/i.test(topic)){p.warmth-=amount;p.caution+=amount*.4;}
-        else if(/уважен|благодар|счаст|довер|радост|привязан|любов/i.test(topic)){p.warmth+=amount;p.caution-=amount*.35;}
+        else if(/счаст|довер|радост|привязан|любов/i.test(topic)){p.warmth+=amount;if(/довер/i.test(topic))p.caution-=amount*.35;}
         else continue;
         p.n++;out.set(r.who,p);
     }
@@ -172,7 +173,7 @@ function decide(w,old,rows,st,time,people,places,api){
                         else{
                             const pair=[peer.n,e.n].sort().join('|');
                             const last=old?.contacts.find(c=>c.a===e.n&&c.b===peer.n&&c.topic===a.task);
-                            const stance=rows.filter(x=>x.kind==='bond'&&x.who===peer.n&&x.target===e.n).reduce((s,x)=>s+(['обида','страх','подозрение'].includes(x.topic)?-1:1)*x.total,0);
+                            const stance=rows.filter(x=>x.kind==='bond'&&x.who===peer.n&&x.target===e.n).reduce((s,x)=>s+(['обида','страх','подозрение'].includes(x.topic)?-1:['доверие','привязанность'].includes(x.topic)?1:0)*x.total,0);
                             const busy=plans.some(x=>x.who===peer.n&&!x.closed&&x.priority>goal.priority&&x.due&&clock(x.due)<=time+4*hour);
                             const result=stance < -15?'отказ':busy?'отсрочка':last&&time-last.since>=2*hour?'согласовано':'переговоры';
                             reason=({'отказ':'Меняет план после отказа','отсрочка':'Ждёт освобождения собеседника','согласовано':'Готовит совместный шаг','переговоры':'Согласует действия'})[result]+' · '+peer.n;
@@ -255,7 +256,7 @@ export function localGuide(st,view,o,query){
         lines.push(m.item+' · '+m.stock+' шт. по '+m.price+' '+m.unit+'.');
     for(const p of w.traits.filter(p=>p.n>=2&&here.has(p.who))){
         const trait=p.caution>=12?'осторожнее':p.warmth>=12?'теплее':p.warmth<=-12?'сдержаннее':'';
-        if(trait)lines.push(p.who+' со временем реагирует '+trait+'.');
+        if(trait&&(o.agency==='off'||trait!=='теплее'))lines.push(p.who+' со временем реагирует '+trait+'.');
     }
     for(const c of w.contacts)if(here.has(c.a)||here.has(c.b))lines.push(c.a+' и '+c.b+' · '+c.topic+' · '+c.result+'.');
     for(const a of w.actors)if(a.previous&&here.has(a.who))lines.push(a.who+' мог заниматься планом «'+a.task+'» · '+a.previous+'.');

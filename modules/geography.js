@@ -1,6 +1,6 @@
 // Адреса локальных карточек. Уровень хранится в самом снимке, справочники не меняются.
 import {same} from './atlas.js';
-import {inferMapKind,mapHashStr,claimBestSlotForNode,profileForMapKind} from './map-plan.js';
+import {MAP_DIR_VEC,ptSegDistAndAngle,inferMapKind,mapHashStr,claimBestSlotForNode,profileForMapKind} from './map-plan.js';
 
 const localTypes=new Set(['building','shop','tavern','district','guard','temple','entry']);
 const towns=new Set(['city','settlement','camp']);
@@ -13,7 +13,7 @@ export const lockedPoint=n=>!n||protectedIds.has(n.id)||n.kind==='entry';
 export const localKind=(name,kind='')=>{
     const t=clean(name);
     if(/^(?:город|деревня|село|поселок|крепость|форт|поместье|усадьба|столица|лагерь)(?: |$)/.test(t))return '';
-    if(/(?:^| )(?:лавк[аиу]|магазин[а-я]*|скупщик[а-я]*|кузниц[а-я]*|торговый дом|торговые ряды|аптек[а-я]*|рынок|пекарня|мастерская|булочная|оружейная)(?: |$)/.test(t))return 'shop';
+    if(/(?:^| )(?:лавк[аиу]|магазин[а-я]*|скупщик[а-я]*|кузниц[а-я]*|торговый дом|торговые ряды|аптек[а-я]*|рынок|базар|шве[яеию]|портн[а-я]*|ателье|торговая площадь|рыночная площадь|пекарня|мастерская|булочная|оружейная)(?: |$)/.test(t))return 'shop';
     if(/(?:трактир|таверн|постоялый двор|гостиниц|харчевн)/.test(t))return 'tavern';
     if(/(?:переул|улица|площадь|квартал|набережная|район)/.test(t))return 'district';
     const k=kind&&kind!=='place'?kind:inferMapKind('',name);
@@ -54,13 +54,14 @@ export function locateSite(st,text){
     const region=regionIn(kd,text);
     const found=[],alias=[];
     if(/(?:^|\s)(?:не у|вышел от|ушел от|вдали от|мимо|прошел мимо)\s/.test(fold(text)))return null;
+    const tailor=/(?:^| )(?:у швеи|к швее)(?: |$)/.test(clean(text));
     const merchant=/(?:^| )(?:у скупщика|к скупщику)(?: |$)/.test(clean(text));
     for(const [id,lvl] of records(st)){
         if(region&&region.drillId!==id&&!same(region.name,id.slice(4)))continue;
         for(const n of lvl.nodes){
             if(lockedPoint(n))continue;
             const exact=phrase(text,n.name)||phrase(text,n.siteCard);
-            const short=merchant&&/скупщик/i.test(n.name)&&n.status!=='rumored';
+            const short=(merchant&&/скупщик/i.test(n.name)||tailor&&/шве[яеию]/i.test(n.name))&&n.status!=='rumored';
             if(!exact&&!short)continue;
             const results=exact?found:alias;
             if(!n.siteCard){
@@ -274,3 +275,88 @@ export function siteHistory(name,region,events,books,limit=8){
     }
     return result;
 }
+
+// Обновление стандартной окрестности применимо только к исходному чертежу.
+export function bringHome(kd){
+    const from=[['node_manor',270,225,249,244],['node_wasteland',375,215,308,188],['node_village',490,205,391,232]];
+    if(kd.terrain?.length||kd.plain||kd.edges?.some(e=>e.bends?.length||e.handDrawn))return false;
+    const points=from.map(([id])=>kd.nodes.find(n=>n.id===id));
+    if(!points.every((n,i)=>n&&!n.manualParent&&n.x===from[i][1]&&n.y===from[i][2]))return false;
+    if(kd.nodes.some(n=>!points.includes(n)&&from.some(([,,,x,y])=>Math.hypot(n.x-x,n.y-y)<71)))return false;
+    points.forEach((n,i)=>{n.x=from[i][3];n.y=from[i][4];});
+    return true;
+}
+export function departure(st,previous){
+    const kd=st.map?.levels?.kingdom;
+    if(!kd||!previous)return null;
+    return kd.nodes.find(n=>same(n.name,previous))||regionFor(st,previous,true)||
+        unique(kd.nodes.filter(n=>!towns.has(n.kind)&&phrase(previous,n.name)));
+}
+// Длины на листе приблизительны. Время в графе маршрутов не меняется.
+export function regionPosition(kd,source,item){
+    const dir=String(item.dir||'').toUpperCase();
+    const vec=Object.hasOwn(MAP_DIR_VEC,dir)?MAP_DIR_VEC[dir]:null;
+    const hash=mapHashStr(item.name||'');
+    const target={wild:3.5,mountain:4.7,anomaly:5.48,dungeon:3.95,city:0,settlement:.35,camp:2.52,road:0};
+    const bias=Number.isFinite(target[item.kind])?target[item.kind]:hash%360*Math.PI/180;
+    const origin=vec?Math.atan2(vec[1],vec[0]):bias+((hash%35)-17)*.011;
+    const time=/^\s*(\d+(?:[.,]\d+)?)\s*(мин|ч|час|дн|сут)/i.exec(String(item.travel||''));
+    const mins=time?Number(time[1].replace(',','.'))*(time[2][0]==='ч'?60:time[2][0]==='м'?1:1440):0;
+    const length=mins?Math.min(385,67+Math.sqrt(mins)*17):item.kind==='city'?212:item.kind==='road'?87:138;
+    const points=kd.nodes.filter(n=>n!==source);
+    let best,score=Infinity;
+    for(const factor of [1,1.26,.78,1.66,2.2,3.2]){
+        for(let index=0;index<(vec?5:21);index++){
+            const angle=origin+Math.ceil(index/2)*(index%2?1:-1)*(vec ? .18 : .31);
+            const x=Math.round(source.x+length*factor*Math.cos(angle)),y=Math.round(source.y+length*factor*Math.sin(angle));
+            const delta=Math.hypot(x-source.x,y-source.y);
+            let weight=Math.abs(1-factor)*170+index*5;
+            if(x<54||x>586||y<55||y>372)weight+=35;
+            for(const n of points){
+                const d=Math.hypot(x-n.x,y-n.y);
+                if(d<87)weight+=(87-d)*18;
+                if(d<51)weight+=10000;
+                if(Math.abs(x-n.x)<105&&Math.abs(y-n.y)<53)weight+=120;
+                if(ptSegDistAndAngle(n.x,n.y,source.x,source.y,x,y).d<33)weight+=82;
+            }
+            if(weight<score&&delta>=76){best={x,y};score=weight;}
+        }
+        if(score<12)break;
+    }
+    return score>9000?null:best;
+}
+// Только состоявшаяся смена сцены. Не добываем географию из произвольной реплики.
+export function discoverLocation(st,previous,p){
+    const scene=String(p.loc||'').trim();
+    if(!scene||scene.length>80||same(scene,previous)||outside(scene)||/(?:^| )(?:если|не|хочу|завтра|будет|рядом|слышал|якобы|планирую|около|кажется|по слухам|по пути)(?: |$)|[?!\n]/i.test(scene))return [];
+    const kd=st.map?.levels?.kingdom;
+    if(!kd)return [];
+    const parts=scene.split(/\s*(?:·|→|\/|>|,|\s—\s)\s*/).filter(Boolean);
+    let main=parts[0],last=parts.at(-1);
+    const additions=[],named=(v)=>v&&v.length<61&&!/(?:^| )(?:направляется|направился|предстоит|слух|путь|дорога в|неизвестн[а-я]+|нов[а-я]+ место)(?: |$)/i.test(v);
+    const duplicates=v=>[...(Array.isArray(p.map?.add)?p.map.add:[]),...(Array.isArray(p.create)?p.create:[])]
+        .some(a=>same(a?.name,v));
+    let region=regionIn(kd,main);
+    const place=kd.nodes.find(n=>same(n.name,main));
+    if(place?.status==='rumored')place.status='known';
+    if(!place&&!region&&named(main)&&!duplicates(main)&&!getCard(st,main)&&!localKind(main)&&
+        /^(?:(?:деревня|село|пос[её]лок|город|хутор|столица|крепость|лагерь|пещера|грот|катакомбы|лес|роща|болото|аномалия|аномальная зона|разлом|руины|озеро|перевал|ущелье|башня|водопад|источник|курган) [«„"А-ЯЁ0-9]|[а-яё][а-яё-]+ (?:город|деревня|лес|пещера|перевал|роща|разлом|болото|озеро|башня|руины)$)/u.test(main.charAt(0).toLowerCase()+main.slice(1))){
+        const kind=inferMapKind('',main);
+        additions.push({name:main,kind,status:'known',level:'kingdom'});
+        if(towns.has(kind))region={name:main,kind};
+    }
+    if(!region&&parts.length===1&&!place)region=regionFor(st,previous,true);
+    if(!region||!towns.has(region.kind)||same(region.name,last)||!named(last)||(!localKind(last)&&!/^(?:у швеи|к швее|у скупщика|к скупщику)$/i.test(last)))return additions;
+    if(/^(?:у швеи|к швее)$/i.test(last))last='Мастерская швеи';
+    if(/^(?:у скупщика|к скупщику)$/i.test(last))last='Магазин скупщика';
+    const kind=localKind(last);
+    if(!['tavern','shop','district','temple','guard','building'].includes(kind)||duplicates(last)||getCard(st,last))return additions;
+    if(!/^(?:рынок|лавка|швея|мастерская|кузница|базар|ателье|пекарня|магазин|трактир|таверна|аптека|постоялый двор|площадь|портной|церковь|часовня|храм|улица|дом|амбар|стражница|(?:торговая|рыночная|центральная) площадь|торговые ряды|[А-ЯЁа-яё-]+ (?:площадь|лавка|таверна|кузница|рынок|трактир|мастерская))(?: |$)/i.test(last))return additions;
+    const id='loc:'+region.name;
+    const existing=localNodes(st,last).find(x=>x.id===id);
+    if(existing){existing.n.status='known';return additions;}
+    if(kd.nodes.some(n=>same(n.name,last)&&n.manualParent))return additions;
+    additions.push({name:last,kind,level:id,status:'known'});
+    return additions;
+}
+
