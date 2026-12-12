@@ -1,4 +1,4 @@
-// HW Engine v22.3 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.3.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -6857,16 +6857,89 @@ function formatGrimLineForAI(it, forTracker) {
     }
     return line;
 }
-function referencedGrimoireText(list, extraText = '', st = null, forTracker = false) {
+function findGrimEntryForTag(tg, items = null) {
+    if (!tg) return null;
+    const list = items || ensureGrimoire();
+    if (!list.length) return null;
+    const effName = tagEffectName(tg.short || tg.full || '');
+    const effLow = String(effName || '').trim().toLowerCase();
+    if (effLow.length < 2) return null;
+    const exact = list.find(x => String(x?.name || '').trim().toLowerCase() === effLow);
+    if (exact) return exact;
+    return list.find(x => grimNameSimilar(x.name, effName)) || null;
+}
+
+// Автоподгрузка полных инструкций из Гримуара для всех активных ярлыков в текущей сцене
+// (если на карточке NPC/героя/предмета/комнаты нет «|| Подробности» или они скрыты в ecoStripDetails).
+// Каждый эффект выводится ровно ОДИН раз, даже если висит сразу на 5 големах или персонажах!
+function sceneGrimoireDetailsForNarrator(st, fullEnts, compactLevel = 0, usedIdsOut = null) {
+    const items = ensureGrimoire();
+    if (!items.length || !Array.isArray(fullEnts) || !fullEnts.length) return '';
+    const stripInlineDetails = !!(cfg().ecoStripDetails || compactLevel >= 1);
+    const activeFx = Array.isArray(st?.fx) ? st.fx.filter(x => x && x.active !== false) : [];
+    const byGrimId = new Map(); // grimId -> { item, carriers: [] }
+
+    for (const e of fullEnts) {
+        if (!e || e.g === 'Механики' || e.g === 'Таймеры') continue;
+        for (const val of Object.values(e.a || {})) {
+            const sv = String(val ?? '');
+            if (!sv.includes('[')) continue;
+            const tags = extractTags(normalizeBareTags(sv));
+            for (const tg of tags) {
+                const hasInlineFull = !!(tg.full && tg.full !== tg.short && /\|\|/.test(tg.raw || ''));
+                // Если подробная инструкция уже показана рассказчику прямо на карточке — не дублируем её
+                if (hasInlineFull && !stripInlineDetails) continue;
+
+                const gItem = findGrimEntryForTag(tg, items);
+                if (!gItem) continue;
+                const fullTxt = String(gItem.full || '').trim();
+                const shortTxt = String(gItem.short || '').trim();
+                if (!fullTxt || (fullTxt.length <= shortTxt.length + 12 && fullTxt.length < 85 && !isComplexGrim(gItem))) continue;
+                if (st && grimHasMechCard(st, gItem.name)) continue;
+
+                // Если именно для этой цели эффект уже расписан по стадиям в activeFxPromptForNarrator — не дублируем
+                const coveredByFx = activeFx.some(fx =>
+                    grimNameSimilar(fx.name, gItem.name)
+                    && (sameEntityName(fx.target, e.n) || firstWord(fx.target).toLowerCase() === firstWord(e.n).toLowerCase())
+                );
+                if (coveredByFx) continue;
+
+                const gKey = gItem.id || gItem.name.toLowerCase();
+                if (!byGrimId.has(gKey)) byGrimId.set(gKey, { item: gItem, carriers: [] });
+                const rec = byGrimId.get(gKey);
+                const lbl = e.p ? '{{user}}' : shortEntityLabel(e.n);
+                if (!rec.carriers.includes(lbl)) rec.carriers.push(lbl);
+            }
+        }
+    }
+
+    if (!byGrimId.size) return '';
+    const maxItems = compactLevel >= 2 ? 8 : 14;
+    const picked = [...byGrimId.values()].slice(0, maxItems);
+    const lines = picked.map(({ item, carriers }) => {
+        if (usedIdsOut instanceof Set) usedIdsOut.add(item.id || item.name.toLowerCase());
+        const fullBody = String(item.full || item.short || '').trim();
+        const capped = fullBody.length > 2600 ? (fullBody.slice(0, 2590).replace(/\s+\S*$/, '') + '…') : fullBody;
+        const carrierStr = carriers.length ? ` (действует на: ${carriers.join(', ')})` : '';
+        return `• [${grimTagOf(item)}: «${item.name}»]${carrierStr} — ${capped}`;
+    });
+    return '[ПОЛНЫЕ ИНСТРУКЦИИ ЭФФЕКТОВ В СЦЕНЕ (АВТОПОДГРУЗКА ИЗ ГРИМУАРА — СОБЛЮДАТЬ ТОЧНО):\n'
+        + lines.join('\n')
+        + ']';
+}
+
+function referencedGrimoireText(list, extraText = '', st = null, forTracker = false, alreadyIncludedIds = null) {
     const items = ensureGrimoire();
     if (!items.length) return '';
     const uTxt = forTracker ? String(extraText || '') : lastUserTextOf(list);
     const powerOn = !cfg().strictPowers || hasPowerTrigger(uTxt);
+    const skipDup = (it) => !!(alreadyIncludedIds instanceof Set && alreadyIncludedIds.has(it.id || it.name.toLowerCase()));
 
     if (!powerOn) {
         const hay = `${recentText(2, list)}\n${String(extraText || '').toLowerCase()}`;
         const exactOnly = [];
         for (const it of items) {
+            if (skipDup(it)) continue;
             const nm = String(it?.name || '').trim().toLowerCase();
             if (nm.length < 3) continue;
             if (!forTracker && st && grimHasMechCard(st, nm)) continue;
@@ -6880,7 +6953,7 @@ function referencedGrimoireText(list, extraText = '', st = null, forTracker = fa
     }
 
     const query = forTracker ? String(extraText || '') : uTxt;
-    const found = searchGrimoireByQuery(query, forTracker ? 8 : 6, st, !forTracker);
+    const found = searchGrimoireByQuery(query, forTracker ? 8 : 6, st, !forTracker).filter(x => !skipDup(x.it));
     if (found.length) {
         const lines = found.map(x => formatGrimLineForAI(x.it, forTracker)).join('\n');
         if (forTracker) {
@@ -8898,7 +8971,9 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null) {
             : '[БЛОКИРОВКА СИЛ НА ЭТОТ ХОД: в последнем сообщении игрок НЕ отдавал команду на применение Аспектов или способностей. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО описывать, что {{user}} вешает установки, внушения, импульсы, закладки, руны, зачарования, читает мысли или меняет плоть/материю. Отыгрывай ход строго обычными человеческими действиями и диалогом без применения сил!]';
         pushSec('Блокировка самовольных сил', lockTxt);
     }
-    pushSec('Справка Гримуара', referencedGrimoireText(list, '', st, false));
+    const sceneGrimIds = new Set();
+    pushSec('Инструкции ярлыков в сцене (Гримуар)', sceneGrimoireDetailsForNarrator(st, full, compactLevel, sceneGrimIds));
+    pushSec('Справка Гримуара', referencedGrimoireText(list, '', st, false, sceneGrimIds));
     pushSec('Якоря поведения NPC', sceneBehaviorAnchorPrompt(st, full));
 
     const finalOut = sub(sections.join('\n\n'));
@@ -13010,7 +13085,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.3</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.3.2</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -14141,163 +14216,561 @@ async function rebuildCardsDialog(initFilter = 'all') {
 function stripBracketTags(str) {
     return String(str ?? '').replace(/\[[А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
 }
-async function crystallizeEntityCore(entName, opt = {}) {
-    const c = C();
+function isNearlySameInstruction(a, b) {
+    const norm = (s) => String(s || '').toLowerCase().replace(/ё/g, 'е').replace(/[^а-яa-z0-9]+/g, ' ').trim();
+    const na = norm(a), nb = norm(b);
+    if (!na || !nb) return false;
+    if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+    const wa = new Set(na.split(' ').filter(w => w.length >= 4));
+    const wb = new Set(nb.split(' ').filter(w => w.length >= 4));
+    if (!wa.size || !wb.size) return false;
+    let hit = 0;
+    for (const w of wa) if (wb.has(w)) hit++;
+    return (hit / Math.min(wa.size, wb.size)) >= 0.72;
+}
+
+// Безопасное сохранение «|| Подробности» в Гримуар:
+// - лимит текста увеличен до 4000 символов (длинные инструкции НЕ обрезаются);
+// - если в Гримуаре уже есть одноимённый эффект с ДРУГОЙ инструкцией (персонализированный вариант) —
+//   НЕ перезаписывает Гримуар и возвращает { canOffload: false, personalized: true }, оставляя инструкцию на карточке!
+function saveTagDetailToGrimoire(tg, { dryRun = false } = {}) {
+    if (!tg || !tg.tag) return { canOffload: false, createdOrUpdated: false, personalized: false };
+    const effName = tagEffectName(tg.short || tg.full || '');
+    if (!effName || effName.length < 2) return { canOffload: false, createdOrUpdated: false, personalized: false };
+    const shortClean = String(tg.short || '').trim();
+    const fullClean = String(tg.full || '').trim();
+    if (!fullClean || fullClean === shortClean) return { canOffload: false, createdOrUpdated: false, personalized: false };
+
+    // Если инструкция сверхдлинная (> 4000 симв.) — не обрезаем её, оставляем на карточке
+    if (fullClean.length > 4000) return { canOffload: false, createdOrUpdated: false, personalized: true };
+
+    const list = ensureGrimoire();
+    const effLow = effName.trim().toLowerCase();
+    const exact = list.find(x => String(x?.name || '').trim().toLowerCase() === effLow);
+    if (exact) {
+        const curFull = String(exact.full || '').trim();
+        if (!curFull || isNearlySameInstruction(curFull, fullClean)) {
+            const needUpd = fullClean.length > curFull.length + 15;
+            if (needUpd && !dryRun) exact.full = fullClean.slice(0, 4000);
+            return { canOffload: true, createdOrUpdated: needUpd, personalized: false };
+        }
+        // Конфликт: в Гримуаре уже другая подробная инструкция с этим именем — оставляем кастомную инструкцию на карточке!
+        return { canOffload: false, createdOrUpdated: false, personalized: true };
+    }
+
+    const similar = list.find(x => grimNameSimilar(x.name, effName));
+    if (similar && isNearlySameInstruction(similar.full || similar.short || '', fullClean)) {
+        const curFull = String(similar.full || '').trim();
+        const needUpd = fullClean.length > curFull.length + 15;
+        if (needUpd && !dryRun) similar.full = fullClean.slice(0, 4000);
+        return { canOffload: true, createdOrUpdated: needUpd, personalized: false };
+    }
+
+    if (!dryRun) {
+        const across = grimFindSubAcross(tg.tag);
+        const aObj = across?.aspect || GRIM_SCHEMA[0];
+        const sObj = across?.sub || grimSubsFor(aObj)[0];
+        const dashM = /^[^—–-]+(?:\s*[—–-]\s*)(.+)$/.exec(shortClean);
+        const shortDesc = (dashM ? dashM[1] : shortClean).trim().slice(0, 180);
+        list.push({
+            id: 'gdoc_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
+            aspect: aObj.id,
+            sub: sObj.name,
+            name: effName.slice(0, 80),
+            short: shortDesc || clampSentences(fullClean, 1, 120),
+            full: fullClean.slice(0, 4000),
+            fav: false,
+            pending: false,
+            src: 'user',
+            uses: 0,
+            createdAt: Date.now(),
+        });
+    }
+    return { canOffload: true, createdOrUpdated: true, personalized: false };
+}
+
+function extractAndNormalizeFieldTags(rawStr, { compactTags = false, dryRun = false } = {}) {
+    const normStr = normalizeBareTags(String(rawStr ?? ''));
+    const rawTags = extractTags(normStr);
+    const seen = new Map();
+    const finalTags = [];
+    let compactedCount = 0;
+    let savedToGrim = 0;
+    let dedupedCount = 0;
+    let keptPersonalizedCount = 0;
+
+    for (const tg of rawTags) {
+        const effNm = tagEffectName(tg.short || tg.full || '').toLowerCase();
+        const key = `${tg.tag}|${effNm || tg.short.slice(0, 24).toLowerCase()}`;
+        const hasDetails = !!(tg.full && tg.full !== tg.short && /\|\|/.test(tg.raw || ''));
+        let rendered = tg.raw || `[${tg.tag}: ${tg.full || tg.short}]`;
+        if (compactTags && hasDetails) {
+            const sv = saveTagDetailToGrimoire(tg, { dryRun });
+            if (sv.canOffload) {
+                if (sv.createdOrUpdated) savedToGrim++;
+                rendered = `[${tg.tag}: ${tg.short}]`;
+                compactedCount++;
+            } else if (sv.personalized) {
+                keptPersonalizedCount++;
+            }
+        }
+        if (seen.has(key)) {
+            dedupedCount++;
+            const prevIdx = seen.get(key);
+            if (rendered.length > finalTags[prevIdx].length && (!compactTags || keptPersonalizedCount > 0)) {
+                finalTags[prevIdx] = rendered;
+            }
+            continue;
+        }
+        seen.set(key, finalTags.length);
+        finalTags.push(rendered);
+    }
+    const proseOnly = stripBracketTags(normStr);
+    return { proseOnly, tags: finalTags, compactedCount, savedToGrim, dedupedCount, keptPersonalizedCount };
+}
+
+function offloadTagDetailsForEnt(e, { saveGrim = true } = {}) {
+    let before = 0, after = 0, compacted = 0, deduped = 0, savedGrim = 0, keptPersonalized = 0;
+    for (const [k, v] of Object.entries(e?.a || {})) {
+        const raw = String(v ?? '');
+        if (!raw.includes('[')) continue;
+        before += raw.length;
+        const ex = extractAndNormalizeFieldTags(raw, { compactTags: true, dryRun: false });
+        keptPersonalized += ex.keptPersonalizedCount;
+        if (ex.compactedCount > 0 || ex.dedupedCount > 0) {
+            const nextVal = ex.proseOnly
+                ? (ex.tags.length ? `${ex.proseOnly}\n${ex.tags.join(' ')}` : ex.proseOnly)
+                : ex.tags.join(' ');
+            if (nextVal.trim() && nextVal.length < raw.length) {
+                e.a[k] = nextVal.trim();
+                after += nextVal.trim().length;
+                compacted += ex.compactedCount;
+                deduped += ex.dedupedCount;
+                savedGrim += ex.savedToGrim;
+                continue;
+            }
+        }
+        after += raw.length;
+    }
+    if (saveGrim && savedGrim > 0) {
+        grimSaveNow();
+        updateGrimBadge();
+        if (openGrim) renderGrim();
+    }
+    return { before, after, savedChars: Math.max(0, before - after), compacted, deduped, savedGrim, keptPersonalized };
+}
+
+// Фаза 1: подготовка предложения сжатия БЕЗ изменения карточки и Гримуара (для честного предпросмотра «Было → Стало»)
+async function prepareCrystallizeProposal(entName, opt = {}) {
     const curF = findState();
     const st0 = curF.state;
     const ent = st0.ents.find(e => e.n === entName);
     if (!ent) return { ok: false, reason: 'карточка не найдена' };
-    const entries = Object.entries(ent.a || {}).filter(([, v]) => {
-        const raw = String(v ?? '').trim();
-        const pLen = stripBracketTags(raw).length;
-        return pLen >= 480 || (raw.length >= 900 && pLen >= 260);
-    });
-    if (!entries.length) {
-        return { ok: true, skipped: true, beforeChars: 0, afterChars: 0, restoredTags: 0, guardedFields: 0 };
-    }
-    const beforeChars = entries.reduce((acc, [, v]) => acc + String(v ?? '').length, 0);
 
-    const runPass = async (fieldPairs, passNo) => {
-        const payload = fieldPairs.map(([k, v]) => {
-            const raw = String(v ?? '');
-            const pLen = stripBracketTags(raw).length;
-            return `### ${k} (текста без ярлыков: ${pLen} симв., всего: ${raw.length} симв.)\n${raw}`;
-        }).join('\n\n');
+    const mode = opt.mode === 'deep' ? 'deep' : 'normal';
+    const compactTags = !!opt.compactTags;
+    // Личная память ent.mem выводится рассказчику ТОЛЬКО у NPC (Characters, не игрок)!
+    // Для Героя, Локаций, Предметов и Спутников ЗАПРЕЩЕНО выносить факты в archived_memories — всё остаётся в полях.
+    const canArchiveMem = !ent.p && ent.g === 'Characters';
+    const minProseLen = mode === 'deep' ? 200 : 340;
+    const targetRange = mode === 'deep' ? '140–280' : '260–460';
+    const pass2Cutoff = mode === 'deep' ? 350 : 600;
+
+    const allFields = Object.entries(ent.a || {}).map(([k, v]) => {
+        const raw = String(v ?? '').trim();
+        const ex = extractAndNormalizeFieldTags(raw, { compactTags, dryRun: true });
+        return { k, raw, ...ex };
+    });
+
+    const llmCandidates = allFields.filter(f => f.proseOnly.length >= minProseLen);
+    const tagOnlyCandidates = allFields.filter(f => f.proseOnly.length < minProseLen && (f.compactedCount > 0 || f.dedupedCount > 0));
+    const touchedFields = [...llmCandidates, ...tagOnlyCandidates];
+
+    if (!touchedFields.length) {
+        return { ok: true, skipped: true, entName: ent.n, canArchiveMem, mode, compactTags, proposals: [], allMems: [], guardedFields: 0, keptPersonalizedTotal: 0 };
+    }
+
+    const finalProseMap = {};
+    for (const f of allFields) finalProseMap[f.k] = f.proseOnly;
+    const allMems = [];
+    let guardedFields = 0;
+
+    const makeBatches = (list) => {
+        const batches = [];
+        let cur = [], curLen = 0;
+        for (const item of list) {
+            if (cur.length && (cur.length >= 3 || curLen + item.prose.length > 4200)) {
+                batches.push(cur);
+                cur = [];
+                curLen = 0;
+            }
+            cur.push(item);
+            curLen += item.prose.length;
+        }
+        if (cur.length) batches.push(cur);
+        return batches;
+    };
+
+    const memRule1 = canArchiveMem
+        ? `3) Завершённые хронологические эпизоды прошлого НЕ удаляй бесследно — выноси их короткими тезисами в массив "archived_memories" (они сохранятся в «Личной памяти NPC»).`
+        : `3) КРИТИЧНО: у этой карточки НЕТ отдельной «Личной памяти» — СТРОГО ЗАПРЕЩЕНО выносить факты в "archived_memories" (всегда оставляй "archived_memories": [])! ВСЕ важные факты, свойства, договоры, комнаты и особенности обязаны остаться внутри сжатого текста самих полей.`;
+    const memRule2 = canArchiveMem
+        ? `2) Старые завершённые события и детали прошлых сцен перенеси в "archived_memories".`
+        : `2) НЕ выноси ничего в "archived_memories" (оставляй []) — сохрани все ключевые факты внутри сжатого поля телеграфно.`;
+
+    const runProseBatch = async (batchItems, passNo) => {
+        const payload = batchItems.map(it => `### ${it.k} (${it.prose.length} симв.)\n${it.prose}`).join('\n\n');
         const sys = passNo === 1
-            ? 'Ты — точный архивариус-редактор карточек RPG. Твоя задача — плотно и качественно сжать переданные поля БЕЗ ПОТЕРИ ИНФОРМАЦИИ.\n'
-              + 'СТРОГИЕ ПРАВИЛА:\n'
-              + '1) ЗАПРЕЩЕНО удалять факты, имена, даты, суммы, договорённости, секреты, предметы, внешние черты, привычки и отношения. Убирай ТОЛЬКО воду, повторы и литературные обороты, переводя текст в сверхплотный телеграфный стиль (через «;»).\n'
-              + '2) ВСЕ квадратные ярлыки [ТИП: Название — суть || Подробности] ОБЯЗАНЫ остаться в том же поле дословно и без потерь.\n'
-              + '3) Целевой объём обычного текста (БЕЗ учёта длины ярлыков [ТИП: ...]): 380–700 символов на поле.\n'
-              + '4) Завершённые хронологические эпизоды прошлого НЕ выкидывай — выноси их краткими тезисами в массив "archived_memories".\n'
-              + 'Верни строго ОДИН JSON-объект: {"attributes":{"Точное имя поля":"сжатый текст"}, "archived_memories":["факт 1"]}. Никакого текста кроме JSON.'
-            : 'Ты — точный архивариус-редактор карточек RPG (дожим слишком длинных полей после 1-го прохода).\n'
-              + 'Переданные поля всё ещё содержат > 850 символов обычного текста (без ярлыков). Сожми формулировки ещё плотнее до 450–700 символов обычного текста:\n'
-              + '1) НЕ выкидывай важные факты, имена, договорённости, секреты и текущее состояние.\n'
-              + '2) Прошлые эпизоды, которые уже не актуальны для текущей сцены, перенеси в "archived_memories".\n'
-              + '3) ВСЕ ярлыки [ТИП: ...] оставь на месте дословно.\n'
-              + 'Верни строго ОДИН JSON-объект: {"attributes":{"Точное имя поля":"сжатый текст"}, "archived_memories":["факт 1"]}. Никакого текста кроме JSON.';
-        const raw = await callTech(sys, sub(`КАРТОЧКА: ${ent.n}\n\n${payload}`), 4000, 0.12);
+            ? `Ты — точный архивариус-редактор карточек RPG. Сожми переданные поля в плотный телеграфный стиль (через «;») БЕЗ потери и БЕЗ искажения смысла.\n`
+              + `СТРОГИЕ ПРАВИЛА:\n`
+              + `1) Убирай ТОЛЬКО воду, повторы и литературные обороты. КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО придумывать, коверкать или терять имена, числа, статусы, договоры, секреты, предметы, внешние черты, правила и текущие отношения.\n`
+              + `2) Целевой объём КАЖДОГО поля: ${targetRange} символов${mode === 'deep' ? (canArchiveMem ? ' (ГЛУБОКОЕ СЖАТИЕ — оставляй главное для текущей игры, прошлое выноси в archived_memories)' : ' (ГЛУБОКОЕ СЖАТИЕ — предельно плотный телеграфный стиль, без потери фактов)') : ''}.\n`
+              + `${memRule1}\n`
+              + `4) НЕ добавляй никаких квадратных ярлыков [ТИП: ...] — движок автоматически приклеит их обратно сам.\n`
+              + `Верни строго ОДИН валидный JSON-объект: {"attributes":{"Точное имя поля":"сжатый текст"}, "archived_memories":[]}. Никакого текста кроме JSON.`
+            : `Ты — редактор карточек RPG (2-й проход: дожим полей, которые остались длиннее ${pass2Cutoff} симв.).\n`
+              + `Сожми каждое поле плотнее до ${mode === 'deep' ? '130–240' : '240–420'} символов телеграфного текста БЕЗ искажения фактов:\n`
+              + `1) Сохрани все актуальные статусы, ключевые черты, имена, суммы, правила и важные факты.\n`
+              + `${memRule2}\n`
+              + `3) НЕ используй квадратные ярлыки [ТИП: ...].\n`
+              + `Верни строго ОДИН JSON-объект: {"attributes":{"Точное имя поля":"сжатый текст"}, "archived_memories":[]}. Никакого текста кроме JSON.`;
+        const tokLim = Math.max(5000, Number(cfg().maxTokens) || 4800);
+        const raw = await callTech(sys, sub(`КАРТОЧКА: ${ent.n}\n\n${payload}`), tokLim, 0.12);
         const p = parsePatch(raw);
         const attrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
         if (!attrs) throw new Error('модель не вернула поле attributes');
-        const mems = Array.isArray(p.archived_memories) ? p.archived_memories.map(x => String(x || '').trim()).filter(Boolean) : [];
+        const mems = canArchiveMem && Array.isArray(p.archived_memories)
+            ? p.archived_memories.map(x => String(x || '').trim()).filter(Boolean)
+            : [];
         return { attrs, mems };
     };
 
-    const mergePass = (fieldPairs, attrs, mems) => {
-        const nextMap = {};
-        let restored = 0, guarded = 0;
-        for (const [k, origVal] of fieldPairs) {
-            const origStr = String(origVal ?? '');
-            const origProse = stripBracketTags(origStr);
-            const cand = typeof attrs[k] === 'string' ? attrs[k].trim() : '';
-            if (!cand) { nextMap[k] = origStr; continue; }
-            const candProse = stripBracketTags(cand);
-            // Защита от «вырезания» данных: если модель стёрла почти всё поле (<18% текста и <140 симв.) и ничего не перенесла в архив — оставляем исходник
-            if (origProse.length >= 480 && candProse.length < Math.min(140, Math.round(origProse.length * 0.18)) && !mems.length) {
-                console.warn('[HW] Защита кристаллизации от обнуления поля:', entName, k);
-                nextMap[k] = origStr;
-                guarded++;
+    const applyBatchResult = (batchItems, attrs, mems) => {
+        const attrsKeys = Object.keys(attrs || {});
+        for (const it of batchItems) {
+            const matchK = attrsKeys.find(ak => ak.toLowerCase() === it.k.toLowerCase());
+            const rawCand = matchK !== undefined && typeof attrs[matchK] === 'string' ? attrs[matchK].trim() : '';
+            const cand = stripBracketTags(rawCand);
+            if (!cand) continue;
+            const minSafe = mode === 'deep' ? (canArchiveMem ? 55 : 85) : 100;
+            if (it.prose.length >= 340 && cand.length < minSafe && !(canArchiveMem && mems.length)) {
+                console.warn('[HW] Защита кристаллизации от обнуления поля:', entName, it.k);
+                guardedFields++;
                 continue;
             }
-            const origTags = extractTags(normalizeBareTags(origStr));
-            let finalVal = cand;
-            const lowCand = () => finalVal.toLowerCase();
-            for (const tg of origTags) {
-                const rawTag = tg.raw || `[${tg.tag}: ${tg.full || tg.short}]`;
-                const probeA = tg.short.slice(0, 22).toLowerCase();
-                const probeB = tagEffectName(tg.short).slice(0, 18).toLowerCase();
-                const hasTag = (probeA.length >= 5 && lowCand().includes(probeA))
-                    || (probeB.length >= 4 && lowCand().includes(probeB) && lowCand().includes(`[${tg.tag.toLowerCase()}`));
-                if (!hasTag) {
-                    finalVal += (finalVal.endsWith('.') || finalVal.endsWith(']') ? ' ' : '. ') + rawTag;
-                    restored++;
-                }
+            if (cand.length < it.prose.length) {
+                finalProseMap[it.k] = cand;
             }
-            nextMap[k] = finalVal;
         }
-        return { nextMap, restored, guarded };
+        if (canArchiveMem && mems.length) allMems.push(...mems);
     };
 
-    const p1 = await runPass(entries, 1);
-    const m1 = mergePass(entries, p1.attrs, p1.mems);
-    const finalAttrs = { ...m1.nextMap };
-    const allMems = [...p1.mems];
-    let restoredTags = m1.restored;
-    let guardedFields = m1.guarded;
-
-    // Авто-дожим (2-й проход) ТОЛЬКО для полей, где обычного текста (без ярлыков) всё ещё > 850 симв.
-    const stillLong = entries.filter(([k, origVal]) => {
-        const beforeP = stripBracketTags(origVal).length;
-        const afterP = stripBracketTags(finalAttrs[k]).length;
-        return afterP > 850 && afterP < beforeP * 0.96;
-    });
-    if (stillLong.length) {
-        try {
-            const p2 = await runPass(stillLong.map(([k]) => [k, finalAttrs[k]]), 2);
-            const m2 = mergePass(stillLong.map(([k]) => [k, finalAttrs[k]]), p2.attrs, p2.mems);
-            for (const [k] of stillLong) {
-                if (m2.nextMap[k]) finalAttrs[k] = m2.nextMap[k];
+    if (llmCandidates.length) {
+        const batches1 = makeBatches(llmCandidates.map(f => ({ k: f.k, prose: f.proseOnly })));
+        let batchOk = 0;
+        let lastErr = null;
+        for (const b of batches1) {
+            try {
+                const res = await runProseBatch(b, 1);
+                applyBatchResult(b, res.attrs, res.mems);
+                batchOk++;
+            } catch (e) {
+                lastErr = e;
+                console.warn('[HW] Пачка кристаллизации не удалась, пробую по одному полю:', e?.message || e);
+                for (const single of b) {
+                    try {
+                        const res1 = await runProseBatch([single], 1);
+                        applyBatchResult([single], res1.attrs, res1.mems);
+                        batchOk++;
+                    } catch (e1) {
+                        lastErr = e1;
+                    }
+                }
             }
-            allMems.push(...p2.mems);
-            restoredTags += m2.restored;
-            guardedFields += m2.guarded;
-        } catch (e2) {
-            console.warn('[HW] 2-й проход кристаллизации пропущен:', e2);
+        }
+        if (batchOk === 0 && !tagOnlyCandidates.length && lastErr) throw lastErr;
+
+        const stillLong = llmCandidates
+            .filter(f => (finalProseMap[f.k] || '').length > pass2Cutoff)
+            .map(f => ({ k: f.k, prose: finalProseMap[f.k] }));
+        if (stillLong.length) {
+            for (const b2 of makeBatches(stillLong)) {
+                try {
+                    const res2 = await runProseBatch(b2, 2);
+                    applyBatchResult(b2, res2.attrs, res2.mems);
+                } catch (e2) {
+                    console.warn('[HW] 2-й проход кристаллизации пропущен:', e2?.message || e2);
+                }
+            }
         }
     }
 
-    if (!opt.skipUndo) {
+    const proposals = touchedFields.map(f => {
+        const newProse = String(finalProseMap[f.k] || '').trim();
+        const tagsJoin = f.tags.join(' ');
+        const newCombined = newProse ? (tagsJoin ? `${newProse}\n${tagsJoin}` : newProse) : tagsJoin;
+        const changed = newCombined.trim() !== f.raw.trim();
+        return {
+            k: f.k,
+            origRaw: f.raw,
+            origProse: f.proseOnly,
+            newProse,
+            newTags: f.tags,
+            newCombined: newCombined.trim() || f.raw,
+            beforeLen: f.raw.length,
+            afterLen: (newCombined.trim() || f.raw).length,
+            compactedCount: f.compactedCount,
+            dedupedCount: f.dedupedCount,
+            keptPersonalizedCount: f.keptPersonalizedCount,
+            changed,
+        };
+    });
+
+    const uniqMems = [...new Set(allMems.filter(Boolean))];
+    const keptPersonalizedTotal = proposals.reduce((s, p) => s + p.keptPersonalizedCount, 0);
+    return {
+        ok: true,
+        skipped: false,
+        entName: ent.n,
+        entGroup: ent.g,
+        canArchiveMem,
+        mode,
+        compactTags,
+        proposals,
+        allMems: uniqMems,
+        guardedFields,
+        keptPersonalizedTotal,
+    };
+}
+
+// Фаза 2: применение ТОЛЬКО одобренных пользователем полей (с возможностью ручной правки перед сохранением)
+async function applyCrystallizeProposal(proposal, approvedEntries, { skipUndo = false, approvedMems = null } = {}) {
+    const c = C();
+    const curF = findState();
+    const approvedList = Array.isArray(approvedEntries) ? approvedEntries.filter(x => x && x.k) : [];
+    if (!approvedList.length) {
+        return { ok: true, skipped: true, beforeChars: 0, afterChars: 0, compactedTags: 0, dedupedTags: 0, savedGrim: 0, keptPersonalized: 0, guardedFields: proposal?.guardedFields || 0, archivedCount: 0 };
+    }
+
+    if (!skipUndo) {
         pushUndoSnapshot(
             c.getCurrentChatId?.(),
             curF.idx,
             curF.state,
             curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
-            `Кристаллизация: ${entName}`
+            `Кристаллизация (${proposal.mode === 'deep' ? 'глубокая' : 'обычная'}): ${proposal.entName}`
         );
     }
 
-    let afterChars = beforeChars;
+    let beforeChars = 0, afterChars = 0, compactedTags = 0, dedupedTags = 0, savedGrim = 0, keptPersonalized = 0;
+    const memsToSave = proposal.canArchiveMem
+        ? (Array.isArray(approvedMems) ? approvedMems : (proposal.allMems || []))
+        : [];
+
     await mutate(st => {
-        const e = st.ents.find(x => x.n === entName);
+        const e = st.ents.find(x => x.n === proposal.entName);
         if (!e) return false;
-        let newSum = 0;
-        for (const [k] of entries) {
-            const val = finalAttrs[k];
-            if (typeof val === 'string' && val.trim()) {
-                setAttr(e, k, val.trim());
-                newSum += val.trim().length;
+        for (const item of approvedList) {
+            const origRaw = String(e.a?.[item.k] ?? item.origRaw ?? '').trim();
+            beforeChars += origRaw.length;
+            // Если включён вынос || Подробности — реально сохраняем в Гримуар только для одобренных полей
+            const ex = extractAndNormalizeFieldTags(origRaw, { compactTags: !!proposal.compactTags, dryRun: false });
+            compactedTags += ex.compactedCount;
+            dedupedTags += ex.dedupedCount;
+            savedGrim += ex.savedToGrim;
+            keptPersonalized += ex.keptPersonalizedCount;
+
+            const editedProse = stripBracketTags(String(item.prose ?? '')).trim();
+            const tagsJoin = ex.tags.join(' ');
+            const combined = editedProse ? (tagsJoin ? `${editedProse}\n${tagsJoin}` : editedProse) : tagsJoin;
+            if (combined.trim()) {
+                setAttr(e, item.k, combined.trim());
+                afterChars += combined.trim().length;
             } else {
-                newSum += String(e.a[k] ?? '').length;
+                afterChars += origRaw.length;
             }
         }
-        afterChars = newSum;
-        for (const m of allMems) {
+        for (const m of memsToSave) {
             if (String(m || '').trim()) addNpcMemory(e, { t: st.time, s: String(m).trim(), imp: 3, pin: false });
         }
     });
-    return { ok: true, skipped: false, beforeChars, afterChars, restoredTags, guardedFields, archivedCount: allMems.length };
+
+    if (savedGrim > 0) {
+        grimSaveNow();
+        updateGrimBadge();
+        if (openGrim) renderGrim();
+    }
+
+    return {
+        ok: true,
+        skipped: false,
+        beforeChars,
+        afterChars,
+        restoredTags: 0,
+        compactedTags,
+        dedupedTags,
+        savedGrim,
+        keptPersonalized,
+        guardedFields: proposal.guardedFields || 0,
+        archivedCount: memsToSave.length,
+    };
 }
-async function crystallizeEntityDialog(entName) {
+
+// Интерактивное окно предпросмотра «Было → Стало» (Diff) с галочками и возможностью правки текста до сохранения
+async function showCrystallizeDiffDialog(proposal, { skipUndo = false } = {}) {
+    const c = C();
+    if (!proposal || proposal.skipped || !proposal.proposals?.length) {
+        return { ok: true, skipped: true, beforeChars: 0, afterChars: 0 };
+    }
+    const items = proposal.proposals;
+    const root = document.createElement('div');
+    root.className = 'hw-aside hw-ed hw-cryst-diff';
+
+    const calcSummaryHtml = () => {
+        let selCnt = 0, bSum = 0, aSum = 0;
+        root.querySelectorAll('.hw-cd-card').forEach((card, idx) => {
+            const cb = card.querySelector(`[data-cd-use='1']`);
+            const ta = card.querySelector(`[data-cd-ta='1']`);
+            const p = items[idx];
+            if (!cb?.checked || !p) return;
+            selCnt++;
+            bSum += p.beforeLen;
+            const tagsLen = p.newTags.length ? (p.newTags.join(' ').length + 1) : 0;
+            const curProseLen = String(ta?.value || '').trim().length;
+            aSum += curProseLen + tagsLen;
+        });
+        const saved = Math.max(0, bSum - aSum);
+        return `Выбрано полей: <b>${selCnt} / ${items.length}</b> · Вес выбранных: <b>${bSum} → ${aSum} симв.</b> (экономия: <b>−${saved} симв.</b> / ~${Math.round((saved / 3.1) * 1.65)} GPT-ток.)`;
+    };
+
+    const cardsHtml = items.map((p, idx) => {
+        const checked = p.changed && p.afterLen <= p.beforeLen;
+        const deltaPct = p.beforeLen ? Math.round(((p.beforeLen - p.afterLen) / p.beforeLen) * 100) : 0;
+        const deltaBadge = deltaPct > 0
+            ? `<span class='hw-mx-tag scene'>−${deltaPct}% (${p.beforeLen} → ${p.afterLen})</span>`
+            : `<span class='hw-ws-bdg'>${p.beforeLen} → ${p.afterLen}</span>`;
+        const tagNote = p.newTags.length
+            ? `<div class='hw-cd-tags'><small>Защищённые ярлыки (приклеятся автоматически, ${p.newTags.length} шт.${p.compactedCount ? `, сокращено: ${p.compactedCount}` : ''}${p.keptPersonalizedCount ? `, оставлено полных кастомных: ${p.keptPersonalizedCount}` : ''}): ${esc(p.newTags.map(t => t.slice(0, 65) + (t.length > 65 ? '…' : '')).join(' · '))}</small></div>`
+            : '';
+        return `<div class='hw-diff-card hw-cd-card' data-cd-idx='${idx}'>`
+            + `<div class='hw-diff-hd'>`
+            + `<label class='checkbox_label' style='margin:0;flex:1'><input type='checkbox' data-cd-use='1'${checked ? ' checked' : ''}> <b>${esc(p.k)}</b></label>`
+            + deltaBadge
+            + `</div>`
+            + `<div class='hw-cd-grid'>`
+            + `<div class='hw-cd-col'><div class='hw-cd-lbl'>Было (исходный текст, ${p.origProse.length} симв.)</div><div class='hw-cd-was'>${esc(p.origProse || '(только ярлыки)')}</div></div>`
+            + `<div class='hw-cd-col'><div class='hw-cd-lbl'>Стало (можно подправить вручную, ${p.newProse.length} симв.)</div><textarea class='text_pole hw-cd-ta' rows='5' data-cd-ta='1'>${esc(p.newProse)}</textarea></div>`
+            + `</div>`
+            + tagNote
+            + `</div>`;
+    }).join('');
+
+    const memsHtml = (proposal.canArchiveMem && proposal.allMems.length)
+        ? `<div class='hw-diff-card' style='margin-top:8px'><b>Выносится в «Личную память NPC» (${proposal.allMems.length}):</b>`
+          + proposal.allMems.map((m, mi) => `<label class='checkbox_label' style='margin:3px 0'><input type='checkbox' data-cd-mem='${mi}' checked> <small>${esc(m)}</small></label>`).join('')
+          + `</div>`
+        : '';
+
+    root.innerHTML = `<h3><i class='fa-solid fa-code-compare'></i> Предпросмотр сжатия «${esc(proposal.entName)}»: Было → Стало</h3>`
+        + `<p class='hw-ed-note'>Проверьте каждое поле перед сохранением. Снимите галочку с любого поля, если ИИ упустил важный нюанс — оно останется нетронутым; текст справа можно отредактировать прямо здесь.${!proposal.canArchiveMem ? ' <b>Все факты сохранены внутри полей</b> (вынос в память для этой группы отключён).' : ''}${proposal.keptPersonalizedTotal ? ` Кастомных ярлыков оставлено без выноса: <b>${proposal.keptPersonalizedTotal}</b>.` : ''}</p>`
+        + `<div class='hw-mech-sum' data-cd-sum='1'></div>`
+        + `<div class='hw-diff-list' style='max-height:420px;overflow-y:auto;margin-top:6px'>${cardsHtml}</div>`
+        + memsHtml;
+
+    const updSum = () => {
+        const sEl = root.querySelector(`[data-cd-sum='1']`);
+        if (sEl) sEl.innerHTML = calcSummaryHtml();
+    };
+    root.addEventListener('change', updSum);
+    root.addEventListener('input', updSum);
+    updSum();
+
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', {
+        wide: true,
+        large: true,
+        allowVerticalScrolling: true,
+        okButton: 'Применить выбранные',
+        cancelButton: 'Отмена (не менять)',
+    });
+    if (!ok) return { ok: true, cancelled: true, skipped: true, beforeChars: 0, afterChars: 0 };
+
+    const approvedEntries = [];
+    root.querySelectorAll('.hw-cd-card').forEach((card, idx) => {
+        const cb = card.querySelector(`[data-cd-use='1']`);
+        const ta = card.querySelector(`[data-cd-ta='1']`);
+        const p = items[idx];
+        if (cb?.checked && p) {
+            approvedEntries.push({ k: p.k, origRaw: p.origRaw, prose: String(ta?.value || '').trim() });
+        }
+    });
+    if (!approvedEntries.length) {
+        return { ok: true, cancelled: true, skipped: true, beforeChars: 0, afterChars: 0 };
+    }
+    const approvedMems = [];
+    root.querySelectorAll('input[data-cd-mem]:checked').forEach(cb => {
+        const mi = Number(cb.dataset.cdMem);
+        if (proposal.allMems[mi]) approvedMems.push(proposal.allMems[mi]);
+    });
+
+    return await applyCrystallizeProposal(proposal, approvedEntries, { skipUndo, approvedMems });
+}
+
+async function crystallizeEntityCore(entName, opt = {}) {
+    const proposal = await prepareCrystallizeProposal(entName, opt);
+    if (!proposal.ok || proposal.skipped) {
+        return { ok: !!proposal.ok, skipped: true, reason: proposal.reason, beforeChars: 0, afterChars: 0, restoredTags: 0, guardedFields: proposal.guardedFields || 0, compactedTags: 0, savedGrim: 0, archivedCount: 0 };
+    }
+    if (opt.preview) {
+        return await showCrystallizeDiffDialog(proposal, { skipUndo: !!opt.skipUndo });
+    }
+    const autoApproved = proposal.proposals
+        .filter(p => p.changed && p.afterLen <= p.beforeLen)
+        .map(p => ({ k: p.k, origRaw: p.origRaw, prose: p.newProse }));
+    return await applyCrystallizeProposal(proposal, autoApproved, { skipUndo: !!opt.skipUndo, approvedMems: proposal.allMems });
+}
+
+async function crystallizeEntityDialog(entName, defOpts = {}) {
     const c = C();
     const st0 = findState().state;
     const ent = st0.ents.find(e => e.n === entName);
     if (!ent) return;
-    const ok = await c.callGenericPopup(
-        `Кристаллизовать карточку <b>«${esc(ent.n)}»</b>?<br><small>Сжимаются только длинные поля (с авто-дожимом за 1 клик), сохраняются все факты и все ярлыки [ТИП: ...], а прошедшие эпизоды переносятся в «Личную память». Перед сжатием создаётся точка отката Undo.</small>`,
-        c.POPUP_TYPE.CONFIRM
-    );
+    const allRaw = Object.values(ent.a || {}).map(v => String(v ?? ''));
+    const totalLen = allRaw.reduce((s, x) => s + x.length, 0);
+    const proseLen = allRaw.reduce((s, x) => s + stripBracketTags(x).length, 0);
+    const tagLen = Math.max(0, totalLen - proseLen);
+    const hasDetails = allRaw.some(x => /\|\|[^\]\n]+(?=\])/.test(x));
+    const canArchiveMem = !ent.p && ent.g === 'Characters';
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3><i class='fa-solid fa-gem'></i> Кристаллизация карточки «${esc(ent.n)}»</h3>`
+        + `<p class='hw-ed-note'>Текущий вес: <b>${totalLen} симв.</b> (~${Math.round(totalLen / 3.1)} кирил. / ~${Math.round((totalLen / 3.1) * 1.65)} GPT-ток.) · Обычный текст: <b>${proseLen}</b> · Ярлыки [ТИП: ...]: <b>${tagLen}</b>.</p>`
+        + `<label>Степень сжатия текста</label><select class='text_pole' data-cr='mode'>`
+        + `<option value='normal'${defOpts.mode !== 'deep' ? ' selected' : ''}>Обычное сжатие (до ~260–460 симв./поле, сохраняет все детали)</option>`
+        + `<option value='deep'${defOpts.mode === 'deep' ? ' selected' : ''}>Глубокое сжатие (до ~140–280 симв./поле, максимум экономии токенов)</option>`
+        + `</select>`
+        + `<label class='checkbox_label'><input type='checkbox' data-cr='tags'${defOpts.compactTags ? ' checked' : ''}> ${hasDetails ? 'Безопасно вынести «|| Подробности» ярлыков в Гримуар (полные инструкции автоподгружаются в сцене; кастомные конфликтующие инструкции остаются на карточке)' : 'Удалить дубликаты ярлыков и вынести «|| Подробности» в Гримуар (если есть)'}</label>`
+        + `<label class='checkbox_label'><input type='checkbox' data-cr='preview' checked> <b>Показать предпросмотр «Было → Стало» перед сохранением</b> (можно проверить и подправить каждое поле)</label>`
+        + `<small class='hw-ed-note'>Ярлыки обрабатываются отдельно от ИИ (0% потерь). ${canArchiveMem ? 'Завершённые прошлые эпизоды NPC переносятся в «Личную память».' : 'Вынос в «Личную память» для этой группы отключён — все факты остаются строго внутри полей.'} Перед применением создаётся Undo.</small>`;
+
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Подготовить сжатие', cancelButton: 'Отмена' });
     if (!ok) return;
-    toast('info', `Кристаллизую карточку «${ent.n}»…`);
+    const mode = String(root.querySelector(`[data-cr='mode']`)?.value || 'normal');
+    const compactTags = !!root.querySelector(`[data-cr='tags']`)?.checked;
+    const preview = !!root.querySelector(`[data-cr='preview']`)?.checked;
+    toast('info', `Готовлю сжатие «${ent.n}» (${mode === 'deep' ? 'глубокое' : 'обычное'})…`);
     try {
-        const res = await crystallizeEntityCore(entName);
-        if (res.skipped) toast('info', `Карточка «${ent.n}» уже компактная — сжимать нечего`);
+        const res = await crystallizeEntityCore(entName, { mode, compactTags, preview });
+        if (res.cancelled) toast('info', `Сжатие «${ent.n}» отменено — карточка не изменена`);
+        else if (res.skipped) toast('info', `Карточка «${ent.n}» уже компактная — полей для сжатия не найдено`);
         else {
             const notes = [];
-            if (res.restoredTags) notes.push(`защищено ярлыков: ${res.restoredTags}`);
-            if (res.archivedCount) notes.push(`в память: ${res.archivedCount}`);
-            if (res.guardedFields) notes.push(`сохранено от обрезки: ${res.guardedFields}`);
+            if (res.compactedTags) notes.push(`сокращено ярлыков: ${res.compactedTags}`);
+            if (res.savedGrim) notes.push(`в Гримуар: +${res.savedGrim}`);
+            if (res.keptPersonalized) notes.push(`кастомных оставлено на карточке: ${res.keptPersonalized}`);
+            if (res.dedupedTags) notes.push(`убрано дублей ярл.: ${res.dedupedTags}`);
+            if (res.archivedCount) notes.push(`в память NPC: ${res.archivedCount}`);
+            if (res.guardedFields) notes.push(`защищено от обрезки: ${res.guardedFields}`);
             toast('success', `«${ent.n}» сжата: ${res.beforeChars} → ${res.afterChars} симв.${notes.length ? ` (${notes.join(', ')})` : ''}`);
         }
     } catch (e) {
@@ -15462,14 +15935,38 @@ async function stateDoctorDialog() {
         + `<button type='button' class='menu_button hw-mb-primary' data-docrebuild='1'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки…</button></div>`
         + `<div class='hw-diff-row'><small>Дозаполняет недостающие поля и скрытые механики (беременность, статусы, информированность, ярлыки) строго по вашим шаблонам, законам мира и Memory_Chat — сохраняя 100% уже внесённых фактов и ярлыков с откатом Undo.</small></div></div>`;
 
-    // Секция 1: Кристаллизация конкретных раздувшихся карточек (кнопка «💎 Сжать» для КАЖДОЙ отдельно!)
-    if (bloatedList.length) {
-        html += `<h4>💎 Раздувшиеся карточки (> 1 000 симв.) — можно выбрать несколько</h4>`
-            + `<p class='hw-ed-note'>Отметьте нужные карточки для пакетного сжатия или нажмите «💎 Сжать» у одной. Сохраняются все факты и ярлыки [ТИП: ...], а старая предыстория переносится в «Личную память».</p>`
-            + renderBulkSelectBar('doccrystid', bloatedList.length)
+    // Секция 1: Сжатие (кристаллизация) тяжёлых карточек + мгновенный вынос «|| Подробности» в Гримуар
+    const allCardWeights = rebuildAllEnts.map(e => {
+        const vals = Object.values(e.a || {}).map(v => String(v ?? ''));
+        const tot = vals.reduce((s, x) => s + x.length, 0);
+        const pr = vals.reduce((s, x) => s + stripBracketTags(x).length, 0);
+        const hasDet = vals.some(x => /\|\|[^\]\n]+(?=\])/.test(x));
+        return { name: e.n, group: e.g, totalChars: tot, proseChars: pr, tagChars: Math.max(0, tot - pr), hasTagDetails: hasDet };
+    }).sort((a, b) => b.totalChars - a.totalChars);
+    const anyCardsWithTagDetails = allCardWeights.filter(x => x.hasTagDetails).length;
+    const compressList = bloatedList.length
+        ? bloatedList
+        : allCardWeights.filter(x => x.totalChars >= 900).slice(0, 12).map(x => ({ ...x, fields: [`всего ${x.totalChars} симв. (текст: ${x.proseChars}, ярлыки: ${x.tagChars})`] }));
+
+    html += `<h4>💎 Сжатие (кристаллизация) тяжёлых карточек</h4>`
+        + `<div class='hw-diff-card' style='margin-bottom:8px'>`
+        + `<div class='flex-container' style='gap:8px;align-items:flex-end;flex-wrap:wrap'>`
+        + `<div class='flex1' style='min-width:200px'><label>Режим сжатия текста</label><select class='text_pole' data-doc-crmode='1'>`
+        + `<option value='normal'>Обычное (до ~260–460 симв./поле)</option>`
+        + `<option value='deep'>Глубокое (до ~140–280 симв./поле — максимум экономии)</option>`
+        + `</select></div>`
+        + (anyCardsWithTagDetails ? `<button type='button' class='menu_button' data-doc-offloadtags='1' style='margin:0 0 4px' title='Мгновенно (без ИИ) перенесёт длинные «|| Подробности» ярлыков в Гримуар (до 4000 симв.); полные инструкции автоподгружаются в сцене, а конфликтующие кастомные варианты остаются на карточке'><i class='fa-solid fa-book-bookmark'></i> Безопасно вынести «|| Подробности» в Гримуар (${anyCardsWithTagDetails} карт.)</button>` : '')
+        + `</div>`
+        + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-doc-crprev='1' checked> <b>Показывать предпросмотр «Было → Стало»</b> перед сохранением каждой карточки (можно снять галочки или поправить текст)</label>`
+        + `<label class='checkbox_label' style='margin:2px 0 0'><input type='checkbox' data-doc-crtags='1'> При сжатии также выносить «|| Подробности» ярлыков в Гримуар (в сцене они автоподгружаются из Гримуара 1 раз на эффект; кастомные остаются на карточке)</label>`
+        + `</div>`;
+
+    if (compressList.length) {
+        html += `<p class='hw-ed-note'>${bloatedList.length ? `Найдено тяжёлых карточек: <b>${bloatedList.length}</b>.` : `Критично раздувшихся полей нет — показаны самые крупные карточки (>= 900 симв.).`} Ярлыки защищены отдельно от ИИ, сжатие идёт безопасными пачками без обрыва JSON.</p>`
+            + renderBulkSelectBar('doccrystid', compressList.length)
             + `<div class='hw-diff-list'>`
-            + bloatedList.map(b =>
-                `<div class='hw-diff-card'><div class='hw-diff-hd'><label class='checkbox_label' style='margin:0'><input type='checkbox' data-doccrystid='${esc(b.name)}'> <b>${esc(b.name)}</b> <small style='color:var(--hw-dim)'>(~${Math.round(b.totalChars / 3.1)} ток.)</small></label>`
+            + compressList.map(b =>
+                `<div class='hw-diff-card'><div class='hw-diff-hd'><label class='checkbox_label' style='margin:0'><input type='checkbox' data-doccrystid='${esc(b.name)}'> <b>${esc(b.name)}</b> <small style='color:var(--hw-dim)'>(~${Math.round(b.totalChars / 3.1)} кирил. / ~${Math.round((b.totalChars / 3.1) * 1.65)} GPT-ток.${b.tagChars > 200 ? ` · ярл.: ${b.tagChars} симв.` : ''})</small></label>`
                 + `<button type='button' class='hw-cmd-btn' data-doccryst='${esc(b.name)}'>💎 Сжать</button></div>`
                 + `<div class='hw-diff-row'><small>Поля: ${esc(b.fields.join(', '))}</small></div></div>`
             ).join('')
@@ -15509,13 +16006,23 @@ async function stateDoctorDialog() {
     bindBulkSelect(root);
 
     let action = null;
+    const readCrystOpts = () => ({
+        mode: String(root.querySelector(`[data-doc-crmode='1']`)?.value || 'normal'),
+        compactTags: !!root.querySelector(`[data-doc-crtags='1']`)?.checked,
+        preview: !!root.querySelector(`[data-doc-crprev='1']`)?.checked,
+    });
     root.addEventListener('click', (ev) => {
+        if (ev.target.closest('[data-doc-offloadtags]')) {
+            action = { type: 'offload-tags' };
+            root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
+            return;
+        }
         const cr = ev.target.closest('[data-doccryst]');
-        if (cr) { action = { type: 'cryst', ent: cr.dataset.doccryst }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
+        if (cr) { action = { type: 'cryst', ent: cr.dataset.doccryst, opts: readCrystOpts() }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
         if (ev.target.closest('[data-doccryst-batch]')) {
             const names = [];
             root.querySelectorAll('input[data-doccrystid]:checked').forEach(cb => names.push(cb.dataset.doccrystid));
-            action = { type: 'cryst-batch', names };
+            action = { type: 'cryst-batch', names, opts: readCrystOpts() };
             root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
             return;
         }
@@ -15535,31 +16042,72 @@ async function stateDoctorDialog() {
     if (action.type === 'rebuild') {
         await rebuildCardsDialog(incompleteEnts.length ? 'incomplete' : 'all');
         stateDoctorDialog();
-    } else if (action.type === 'cryst') {
-        await crystallizeEntityDialog(action.ent);
-        stateDoctorDialog();
-    } else if (action.type === 'cryst-batch') {
-        if (!action.names.length) { toast('info', 'Не отмечено ни одной карточки для кристаллизации'); return; }
+    } else if (action.type === 'offload-tags') {
         const curF = findState();
         pushUndoSnapshot(
             c.getCurrentChatId?.(),
             curF.idx,
             curF.state,
             curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
-            `Пакетная кристаллизация (${action.names.length})`
+            'Вынос «|| Подробности» ярлыков в Гримуар'
         );
-        let done = 0, saved = 0;
+        let totalSaved = 0, totalComp = 0, totalDedup = 0, totalGrim = 0, totalKeptPers = 0, touchedCards = 0;
+        await mutate(st2 => {
+            for (const e of st2.ents || []) {
+                if (!e || e.g === 'Механики' || e.g === 'Таймеры') continue;
+                const r = offloadTagDetailsForEnt(e, { saveGrim: false });
+                totalKeptPers += (r.keptPersonalized || 0);
+                if (r.savedChars > 0) {
+                    touchedCards++;
+                    totalSaved += r.savedChars;
+                    totalComp += r.compacted;
+                    totalDedup += r.deduped;
+                    totalGrim += r.savedGrim;
+                }
+            }
+        });
+        if (totalGrim > 0) {
+            grimSaveNow();
+            updateGrimBadge();
+            if (openGrim) renderGrim();
+        }
+        if (touchedCards > 0) {
+            toast('success', `Вынесено в Гримуар (+${totalGrim} новых): карточек ${touchedCards}, сокращено ярлыков ${totalComp}${totalDedup ? `, дублей ${totalDedup}` : ''}${totalKeptPers ? `, кастомных оставлено на карточках: ${totalKeptPers}` : ''}, сэкономлено ~${totalSaved} симв. (~${Math.round((totalSaved / 3.1) * 1.65)} GPT-ток.; Undo доступен)`);
+        } else {
+            toast('info', totalKeptPers ? `Все ${totalKeptPers} подробных ярлыков являются уникальными кастомными вариантами и безопасно оставлены на карточках` : 'В карточках не найдено длинных «|| Подробности» или дублей ярлыков');
+        }
+        stateDoctorDialog();
+    } else if (action.type === 'cryst') {
+        await crystallizeEntityDialog(action.ent, action.opts || {});
+        stateDoctorDialog();
+    } else if (action.type === 'cryst-batch') {
+        if (!action.names.length) { toast('info', 'Не отмечено ни одной карточки для кристаллизации'); return; }
+        const curF = findState();
+        const crOpts = action.opts || { mode: 'normal', compactTags: false };
+        pushUndoSnapshot(
+            c.getCurrentChatId?.(),
+            curF.idx,
+            curF.state,
+            curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+            `Пакетная кристаллизация (${action.names.length}, ${crOpts.mode === 'deep' ? 'глубокая' : 'обычная'})`
+        );
+        let done = 0, saved = 0, compTotal = 0, grimTotal = 0;
         for (let i = 0; i < action.names.length; i++) {
             const nm = action.names[i];
             toast('info', `Кристаллизация ${i + 1}/${action.names.length}: «${nm}»…`);
             try {
-                const r = await crystallizeEntityCore(nm, { skipUndo: true });
-                if (r.ok && !r.skipped) { done++; saved += Math.max(0, (r.beforeChars || 0) - (r.afterChars || 0)); }
+                const r = await crystallizeEntityCore(nm, { ...crOpts, skipUndo: true });
+                if (r.ok && !r.skipped) {
+                    done++;
+                    saved += Math.max(0, (r.beforeChars || 0) - (r.afterChars || 0));
+                    compTotal += (r.compactedTags || 0);
+                    grimTotal += (r.savedGrim || 0);
+                }
             } catch (e) {
                 toast('error', `Ошибка сжатия «${nm}»: ` + (e?.message || e));
             }
         }
-        toast('success', `Пакетная кристаллизация завершена: сжато ${done} из ${action.names.length} (сэкономлено ~${saved} симв., можно откатить через Undo)`);
+        toast('success', `Пакетная кристаллизация завершена: сжато ${done} из ${action.names.length} (сэкономлено ~${saved} симв.${compTotal ? `, ярлыков: ${compTotal}` : ''}${grimTotal ? `, в Гримуар: +${grimTotal}` : ''}; доступен Undo)`);
         stateDoctorDialog();
     } else if (action.type === 'opt') {
         const opt = await optimizeChatStorage(c, { hydrateArchiveAsync, uploadDataUrl: uploadDataUrlToServer, keepStates: cfg().pruneKeep, milestoneEvery: cfg().pruneStep });
@@ -19896,7 +20444,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.3.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.3.2.1.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -19915,7 +20463,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.3.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -20955,6 +21503,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.3.1.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.3.2.1.1.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

@@ -4902,3 +4902,49 @@ body.hw-on #hw-left > * {
     background: rgba(230, 185, 92, .22);
     color: #fff;
 }
+
+.hw-cd-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    margin-top: 6px;
+}
+@media (max-width: 760px) {
+    .hw-cd-grid { grid-template-columns: 1fr; }
+}
+.hw-cd-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.hw-cd-lbl {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--hw-dim, #a7a095);
+}
+.hw-cd-was {
+    background: rgba(180, 70, 70, .09);
+    border: 1px solid rgba(210, 110, 110, .26);
+    border-radius: 7px;
+    padding: 7px 9px;
+    font-size: 12px;
+    line-height: 1.42;
+    color: #e4c6c6;
+    white-space: pre-wrap;
+    max-height: 145px;
+    overflow-y: auto;
+}
+.hw-cd-ta {
+    font-size: 12px !important;
+    line-height: 1.42 !important;
+    min-height: 108px;
+    margin: 0 !important;
+    background: rgba(55, 130, 82, .08) !important;
+    border-color: rgba(98, 217, 137, .35) !important;
+}
+.hw-cd-tags {
+    margin-top: 5px;
+    color: #9ecbff;
+    line-height: 1.35;
+}
