@@ -228,25 +228,35 @@ export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer })
         });
     }
 
-    // 6. Раздувшиеся текстовые поля — измеряем длину текста БЕЗ защищённых ярлыков [ТИП: ...],
-    // чтобы карточки с большим числом ярлыков не требовали бесконечной повторной кристаллизации
+    // 6. Тяжёлые / раздувшиеся карточки — учитываем и длинные поля, и суммарный вес всей карточки, и длинные «|| Подробности» в ярлыках
     const stripTagsForLen = (val) => String(val ?? '').replace(/\[[А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
     const bloatedEnts = [];
     for (const e of ents) {
-        const longFields = Object.entries(e.a || {})
-            .map(([k, v]) => {
-                const raw = String(v ?? '');
-                const proseLen = stripTagsForLen(raw).length;
-                return { name: k, len: raw.length, proseLen };
-            })
-            .filter(x => x.proseLen > 900 || (x.len > 1100 && x.proseLen > 520));
-        if (longFields.length) {
-            const totalChars = longFields.reduce((s, x) => s + x.len, 0);
+        if (!e || e.g === 'Механики' || e.g === 'Таймеры') continue;
+        const fieldStats = Object.entries(e.a || {}).map(([k, v]) => {
+            const raw = String(v ?? '');
+            const proseLen = stripTagsForLen(raw).length;
+            const tagLen = Math.max(0, raw.length - proseLen);
+            const hasDetails = /\|\|[^\]\n]+(?=\])/.test(raw);
+            return { name: k, len: raw.length, proseLen, tagLen, hasDetails };
+        });
+        const cardTotalChars = fieldStats.reduce((s, x) => s + x.len, 0);
+        const cardProseChars = fieldStats.reduce((s, x) => s + x.proseLen, 0);
+        const cardTagChars = fieldStats.reduce((s, x) => s + x.tagLen, 0);
+        const hasTagDetails = fieldStats.some(x => x.hasDetails);
+        const longFields = fieldStats
+            .filter(x => x.proseLen > 650 || x.len > 900 || (cardTotalChars > 2200 && x.len > 360))
+            .sort((a, b) => b.len - a.len);
+        if (longFields.length || cardTotalChars > 2200) {
+            const shown = (longFields.length ? longFields : fieldStats.filter(x => x.len > 220).sort((a, b) => b.len - a.len)).slice(0, 6);
             bloatedEnts.push({
                 name: e.n,
                 group: e.g,
-                fields: longFields.map(x => x.proseLen !== x.len ? `${x.name} (${x.proseLen} текст / ${x.len} всего)` : `${x.name} (${x.len})`),
-                totalChars,
+                fields: shown.map(x => x.tagLen > 40 ? `${x.name} (${x.proseLen} текст + ${x.tagLen} ярл.)` : `${x.name} (${x.len})`),
+                totalChars: cardTotalChars,
+                proseChars: cardProseChars,
+                tagChars: cardTagChars,
+                hasTagDetails,
             });
         }
     }
@@ -256,8 +266,8 @@ export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer })
             id: 'bloated_fields',
             sev: 'info',
             fixable: false,
-            title: `Раздувшиеся поля (> 1000 симв.) в ${bloatedEnts.length} карточках`,
-            desc: 'Выберите ниже конкретную карточку и нажмите «💎 Сжать» напротив неё.',
+            title: `Тяжёлые карточки для сжатия: ${bloatedEnts.length} шт.`,
+            desc: 'Выберите режим сжатия (обычное / глубокое) и нажмите «💎 Сжать».',
             bloatedEnts,
         });
     }
