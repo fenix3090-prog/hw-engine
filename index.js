@@ -1,8 +1,11 @@
+import {mountSurvey} from './modules/survey.js';
+import {illuminate,parchment,vignette} from './modules/cartography.js';
+import {regionIn,siteHistory,localKind,lockedPoint,pickParent,regionFor,parentOf,locateSite,localNodes,relocate,reconcile,mapContext,setSite} from './modules/geography.js';
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v24.0.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v25.0.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -2582,7 +2585,8 @@ let mapStack = [{ id: 'kingdom', title: 'Королевство' }];
 let mapSubTab = 'house1'; // для Усадьбы: 'yard' | 'house1' | 'house2' | 'basement'
 let mapSel = null;        // { levelId, sub, kind: 'node'|'fog'|'room'|'slot'|'spot', id, x?, y? }
 let mapDragMoved = false;
-let mapShowGrid = true;
+let fantasyMap = true;
+let mapShowGrid = false;
 let classicMap = false;
 let mapExpanded = false;
 let lastMapTap = { kind: '', id: '', ts: 0 };
@@ -2770,7 +2774,7 @@ function defaultLocationSchematic(locName, locKind = '', locEnt = null) {
         const clean=parts[0];
         if(!clean||NON_ROOM_META_RE.test(clean)||NON_ROOM_META_RE.test(parts.at(-1))||nodes.some(n=>same(n.attrKey,clean)))continue;
         const rooms=getBuildingRoomsFromEnt(locEnt,clean);
-        const subK = inferMapKind('', clean);
+        const subK = localKind(clean)||inferMapKind('', clean);
         const dirCode = dirs[idx % dirs.length];
         idx++;
         const slot = claimBestSlotForNode(tmpLvl, entryPt[0], entryPt[1], dirCode, subK);
@@ -2884,8 +2888,9 @@ function ensureMapLevel(st, levelId, title = '', locKind = '') {
         st.map.levels.kingdom = defaultKingdomSchematic();
     }
     if (levelId && levelId.startsWith('loc:')) {
-        const locName = title || levelId.slice(4);
-        const parentNode = (st.map.levels.kingdom.nodes || []).find(n => n.drillId === levelId || n.name.toLowerCase() === locName.toLowerCase());
+        const locName = levelId.slice(4) || title;
+        const parentNode = (st.map.levels.kingdom.nodes || []).find(n => n.drillId === levelId || n.name.toLowerCase() === locName.toLowerCase())
+            ||localNodes(st,locName).find(x=>x.n.siteCard)?.n;
         const resolvedKind = inferMapKind(locKind || parentNode?.kind || '', locName);
         if (!st.map.levels[levelId] || !Array.isArray(st.map.levels[levelId].nodes)) {
             const locEnt = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === locName.toLowerCase());
@@ -2939,6 +2944,7 @@ function addEdgeUnique(lvl, fromId, toId, road = 'path', travel = '') {
     lvl.edges = Array.isArray(lvl.edges) ? lvl.edges : [];
     const ex = lvl.edges.find(e => (e.from === fromId && e.to === toId) || (e.from === toId && e.to === fromId));
     if (ex) {
+        if(ex.handDrawn)return;
         if (road && ['road', 'path', 'secret'].includes(road)) ex.road = road;
         if (travel) ex.travel = String(travel).slice(0, 32);
         return;
@@ -2947,21 +2953,24 @@ function addEdgeUnique(lvl, fromId, toId, road = 'path', travel = '') {
 }
 
 // Автосинхронизация карты с карточками во вкладке «Локации» (включая посадку в свободные геометрические дома на плане!)
-function syncMapFromState(st) {
+const mapOps={ensure:ensureMapLevel,spot:findFreeMapSpot,link:addEdgeUnique,active:(x,st)=>activeArchiveEntry(x,C().chat,st)};
+function syncMapFromState(st,ctx={}) {
     if (!st) return;
     const kd = ensureMapLevel(st, 'kingdom');
     const locs = (st.ents || []).filter(e => e.g === 'Локации');
+    locs.sort((a,b)=>Number(!!localKind(a.n))-Number(!!localKind(b.n)));
     const manorNode = kd.nodes.find(n => n.drillId === 'manor') || kd.nodes[0];
     const freeDirs = ['N', 'NE', 'S', 'SE', 'SW', 'W', 'NW', 'E'];
     let dirCursor = 0;
 
     for (const loc of locs) {
         if (same(loc.n,getManorEnt(st)?.n)) continue;
-        let kNode = kd.nodes.find(n => n.name.toLowerCase() === loc.n.toLowerCase() || (n.locEntity && n.locEntity.toLowerCase() === loc.n.toLowerCase()));
+        const site = localNodes(st,loc.n).find(x=>same(x.n.siteCard,loc.n));
+        let kNode = site?.n || kd.nodes.find(n => n.name.toLowerCase() === loc.n.toLowerCase() || (n.locEntity && n.locEntity.toLowerCase() === loc.n.toLowerCase()));
         if (!kNode) {
             const dCode = freeDirs[dirCursor++ % freeDirs.length];
             const pos = findFreeMapSpot(kd, manorNode ? manorNode.x : 320, manorNode ? manorNode.y : 210, dCode, true);
-            const k = inferMapKind('', `${loc.n} ${briefOf(loc)}`);
+            const k = localKind(loc.n)||inferMapKind('', `${loc.n} ${briefOf(loc)}`);
             const drillable = isDrillableKind(k, loc.n) || Object.keys(loc.a || {}).length >= 2;
             kNode = {
                 id: 'mn_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5),
@@ -2974,13 +2983,16 @@ function syncMapFromState(st) {
                 desc: briefOf(loc),
             };
             kd.nodes.push(kNode);
+            const parent=pickParent(st,kNode,{...ctx,legacy:!ctx.created?.some(x=>same(x,loc.n))});
+            if(!parent||!relocate(st,'kingdom',kNode.id,parent.id,mapOps,parent.why)){
             if (manorNode) addEdgeUnique(kd, manorNode.id, kNode.id, ['anomaly', 'dungeon', 'wild'].includes(k) ? 'path' : 'road', '');
             pruneClearedFog(kd);
             ensureFrontierFog(kd, kNode);
+            }
         } else if (!kNode.locEntity) {
             kNode.locEntity = loc.n;
         }
-        const subId = kNode.drillId;
+        const subId = kNode.siteCard&&st.map.levels['loc:'+loc.n]?'loc:'+loc.n:kNode.drillId;
         if (subId && subId.startsWith('loc:') && st.map.levels[subId]) {
             const subLvl = st.map.levels[subId];
             getLevelPlan(subLvl, subId);
@@ -3014,7 +3026,7 @@ function syncMapFromState(st) {
                     continue;
                 }
                 const dirCode = freeDirs[sDir++ % freeDirs.length];
-                const subK = inferMapKind('', `${grp.prefix} ${grp.baseDesc}`);
+                const subK = localKind(grp.prefix)||inferMapKind('', `${grp.prefix} ${grp.baseDesc}`);
                 const slot = claimBestSlotForNode(subLvl, anchor.x, anchor.y, dirCode, subK);
                 const pos = slot ? { x: slot.x, y: slot.y } : findFreeMapSpot(subLvl, anchor.x, anchor.y, dirCode);
                 const nid = 'ms_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5);
@@ -3037,29 +3049,39 @@ function syncMapFromState(st) {
             }
         }
     }
+    reconcile(st,mapOps,ctx);
 }
 
-function applyMapPatch(st, mp) {
+function applyMapPatch(st, mp, ctx={}) {
     if (!mp || typeof mp !== 'object') return;
     ensureMapLevel(st, 'kingdom');
     const findNode = (lvl, q) => {
         const low = String(q || '').trim().toLowerCase();
         if (!low) return null;
-        return (lvl.nodes || []).find(n => n.name.toLowerCase() === low)
-            || (lvl.nodes || []).find(n => n.name.toLowerCase().includes(low) || low.includes(n.name.toLowerCase()))
-            || null;
+        return (lvl.nodes||[]).find(n=>same(n.name,low)||same(n.siteCard,low))||null;
     };
 
-    for (const item of Array.isArray(mp.add) ? mp.add : []) {
-        if (!item?.name) continue;
-        const lvlId = String(item.level || 'kingdom').trim() || 'kingdom';
-        const lvl = ensureMapLevel(st, lvlId, item.levelTitle, item.levelKind || '');
-        const cleanName = String(item.name).trim().slice(0, 60);
+    const additions=Array.isArray(mp.add)?mp.add.filter(x=>x?.name):[];
+    additions.sort((a,b)=>Number(!!localKind(a.name,a.kind))-Number(!!localKind(b.name,b.kind)));
+    for (const item of additions) {
+        const cleanName=String(item?.name||'').trim().slice(0,60);
+        if(!cleanName)continue;
+        const requested=String(item.level||'kingdom').trim();
+        const parent=pickParent(st,{...item,name:cleanName},{...ctx,add:true});
+        const kd=st.map.levels.kingdom;
+        if(!parent&&localNodes(st,cleanName).length>1&&requested==='kingdom'&&localKind(cleanName,item.kind))continue;
+        const lvlId=kd.nodes.some(x=>x.manualParent&&same(x.name,cleanName))?'kingdom':parent?.id||(requested.startsWith('loc:')&&!same(requested.slice(4),cleanName)&&
+            (kd.nodes.some(n=>same(n.name,requested.slice(4)))||st.map.levels[requested]?.nodes)?requested:'kingdom');
+        const lvl=ensureMapLevel(st,lvlId,'',lvlId===requested?item.levelKind||'':'');
         const existing = findNode(lvl, cleanName);
+        if(!existing&&lvlId!=='kingdom'&&localNodes(st,cleanName).some(x=>x.n.siteCard)&&st.ents.some(e=>e.g==='Локации'&&same(e.n,cleanName)))continue;
         if (existing) {
             if (item.status === 'known' || item.status === 'rumored') existing.status = item.status;
             else existing.status = 'known';
-            if (item.kind && MAP_GLYPHS[String(item.kind).toLowerCase()]) existing.kind = String(item.kind).toLowerCase();
+            if(lockedPoint(existing)||existing.manualParent){ /* Сохраняем тип опорной точки. */ }
+            else if(parent)existing.kind=localKind(cleanName,item.kind)||existing.kind;
+            else if (item.kind && MAP_GLYPHS[String(item.kind).toLowerCase()]) existing.kind = String(item.kind).toLowerCase();
+            if(lvlId!=='kingdom')setSite(st,existing,lvlId);
             if (item.desc) existing.desc = String(item.desc).trim().slice(0, 500);
             if (lvlId === 'kingdom' && !existing.drillId && isDrillableKind(existing.kind, existing.name)) {
                 existing.drillId = `loc:${existing.name}`;
@@ -3071,9 +3093,9 @@ function applyMapPatch(st, mp) {
             continue;
         }
         const nearNode = findNode(lvl, item.near) || lvl.nodes[0] || { id: '', x: 320, y: 210 };
-        const k = inferMapKind(item.kind, cleanName);
+        const k = localKind(cleanName,item.kind)||inferMapKind(item.kind, cleanName);
         const isKd = lvlId === 'kingdom';
-        const explicitXY = Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) && (isKd || (Number(item.x) > 15 && Number(item.y) > 15));
+        const explicitXY = lvlId===requested&&Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y)) && (isKd || (Number(item.x) > 15 && Number(item.y) > 15));
         let slot = null;
         let pos = null;
         if (explicitXY) {
@@ -3099,17 +3121,29 @@ function applyMapPatch(st, mp) {
             locEntity: cleanName,
             desc: String(item.desc || '').trim().slice(0, 500),
         });
+        if(lvlId!=='kingdom'){
+            const n=lvl.nodes.at(-1);
+            if(parent)n.placedBy=parent.why;
+            setSite(st,n,lvlId);
+            const town=kd.nodes.find(x=>same(x.name,lvlId.slice(4)));
+            if(town)town.drillId=lvlId;
+        }
         const defRoad = lvlId === 'kingdom'
             ? (['anomaly', 'dungeon', 'wild'].includes(k) ? 'path' : 'road')
             : profileForMapKind(lvl.kind).edgeRoad;
-        if (nearNode?.id) addEdgeUnique(lvl, nearNode.id, nid, item.road || defRoad, item.travel || '');
+        if (nearNode?.id) addEdgeUnique(lvl, nearNode.id, nid, lvlId===requested&&item.road||defRoad, lvlId===requested&&item.travel||'');
         pruneClearedFog(lvl);
         if (isKd) ensureFrontierFog(lvl, lvl.nodes[lvl.nodes.length - 1]);
     }
 
     for (const ed of Array.isArray(mp.connect) ? mp.connect : []) {
         if (!ed?.from || !ed?.to) continue;
-        const lvl = ensureMapLevel(st, ed.level || 'kingdom');
+        let lvl = st.map.levels[String(ed.level||'kingdom')]||st.map.levels.kingdom;
+        if(!findNode(lvl,ed.from)||!findNode(lvl,ed.to)){
+            const both=Object.values(st.map.levels).filter(v=>v?.nodes&&findNode(v,ed.from)&&findNode(v,ed.to));
+            if(both.length!==1)continue;
+            lvl=both[0];
+        }
         const a = findNode(lvl, ed.from), b = findNode(lvl, ed.to);
         if (a && b) addEdgeUnique(lvl, a.id, b.id, ed.road || 'road', ed.travel || '');
     }
@@ -3121,7 +3155,7 @@ function applyMapPatch(st, mp) {
             const to=String(mv.to).trim();
             if(/^(?:зал|холл|спальня|комната|коридор|этаж|кухня|двор)$/i.test(to))continue;
             const a=mapPlace(st,to);
-            if(a?.locName){unpin(st,ent.n);pin(st,ent,{locName:a.locName,tab:a.tab,attrKey:a.attrKey,sub:a.sub,floor:a.floor,room:a.room});}
+            if(a?.locName){unpin(st,ent.n);pin(st,ent,{region:a.region,zone:a.zone,point:a.point,locName:a.locName,tab:a.tab,attrKey:a.attrKey,sub:a.sub,floor:a.floor,room:a.room});}
         }
     }
 }
@@ -3590,7 +3624,15 @@ const mapPeople=st=>(st.ents||[]).filter(e=>['Characters','Спутники и �
 function mapPlace(st,text){
     if(!text)return null;
     const precise=addressMatch(st,text,NON_ROOM_META_RE);
+    if(precise?.room)return precise;
+    const site=locateSite(st,text);
+    if(site)return {...site,zone:'loc:'+site.region,point:site.nodeId};
     if(precise)return precise;
+    const local=localNodes(st,text);
+    if(local.length===1){
+        const {id,n}=local[0];
+        return {locName:id.slice(4),tab:n.name,zone:id,point:n.id,attrKey:n.attrKey,label:id.slice(4)+' · '+n.name};
+    }
     const old=matchLocSectionInText(st,text);
     if(!old)return null;
     const p=parseBuildingAttrKey(old.attrKey,old.tab);
@@ -3635,6 +3677,7 @@ function scopedNode(st,cur,sub,id,name){
     }
     const node=st.map?.levels?.[cur.id]?.nodes?.find(n=>n.id===id);
     if(!node)return null;
+    if(node.siteCard)return {locName:node.siteCard,region:cur.id.slice(4),point:id,zone:cur.id};
     return cur.id==='kingdom'?{locName:node.locEntity||name,point:id,zone:cur.id}:
         {locName:cur.id.slice(4),tab:name,attrKey:node.attrKey||name,point:id,zone:cur.id};
 }
@@ -3678,7 +3721,9 @@ function mapPromptForNarrator(st){
     const hero=mapPeople(st).find(e=>e.p);
     const a=hero&&getCharLocationInfo(st,hero);
     if(!st.loc&&!a?.locName)return '';
-    const lines=['Позиция {{user}} · '+String(a?.room?labelOf(a):st.loc||a?.label||'').slice(0,125)];
+    const village=parentOf(st,a?.locName);
+    const pos=String(a?.room?labelOf(a):st.loc||a?.label||'');
+    const lines=['Позиция {{user}} · '+((village&&!pos.toLowerCase().includes(village.toLowerCase())?village+' / ':'')+pos).slice(0,125)];
     const plan=planAt(st,a);
     if(plan){
         const c=plan.cells.find(x=>same(x.key,a.room));
@@ -3691,10 +3736,10 @@ function mapPromptForNarrator(st){
         }
     }else if(a?.tab==='Подвал')lines.push('Подвал изолирован от звуков снаружи.');
     else{
-        const kd=st.map?.levels?.kingdom;
+        const kd=st.map?.levels?.[village?'loc:'+village:'kingdom'];
         const node=kd?.nodes?.find(n=>same(n.name,a?.locName)||matchesWordExact(st.loc,n.name));
         if(node){
-            const near=(kd.edges||[]).filter(x=>x.from===node.id||x.to===node.id).map(x=>{
+            const near=(kd.edges||[]).filter(x=>!x.closed&&!x.blocked&&x.road!=='secret'&&(x.from===node.id||x.to===node.id)).map(x=>{
                 const v=kd.nodes.find(n=>n.id===(x.to===node.id?x.from:x.to));
                 return v&&v.status!=='rumored'?[v.name,x.travel].filter(Boolean).join(' '):'';
             }).filter(Boolean).slice(0,4);
@@ -3785,10 +3830,12 @@ function resolveCharsByNode(st, levelId, subKey, items) {
         if(!info?.locName)continue;
         let hit=null;
         if(levelId==='kingdom'){
-            hit=items.find(n=>same(n.name,info.locName)||same(n.locEntity,info.locName)||(n.drillId==='manor'&&same(getManorEnt(st)?.n,info.locName)));
+            const region=parentOf(st,info.locName);
+            hit=items.find(n=>region&&same(n.name,region)||same(n.name,info.locName)||same(n.locEntity,info.locName)||(n.drillId==='manor'&&same(getManorEnt(st)?.n,info.locName)));
         }else if(levelId.startsWith('loc:')&&same(levelId.slice(4),info.locName)){
             hit=items.find(n=>info.zone===levelId&&n.id===info.point||info.tab&&(same(n.name,info.tab)||same(n.attrKey,info.tab)));
         }
+        if(!hit&&levelId.startsWith('loc:'))hit=items.find(n=>same(n.siteCard,info.locName));
         if(hit)put(hit.id,{ent:ch,isCaptive});
     }
     return map;
@@ -3797,12 +3844,15 @@ function resolveCharsByNode(st, levelId, subKey, items) {
 function mapPromptForTracker(st, sceneText = '') {
     const kd = ensureMapLevel(st, 'kingdom');
     const txt = String(sceneText || '').toLowerCase();
-    const mapRelevant = !txt || /(?:пош[ёе]л|уш[ёе]л|приш[ёе]л|выш[ёе]л|прибы|отправи|переш[ёе]л|вернул|дорог|тракт|деревн|город|столиц|лес|руин|подземел|башн|храм|лагер|лавк|таверн|аномал|разлом|карт|локац|улиц|площад|здани|постройк|пустыр|застав|пещер|горы)/i.test(txt);
+    const mapRelevant = !txt || /(?:заш[её]л|магазин|скупщик|пош[ёе]л|уш[ёе]л|приш[ёе]л|выш[ёе]л|прибы|отправи|переш[ёе]л|вернул|дорог|тракт|деревн|город|столиц|лес|руин|подземел|башн|храм|лагер|лавк|таверн|аномал|разлом|карт|локац|улиц|площад|здани|постройк|пустыр|застав|пещер|горы)/i.test(txt);
     if (!mapRelevant) {
         return `\n\nКАРТА МИРА ("map"): в ходе не было перемещений за пределы текущей комнаты — поле "map" не возвращай, если только не открылось новое место.`;
     }
+    const nearby=mapContext(st);
+    if(nearby&&/(?:магазин|лавк|скупщик|таверн|кузниц|мастерск)/i.test(txt)&&!/(?:покин|уех|выех|прибы|тракт|деревн|город|дорог|путеш|границ|караван)/i.test(txt))
+        return '\n'+nearby+' Только новое. map:{add:[{level,name,kind,near,desc}],move:[{char,to}]}. Не угадывай комнату.';
     const known=kd.nodes.filter(n=>matchesWordExact(txt,n.name)||matchesWordExact(st.loc,n.name)).map(n=>n.name).slice(0,8).join(', ').slice(0,160);
-    return '\nКарта. Уже есть '+known+'. Лишь новые места и переходы без координат. map:{add:[{level:"kingdom" или "loc:Название",name,near,dir:"N|NE|E|SE|S|SW|W|NW",travel,road:"road|path|secret",kind,status:"known|rumored",desc}],connect:[{level,from,to,road,travel}],move:[{char,to:"Локация · Здание · Этаж · Комната"}]}. Не угадывай комнату.';
+    return '\nКарта. '+nearby+(known?' Уже есть '+known+'.':'')+' Только новые места и переходы. map:{add:[{level:"kingdom" или "loc:Название",name,near,dir:"N|NE|E|SE|S|SW|W|NW",travel,road:"road|path|secret",kind,status:"known|rumored",desc}],connect:[{level,from,to,road,travel}],move:[{char,to:"Локация · Здание · Этаж · Комната"}]}. Не угадывай комнату.';
 }
 
 async function aiRevealMapSpot(levelId, targetX, targetY, dirCode, fogLabel = '', slotId = '') {
@@ -3918,7 +3968,7 @@ async function aiPopulateLocation(levelId) {
 
 async function editMapNodeDialog(levelId, existingId = '', defaultX = 320, defaultY = 210, slotId = '') {
     const c = C();
-    const st0 = clone(findState().state);
+    const base=findState(),st0=clone(base.state);
     const lvl = ensureMapLevel(st0, levelId);
     const cur = existingId ? (lvl.nodes || []).find(n => n.id === existingId) : null;
     const isKingdom = levelId === 'kingdom';
@@ -3955,6 +4005,9 @@ async function editMapNodeDialog(levelId, existingId = '', defaultX = 320, defau
     const travel = String(root.querySelector(`[data-mf='travel']`)?.value || '').trim();
     const makeCard = !!root.querySelector(`[data-mf='makecard']`)?.checked;
 
+    if(!sameChat(c)||findState().idx!==base.idx||(base.idx!==-2&&base.state!==findState().state)||updating||generating)return toast('warning','Сцена изменилась во время правки.');
+    if(lvl.nodes.some(x=>x.id!==existingId&&same(x.name,name)))return toast('warning','Такая точка уже есть.');
+    if(cur&&!same(cur.name,name)&&(cur.siteCard||cur.attrKey||cur.drillId||st0.ents.some(x=>x.g==='Локации'&&same(x.n,cur.name))))return toast('warning','Название связано с карточкой или планом. Сохрани прежнее название.');
     let savedId = existingId;
     await mutate(st => {
         const targetLvl = ensureMapLevel(st, levelId);
@@ -3962,6 +4015,7 @@ async function editMapNodeDialog(levelId, existingId = '', defaultX = 320, defau
             const target = targetLvl.nodes.find(n => n.id === existingId);
             if (target) {
                 target.name = name;
+                target.manualParent=true;
                 target.status = status;
                 target.kind = kind;
                 target.desc = desc;
@@ -3984,7 +4038,7 @@ async function editMapNodeDialog(levelId, existingId = '', defaultX = 320, defau
                 if (autoSlot) { chosenSlotId = autoSlot.id; finalX = autoSlot.x; finalY = autoSlot.y; }
             }
             targetLvl.nodes.push({
-                id: savedId,
+                id: savedId, manualParent:true,
                 slotId: chosenSlotId,
                 name, kind, status, desc,
                 x: finalX,
@@ -4206,16 +4260,16 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
     const bp = bpOverride || buildManorBlueprint(st, subKey);
     if(coreLevels.includes(subKey)&&!classicMap){
         const plan=systemPlan(st,subKey,bp);
-        return drawing(plan,{grid:mapShowGrid,selected:mapSel?.id,vb:getMapViewBox('manor:'+subKey),tokens:(c,x,y)=>renderSvgTokenStrip(occMap.get(c.id),x,y)});
+        return drawing(plan,{fantasy:fantasyMap,grid:mapShowGrid,selected:mapSel?.id,vb:getMapViewBox('manor:'+subKey),tokens:(c,x,y)=>renderSvgTokenStrip(occMap.get(c.id),x,y)});
     }
     if(bp.isCustomInterior && !classicMap){
         const plan=floorPlan(bp,getBuildingLayoutConfig(st,bp.locName,bp.bldPrefix,bp.floorName));
-        return drawing(plan,{grid:mapShowGrid,selected:mapSel?.id,vb:getMapViewBox(viewKeyOverride||'manor:'+subKey),
+        return drawing(plan,{fantasy:fantasyMap,grid:mapShowGrid,selected:mapSel?.id,vb:getMapViewBox(viewKeyOverride||'manor:'+subKey),
             tokens:(c,x,y)=>renderSvgTokenStrip(occMap.get(c.id),x,y)});
     }
     const isYard = !!bp.isYard;
     const isBasement = subKey === 'basement';
-    const bgCols = isBasement ? ['#1d181c', '#0f0c10'] : ['#24231e', '#141311'];
+    const bgCols = fantasyMap?['#faeabb','#cea16b']:isBasement ? ['#1d181c', '#0f0c10'] : ['#24231e', '#141311'];
     const selLvlId = viewKeyOverride ? viewKeyOverride : 'manor';
 
     let yardTerrainSvg = '';
@@ -4305,7 +4359,8 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
 
         return `<g class='${cls}' data-mact='pick-room' data-rid='${esc(rm.id)}' data-jump='${esc(rm.jumpSub || '')}'>`
             + (isYard ? archDeco + bodyRect : bodyRect + archDeco)
-            + (rm.glyph && rm.w >= 72 ? `<text x='${rm.x + 8}' y='${rm.y + (rm.h < 50 ? 15 : 18)}' class='hw-bp-glyph'>${esc(rm.glyph)}</text>` : '')
+            + (fantasyMap&&isYard&&rm.h>=58?`<g pointer-events="none" stroke-linejoin="round" transform="translate(${cx} ${rm.y+rm.h-7}) scale(${Math.min(1.7,(rm.h-33)/44,rm.w/54)})">${vignette(rm.isHouse?'manor':rm.isGate?'entry':localKind(rm.name)||'building')}</g>`:'')
+            + (rm.glyph && rm.w >= 72 && !fantasyMap ? `<text x='${rm.x + 8}' y='${rm.y + (rm.h < 50 ? 15 : 18)}' class='hw-bp-glyph'>${esc(rm.glyph)}</text>` : '')
             + (isCrit ? `<circle cx='${rm.x + rm.w - 11}' cy='${rm.y + 11}' r='4.5' fill='#ff5e5e'><title>Критическое состояние узника!</title></circle>` : '')
             + titleEl
             + (subLine && !isTallNarrow ? `<text x='${cx}' y='${subY}' text-anchor='middle' class='hw-bp-rsub'>${esc(subLine)}</text>` : '')
@@ -4346,10 +4401,12 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
     const cov = `x='${Math.floor(vb.x - 160)}' y='${Math.floor(vb.y - 160)}' width='${Math.ceil(vb.w + 320)}' height='${Math.ceil(vb.h + 320)}'`;
     return `<svg viewBox='${vb.x} ${vb.y} ${vb.w} ${vb.h}' class='hw-mp-svg hw-mp-svg-bp'>`
         + `<defs>`
+        + (fantasyMap?parchment('hwYard'):'')
         + `<radialGradient id='hwBpBg' cx='50%' cy='50%' r='68%'><stop offset='0%' stop-color='${bgCols[0]}'/><stop offset='100%' stop-color='${bgCols[1]}'/></radialGradient>`
         + `<pattern id='hwBpGrid' width='20' height='20' patternUnits='userSpaceOnUse'><path d='M 20 0 L 0 0 0 20' fill='none' stroke='rgba(255,255,255,0.055)' stroke-width='1'/></pattern>`
         + `</defs>`
         + `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpBg)'/>`
+        + (fantasyMap?`<rect class='hw-vb-cover' ${cov} fill='url(#hwYardpaper)' pointer-events='none'/>`:'')
         + wallsSvg + yardTerrainSvg + pathsSvg
         + (mapShowGrid ? `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpGrid)' pointer-events='none'/>` : '')
         + plotsSvg + roomsSvg + archwaysSvg + propsSvg + doorsSvg + portalsSvg
@@ -4597,7 +4654,7 @@ function renderRegionSvg(st, levelId, lvl, occMap) {
             if(NON_ROOM_META_RE.test(parts[0])||NON_ROOM_META_RE.test(parts.at(-1)))return false;
             return parts.length===1||!lvl.nodes.some(v=>same(v.name,parts[0])&&v.drillId);
         });
-        return district({level:{...lvl,nodes},id:levelId,vb:getMapViewBox(levelId),grid:mapShowGrid,selected:mapSel?.id,
+        return (fantasyMap?illuminate:district)({level:{...lvl,nodes,plan:getLevelPlan(lvl,levelId)},id:levelId,vb:getMapViewBox(levelId),grid:mapShowGrid,selected:mapSel?.id,
             slots:levelId==='kingdom'?[]:getLevelPlan(lvl,levelId)?.slots||[],title:sub,tokens:(n,x,y)=>renderSvgTokenStrip(occMap.get(n.id),x,y)});
     }
     if (levelId !== 'kingdom') return renderTopDownLocationSvg(st, levelId, lvl, occMap);
@@ -4848,22 +4905,29 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
                         : '';
                     const locEnt = (st.ents || []).find(e => e.g === 'Локации' && (e.n.toLowerCase() === n.name.toLowerCase() || (n.locEntity && e.n.toLowerCase() === n.locEntity.toLowerCase())));
                     const isBaseSubNode = cur.id.startsWith('loc:');
-                    const baseLocName = isBaseSubNode ? cur.id.slice(4) : '';
+                    const removable=!lockedPoint(n)&&!n.attrKey&&!n.siteCard&&!locEnt&&!st.map.levels[n.drillId]&&!occ.length;
+                    const baseLocName = isBaseSubNode ? n.siteCard||cur.id.slice(4) : '';
                     const bldPrefixForNode = isBaseSubNode ? (n.attrKey || n.name).split(/\s+\/\s+/)[0].trim() : '';
                     const baseLocEnt = isBaseSubNode ? (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === baseLocName.toLowerCase()) : locEnt;
                     const subRoomsCnt = (isBaseSubNode && baseLocEnt && bldPrefixForNode) ? getBuildingRoomsFromEnt(baseLocEnt, bldPrefixForNode).length : 0;
                     const effDrillId = n.drillId || (subRoomsCnt > 0 ? `int:${baseLocEnt.n}::${bldPrefixForNode}` : '');
+                    const separate=n.siteCard&&effDrillId.startsWith('int:')&&st.map.levels['loc:'+n.siteCard];
+                    const movable=!lockedPoint(n)&&localKind(n.name,n.kind)&&(!n.attrKey||n.home?.merge)&&['kingdom',...st.map.levels.kingdom.nodes.filter(x=>['settlement','city','camp'].includes(x.kind)).map(x=>'loc:'+x.name)].includes(cur.id);
                     sideHtml = `<h4>${esc(g.sym)} ${esc(sub(n.name))}</h4>`
+                        + (n.placedBy?`<p><small>${esc(cur.title+' · '+n.placedBy)}</small></p>`:'')
                         + `<span class='hw-mp-badge ${n.kind === 'anomaly' ? 'anomaly' : (n.status || 'known')}'>${esc(g.label)} · ${n.status === 'rumored' ? 'Слухи' : 'Открыто'}</span>`
                         + occChips
                         + `<div class='hw-mp-desc'>${rich(sub(n.desc || 'Описание пока не добавлено.'), `map|${cur.id}|${n.id}`)}</div>`
                         + `<div class='hw-mp-acts'>`
+                        + (separate?`<button type='button' data-mact='drill' data-drill='loc:${esc(n.siteCard)}' data-drilltitle='${esc(n.name)}' data-drillkind='${esc(n.kind)}'>План локации</button>`:'')
                         + (effDrillId ? `<button type='button' class='go' data-mact='drill' data-drill='${esc(effDrillId)}' data-drilltitle='${esc(n.name)}' data-drillkind='${esc(n.kind || '')}'><i class='fa-solid fa-right-to-bracket'></i> ${effDrillId.startsWith('int:') ? `Войти в планировку (${subRoomsCnt})` : 'Открыть карту локации'}</button>` : '')
                         + (isBaseSubNode && n.id !== 'entry_point' ? `<button type='button' class='${effDrillId ? '' : 'go'}' data-mact='renovate-bld' data-loc='${esc(baseLocEnt?.n || baseLocName)}' data-bld='${esc(bldPrefixForNode)}'><i class='fa-solid fa-compass-drafting'></i> ${subRoomsCnt ? 'Изменить планировку' : 'Планировка внутри'}</button>` : '')
                         + (baseLocEnt ? `<button type='button' data-mact='open-card' data-loc='${esc(baseLocEnt.n)}' data-attr='${esc(n.attrKey || '')}'><i class='fa-solid fa-book-open'></i> Карточка</button>` : '')
                         + `<button type='button' data-mact='pin-char' data-nodename='${esc(n.name)}'><i class='fa-solid fa-user-plus'></i> Фишка</button>`
+                        + `<button type="button" data-mact="site-history" data-nid="${esc(n.id)}">Что здесь было</button>`
+                        + (movable?`<button type="button" data-mact="move-site" data-nid="${esc(n.id)}">Перенести</button>`:'')
                         + `<button type='button' data-mact='edit-node' data-nid='${esc(n.id)}'><i class='fa-solid fa-pen'></i> Изменить</button>`
-                        + (n.id !== 'node_manor' ? `<button type='button' data-mact='del-node' data-nid='${esc(n.id)}' title='Убрать с карты'><i class='fa-solid fa-trash-can'></i></button>` : '')
+                        + (removable ? `<button type='button' data-mact='del-node' data-nid='${esc(n.id)}' title='Убрать с карты'><i class='fa-solid fa-trash-can'></i></button>` : '')
                         + `</div>`;
                 }
             }
@@ -4923,6 +4987,9 @@ function updateMapSelectionUi() {
 }
 
 function renderMapModal() {
+    classicMap=cfg().mapTheme==='classic';
+    fantasyMap=!classicMap&&cfg().mapTheme!=='blueprint';
+    mapShowGrid=cfg().mapGrid??!fantasyMap;
     const el = document.getElementById('hw-map');
     if (!el) return;
     if (!isActive() || !openMap) { el.classList.remove('open'); el.innerHTML = ''; return; }
@@ -4948,7 +5015,7 @@ function renderMapModal() {
         + `<button type='button' class='hw-mp-zpct' data-mact='zoom-reset' title='Сбросить масштаб и центрировать карту'>${curZoomPct}%</button>`
         + `<button type='button' data-mact='zoom-in' title='Приблизить карту (колёсико мыши вверх)'><i class='fa-solid fa-magnifying-glass-plus'></i></button>`
         + `</span>`;
-    const gridBtnHtml = `<button type='button' data-mact='map-find'>Найти</button><button type='button' data-mact='toggle-sheet'>${classicMap?'Чертёж':'Классика'}</button><button type='button' class='${mapShowGrid ? 'on' : ''}' data-mact='toggle-grid' title='Показать или скрыть тактическую сетку'><i class='fa-solid fa-border-all'></i> Сетка</button>` + zoomHtml;
+    const gridBtnHtml = `<button type='button' data-mact='map-find'>Найти</button>${curLvlObj?"<button type='button' data-mact='survey'>Маршрут и рельеф</button>":''}<button type='button' data-mact='toggle-sheet' title='Сменить вид карты'>${fantasyMap?'Атлас ▸ Чертёж':classicMap?'Классика ▸ Атлас':'Чертёж ▸ Классика'}</button><button type='button' class='${mapShowGrid ? 'on' : ''}' data-mact='toggle-grid' title='Показать или скрыть тактическую сетку'><i class='fa-solid fa-border-all'></i> Сетка</button>` + zoomHtml;
 
     let subBarHtml = '';
     if (isManor) {
@@ -5057,7 +5124,7 @@ function renderMapModal() {
         sideHtml = buildMapSideHtml(st, cur, false, lvl, occMap, null);
     }
 
-    el.className = 'hw-panel open' + (mapExpanded ? ' expanded' : '')+(classicMap?'':' hw-blueprint');
+    el.className = 'hw-panel open' + (mapExpanded ? ' expanded' : '')+(classicMap?'':fantasyMap?' hw-fantasy':' hw-blueprint');
     el.innerHTML = `<div class='hw-mp-head'>`
         + `<div class='hw-mp-crumbs hw-mp-drag' title='Потяните за шапку, чтобы переместить окно карты (двойной клик — вернуть обычный размер и позицию)'><i class='fa-solid fa-map-location-dot' style='color:var(--hw-gold);margin-right:4px'></i>${crumbsHtml}</div>`
         + `<div class='hw-gr-hbtns'>`
@@ -5204,28 +5271,33 @@ function commitDraft(st,loc,b,f,plan){
         const {c,key}=changes.find(({c})=>same(c.original||c.key,a.room));
         if(!same(a.room,c.key)||key!==a.attrKey)pin(st,e,{locName:loc,tab:b,floor:f,room:c.key,attrKey:key,sub:key.split(' / ').slice(1).join(' / ')});
     }
+    if(same(b,loc))for(const {n} of localNodes(st,loc))if(same(n.siteCard,loc))n.drillId='int:'+loc+'::'+b;
     syncMapFromState(st);
 }
 async function openStudio(loc,spec){
     const ctx=C(),base=findState(),st=base.state;
     const {bldPrefix:b,floorName:f}=parseBldFloorSpec(spec);
     const ent=st.ents.find(x=>x.g==='Локации'&&same(x.n,loc));
-    if(!ent||!b)return toast('warning','Здание не найдено.');
+    const makeLoc=!ent&&st.map?.levels?.['loc:'+loc]?.nodes?.some(x=>same(x.name,b))&&!findEnt(st,loc);
+    if(!b||(!ent&&!makeLoc))return toast('warning','Здание не найдено.');
     const initial=draftFloor(st,loc,b,f);
     const exits=floorDestinations(st,loc,b,f);
     initial.portals=initial.portals.filter(p=>exits.some(x=>x.jumpSub===p.jumpSub));
     if(!initial.portals.length&&exits.length)initial.portals=[{...exits[0],id:'door_main',anchorRoom:(initial.cells.find(c=>c.kind==='corridor')||initial.cells[0]).key,pos:'bottom'}];
     const people=mapPeople(st).map(e=>[e.n,getCharLocationInfo(st,e)]);
     const occupants=k=>people.filter(([,a])=>same(a?.locName,loc)&&same(a?.tab,b)&&same(a?.floor,f)&&same(a?.room,k)).map(x=>x[0]);
-    const plan=await studio({ctx,initial,title:[loc,b,f].join(' / '),meta:NON_ROOM_META_RE,occupants,exits});
+    const plan=await studio({ctx,initial,title:[loc,b,f].join(' / ')+(makeLoc?' · При сохранении создастся карточка локации':''),meta:NON_ROOM_META_RE,occupants,exits});
     if(!plan)return;
     const lost=disconnected(plan);
     if(lost.length&&!await ctx.callGenericPopup('Нет пути от входа до '+esc(lost.join(', '))+'. Сохранить изолированные комнаты?',ctx.POPUP_TYPE.CONFIRM))return;
     if(!sameChat(ctx)||base.idx!==findState().idx||(base.idx!==-2&&st!==findState().state)||updating||generating)throw Error('Сцена изменилась во время правки. Сохранение отменено.');
-    await mutate(s=>commitDraft(s,loc,b,f,plan));
+    await mutate(s=>{
+        if(makeLoc)createEnt(s,loc,'Новая локация','Локации');
+        commitDraft(s,loc,b,f,plan);
+    });
     mapViews.clear();mapSel=null;
     if(same(getManorEnt(st)?.n,loc))mapSubTab='bld:'+spec;
-    else if(mapStack.at(-1)?.id==='loc:'+loc)mapStack.push({id:'int:'+loc+'::'+spec,title:b,kind:'building'});
+    else if(mapStack.at(-1)?.id==='loc:'+loc||mapStack.at(-1)?.id==='loc:'+parentOf(findState().state,loc))mapStack.push({id:'int:'+loc+'::'+spec,title:b,kind:'building'});
     renderMapModal();
 }
 function sheetSide(st,bp,rm){
@@ -6338,10 +6410,74 @@ async function addBuildingFloorDialog(locName, bldPrefix, curFloorName = DEFAULT
     toast('success', `Этаж «${newFloorName}» добавлен в «${bldPrefix}» (${roomsParsed.length} комн.)!`);
 }
 
+function mapChangeAllowed(ctx,base){
+    if(!sameChat(ctx)||base.idx!==findState().idx||(base.idx!==-2&&base.state!==findState().state)||updating||generating)
+        throw Error('Сцена изменилась во время правки. Снова открой карту.');
+}
+async function moveSite(src,id){
+    const c=C(),base=findState(),st=base.state;
+    const node=st.map.levels[src]?.nodes.find(x=>x.id===id);
+    if(lockedPoint(node))return;
+    const dests=[['kingdom','Королевство'],...st.map.levels.kingdom.nodes.filter(x=>['settlement','city','camp'].includes(x.kind)&&!same(node.name,x.name)).map(x=>['loc:'+x.name,x.name])].filter(([key])=>key!==src);
+    if(!dests.length)return toast('warning','Сначала добавь поселение на карту.');
+    const root=document.createElement('div');root.className='hw-ed';
+    root.innerHTML=`<h3>${esc(node.name)}</h3><label>Перенести на карту<select class="text_pole">${dests.map(([k,t])=>'<option value="'+esc(k)+'" '+(k===node.home?.id?'selected':'')+'>'+esc(t)+'</option>').join('')}</select></label><p>Карточка и планировка сохранятся. Прежние дороги вернутся при обратном переносе. Ручной выбор имеет приоритет.</p>`;
+    if(!await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:'Перенести',cancelButton:'Отмена'}))return;
+    mapChangeAllowed(c,base);
+    const dest=root.querySelector('select').value;
+    let selected;
+    await mutate(s=>{
+        if(!relocate(s,src,id,dest,mapOps))throw Error('Перенос невозможен. Проверь совпадения названий и связь с разделом карточки.');
+        selected=s.map.levels[dest].nodes.find(n=>same(n.name,node.name));
+    });
+    mapStack=[{id:'kingdom',title:'Королевство'}];
+    if(dest!=='kingdom')mapStack.push({id:dest,title:dest.slice(4)});
+    mapSel={levelId:dest,id:selected.id,sub:'',kind:'node'};
+    mapViews.set(dest,{zoom:1,cx:selected.x,cy:selected.y});
+    renderMapModal();
+}
+async function surveyMap(id){
+    const c=C(),base=findState(),st=base.state;
+    const level=st.map.levels[id];if(!level)return;
+    const here=[...resolveCharsByNode(st,id,'',level.nodes)].find(([,arr])=>arr.some(x=>x.ent.p))?.[0];
+    const root=document.createElement('div');
+    const session=mountSurvey(root,{...level,plan:getLevelPlan(level,id)},id,getMapViewBox(id),here,mapSel?.levelId===id?mapSel.id:'');
+    let result;
+    while(true){
+        if(!await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{wide:true,large:true,okButton:'Готово',cancelButton:'Отмена'}))return;
+        if(!session.changed)return;
+        mapChangeAllowed(c,base);
+        try{result=session.result();break;}catch(e){toast('warning',e.message);}
+    }
+    await mutate(s=>{Object.assign(s.map.levels[id],result);});
+    renderMapModal();
+}
+async function showSiteHistory(id,nid){
+    const c=C(),base=findState(),st=base.state;
+    const node=st.map.levels[id].nodes.find(n=>n.id===nid);if(!node)return;
+    const region=id.startsWith('loc:')?id.slice(4):'';
+    const events=storyView(st).valid.map(({n})=>n);
+    const records=[...(st.log||[])].reverse();
+    if(cfg().recall!==false)records.push(...getArchiveSync(c.chatMetadata).slice().reverse());
+    for(const x of records)if(activeArchiveEntry(x,c.chat,st))events.push(x);
+    if(!books23.current()||Date.now()-_mbPromptCache.at>45000)await refreshMemoryBookCache();
+    if(!sameChat(c)||base.idx!==findState().idx)return;
+    const chapters=books23.current()?[..._mbPromptCache.past].reverse().concat([..._mbPromptCache.entries].reverse()).filter(x=>!x.main||!x.endMsg||x.endMsg<c.chat.length):[];
+    const found=siteHistory(node.siteCard||node.name,region,events.map(x=>({...x,region:region&&regionIn(st.map.levels.kingdom,x.loc)?.name})),chapters);
+    const root=document.createElement('div');root.className='hw-ed';
+    root.innerHTML='<h3>'+esc(node.name)+'</h3><small>Сцены по адресу и упоминания в подключённых книгах. Упоминание может относиться к одноимённому месту.</small>'+
+        (found.map(x=>'<p><b>'+esc(x.book?'Книга · '+x.label:x.label)+'</b><br>'+esc(sub(x.text))+'</p>').join('')||'<p>Записей пока нет.</p>');
+    await c.callGenericPopup(root,c.POPUP_TYPE.TEXT,'',{wide:true});
+}
+
+
 function mapDirectory(st){
     const kd=st.map?.levels?.kingdom,manor=getManorEnt(st);
     const list=[];
     for(const n of kd?.nodes||[])list.push({label:n.name,locName:n.locEntity||n.name});
+    for(const [id,lvl] of Object.entries(st.map?.levels||{}))if(id.startsWith('loc:')){
+        for(const n of lvl.nodes||[])if(n.id!=='entry_point')list.push({label:id.slice(4)+' / '+n.name,locName:n.siteCard||id.slice(4),zone:id,point:n.id});
+    }
     for(const e of mapPeople(st)){
         const a=getCharLocationInfo(st,e);
         list.push({...a,label:e.n+'  ·  '+(a?.label||'Адрес неизвестен')});
@@ -6381,14 +6517,19 @@ async function findOnMap(){
     const node=st.map?.levels?.kingdom?.nodes?.find(n=>same(n.name,a.locName)||same(n.locEntity,a.locName));
     const stack=[{id:'kingdom',title:'Королевство'}];
     let focus,zone='',kind='room';
+    const village=parentOf(st,a.locName),localZone=village?'loc:'+village:a.zone?.startsWith('loc:')?a.zone:'';
+    if(localZone)stack.push({id:localZone,title:localZone.slice(4),kind:st.map.levels[localZone]?.kind});
     if(manor){
         stack.push({id:'manor',title:a.locName});
         zone=coreLevels.includes(a.zone)?a.zone:a.floor&&a.room?'bld:'+makeBldFloorSpec(a.tab,a.floor):'yard';
         focus=buildManorBlueprint(st,zone).rooms.find(r=>r.id===a.point||(a.room?same(sub(r.name),a.room):a.tab&&same(r.bldPrefix,a.tab)));
     }else if(a.tab&&a.room&&a.floor){
         const spec=makeBldFloorSpec(a.tab,a.floor);
-        stack.push({id:'loc:'+a.locName,title:a.locName,kind:node?.kind},{id:'int:'+a.locName+'::'+spec,title:a.tab,kind:'building'});
+        if(!village)stack.push({id:'loc:'+a.locName,title:a.locName,kind:node?.kind});
+        stack.push({id:'int:'+a.locName+'::'+spec,title:a.tab,kind:'building'});
         focus=buildLocationInteriorBlueprint(st,a.locName,spec).rooms.find(r=>same(r.name,a.room));
+    }else if(localZone){
+        focus=st.map.levels[localZone]?.nodes.find(n=>n.id===a.point||same(n.siteCard,a.locName));kind='node';
     }else if(node){focus=node;kind='node';}
     else return toast('info','На карте пока нет точки для этого адреса.');
     mapStack=stack;mapSubTab=zone||'yard';
@@ -6440,11 +6581,16 @@ function onMapClick(ev) {
         case 'map-find':findOnMap().catch(e=>toast('warning',e.message));break;
         case 'system-plan':systemStudio(mapSubTab).catch(e=>toast('warning',e.message));break;
         case 'swap-plot':movePlot(btn.dataset.name).catch(e=>toast('warning',e.message));break;
-        case 'toggle-sheet':classicMap=!classicMap;renderMapModal();break;
+        case 'toggle-sheet':
+            cfg().mapTheme=fantasyMap?'blueprint':classicMap?'atlas':'classic';delete cfg().mapGrid;
+            saveCfg();renderMapModal();break;
+        case 'survey':surveyMap(cur.id).catch(e=>toast('warning',e.message));break;
+        case 'move-site':moveSite(cur.id,btn.dataset.nid).catch(e=>toast('warning',e.message));break;
+        case 'site-history':showSiteHistory(cur.id,btn.dataset.nid).catch(e=>toast('warning',e.message));break;
         case 'quick-door':quickDoor(btn.dataset).catch(e=>toast('warning',e.message));break;
         case 'classic-bld':renovateBuildingDialog(btn.dataset.loc,btn.dataset.bld);break;
         case 'toggle-grid':
-            mapShowGrid = !mapShowGrid;
+            cfg().mapGrid=!mapShowGrid;saveCfg();
             renderMapModal();
             break;
         case 'crumb': {
@@ -6752,10 +6898,13 @@ function onMapClick(ev) {
         case 'del-node': {
             const nid = btn.dataset.nid;
             if (!nid) break;
-            C().callGenericPopup('Убрать эту точку с карты?', C().POPUP_TYPE.CONFIRM).then(ok => {
-                if (!ok) return;
+            const c=C(),base=findState();
+            c.callGenericPopup('Убрать эту точку с карты?', c.POPUP_TYPE.CONFIRM).then(ok => {
+                if (!ok||!sameChat(c)||findState().idx!==base.idx||(base.idx!==-2&&findState().state!==base.state))return;
                 mutate(st => {
                     const lvl = ensureMapLevel(st, cur.id);
+                    const n=lvl.nodes.find(x=>x.id===nid);
+                    if(lockedPoint(n)||n.siteCard||n.attrKey||st.map.levels[n.drillId])return false;
                     lvl.nodes = (lvl.nodes || []).filter(n => n.id !== nid);
                     lvl.edges = (lvl.edges || []).filter(e => e.from !== nid && e.to !== nid);
                 }).then(() => { mapSel = null; renderMapModal(); });
@@ -6796,7 +6945,7 @@ function startMapNodeDrag(ev, nodeEl) {
     const toSvgPt = (clientX, clientY) => {
         const pt = clientToMapSvg(svg, clientX, clientY);
         if (!pt) return null;
-        if(!classicMap){pt.x=Math.round(pt.x/20)*20;pt.y=Math.round(pt.y/20)*20;}
+        if(!classicMap&&mapShowGrid){pt.x=Math.round(pt.x/20)*20;pt.y=Math.round(pt.y/20)*20;}
         return isKd
             ? { x: clamp(pt.x, -3200, 3800), y: clamp(pt.y, -2400, 2800) }
             : { x: clamp(pt.x, 48, MAP_VB_W - 48), y: clamp(pt.y, 44, MAP_VB_H - 44) };
@@ -10647,6 +10796,7 @@ function createEnt(st, name, tplName, group) {
 }
 // opt.allowBack — разрешить перевод часов назад (импорт/ручная правка); opt.logIdx — номер хода для хроники
 function applyPatch(st, p, opt = {}) {
+    const previousLoc=st.loc;
     const info = { created: [], locChanged: false };
     if (!p || typeof p !== 'object') return info;
     invalidateNorm(st);
@@ -10829,10 +10979,9 @@ function applyPatch(st, p, opt = {}) {
         }
     }
     applySimulationPatch(st, p, { findEnt, parseT, fmtT });
-    if (p.map && typeof p.map === 'object') {
-        applyMapPatch(st, p.map);
-    }
-    syncMapFromState(st);
+    const mapTurn={created:info.created,previous:previousLoc,text:opt.turnText||p.log||''};
+    if(p.map)applyMapPatch(st,p.map,mapTurn);
+    syncMapFromState(st,mapTurn);
     if(opt.sourceHash&&playOpts().auto){
         const perception=cfg().modMap===false?null:perceptionFor(st,opt.turnText);
         info.issues=filterWitnesses(st,p,{...opt,perception});
@@ -14374,7 +14523,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v24.0.0</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v25.0.0</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -20918,7 +21067,7 @@ function buildOocFullContext(st, c) {
         : 'нет';
     const tmTxt = timersText(st) || 'нет';
     const cellsTxt = st.cells && Object.keys(st.cells).length ? JSON.stringify(st.cells) : 'нет';
-    const mapTxt = st.map ? `Узлов: ${(st.map.nodes || []).length}, пинов: ${Object.keys(st.map.pins || {}).length}` : 'нет';
+    const mapTxt = st.map ? `Узлов: ${Object.values(st.map.levels||{}).reduce((sum,l)=>sum+(l?.nodes?.length||0),0)}, пинов: ${Object.keys(st.map.pins || {}).length}` : 'нет';
 
     // 4. Память, Канон, Якоря, Memory_Chat
     const loreTxt = (st.lore || []).length
@@ -21843,7 +21992,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v24.0.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v25.0.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -21863,7 +22012,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v24.0.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v25.0.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -22807,7 +22956,7 @@ function bindEvents() {
     on('WORLDINFO_SETTINGS_UPDATED',()=>{_mbPromptCache.at=0;});
     on('CHAT_CHANGED', () => { lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
         for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
-        hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+        hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
@@ -22920,6 +23069,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v24.0.0 готов:', S.title);
+        console.log('[HW] HW Engine v25.0.0 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

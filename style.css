@@ -5117,3 +5117,55 @@ body.hw-on #hw-left > * {
     #hw-map.hw-blueprint .hw-mp-subbar {max-height:76px;}
 }
 .hw-sheet g rect.free {stroke:#5e829e;stroke-dasharray:3 2;fill:#162c3c}.hw-sheet .hw-rg-node rect.outline{fill-opacity:.98}.hw-sheet .hw-rg-node.sel rect.outline{fill:#205564;stroke:#79ffda}
+
+/* HW 25. Атлас */
+#hw-map.hw-fantasy .hw-mp-board-wrap {background:#302621;box-shadow:inset 0 0 0 1px #b18b54;}
+#hw-map.hw-fantasy .hw-mp-crumb.on,#hw-map.hw-fantasy .hw-mp-subbar button.on {background:#493327;color:#fedfa3;border-color:#ad834f;}
+#hw-map.hw-fantasy .hw-mp-side {background:#211c1a;color:#efdfc3;}
+#hw-map.hw-fantasy .hw-mp-side h4 {font-family:Georgia,serif;color:#f6dfa8;}
+.hw-atlas .hw-rg-node:is(.sel,:hover) .cart-title {fill:#255853;stroke:#f6dd91;stroke-width:1.75;}
+.hw-atlas .hw-rg-node:is(.sel,:hover) .cart-caption {fill:#fff0c0;}
+.hw-atlas .hw-td-slot:is(.sel,:hover) path:first-of-type,.hw-atlas .hw-rg-fog:is(.sel,:hover) circle {fill:#ffd37a;stroke:#943d26;stroke-width:2;}
+.hw-atlas [data-mact] {cursor:pointer;}
+.hw-atlas text {pointer-events:none;text-shadow:none;}
+.hw-sheet.hw-scroll .limits {stroke:#8a6439;}
+.hw-sheet.hw-scroll g.hw-bp-room rect.outline {stroke:#49321e;stroke-width:2px;fill:#efd7a1;fill-opacity:.59;stroke-dasharray:none;}
+.hw-sheet.hw-scroll g.hw-bp-room rect.passage {fill:#b58856;fill-opacity:.28;}
+.hw-sheet.hw-scroll g.hw-bp-room:is(.sel,:hover)>rect.outline {fill:#f4c769;stroke:#854121;stroke-width:3px;}
+.hw-sheet.hw-scroll .scale,.hw-sheet.hw-scroll .measure {fill:#714627;font:11px Georgia,serif;}
+.hw-sheet.hw-scroll .room-name {fill:#432b19;font:bold 12px Georgia,serif;}
+.hw-sheet.hw-scroll .hw-bp-portal rect.mark {stroke:#55381b;fill:#225850;}
+.hw-sheet.hw-scroll .markText {fill:#ffe6ad;}
+#hw-map.hw-fantasy .hw-bp-wall {fill:#d7b57570;stroke:#745438;}
+#hw-map.hw-fantasy .hw-td-tree {fill:#718653;stroke:#445332;}
+#hw-map.hw-fantasy .hw-bp-room.yard-bld>rect:not(.hw-bld-sh) {fill:#f4d396;stroke:#60452c;}
+#hw-map.hw-fantasy .hw-bp-room.yard-bld:is(.sel,:hover)>rect:not(.hw-bld-sh) {fill:#fac770;stroke:#964521;}
+#hw-map.hw-fantasy .hw-bp-rname,#hw-map.hw-fantasy .hw-bp-rsub {fill:#462a16;stroke:#fae3b0;stroke-width:2.5;paint-order:stroke;font-family:Georgia,serif;}
+#hw-map.hw-fantasy .hw-bp-ridge {stroke:#805433;}
+#hw-map.hw-fantasy .hw-td-road-fill {stroke:#efd8ab;}
+#hw-map.hw-fantasy .hw-td-road-curb {stroke:#af814d;}
+#hw-map.hw-fantasy #hwBpGrid path {stroke:#92683e;opacity:.5;}
+.hw-survey {display:block;text-align:left;background:#201c1a;color:#f4e3bf;padding:12px;border:1px solid #735b3c;border-radius:10px;font:14px/1.45 system-ui,sans-serif;text-shadow:none;}
+.hw-survey * {box-sizing:border-box;}
+.hw-survey header,.hw-survey aside div {display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;}
+.hw-survey header strong {margin:auto;font:600 19px Georgia,serif;}
+.hw-survey .survey-body {display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,25%);gap:14px;}
+.hw-survey .survey-board {display:grid;place-items:center;min-width:0;background:#171412;max-height:65vh;overflow:auto;}
+.hw-survey .survey-board svg {display:block;width:100%;height:auto;max-height:65vh;touch-action:none;user-select:none;cursor:crosshair;}
+.hw-survey .survey-board [data-vertex] {cursor:move;}
+.hw-survey aside {display:flex;flex-direction:column;gap:8px;max-height:65vh;overflow:auto;position:static;padding-right:4px;}
+.hw-survey label {display:block;font:inherit;}
+.hw-survey :is(select,input:not([type=checkbox]),button) {color:#f4e3bf;background:#362c26;padding:7px;min-width:0;margin:0;border:1px solid #806342;border-radius:5px;font:inherit;max-width:100%;}
+.hw-survey :is(select,input:not([type=checkbox])) {display:block;width:100%;margin-top:3px;}
+.hw-survey button {cursor:pointer;}
+.hw-survey button:disabled {opacity:.48;cursor:default;}
+.hw-survey button:hover {border-color:#ffe8b7;}
+.hw-survey button[data-do=apply],.hw-survey output {padding:8px;border:1px solid #81b19b;background:#214440;color:#fff4d6;border-radius:5px;}
+.hw-survey small {color:#d8bf99;font-size:13px;}
+.hw-survey .survey-error,.hw-survey button[data-do=delete] {color:#ff9787;}
+@media(max-width:770px){
+  .hw-survey .survey-body {display:block;}
+  .hw-survey .survey-board,.hw-survey .survey-board svg {max-height:40vh;}
+  .hw-survey aside {max-height:35vh;margin-top:8px;}
+}
+
