@@ -1,4 +1,4 @@
-// HW Engine v22.3.2 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
+// HW Engine v22.4 — выбор моделей нейросетей, книг World Info / Memory Books, моделей NanoGPT и размеров из выпадающих списков, 6 раздельных типов промптов для генерации изображений (с автоочисткой портретных тегов и исправленным внешним видом локаций/Усадьбы), плюс дополнительное сжатие токенов трекера и рассказчика.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -10,7 +10,7 @@ import {
     profileForMapKind, inferMapKind, isDrillableKind, mapHashStr, mapMakeRng,
     ptSegDistAndAngle, segIntersectPt, populatePlanSlots, buildTopDownPlan,
     getLevelPlan, claimBestSlotForNode, compassDirBetween, stripPersistedMapPlans,
-    MANOR_YARD_BOUNDS, MANOR_YARD_PLOTS, BUILDING_TYPE_PRESETS, INTERIOR_LAYOUT_PRESETS, CUSTOM_GRID_COLS, generatePresetGridCells, buildCustomBuildingBlueprint,
+    MANOR_YARD_BOUNDS, MANOR_YARD_PLOTS, BUILDING_TYPE_PRESETS, INTERIOR_LAYOUT_PRESETS, PORTAL_POS_LABELS, CUSTOM_GRID_COLS, generatePresetGridCells, buildCustomBuildingBlueprint,
 } from './modules/map-plan.js';
 import { downloadProfileBackup, parseProfileBackup, applyProfileBackup } from './modules/backup.js';
 import { QUEST_STATUSES, questStatusOf, extractQuestChecklist, toggleQuestStepInEnt, renderQuestControlsHtml, renderQuestHeadBadge } from './modules/quests.js';
@@ -3329,29 +3329,30 @@ function buildManorBlueprint(st, subKey) {
             walls: [{ x: 42, y: 34, w: 556, h: 352, cls: 'house-shell' }],
             doors: [
                 { x1: 230, y1: 112, x2: 230, y2: 142 },
-                { x1: 230, y1: 248, x2: 230, y2: 278 },
+                { x1: 230, y1: 256, x2: 230, y2: 286 },
                 { x1: 410, y1: 112, x2: 410, y2: 142 },
-                { x1: 410, y1: 248, x2: 410, y2: 278 },
+                { x1: 410, y1: 256, x2: 410, y2: 286 },
                 { x1: 300, y1: 122, x2: 340, y2: 122 },
             ],
             props: [
-                { kind: 'bed2', x: 64, y: 58, w: 46, h: 36 },
-                { kind: 'desk', x: 176, y: 56, w: 40, h: 20 },
-                { kind: 'bed1', x: 528, y: 58, w: 44, h: 26 },
-                { kind: 'bed1', x: 64, y: 326, w: 44, h: 26 },
-                { kind: 'bed1', x: 528, y: 326, w: 44, h: 26 },
-                { kind: 'crate', x: 246, y: 54, w: 24, h: 18 },
-                { kind: 'crate', x: 368, y: 54, w: 24, h: 18 },
-                { kind: 'stairs', x: 288, y: 336, w: 64, h: 32 },
+                { kind: 'bed2', x: 64, y: 156, w: 46, h: 36 },
+                { kind: 'desk', x: 176, y: 168, w: 40, h: 20 },
+                { kind: 'bed1', x: 528, y: 166, w: 44, h: 26 },
+                { kind: 'bed1', x: 64, y: 334, w: 44, h: 26 },
+                { kind: 'bed1', x: 528, y: 334, w: 44, h: 26 },
+                { kind: 'crate', x: 246, y: 94, w: 24, h: 18 },
+                { kind: 'crate', x: 368, y: 94, w: 24, h: 18 },
             ],
             rooms: [
                 { id: 'h2_hero', name: 'Комната {{user}} и Розы', x: 54, y: 46, w: 176, h: 158, attrKey: 'Дом / 2-й этаж', desc: valOf('Дом / 2-й этаж'), glyph: '🛏' },
                 { id: 'h2_attic', name: 'Чердак (лестница)', x: 234, y: 46, w: 172, h: 76, attrKey: 'Дом / Чердак', desc: valOf('Дом / Чердак'), glyph: '▲' },
                 { id: 'h2_guest1', name: 'Гостевая 1', x: 410, y: 46, w: 176, h: 158, attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.', glyph: '🚪' },
-                { id: 'h2_hall', name: 'Коридор 2-го этажа', x: 234, y: 126, w: 172, h: 172, attrKey: 'Дом / 2-й этаж', desc: 'Общий коридор второго этажа с выходом в четыре комнаты и на чердак.', glyph: '·' },
+                { id: 'h2_hall', name: 'Коридор 2-го этажа', x: 234, y: 126, w: 172, h: 248, attrKey: 'Дом / 2-й этаж', desc: 'Просторный коридор второго этажа с выходом в четыре комнаты, на чердак и лестницей вниз.', glyph: '║' },
                 { id: 'h2_guest2', name: 'Гостевая 2', x: 54, y: 208, w: 176, h: 166, attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.', glyph: '🚪' },
                 { id: 'h2_guest3', name: 'Гостевая 3', x: 410, y: 208, w: 176, h: 166, attrKey: 'Дом / 2-й этаж', desc: 'Свободная комната 2-го этажа.', glyph: '🚪' },
-                { id: 'h2_stairs', name: 'Лестница на 1-й этаж', x: 234, y: 302, w: 172, h: 72, jumpSub: 'house1', desc: 'Спуск на первый этаж дома.', glyph: '▼', portal: true },
+            ],
+            portals: [
+                { id: 'h2_stairs', kind: 'stairs_down', name: 'На 1-й этаж', label: 'На 1-й этаж', glyph: '▼', x: 266, y: 342, w: 108, h: 26, jumpSub: 'house1', desc: 'Деревянная лестница вниз на первый этаж (в коридоре 2-го этажа). Двойной клик для перехода.' },
             ],
         };
     }
@@ -3371,13 +3372,11 @@ function buildManorBlueprint(st, subKey) {
             props: [
                 { kind: 'barrel', x: 64, y: 120, r: 10 }, { kind: 'barrel', x: 88, y: 120, r: 10 },
                 { kind: 'crate', x: 54, y: 145, w: 38, h: 22 },
-                { kind: 'stairs', x: 66, y: 342, w: 62, h: 30 },
                 { kind: 'cell', x: 176, y: 48 }, { kind: 'cell', x: 322, y: 48 }, { kind: 'cell', x: 468, y: 48 },
                 { kind: 'cell', x: 176, y: 262 }, { kind: 'cell', x: 322, y: 262 }, { kind: 'cell', x: 468, y: 262 },
             ],
             rooms: [
-                { id: 'b_entry', name: 'Погреб и вход', x: 38, y: 40, w: 118, h: 256, attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '🗝' },
-                { id: 'b_up', name: 'Наверх во двор', x: 38, y: 304, w: 118, h: 76, jumpSub: 'yard', desc: 'Каменная лестница наружу во двор за окованной дверью.', glyph: '▲', portal: true },
+                { id: 'b_entry', name: 'Погреб и вход', x: 38, y: 40, w: 118, h: 340, attrKey: 'Подвал / Погреб и вход', desc: valOf('Подвал / Погреб и вход'), glyph: '🗝' },
                 { id: 'b_corridor', name: 'Коридор подвала', x: 160, y: 170, w: 442, h: 80, attrKey: 'Подвал / Общее и коридор', desc: valOf('Подвал / Общее и коридор') || 'Глухой каменный коридор со 100% звукоизоляцией.', glyph: '═' },
                 { id: 'b_k1', name: 'Комната К1', x: 168, y: 40, w: 140, h: 126, attrKey: 'Подвал / К1', cellCode: 'К1', desc: valOf('Подвал / К1') },
                 { id: 'b_k2', name: 'Комната К2', x: 314, y: 40, w: 140, h: 126, attrKey: 'Подвал / К2', cellCode: 'К2', desc: valOf('Подвал / К2') },
@@ -3386,32 +3385,35 @@ function buildManorBlueprint(st, subKey) {
                 { id: 'b_k5', name: 'Комната К5', x: 314, y: 254, w: 140, h: 126, attrKey: 'Подвал / К5', cellCode: 'К5', desc: valOf('Подвал / К5') },
                 { id: 'b_k6', name: 'Комната К6', x: 460, y: 254, w: 140, h: 126, attrKey: 'Подвал / К6', cellCode: 'К6', desc: valOf('Подвал / К6') },
             ],
+            portals: [
+                { id: 'b_up', kind: 'stairs_up', name: 'Во двор', label: 'Во двор', glyph: '▲', x: 45, y: 346, w: 104, h: 26, jumpSub: 'yard', desc: 'Каменная лестница наружу во двор за окованной дверью (в погребе). Двойной клик для перехода.' },
+            ],
         };
     }
     return {
         title: 'Дом · 1-й этаж',
         walls: [{ x: 36, y: 34, w: 568, h: 352, cls: 'house-shell' }],
         doors: [
-            { x1: 218, y1: 112, x2: 218, y2: 148 },
-            { x1: 422, y1: 112, x2: 422, y2: 148 },
-            { x1: 270, y1: 266, x2: 310, y2: 266 },
-            { x1: 295, y1: 374, x2: 345, y2: 374 },
+            { x1: 224, y1: 112, x2: 224, y2: 148 },
+            { x1: 224, y1: 274, x2: 224, y2: 310 },
+            { x1: 432, y1: 152, x2: 432, y2: 188 },
         ],
         props: [
-            { kind: 'bed2', x: 58, y: 58, w: 48, h: 38 },
-            { kind: 'hearth', x: 292, y: 50, w: 58, h: 18 },
-            { kind: 'table', x: 280, y: 126, w: 82, h: 34 },
-            { kind: 'tub', x: 509, y: 148, r: 34 },
+            { kind: 'bed2', x: 58, y: 164, w: 48, h: 38 },
+            { kind: 'hearth', x: 242, y: 344, w: 54, h: 16 },
+            { kind: 'table', x: 286, y: 170, w: 86, h: 36 },
+            { kind: 'tub', x: 513, y: 210, r: 36 },
             { kind: 'crate', x: 58, y: 296, w: 36, h: 22 },
-            { kind: 'stairs', x: 476, y: 332, w: 66, h: 32 },
         ],
         rooms: [
-            { id: 'h1_parents', name: 'Спальня Альберта и Лили', x: 48, y: 46, w: 168, h: 170, attrKey: 'Дом / 1-й этаж', desc: 'Супружеская спальня Альберта и Лили на 1-м этаже.', glyph: '🛏' },
-            { id: 'h1_hall', name: 'Общий зал и кухня', x: 220, y: 46, w: 202, h: 216, attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж'), glyph: '🔥' },
-            { id: 'h1_bath', name: 'Купальня', x: 426, y: 46, w: 166, h: 216, attrKey: 'Дом / Купальня', desc: valOf('Дом / Купальня'), glyph: '♨' },
-            { id: 'h1_entry', name: 'Прихожая и чулан', x: 48, y: 220, w: 168, h: 154, attrKey: 'Дом / 1-й этаж', desc: 'Прихожая и чулан с ключами от ворот, калитки, склада и подвала.', glyph: '🗝' },
-            { id: 'h1_out', name: 'Выход во двор', x: 220, y: 266, w: 202, h: 108, jumpSub: 'yard', desc: 'Выход из дома на территорию двора.', glyph: '🚪', portal: true },
-            { id: 'h1_stairs', name: 'Лестница на 2-й этаж', x: 426, y: 266, w: 166, h: 108, jumpSub: 'house2', desc: 'Деревянная лестница на второй этаж и чердак.', glyph: '▲', portal: true },
+            { id: 'h1_parents', name: 'Спальня Альберта и Лили', x: 48, y: 46, w: 174, h: 170, attrKey: 'Дом / 1-й этаж', desc: 'Супружеская спальня Альберта и Лили на 1-м этаже.', glyph: '🛏' },
+            { id: 'h1_hall', name: 'Общий зал и кухня', x: 226, y: 46, w: 204, h: 328, attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж'), glyph: '🔥' },
+            { id: 'h1_bath', name: 'Купальня', x: 434, y: 46, w: 158, h: 328, attrKey: 'Дом / Купальня', desc: valOf('Дом / Купальня'), glyph: '♨' },
+            { id: 'h1_entry', name: 'Прихожая и чулан', x: 48, y: 220, w: 174, h: 154, attrKey: 'Дом / 1-й этаж', desc: 'Прихожая и чулан с ключами от ворот, калитки, склада и подвала.', glyph: '🗝' },
+        ],
+        portals: [
+            { id: 'h1_out', kind: 'exit', name: 'Выход во двор', label: 'Выход во двор', glyph: '🚪', x: 76, y: 363, w: 118, h: 23, jumpSub: 'yard', desc: 'Входная дверь из прихожей во двор Усадьбы. Двойной клик для перехода.' },
+            { id: 'h1_stairs', kind: 'stairs_up', name: 'На 2-й этаж', label: 'На 2-й этаж', glyph: '▲', x: 318, y: 342, w: 104, h: 26, jumpSub: 'house2', desc: 'Деревянная лестница на второй этаж и чердак. Двойной клик для перехода.' },
         ],
     };
 }
@@ -4011,6 +4013,38 @@ function renderManorPropsSvg(props) {
     }).join('') + `</g>`;
 }
 
+function renderOverlayPortalsSvg(portals, selId = '', isPreview = false) {
+    if (!Array.isArray(portals) || !portals.length) return '';
+    return portals.map(pt => {
+        const isSel = !!(selId && pt.id === selId);
+        const isStairs = pt.kind === 'stairs_up' || pt.kind === 'stairs_down';
+        const cx = Math.round(pt.x + pt.w / 2);
+        const cy = Math.round(pt.y + pt.h / 2);
+        const maxCh = Math.max(6, Math.floor((pt.w - (isStairs ? 26 : 20)) / 5.8));
+        const rawLbl = String(pt.label || pt.name || '').trim();
+        const shown = rawLbl.length > maxCh ? (rawLbl.slice(0, maxCh - 1) + '…') : rawLbl;
+
+        let stepLines = '';
+        if (isStairs) {
+            const sx0 = pt.x + 5;
+            for (let k = 0; k < 4; k++) {
+                const lx = sx0 + k * 3.5;
+                stepLines += `<line x1='${lx}' y1='${pt.y + 5}' x2='${lx}' y2='${pt.y + pt.h - 5}' class='hw-bp-pstep' pointer-events='none'/>`;
+            }
+        }
+        const textX = isStairs ? Math.round(pt.x + 21 + (pt.w - 24) / 2) : cx;
+        const attrs = isPreview
+            ? `data-pvportal='${esc(pt.id)}'`
+            : `data-mact='pick-portal' data-prid='${esc(pt.id)}' data-jump='${esc(pt.jumpSub || '')}'`;
+
+        return `<g class='hw-bp-portal kind-${esc(pt.kind || 'exit')}${isSel ? ' sel' : ''}' ${attrs}>`
+            + `<rect x='${pt.x}' y='${pt.y}' width='${pt.w}' height='${pt.h}' rx='${isStairs ? 5 : 10}'/>`
+            + stepLines
+            + `<text x='${textX}' y='${cy + 3.5}' text-anchor='middle' class='hw-bp-plbl'>${esc(pt.glyph || (isStairs ? '▲' : '🚪'))} ${esc(shown)}</text>`
+            + `</g>`;
+    }).join('');
+}
+
 function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride = '') {
     const bp = bpOverride || buildManorBlueprint(st, subKey);
     const isYard = !!bp.isYard;
@@ -4137,6 +4171,8 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
         `<line x1='${d.x1}' y1='${d.y1}' x2='${d.x2}' y2='${d.y2}' class='hw-bp-door' pointer-events='none'/>`
     ).join('');
 
+    const portalsSvg = renderOverlayPortalsSvg(bp.portals || [], (mapSel && mapSel.levelId === selLvlId && mapSel.sub === subKey && mapSel.kind === 'portal') ? mapSel.id : '', false);
+
     const vb = getMapViewBox(viewKeyOverride || `manor:${subKey}`);
     const invZ = Math.round((1 / vb.zoom) * 1000) / 1000;
     const compX = Math.round(vb.x + vb.w - 28 * invZ);
@@ -4150,7 +4186,7 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
         + `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpBg)'/>`
         + wallsSvg + yardTerrainSvg + pathsSvg
         + (mapShowGrid ? `<rect class='hw-vb-cover' ${cov} fill='url(#hwBpGrid)' pointer-events='none'/>` : '')
-        + plotsSvg + roomsSvg + archwaysSvg + propsSvg + doorsSvg
+        + plotsSvg + roomsSvg + archwaysSvg + propsSvg + doorsSvg + portalsSvg
         + `<g class='hw-mp-compass' transform='translate(${compX}, ${compY}) scale(${invZ})'><circle r='16' fill='rgba(16,15,18,0.82)' stroke='rgba(230,185,92,0.45)'/><text y='-4' text-anchor='middle' fill='#e6b95c' font-size='9' font-weight='700'>С</text><text y='11' text-anchor='middle' fill='rgba(255,255,255,0.4)' font-size='8'>Ю</text></g>`
         + `</svg>`;
 }
@@ -4513,14 +4549,28 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
         const expectedSub = isManor ? mapSubTab : '';
         const targetLocName = bp.locName || getManorEnt(st)?.n || 'Усадьба Сильверов';
         if (mapSel && mapSel.levelId === expectedLvlId && mapSel.sub === expectedSub) {
-            if (mapSel.kind === 'plot' && bp.plots) {
+            if (mapSel.kind === 'portal' && Array.isArray(bp.portals)) {
+                const pt = bp.portals.find(x => x.id === mapSel.id);
+                if (pt) {
+                    const ptJumpBtn = pt.jumpSub
+                        ? (pt.jumpSub === '__back__'
+                            ? `<button type='button' class='go' data-mact='map-back'><i class='fa-solid fa-arrow-left'></i> Вернуться на план локации</button>`
+                            : `<button type='button' class='go' data-mact='msub' data-sub='${esc(pt.jumpSub)}'><i class='fa-solid fa-door-open'></i> Перейти (${esc(pt.label || pt.name)})</button>`)
+                        : '';
+                    sideHtml = `<h4>${esc(pt.glyph || '🚪')} ${esc(sub(pt.label || pt.name))}</h4>`
+                        + `<span class='hw-mp-badge'>${pt.kind === 'exit' ? 'Вход / Выход (портал)' : 'Лестница (переход)'} · ${esc(bp.title)}</span>`
+                        + `<div class='hw-mp-desc'>${rich(sub(pt.desc || 'Накладной переход между зонами — не занимает места в планировке комнат.'), `map|${expectedLvlId}|${pt.id}`)}</div>`
+                        + `<div class='hw-mp-acts'>${ptJumpBtn}</div>`;
+                }
+            } else if (mapSel.kind === 'plot' && bp.plots) {
                 const pl = bp.plots.find(x => x.id === mapSel.id);
                 if (pl) {
                     sideHtml = `<h4>＋ ${esc(pl.label)}</h4>`
                         + `<span class='hw-mp-badge fog'>Свободный участок во дворе Усадьбы</span>`
-                        + `<div class='hw-mp-desc'>Свободная площадка внутри каменной ограды. Здесь можно возвести новую постройку (жилой флигель, казарму, лабораторию, конюшню, башню или склад) и сразу разбить её на комнаты.</div>`
+                        + `<div class='hw-mp-desc'>Свободная площадка внутри каменной ограды. Здесь можно построить новое здание или в один клик перенести уже созданную карточку постройки.</div>`
                         + `<div class='hw-mp-acts'>`
-                        + `<button type='button' class='go' data-mact='build-manor-at' data-pid='${esc(pl.id)}'><i class='fa-solid fa-hammer'></i> Построить здание здесь</button>`
+                        + `<button type='button' class='go' data-mact='build-manor-at' data-pid='${esc(pl.id)}'><i class='fa-solid fa-hammer'></i> Построить здание</button>`
+                        + `<button type='button' data-mact='place-card-manor' data-pid='${esc(pl.id)}'><i class='fa-solid fa-file-import'></i> Поставить готовую карточку</button>`
                         + `</div>`;
                 }
             } else {
@@ -4648,6 +4698,7 @@ function updateMapSelectionUi() {
     svg.querySelectorAll('.sel').forEach(x => x.classList.remove('sel'));
     if (mapSel) {
         if (mapSel.kind === 'room') svg.querySelector(`.hw-bp-room[data-rid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
+        else if (mapSel.kind === 'portal') svg.querySelector(`.hw-bp-portal[data-prid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
         else if (mapSel.kind === 'plot') svg.querySelector(`.hw-bp-plot[data-pid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
         else if (mapSel.kind === 'node') svg.querySelector(`.hw-rg-node[data-nid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
         else if (mapSel.kind === 'fog') svg.querySelector(`.hw-rg-fog[data-fid='${CSS.escape(mapSel.id)}']`)?.classList.add('sel');
@@ -4734,7 +4785,7 @@ function renderMapModal() {
             + baseTabs.map(([k, lbl]) =>
                 `<button type='button' class='${mapSubTab === k ? 'on' : ''}' data-mact='msub' data-sub='${esc(k)}'>${esc(lbl)}</button>`
             ).join('')
-            + (mapSubTab === 'yard' ? `<button type='button' data-mact='build-manor-at' data-pid='' title='Построить новое здание на свободном участке двора'><i class='fa-solid fa-hammer'></i> + Построить</button>` : '')
+            + (mapSubTab === 'yard' ? `<button type='button' data-mact='build-manor-at' data-pid='' title='Построить новое здание на свободном участке двора'><i class='fa-solid fa-hammer'></i> + Построить</button><button type='button' data-mact='place-card-manor' data-pid='' title='Перенести уже созданную в игре карточку здания на свободный участок двора Усадьбы'><i class='fa-solid fa-file-import'></i> + Из карточки</button>` : '')
             + (activeBldPrefix ? `<button type='button' data-mact='add-bld-room' data-loc='${esc(manorName)}' data-bld='${esc(activeBldPrefix)}' title='Добавить новую комнату в эту постройку'><i class='fa-solid fa-plus'></i> Комната</button><button type='button' data-mact='renovate-bld' data-loc='${esc(manorName)}' data-bld='${esc(activeBldPrefix)}' title='Переоборудовать или перепланировать постройку (вручную или через ИИ)'><i class='fa-solid fa-compass-drafting'></i> Планировка</button>` : '')
             + gridBtnHtml
             + `</div>`;
@@ -4810,11 +4861,18 @@ function parseRoomsDraftText(rawText) {
     return out;
 }
 
-function renderBlueprintPreviewSvg(bp, selKey = '') {
+function renderBlueprintPreviewSvg(bp, selKey = '', selPortalId = '') {
     if (!bp) return '';
     const wObj = bp.walls?.[0] || { x: 24, y: 24, w: 592, h: 372 };
+    let vx0 = wObj.x, vy0 = wObj.y, vx1 = wObj.x + wObj.w, vy1 = wObj.y + wObj.h;
+    for (const pt of bp.portals || []) {
+        vx0 = Math.min(vx0, pt.x - 4);
+        vy0 = Math.min(vy0, pt.y - 4);
+        vx1 = Math.max(vx1, pt.x + pt.w + 4);
+        vy1 = Math.max(vy1, pt.y + pt.h + 4);
+    }
     const pad = 16;
-    const vx = wObj.x - pad, vy = wObj.y - pad, vw = wObj.w + pad * 2, vh = wObj.h + pad * 2;
+    const vx = vx0 - pad, vy = vy0 - pad, vw = (vx1 - vx0) + pad * 2, vh = (vy1 - vy0) + pad * 2;
     const walls = (bp.walls || []).map(w => `<rect x='${w.x}' y='${w.y}' width='${w.w}' height='${w.h}' rx='8' class='hw-bp-wall ${w.cls || ''}'/>`).join('');
     const rooms = (bp.rooms || []).map(rm => {
         const isSel = selKey && rm.name.toLowerCase() === selKey.toLowerCase();
@@ -4842,9 +4900,10 @@ function renderBlueprintPreviewSvg(bp, selKey = '') {
     const doors = (bp.doors || []).map(d =>
         `<line x1='${d.x1}' y1='${d.y1}' x2='${d.x2}' y2='${d.y2}' class='hw-bp-door' pointer-events='none'/>`
     ).join('');
+    const portals = renderOverlayPortalsSvg(bp.portals || [], selPortalId, true);
     return `<svg viewBox='${vx} ${vy} ${vw} ${vh}' class='hw-bp-prev-svg' xmlns='http://www.w3.org/2000/svg'>`
         + `<rect x='${vx}' y='${vy}' width='${vw}' height='${vh}' rx='8' fill='#151418'/>`
-        + walls + rooms + archs + props + doors
+        + walls + rooms + archs + props + doors + portals
         + `</svg>`;
 }
 
@@ -4860,7 +4919,24 @@ async function renovateBuildingDialog(locName, bldPrefix) {
     let layoutMode = savedLayout.mode || 'auto';
     let topHallPref = savedLayout.topHall || '';
     let customCells = Array.isArray(savedLayout.cells) ? clone(savedLayout.cells) : null;
+    let customPortals = Array.isArray(savedLayout.portals) ? clone(savedLayout.portals) : null;
     let selCellKey = '';
+    let selPortalId = '';
+
+    const curTopStack = mapStack[mapStack.length - 1];
+    const isManorContext = !curTopStack || curTopStack.id === 'manor';
+    const defExitJump = isManorContext ? 'yard' : '__back__';
+    const defExitLabel = isManorContext ? 'Выход во двор' : 'Выход на план';
+    const portalJumpTargets = isManorContext
+        ? [
+            ['yard', 'Двор и постройки'],
+            ['house1', 'Дом · 1-й этаж'],
+            ['house2', 'Дом · 2-й этаж'],
+            ['basement', 'Подвал · К1–К6'],
+            ...getManorInteriorBuildings(st0).filter(t => t.prefix.toLowerCase() !== bldPrefix.toLowerCase()).map(t => [t.subKey, t.prefix]),
+            ['', 'Без перехода (только значок)'],
+        ]
+        : [['__back__', `План «${resolvedLocName}»`], ['', 'Без перехода (только значок)']];
 
     const defaultDraft = existingRooms.length
         ? existingRooms.map(r => `${r.name} — ${r.desc}`).join('\n')
@@ -4908,9 +4984,14 @@ async function renovateBuildingDialog(locName, bldPrefix) {
             locName: resolvedLocName,
             baseDesc: baseNow,
             roomsData: roomsNow,
-            layoutConfig: { mode: layoutMode, topHall: topHallPref, cells: layoutMode === 'custom' ? customCells : null },
-            exitJump: 'yard',
-            exitLabel: 'Выход во двор',
+            layoutConfig: {
+                mode: layoutMode,
+                topHall: topHallPref,
+                cells: layoutMode === 'custom' ? customCells : null,
+                portals: Array.isArray(customPortals) ? customPortals : null,
+            },
+            exitJump: defExitJump,
+            exitLabel: defExitLabel,
         });
     };
 
@@ -4924,16 +5005,56 @@ async function renovateBuildingDialog(locName, bldPrefix) {
             + roomsNow.map(r => `<option value='${esc(r.name)}'${r.name.toLowerCase() === topHallPref.toLowerCase() ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
     };
 
+    const ensureCustomPortalsInit = (bpNow) => {
+        if (!Array.isArray(customPortals)) {
+            customPortals = clone(bpNow?.portalSpecs || []);
+        }
+        return customPortals;
+    };
+
     const refreshPreview = () => {
         refreshTopHallSelect();
         const bp = buildPreviewBp();
         const pvEl = root.querySelector(`[data-rv='preview']`);
-        if (pvEl) pvEl.innerHTML = renderBlueprintPreviewSvg(bp, selCellKey);
+        if (pvEl) pvEl.innerHTML = renderBlueprintPreviewSvg(bp, selCellKey, selPortalId);
         const gbEl = root.querySelector(`[data-rv='gridbar']`);
         if (!gbEl) return;
 
+        const pList = Array.isArray(customPortals) ? customPortals : (bp.portalSpecs || []);
+        const curPortal = pList.find(p => p.id === selPortalId) || null;
+        const roomNames = (bp.rooms || []).map(r => r.name);
+        const portalChipsHtml = `<div class='hw-rv-ctrlrow' style='margin-top:5px;padding-top:5px;border-top:1px dashed rgba(255,255,255,0.08)'>`
+            + `<small style='color:var(--hw-dim)'><b>Порталы поверх комнат:</b></small>`
+            + pList.map(p => `<button type='button' class='hw-cmd-fill${p.id === selPortalId ? ' on' : ''}' data-pt-sel='${esc(p.id)}' title='Нажмите, чтобы настроить место или переход этого портала'>${p.kind === 'exit' ? '🚪' : (p.kind === 'stairs_up' ? '▲' : '▼')} ${esc(p.label)} <small>(${esc(p.anchorRoom)})</small></button>`).join('')
+            + `<button type='button' class='hw-cmd-fill' data-pt-add='exit' title='Добавить накладной вход/выход на стену выбранной комнаты'>+ 🚪 Выход</button>`
+            + `<button type='button' class='hw-cmd-fill' data-pt-add='stairs_up' title='Добавить накладную лестницу вверх в угол выбранной комнаты'>+ ▲ Лестница</button>`
+            + `<button type='button' class='hw-cmd-fill' data-pt-add='stairs_down' title='Добавить накладную лестницу вниз в угол выбранной комнаты'>+ ▼ Лестница</button>`
+            + `</div>`;
+
+        let portalEditHtml = '';
+        if (curPortal) {
+            const posOpts = curPortal.kind === 'exit'
+                ? [['bottom', '↓ Низ'], ['top', '↑ Верх'], ['left', '← Лево'], ['right', 'Право →'], ['bl', '↙'], ['br', '↘']]
+                : [['br', '↘ Низ-П'], ['bl', '↙ Низ-Л'], ['tr', '↗ Верх-П'], ['tl', '↖ Верх-Л'], ['bottom', '↓'], ['top', '↑']];
+            portalEditHtml = `<div class='hw-rv-ctrlrow' style='margin-top:5px;background:rgba(230,185,92,0.07);padding:5px 7px;border-radius:7px'>`
+                + `<span class='hw-ws-bdg'>Портал: <b>${esc(curPortal.label)}</b></span>`
+                + `<select class='text_pole' data-pt-room='${esc(curPortal.id)}' style='width:auto;max-width:165px;padding:2px 6px;font-size:11px;margin:0' title='Помещение, к которому привязан портал'>`
+                + roomNames.map(rn => `<option value='${esc(rn)}'${rn.toLowerCase() === String(curPortal.anchorRoom || '').toLowerCase() ? ' selected' : ''}>${esc(rn)}</option>`).join('')
+                + `</select>`
+                + `<span class='hw-rv-btngrp'>`
+                + posOpts.map(([pk, pl]) => `<button type='button' class='hw-cmd-fill${(curPortal.pos || 'bottom') === pk ? ' on' : ''}' data-pt-pos='${pk}'>${pl}</button>`).join('')
+                + `</span>`
+                + `<select class='text_pole' data-pt-jump='${esc(curPortal.id)}' style='width:auto;max-width:160px;padding:2px 6px;font-size:11px;margin:0' title='Куда ведёт двойной клик'>`
+                + portalJumpTargets.map(([jk, jl]) => `<option value='${esc(jk)}'${jk === (curPortal.jumpSub || '') ? ' selected' : ''}>➔ ${esc(jl)}</option>`).join('')
+                + `</select>`
+                + `<button type='button' class='hw-cmd-fill' data-pt-rename='${esc(curPortal.id)}' title='Переименовать портал'><i class='fa-solid fa-pen'></i></button>`
+                + `<button type='button' class='hw-cmd-fill' data-pt-del='${esc(curPortal.id)}' title='Удалить портал'><i class='fa-solid fa-trash-can'></i></button>`
+                + `</div>`;
+        }
+
         if (layoutMode !== 'custom') {
-            gbEl.innerHTML = `<small class='hw-ed-note' style='margin:0'>Предпросмотр схемы <b>${esc(INTERIOR_LAYOUT_PRESETS.find(p => p.id === (layoutMode === 'auto' ? bp.resolvedMode : layoutMode))?.label || bp.resolvedMode)}</b>. Нажмите на любую комнату выше или кнопку <b>«Редактировать на сетке»</b>, чтобы двигать и менять размер блоков вручную.</small>`;
+            gbEl.innerHTML = `<small class='hw-ed-note' style='margin:0'>Предпросмотр: <b>${esc(INTERIOR_LAYOUT_PRESETS.find(p => p.id === (layoutMode === 'auto' ? bp.resolvedMode : layoutMode))?.label || bp.resolvedMode)}</b>. Выходы и лестницы накладываются поверх комнат и не отнимают место. Кликните по комнате для правки сетки или по порталу ниже для переноса.</small>`
+                + portalChipsHtml + portalEditHtml;
             return;
         }
         if (!Array.isArray(customCells) || !customCells.length) {
@@ -4942,7 +5063,7 @@ async function renovateBuildingDialog(locName, bldPrefix) {
         const curCell = customCells.find(x => String(x.key || '').toLowerCase() === selCellKey.toLowerCase()) || customCells[0] || null;
         if (curCell) selCellKey = curCell.key;
         if (!curCell) {
-            gbEl.innerHTML = `<small class='hw-ed-note' style='margin:0'>Добавьте комнаты в список ниже.</small>`;
+            gbEl.innerHTML = `<small class='hw-ed-note' style='margin:0'>Добавьте комнаты в список ниже.</small>` + portalChipsHtml + portalEditHtml;
             return;
         }
         const doorOpts = [
@@ -4965,7 +5086,9 @@ async function renovateBuildingDialog(locName, bldPrefix) {
             + `<span class='hw-rv-btngrp' title='Сторона двери'>Дверь: `
             + doorOpts.map(([dk, dl]) => `<button type='button' class='hw-cmd-fill${(curCell.door || 'auto') === dk ? ' on' : ''}' data-gc='door' data-v='${dk}'>${dl}</button>`).join('')
             + `</span>`
-            + `</div>`;
+            + `</div>`
+            + portalChipsHtml
+            + portalEditHtml;
     };
 
     root.addEventListener('change', (ev) => {
@@ -4979,6 +5102,14 @@ async function renovateBuildingDialog(locName, bldPrefix) {
         } else if (ev.target?.dataset?.rv === 'tophall') {
             topHallPref = ev.target.value;
             refreshPreview();
+        } else if (ev.target?.dataset?.ptRoom) {
+            const pArr = ensureCustomPortalsInit(buildPreviewBp());
+            const hit = pArr.find(x => x.id === ev.target.dataset.ptRoom);
+            if (hit) { hit.anchorRoom = ev.target.value; refreshPreview(); }
+        } else if (ev.target?.dataset?.ptJump) {
+            const pArr = ensureCustomPortalsInit(buildPreviewBp());
+            const hit = pArr.find(x => x.id === ev.target.dataset.ptJump);
+            if (hit) { hit.jumpSub = ev.target.value; refreshPreview(); }
         }
     });
     root.addEventListener('input', (ev) => {
@@ -4986,6 +5117,59 @@ async function renovateBuildingDialog(locName, bldPrefix) {
     });
 
     root.addEventListener('click', async (ev) => {
+        const pvPt = ev.target.closest('[data-pvportal]');
+        if (pvPt) {
+            selPortalId = pvPt.dataset.pvportal || '';
+            refreshPreview();
+            return;
+        }
+        const ptSelBtn = ev.target.closest('[data-pt-sel]');
+        if (ptSelBtn) {
+            selPortalId = (selPortalId === ptSelBtn.dataset.ptSel) ? '' : (ptSelBtn.dataset.ptSel || '');
+            refreshPreview();
+            return;
+        }
+        const ptAddBtn = ev.target.closest('[data-pt-add]');
+        if (ptAddBtn) {
+            const bpNow = buildPreviewBp();
+            const pArr = ensureCustomPortalsInit(bpNow);
+            const k = ptAddBtn.dataset.ptAdd;
+            const hostName = selCellKey || bpNow.rooms.find(r => r.isCorridor)?.name || bpNow.rooms[0]?.name || 'Коридор';
+            const newId = 'pt_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 4);
+            const defLbl = k === 'exit' ? defExitLabel : (k === 'stairs_up' ? 'На 2-й этаж' : 'Вниз / Подвал');
+            const defPos = k === 'exit' ? 'bottom' : (k === 'stairs_up' ? 'br' : 'bl');
+            const defJump = k === 'exit' ? defExitJump : (k === 'stairs_up' ? (isManorContext ? 'house2' : '') : (isManorContext ? 'basement' : ''));
+            pArr.push({ id: newId, kind: k, label: defLbl, anchorRoom: hostName, pos: defPos, jumpSub: defJump });
+            selPortalId = newId;
+            refreshPreview();
+            return;
+        }
+        const ptPosBtn = ev.target.closest('[data-pt-pos]');
+        if (ptPosBtn && selPortalId) {
+            const pArr = ensureCustomPortalsInit(buildPreviewBp());
+            const hit = pArr.find(x => x.id === selPortalId);
+            if (hit) { hit.pos = ptPosBtn.dataset.ptPos || 'bottom'; refreshPreview(); }
+            return;
+        }
+        const ptRenBtn = ev.target.closest('[data-pt-rename]');
+        if (ptRenBtn) {
+            const pArr = ensureCustomPortalsInit(buildPreviewBp());
+            const hit = pArr.find(x => x.id === ptRenBtn.dataset.ptRename);
+            if (hit) {
+                const nextLbl = await ask('Подпись портала (например: «Выход в сад», «На 2-й этаж», «Спуск в погреб»):', hit.label || '', 1);
+                if (nextLbl && nextLbl.trim()) { hit.label = nextLbl.trim().slice(0, 32); refreshPreview(); }
+            }
+            return;
+        }
+        const ptDelBtn = ev.target.closest('[data-pt-del]');
+        if (ptDelBtn) {
+            const pArr = ensureCustomPortalsInit(buildPreviewBp());
+            const idxP = pArr.findIndex(x => x.id === ptDelBtn.dataset.ptDel);
+            if (idxP >= 0) pArr.splice(idxP, 1);
+            if (selPortalId === ptDelBtn.dataset.ptDel) selPortalId = '';
+            refreshPreview();
+            return;
+        }
         const pvRoom = ev.target.closest('[data-pvkey]');
         if (pvRoom) {
             selCellKey = pvRoom.dataset.pvkey || '';
@@ -5072,11 +5256,11 @@ async function renovateBuildingDialog(locName, bldPrefix) {
                         door: String(r.door || 'auto'),
                     }));
                     if (cellsFromAi.length) {
-                        if (!cellsFromAi.some(x => x.kind === 'exit')) {
-                            const maxGy = cellsFromAi.reduce((m, x) => Math.max(m, x.gy + x.gh), 0);
-                            cellsFromAi.push({ key: 'Выход во двор', kind: 'exit', gx: 5, gy: maxGy, gw: 2, gh: 1, door: 'bottom' });
+                        customCells = cellsFromAi.filter(x => x.kind !== 'exit');
+                        if (!Array.isArray(customPortals) || !customPortals.length) {
+                            const host = customCells.find(x => x.kind === 'corridor') || customCells[customCells.length - 1];
+                            if (host) customPortals = [{ id: 'p_exit_main', kind: 'exit', label: defExitLabel, anchorRoom: host.key, pos: 'bottom', jumpSub: defExitJump }];
                         }
-                        customCells = cellsFromAi;
                     }
                 } else {
                     // Учитываем зоны left/right/top от ИИ при автогенерации пресета
@@ -5135,6 +5319,7 @@ async function renovateBuildingDialog(locName, bldPrefix) {
             mode: layoutMode,
             topHall: topHallPref,
             cells: layoutMode === 'custom' && Array.isArray(customCells) ? clone(customCells) : null,
+            portals: Array.isArray(customPortals) ? clone(customPortals) : null,
         };
 
         const curStack = mapStack[mapStack.length - 1];
@@ -5336,6 +5521,206 @@ async function buildNewStructureDialog(mode = 'manor', opt = {}) {
     toast('success', `Постройка «${name}» добавлена на карту${roomsParsed.length ? ` (комнат: ${roomsParsed.length})` : ''}!`);
 }
 
+async function placeCardOnManorDialog(preselectEntName = '', preselectPlotId = '') {
+    const c = C();
+    const st0 = findState().state;
+    const manor = getManorEnt(st0);
+    if (!manor) { toast('warning', 'Карточка Усадьбы Сильверов не найдена'); return; }
+
+    const existingCustom = getManorCustomBuildings(st0);
+    const usedPlots = new Set(existingCustom.map(b => b.plotId).filter(Boolean));
+    const freePlots = MANOR_YARD_PLOTS.filter(p => !usedPlots.has(p.id));
+    if (!freePlots.length) {
+        toast('warning', 'Все 10 свободных участков двора Усадьбы заняты. Снесите ненужную постройку или переоборудуйте существующую.');
+        return;
+    }
+
+    const manorLow = manor.n.toLowerCase();
+    const locCards = (st0.ents || []).filter(e => e && !e.p && e.g === 'Локации' && e.n.toLowerCase() !== manorLow);
+    const otherCards = (st0.ents || []).filter(e => e && !e.p && e.g !== 'Локации' && e.g !== 'Механики' && e.g !== 'Таймеры' && e.g !== 'Quests' && !/^мир\s*\/\s*время$/i.test(e.n));
+    const initShowOther = !!(preselectEntName && !locCards.some(e => e.n === preselectEntName) && otherCards.some(e => e.n === preselectEntName));
+    if (!locCards.length && !otherCards.length) {
+        toast('info', 'Нет отдельных карточек для переноса на двор Усадьбы');
+        return;
+    }
+
+    const selPlotId = (preselectPlotId && freePlots.some(p => p.id === preselectPlotId)) ? preselectPlotId : freePlots[0].id;
+    let showOther = initShowOther;
+    let chosenEntName = preselectEntName || (locCards[0]?.n || otherCards[0]?.n || '');
+
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+
+    const extractRoomsAndBaseFromCard = (ent) => {
+        if (!ent?.a) return { baseDesc: '', rooms: [] };
+        const entries = Object.entries(ent.a).map(([k, v]) => [String(k || '').trim(), String(v ?? '').trim()]).filter(([k, v]) => k && v);
+        if (!entries.length) return { baseDesc: '', rooms: [] };
+        const baseParts = [];
+        const rooms = [];
+        const metaKeyRe = /^(?:облик\s+и\s+устав|общее|описание|описание\s+и\s+свойства|расположение\s+и\s+облик|расположение|владелец\s+и\s+место|состояние\s+и\s+место|особенности|статус)$/i;
+        for (const [k, v] of entries) {
+            if (metaKeyRe.test(k)) {
+                baseParts.push(v);
+            } else if (k.includes(' / ')) {
+                const segs = k.split(/\s+\/\s+/);
+                const rName = segs.slice(1).join(' / ').trim() || segs[0].trim();
+                rooms.push({ name: rName, desc: v });
+            } else if (entries.length >= 2) {
+                rooms.push({ name: k, desc: v });
+            } else {
+                baseParts.push(v);
+            }
+        }
+        return { baseDesc: baseParts.join('\n').trim(), rooms };
+    };
+
+    const renderDlg = () => {
+        const pool = showOther ? [...locCards, ...otherCards] : (locCards.length ? locCards : otherCards);
+        if (!pool.some(e => e.n === chosenEntName)) chosenEntName = pool[0]?.n || '';
+        const curEnt = pool.find(e => e.n === chosenEntName) || null;
+        const parsed = extractRoomsAndBaseFromCard(curEnt);
+        const curPreset = String(root.querySelector(`[data-pm='preset']`)?.value || 'living');
+        const curPlot = String(root.querySelector(`[data-pm='plot']`)?.value || selPlotId);
+        const curLayout = String(root.querySelector(`[data-pm='layout']`)?.value || 'auto');
+        const curBldName = String(root.querySelector(`[data-pm='bname']`)?.dataset?.edited === '1' ? (root.querySelector(`[data-pm='bname']`)?.value || '') : (curEnt?.n || ''));
+        const curRemoveDup = root.querySelector(`[data-pm='rmdup']`) ? !!root.querySelector(`[data-pm='rmdup']`).checked : true;
+
+        const prevSummary = curEnt
+            ? `<div class='hw-diff-card' style='margin:6px 0'><small><b>Что перенесётся (100% данных и ярлыков [ТИП: ...]):</b><br>`
+              + `• Общее описание: ${parsed.baseDesc ? `${parsed.baseDesc.length} симв.` : 'будет собрано из названия'}<br>`
+              + `• Внутренние комнаты/разделы: <b>${parsed.rooms.length}</b>${parsed.rooms.length ? ` (${esc(parsed.rooms.map(r => r.name).slice(0, 6).join(', '))}${parsed.rooms.length > 6 ? '…' : ''})` : ' (однокомнатная постройка; комнаты можно добавить потом кнопкой «Переоборудовать»)'}`
+              + `</small></div>`
+            : '';
+
+        root.innerHTML = `<h3><i class='fa-solid fa-file-import'></i> Поставить карточку на двор Усадьбы</h3>`
+            + `<p class='hw-ed-note'>Переносит уже созданную в игре карточку постройки на выбранный свободный участок расширенного двора Усадьбы (с сохранением всех полей, ярлыков и картинки; перед переносом создаётся Undo).</p>`
+            + `<label>Выберите карточку постройки</label>`
+            + `<select class='text_pole' data-pm='ent'>`
+            + pool.map(e => `<option value='${esc(e.n)}'${e.n === chosenEntName ? ' selected' : ''}>${esc(e.n)} [${esc(GROUP_TITLES[e.g] || e.g)}]</option>`).join('')
+            + `</select>`
+            + (otherCards.length && locCards.length ? `<label class='checkbox_label'><input type='checkbox' data-pm='other'${showOther ? ' checked' : ''}> Показать также карточки из других вкладок (если здание попало не в «Локации»)</label>` : '')
+            + `<div class='flex-container'>`
+            + `<div class='flex1'><label>Название на карте Усадьбы</label><input type='text' class='text_pole' data-pm='bname' value='${esc(curBldName)}'></div>`
+            + `<div class='flex1'><label>Тип и значок на карте</label><select class='text_pole' data-pm='preset'>`
+            + BUILDING_TYPE_PRESETS.map(p => `<option value='${esc(p.id)}'${p.id === curPreset ? ' selected' : ''}>${esc(p.glyph)} ${esc(p.label)}</option>`).join('')
+            + `</select></div></div>`
+            + `<div class='flex-container'>`
+            + `<div class='flex1'><label>Свободный участок двора (${freePlots.length} св.)</label><select class='text_pole' data-pm='plot'>`
+            + freePlots.map(p => `<option value='${esc(p.id)}'${p.id === curPlot ? ' selected' : ''}>${esc(p.label)}</option>`).join('')
+            + `</select></div>`
+            + `<div class='flex1'><label>Схема комнат (если есть разделы)</label><select class='text_pole' data-pm='layout'>`
+            + INTERIOR_LAYOUT_PRESETS.filter(p => p.id !== 'custom').map(p => `<option value='${esc(p.id)}'${p.id === curLayout ? ' selected' : ''}>${esc(p.label)}</option>`).join('')
+            + `</select></div></div>`
+            + prevSummary
+            + `<label class='checkbox_label'><input type='checkbox' data-pm='rmdup'${curRemoveDup ? ' checked' : ''}> Удалить старую отдельную карточку и её точку с карты Королевства (чтобы не было дубликата)</label>`;
+    };
+
+    root.addEventListener('change', (ev) => {
+        if (ev.target?.dataset?.pm === 'ent') {
+            chosenEntName = ev.target.value;
+            const bn = root.querySelector(`[data-pm='bname']`);
+            if (bn) bn.dataset.edited = '0';
+            renderDlg();
+        } else if (ev.target?.dataset?.pm === 'other') {
+            showOther = !!ev.target.checked;
+            renderDlg();
+        }
+    });
+    root.addEventListener('input', (ev) => {
+        if (ev.target?.dataset?.pm === 'bname') ev.target.dataset.edited = '1';
+    });
+
+    renderDlg();
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Поставить на двор', cancelButton: 'Отмена' });
+    if (!ok) return;
+
+    const srcName = String(root.querySelector(`[data-pm='ent']`)?.value || chosenEntName).trim();
+    const bldName = String(root.querySelector(`[data-pm='bname']`)?.value || srcName).trim().replace(/[\/]/g, '-').slice(0, 52);
+    if (!bldName) { toast('warning', 'Название постройки не может быть пустым'); return; }
+    if (MANOR_RESERVED_TABS.has(bldName.toLowerCase())) {
+        toast('warning', `Название «${bldName}» зарезервировано базовыми зонами Усадьбы — введите другое`);
+        return;
+    }
+    const presetId = String(root.querySelector(`[data-pm='preset']`)?.value || 'living');
+    const preset = BUILDING_TYPE_PRESETS.find(p => p.id === presetId) || BUILDING_TYPE_PRESETS[0];
+    const plotId = String(root.querySelector(`[data-pm='plot']`)?.value || selPlotId);
+    const chosenLayout = String(root.querySelector(`[data-pm='layout']`)?.value || 'auto');
+    const removeDup = !!root.querySelector(`[data-pm='rmdup']`)?.checked;
+
+    const curF = findState();
+    pushUndoSnapshot(
+        c.getCurrentChatId?.(),
+        curF.idx,
+        curF.state,
+        curF.idx >= 0 ? c.chat?.[curF.idx]?.extra?.hw_sugs : null,
+        `Перенос «${srcName}» на двор Усадьбы`
+    );
+
+    let movedRoomsCount = 0;
+    await mutate(st => {
+        const manorEnt = getManorEnt(st);
+        const srcEnt = (st.ents || []).find(e => e.n === srcName);
+        if (!manorEnt || !srcEnt) return false;
+        const parsed = extractRoomsAndBaseFromCard(srcEnt);
+        movedRoomsCount = parsed.rooms.length;
+        manorEnt.a = manorEnt.a || {};
+        manorEnt.a[bldName] = parsed.baseDesc
+            || (parsed.rooms.length ? `Постройка (${parsed.rooms.length} комн.): ${parsed.rooms.map(r => r.name).join(', ')}.` : `Постройка «${bldName}» во дворе Усадьбы.`);
+        for (const rm of parsed.rooms) {
+            manorEnt.a[`${bldName} / ${rm.name}`] = rm.desc;
+        }
+
+        st.map = (st.map && typeof st.map === 'object') ? st.map : { v: 2, levels: {}, pins: {} };
+        st.map.manorBuildings = Array.isArray(st.map.manorBuildings) ? st.map.manorBuildings : [];
+        const ex = st.map.manorBuildings.find(b => b.name.toLowerCase() === bldName.toLowerCase());
+        if (ex) {
+            ex.plotId = plotId;
+            ex.glyph = preset.glyph;
+            ex.roof = preset.roof;
+            ex.kind = preset.mapKind;
+        } else {
+            st.map.manorBuildings.push({
+                id: 'mbld_' + Date.now().toString(36).slice(-4) + Math.random().toString(36).slice(2, 5),
+                name: bldName,
+                plotId,
+                glyph: preset.glyph,
+                roof: preset.roof,
+                kind: preset.mapKind,
+            });
+        }
+        if (parsed.rooms.length && chosenLayout !== 'auto') {
+            st.map.buildingLayouts = (st.map.buildingLayouts && typeof st.map.buildingLayouts === 'object') ? st.map.buildingLayouts : {};
+            st.map.buildingLayouts[buildingLayoutKey(manorEnt.n, bldName)] = { mode: chosenLayout, topHall: '', cells: null, portals: null };
+        }
+
+        if (removeDup) {
+            st.ents = st.ents.filter(e => e !== srcEnt);
+            const kd = st.map?.levels?.kingdom;
+            if (kd && Array.isArray(kd.nodes)) {
+                const dropIds = new Set(kd.nodes.filter(n => n.id !== 'node_manor' && (n.name.toLowerCase() === srcName.toLowerCase() || (n.locEntity && n.locEntity.toLowerCase() === srcName.toLowerCase()))).map(n => n.id));
+                if (dropIds.size) {
+                    kd.nodes = kd.nodes.filter(n => !dropIds.has(n.id));
+                    kd.edges = (kd.edges || []).filter(ed => !dropIds.has(ed.from) && !dropIds.has(ed.to));
+                }
+            }
+            if (st.map?.levels && st.map.levels[`loc:${srcName}`]) {
+                delete st.map.levels[`loc:${srcName}`];
+            }
+        }
+    });
+
+    // Открываем карту сразу на Усадьбе (двор или новая планировка)
+    openMap = true;
+    mapStack = [{ id: 'kingdom', title: 'Королевство' }, { id: 'manor', title: manor.n }];
+    mapSubTab = movedRoomsCount > 0 ? `bld:${bldName}` : 'yard';
+    mapSel = null;
+    mapViews.delete(`manor:bld:${bldName}`);
+    applyLayout();
+    renderMapModal();
+    refreshAll();
+    toast('success', `«${bldName}» перенесена на двор Усадьбы${movedRoomsCount ? ` (${movedRoomsCount} комн.)` : ''}! (доступен Undo)`);
+}
+
 function onMapClick(ev) {
     if (mapDragMoved) { mapDragMoved = false; return; }
     const cellAct = ev.target.closest('[data-act]');
@@ -5416,6 +5801,30 @@ function onMapClick(ev) {
             updateMapSelectionUi();
             break;
         }
+        case 'pick-portal': {
+            const prid = btn.dataset.prid || '';
+            const jump = btn.dataset.jump || '';
+            const now = Date.now();
+            const isIntNow = cur.id.startsWith('int:');
+            if (jump && lastMapTap.kind === 'portal' && lastMapTap.id === prid && (now - lastMapTap.ts) < 480) {
+                lastMapTap = { kind: '', id: '', ts: 0 };
+                if (jump === '__back__') {
+                    if (mapStack.length > 1) mapStack.pop();
+                } else {
+                    mapSubTab = jump;
+                }
+                mapSel = null;
+                renderMapModal();
+                break;
+            }
+            lastMapTap = { kind: 'portal', id: prid, ts: now };
+            mapSel = { levelId: isIntNow ? cur.id : 'manor', sub: isIntNow ? '' : mapSubTab, kind: 'portal', id: prid };
+            updateMapSelectionUi();
+            break;
+        }
+        case 'place-card-manor':
+            placeCardOnManorDialog('', btn.dataset.pid || '');
+            break;
         case 'build-manor-at':
             buildNewStructureDialog('manor', { plotId: btn.dataset.pid || '' });
             break;
@@ -11702,7 +12111,7 @@ function entRow(e, st) {
         const bodyCharPlace = isChar ? (renderCharPlaceBadges(st, e, false) + renderStatusChipsHtml(e, st, { leftStr }) + renderOutfitsStripHtml(e) + renderNpcMemStripHtml(e, { stamp, sub }) + renderCharCellMini(st, e)) : (isQuest ? renderQuestControlsHtml(e, st, { sub, stamp, leftStr }) : '');
         const bodyFxHtml = renderActiveFxList(st, e.n);
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>${!/усадьб|сильвер/i.test(e.n) ? `<button data-act='move-to-manor' title='Перенести эту постройку на свободный участок двора Усадьбы Сильверов в 1 клик'><i class='fa-solid fa-house-chimney-medical'></i> На двор Усадьбы</button>` : ''}` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
@@ -13085,7 +13494,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.3.2</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v22.4</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -14372,9 +14781,9 @@ async function prepareCrystallizeProposal(entName, opt = {}) {
     // Личная память ent.mem выводится рассказчику ТОЛЬКО у NPC (Characters, не игрок)!
     // Для Героя, Локаций, Предметов и Спутников ЗАПРЕЩЕНО выносить факты в archived_memories — всё остаётся в полях.
     const canArchiveMem = !ent.p && ent.g === 'Characters';
-    const minProseLen = mode === 'deep' ? 200 : 340;
-    const targetRange = mode === 'deep' ? '140–280' : '260–460';
-    const pass2Cutoff = mode === 'deep' ? 350 : 600;
+    const minProseLen = mode === 'deep' ? 160 : 260;
+    const targetRange = mode === 'deep' ? '130–250' : '220–420';
+    const pass2Cutoff = mode === 'deep' ? 320 : 540;
 
     const allFields = Object.entries(ent.a || {}).map(([k, v]) => {
         const raw = String(v ?? '').trim();
@@ -14721,6 +15130,7 @@ async function crystallizeEntityCore(entName, opt = {}) {
         return { ok: !!proposal.ok, skipped: true, reason: proposal.reason, beforeChars: 0, afterChars: 0, restoredTags: 0, guardedFields: proposal.guardedFields || 0, compactedTags: 0, savedGrim: 0, archivedCount: 0 };
     }
     if (opt.preview) {
+        await new Promise(r => setTimeout(r, 45));
         return await showCrystallizeDiffDialog(proposal, { skipUndo: !!opt.skipUndo });
     }
     const autoApproved = proposal.proposals
@@ -14750,7 +15160,7 @@ async function crystallizeEntityDialog(entName, defOpts = {}) {
         + `<option value='deep'${defOpts.mode === 'deep' ? ' selected' : ''}>Глубокое сжатие (до ~140–280 симв./поле, максимум экономии токенов)</option>`
         + `</select>`
         + `<label class='checkbox_label'><input type='checkbox' data-cr='tags'${defOpts.compactTags ? ' checked' : ''}> ${hasDetails ? 'Безопасно вынести «|| Подробности» ярлыков в Гримуар (полные инструкции автоподгружаются в сцене; кастомные конфликтующие инструкции остаются на карточке)' : 'Удалить дубликаты ярлыков и вынести «|| Подробности» в Гримуар (если есть)'}</label>`
-        + `<label class='checkbox_label'><input type='checkbox' data-cr='preview' checked> <b>Показать предпросмотр «Было → Стало» перед сохранением</b> (можно проверить и подправить каждое поле)</label>`
+        + `<label class='checkbox_label'><input type='checkbox' data-cr='preview'${defOpts.preview !== false ? ' checked' : ''}> <b>Показать предпросмотр «Было → Стало» перед сохранением</b> (можно проверить и подправить каждое поле)</label>`
         + `<small class='hw-ed-note'>Ярлыки обрабатываются отдельно от ИИ (0% потерь). ${canArchiveMem ? 'Завершённые прошлые эпизоды NPC переносятся в «Личную память».' : 'Вынос в «Личную память» для этой группы отключён — все факты остаются строго внутри полей.'} Перед применением создаётся Undo.</small>`;
 
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Подготовить сжатие', cancelButton: 'Отмена' });
@@ -20293,6 +20703,7 @@ function onClick(ev) {
         case 'fate': fateRollDialog(); break;
         case 'calendar': calendarDialog(); break;
         case 'floorplan': floorPlanDialog(entName); break;
+        case 'move-to-manor': placeCardOnManorDialog(entName); break;
         case 'tactical': tacticalModeDialog(); break;
         case 'tac-next': mutate(st => { advanceTacticalRound(st, { parseT, fmtT }); }); break;
         case 'tac-off': mutate(st => { ensureTactical(st).active = false; }); break;
@@ -20444,7 +20855,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.3.2.1.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v22.4.1.1.1.1.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -20463,7 +20874,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.3.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v22.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -21503,6 +21914,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v22.3.2.1.1.1.1.1 готов:', S.title);
+        console.log('[HW] HW Engine v22.4.1.1.1.1.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

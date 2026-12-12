@@ -4948,3 +4948,40 @@ body.hw-on #hw-left > * {
     color: #9ecbff;
     line-height: 1.35;
 }
+
+.hw-bp-portal { cursor: pointer; }
+.hw-bp-portal rect {
+    fill: rgba(34, 29, 20, .94);
+    stroke: rgba(230, 185, 92, .78);
+    stroke-width: 1.6;
+    stroke-dasharray: 4 2.5;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, .55));
+    transition: fill .15s, stroke .15s;
+}
+.hw-bp-portal.kind-stairs_up rect,
+.hw-bp-portal.kind-stairs_down rect {
+    fill: rgba(32, 34, 46, .94);
+    stroke: rgba(145, 202, 255, .78);
+    stroke-dasharray: none;
+}
+.hw-bp-portal:hover rect,
+.hw-bp-portal.sel rect {
+    fill: rgba(68, 54, 28, .98);
+    stroke: var(--hw-gold);
+    stroke-width: 2.2;
+}
+.hw-bp-plbl {
+    font-size: 9.8px;
+    font-weight: 700;
+    fill: #f7e4b2;
+    pointer-events: none;
+}
+.hw-bp-portal.kind-stairs_up .hw-bp-plbl,
+.hw-bp-portal.kind-stairs_down .hw-bp-plbl {
+    fill: #d6ecff;
+}
+.hw-bp-pstep {
+    stroke: rgba(160, 210, 255, .65);
+    stroke-width: 1.3;
+    stroke-linecap: round;
+}
