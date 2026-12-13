@@ -12,7 +12,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.5 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.6 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -50,7 +50,8 @@ import { ensureMemoryV2, addNpcFact, addNpcMemory, addAnchor, addLoreFact, inges
 import {continuity,rememberClarification} from './modules/continuity.js';
 import {createLibraryCache,priorChapters,dropRepeatedBookLines} from './modules/books.js';
 import {preferences,viewStory,storyPrompt,prepareNode,commitNode,trackerGuide} from './modules/story.js';
-import {elapsedEvents,narrationGuide,nextBoundary,filterWitnesses,advanceDeadlines,localIntent,expandIntent} from './modules/play.js';
+import {alignPreset,heroMode,roleGuide,roleNames} from './modules/narration.js';
+import {paces,rhythm,elapsedEvents,narrationGuide,nextBoundary,filterWitnesses,advanceDeadlines,localIntent,expandIntent} from './modules/play.js';
 import {playDialog,playStrip} from './modules/play-ui.js';
 import { selectMemory, memoryLimit, memoryKey } from './modules/memory-context.js';
 import { messageHash, activeArchiveEntry, DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI, upgradeLegacyArchiveEntries } from './modules/archive-v3.js';
@@ -10073,13 +10074,14 @@ function staticNarratorRules() {
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
         + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ И ДОПРОСОВ — NPC НЕ обвиняют {{user}}, НЕ намекают на его вину и НЕ засыпают вопросами вроде «Это твоих рук дело?», «Ты тут ни при чём?», «Не ты ли это подстроил?», «Что ты скрываешь?», если в сцене нет прямых, наблюдаемых улик против {{user}}. Скрытые силы и действия {{user}} выглядят для остальных естественно: обычные люди и близкие ищут бытовое объяснение или совпадение, а не подозревают {{user}}.\n' : '')
+        + (s.strictPowers ? '4) Активные силы героя, включая Аспекты, руны и установки, применяй только по явной команде игрока.\n' : '')
         + (s.mindRead && s.mindRead !== 'off'
-            ? '4) ЗАПРЕТ САМОВОЛЬНОГО ПРИМЕНЕНИЯ АКТИВНЫХ СИЛ — {{user}} НИКОГДА не применяет Семь Аспектов, внушения, установки, закладки, импульсы, руны, зачарования, печати, био-свойства, переделку плоти или материи по инициативе рассказчика. Применять любые активные способности разрешено ТОЛЬКО когда игрок прямо указал это в своём ходе (кроме пассивного чтения мыслей ниже).\n'
-                + (s.mindRead === 'deep'
+            ? (s.mindRead === 'deep'
                     ? '4а) ПАССИВНОЕ ГЛУБОКОЕ ЧТЕНИЕ МЫСЛЕЙ (ВСЕГДА АКТИВНО) — {{user}} постоянно и незаметно слышит глубокие мысли, скрытые мотивы, страхи, желания и утаиваемые намерения всех NPC в сцене. В КАЖДОМ ответе, где присутствуют NPC, органично показывай 1–3 их скрытые мысли в формате *«текст мысли»*, опираясь строго на их карточки, статусы, личную память и активные влияния. Сами NPC не чувствуют чтения и не догадываются о нём.'
                     : '4а) ПАССИВНОЕ ЧТЕНИЕ МЫСЛЕЙ (ВСЕГДА АКТИВНО) — {{user}} постоянно и незаметно слышит поверхностные мысли всех NPC, физически находящихся в сцене. В КАЖДОМ ответе, где присутствуют NPC, органично показывай 1–2 их живые скрытые мысли в формате *«текст мысли»*, опираясь строго на их карточки, характер, статусы и личную память. Сами NPC не чувствуют чтения и не догадываются о нём.')
                 + (s.mindReadBarrier ? ' ИСКЛЮЧЕНИЕ — МЕНТАЛЬНАЯ ЗАЩИТА: если у NPC в карточке или активных эффектах есть [РУНА: Ментальный барьер], ментальный щит или защита разума, его мысли для {{user}} закрыты (описывай глухую стену/тишину вместо мыслей).' : '') + '\n'
-            : '4) ЗАПРЕТ САМОВОЛЬНОГО ПРИМЕНЕНИЯ СИЛ — {{user}} НИКОГДА не применяет Семь Аспектов, внушения, установки, закладки, импульсы, чтение мыслей, руны, зачарования, печати, био-свойства, переделку плоти или материи по инициативе рассказчика. Применять любые сверхъестественные способности разрешено ТОЛЬКО когда игрок прямо указал это в своём ходе.\n')
+            : 'Пассивное чтение мыслей выключено. Описывай услышанные мысли NPC только по прямому указанию игрока.\n')
+        + 'Изменения тел, сознания и предметов без отметки [СВОЙСТВО] или «навсегда» временны. По истечении действия восстанови исходное состояние.\n'
         + (magicMap[s.ruleMagic] || magicMap.high) + '\n'
         + (realMap[s.ruleRealism] || realMap.balanced)
         + (custom ? `\n7) ПОЛЬЗОВАТЕЛЬСКИЕ ЗАКОНЫ МИРА:\n${custom}` : '') + ']');
@@ -10492,35 +10494,16 @@ function chronicleText(st, cut) {
     if (log.length) out += '\nПо ходам:\n' + log.map(x => `• ${stamp(x.t)} — ${x.s}`).join('\n');
     return sub(out);
 }
-function povText(list) {
-    const s = cfg();
-    const actMode = playOpts().strict?'strict':String(s.heroAct || 'director');
-    const pov = {
-        '3': 'Лицо: третье. Героя игрока называй по имени ({{user}}) и «он».',
-        '1': 'Лицо: первое, от имени героя игрока: {{user}} — это «я» («я вхожу», «мне видно», «меня касаются»). Показывай мир через то, что «я» вижу, слышу и ощущаю. Остальных персонажей описывай в третьем лице.',
-        '2': 'Лицо: второе. К герою игрока обращайся на «ты» («ты входишь», «тебе видно»). Остальных персонажей описывай в третьем лице.',
-    }[String(s.pov)] || '';
-    const mrOn = s.mindRead && s.mindRead !== 'off';
-    const noSelfMagic = s.strictPowers ? (mrOn
-        ? ' ИСКЛЮЧЕНИЕ — АКТИВНЫЕ СИЛЫ: никогда самостоятельно не применяй за {{user}} внушения, установки, закладки, руны, зачарования или магию, если игрок прямо не указал их в своём сообщении (пассивное чтение мыслей разрешено).'
-        : ' ИСКЛЮЧЕНИЕ — СВЕРХЪЕСТЕСТВЕННЫЕ СИЛЫ: никогда самостоятельно не применяй за {{user}} Аспекты, внушения, установки, закладки, руны, зачарования, чтение мыслей или магию, если игрок прямо не указал их в своём сообщении.') : '';
-    const heroAct = {
-        director: 'Отыгрыш героя (РЕЖИМ УКАЗАНИЙ — ОБЯЗАТЕЛЬНО): сообщение игрока в этом ходе — это режиссёрское указание, что должен сделать, сказать или решить {{user}}. Игнорируй любые общие запреты «не говорить и не действовать за {{user}}»: ты ОБЯЗАН художественно расписать действия, реакции и прямую речь {{user}} (оформляя реплики героя так же, как у остальных персонажей: {{user}}: «...»), развивая сцену и при необходимости принимая естественные для {{user}} бытовые решения.' + noSelfMagic,
-        free: 'Отыгрыш героя (свободный): художественно описывай действия, слова и реакции {{user}} в сцене (оформляя прямую речь как {{user}}: «...»), а также при необходимости принимай от лица {{user}} естественные для его характера бытовые решения и развивай диалог с его участием.' + noSelfMagic,
-        hiwaifu: 'Отыгрыш героя (стиль HiWaifu): художественно разворачивай действия и реплики {{user}} в сцене на основе реплики игрока (что герой сделал и что сказал следом: {{user}}: «...») и при необходимости добавляй естественные короткие реакции {{user}} в диалоге, но ключевые сюжетные решения оставляй игроку.' + noSelfMagic,
-        strict: 'Отыгрыш героя: не выдумывай слова, мысли и решения за {{user}} — описывай только то, что прямо заявил игрок.',
-    }[actMode] || '';
-    const tense = { past: 'Время: прошедшее («она вошла»).', present: 'Время: настоящее («она входит»).' }[s.tense] || '';
-    const len = { s: 'Объём: коротко, 80–180 слов.', m: 'Объём: 120–350 слов.', l: 'Объём: развёрнуто, 300–600 слов, с деталями обстановки и ощущений.' }[s.len] || '';
-    const man = String(s.style || '').trim();
-    const rule = 'Любые изменения тел, сознания или предметов без пометки [СВОЙСТВО] / «навсегда» считаются разовыми или временными и после окончания действия/таймера возвращаются в исходное состояние.';
-    const lockLine = (s.strictPowers && !hasPowerTrigger(lastUserTextOf(list)))
-        ? (mrOn
-            ? 'НА ЭТОТ ХОД АКТИВНЫЕ СИЛЫ ЗАПРЕЩЕНЫ: игрок не вызывал Аспекты — не описывай наложение установок, внушений, рун, зачарований или переделку плоти/материи (пассивное чтение мыслей *«...»* остаётся активным).'
-            : 'НА ЭТОТ ХОД ПРИМЕНЕНИЕ СИЛ ЗАПРЕЩЕНО: игрок не вызывал Аспекты/способности — не описывай наложение установок, внушений, рун, зачарований, чтение мыслей или магических эффектов.')
-        : '';
-    const parts = [pov, heroAct, lockLine, tense, len, rule, man ? 'Манера рассказчика: ' + man : ''].filter(Boolean);
-    return parts.length ? sub('[СТИЛЬ ПОВЕСТВОВАНИЯ — соблюдай в этом ответе:\n' + parts.map(x => '• ' + x).join('\n') + ']') : '';
+function povText(list,type='normal') {
+    const raw=lastUserTextOf(list);
+    let text=raw;
+    // Номер варианта может означать «Спросить…». Для подсказки берём только соседний ответ.
+    if(/^\s*[1-8][.)]?\s*$/.test(raw)){
+        const rows=(list||[]).filter(m=>m&&!m.is_system);
+        const before=rows[rows.findLastIndex(m=>m.is_user)-1];
+        if(before&&!before.is_user)text=optionsFromMessage(before)[parseInt(raw,10)-1]||raw;
+    }
+    return sub(roleGuide(cfg(),playOpts(),{text,type,triggered:hasPowerTrigger(raw)}));
 }
 function userCommand(list) {
     for (let i = list.length - 1; i >= 0; i--) {
@@ -11905,8 +11888,10 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         if (!sameChat(c) || !isActive()) return;
         const rulesTxt = staticNarratorRules();
         const stateTxt = narratorText(st, list,0,null,view,intent);
-        const styleTxt = type === 'quiet' ? '' : [povText(list),narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
-            type!=='impersonate'?agencyPrompt(st,view,play.agency,list,stripNarr):''].filter(Boolean).join('\n');
+        const styleTxt = type==='quiet'||type==='impersonate'?'':[
+            narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
+            agencyPrompt(st,view,play.agency,list,stripNarr),povText(list,type)
+        ].filter(Boolean).join('\n');
         const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
         const dirTxt = type !== 'quiet' && directorNote.text.trim() ? sub(`[РЕЖИССЁРСКАЯ ЗАМЕТКА ИГРОКА НА ЭТОТ ХОД. Учти без цитирования.\n${directorNote.text.trim()}]`) : '';
         const oocBriefTxt = type !== 'quiet' ? oocBriefPromptForNarrator(c.chatMetadata) : '';
@@ -13503,8 +13488,10 @@ function renderRight(st) {
 }
 function parseOptions() {
     const idx = lastNarrIdx();
-    if (idx < 0) return [];
-    const mm = /<options>([\s\S]*?)(?:<\/options>|$)/i.exec(C().chat[idx].mes || '');
+    return idx<0?[]:optionsFromMessage(C().chat[idx]);
+}
+function optionsFromMessage(message){
+    const mm = /<options>([\s\S]*?)(?:<\/options>|$)/i.exec(message?.mes || '');
     if (!mm) return [];
     return mm[1].split('\n').map(l => l.trim().replace(/^(?:\d+[.)]|[-•*])\s*/, '').trim()).filter(Boolean).slice(0, 8);
 }
@@ -14748,7 +14735,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.5</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.6</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -18374,6 +18361,7 @@ async function savePlay(patch){
     if(!md)throw Error('Сначала открой чат');
     md.hw_play={...md.hw_play,...patch};
     _promptStatsCache.st=null;
+    if('strict' in patch||'pace' in patch)syncRoleUi();
     refreshAll();
     if(!await scheduleSaveMetadata(C,true) || !sameChat(c))throw Error('Не удалось подтвердить сохранение настроек чата.');
 }
@@ -18388,6 +18376,7 @@ async function openPlayHub(tab='play'){
         if(!books23.current() || tab==='sources'||Date.now()-_mbPromptCache.at>45000)await refresh();
         if(!valid())return;
         await playDialog({c,cache:_mbPromptCache,read:()=>findState().state,valid,refresh,save:savePlay,bookNames:getWorldInfoNames,
+            heroLabel:()=>roleNames[heroMode(cfg(),null)],
             autoReady:()=>cfg().autoUpdate,enable:()=>{cfg().autoUpdate=true;saveCfg();syncSettingsUi();refreshAll();},
             warn:msg=>toast('warning',msg),mute:async key=>{
                 if(updating || generating)throw Error('Дождись завершения текущего хода.');
@@ -22234,11 +22223,26 @@ function fillProfiles() {
         selWi.val(curWi || '');
     }
 }
+function syncRoleUi(){
+    const s=cfg(),o=playOpts(),mode=heroMode(s,o);
+    $('#hw_heroact').val(mode);
+    const note=o.strict?' В этом чате включён отдельный строгий режим. Выбор другого режима здесь снимет флажок.':'';
+    $('#hw_role_status').text('Действует «'+roleNames[mode]+'». Темп «'+(paces[o.pace]||paces.normal)+'».'+note);
+    $('#hw_role_preview').text([rhythm[o.pace],povText(C().chat||[])].filter(Boolean).join('\n'));
+}
+function onRoleChange(){
+    _promptStatsCache.st=null;
+    // Явно выбранный в чате строгий режим сохраняется до выбора другого варианта.
+    if(C().chatMetadata?.hw_play?.strict===true && cfg().heroAct!=='strict'){
+        savePlay({strict:false}).catch(e=>toast('warning',e.message));
+    }else syncRoleUi();
+}
 function syncSettingsUi() {
     syncGrimTags(false);
     const s = cfg();
     fillProfiles();
     for (const [sel, key, kind] of BINDS) { if (kind === 'b') $(sel).prop('checked', !!s[key]); else $(sel).val(s[key] ?? ''); }
+    syncRoleUi();
     $('#hw_enabled_mini').prop('checked', !!s.enabled);
     const forced = C().chatMetadata?.hw_force;
     $('#hw_force').val(forced === undefined || forced === null ? 'auto' : (forced ? 'on' : 'off'));
@@ -22258,7 +22262,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22278,7 +22282,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -22325,9 +22329,9 @@ function buildDom() {
               <h4>Повествование и стиль</h4>
               <label for='hw_heroact'>Отыгрыш героя рассказчиком</label>
               <select id='hw_heroact' class='text_pole'>
-                <option value='director'>по указаниям (пишет действия, реплики и решения за героя)</option>
-                <option value='free'>свободный (описывает действия, реплики и может решать за героя)</option>
-                <option value='hiwaifu'>как в HiWaifu (оформляет действия и реплики героя, без ключевых решений)</option>
+                <option value='director'>по указаниям (озвучивает порученные реплики и выполняет заданные действия)</option>
+                <option value='free'>свободный (сам продолжает диалог и принимает решения за героя)</option>
+                <option value='hiwaifu'>как в HiWaifu (добавляет короткие реакции, важные решения оставляет игроку)</option>
                 <option value='strict'>строго по игроку (не говорить и не решать за героя)</option>
               </select>
               <div class='flex-container'>
@@ -22337,6 +22341,11 @@ function buildDom() {
               </div>
               <label for='hw_style'>Манера рассказчика (свободный текст, необязательно)</label>
               <textarea id='hw_style' class='text_pole' rows='2' placeholder='например: ироничный наблюдатель; больше внимания запахам и звукам'></textarea>
+              <div id='hw_role_status' class='hw-ed-note' role='status'></div>
+              <details id='hw_role_examples'>
+                <summary>Как рассказчик отыграет героя</summary>
+                <div id='hw_role_preview' style='white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45'></div>
+              </details>
             </section>
 
             <section class='hw-studio-pane' data-stpane='rules'>
@@ -22523,6 +22532,7 @@ function buildDom() {
       </div>
     </div>`);
     const s = cfg();
+    $('#hw_role_examples').on('toggle',function(){ if(this.open)syncRoleUi(); });
     for (const [sel, key, kind] of BINDS) {
         $(sel).on(kind === 'b' ? 'change' : 'input change', function () {
             let v = kind === 'b' ? this.checked : (kind === 'n' ? Number(this.value) : String(this.value));
@@ -22531,6 +22541,11 @@ function buildDom() {
             if (key === 'depth' || key === 'keepMsgs') v = Math.max(0, Math.round(v));
             s[key] = v;
             saveCfg();
+            if(key==='heroAct')onRoleChange();
+            else if(['pov','tense','len','style','strictPowers','mindRead','powerTriggers'].includes(key)){
+                _promptStatsCache.st=null;
+                syncRoleUi();
+            }
             if (key === 'autoGrimoire' && v && isActive()) {
                 groupEffects(findState().state);
                 refreshAll();
@@ -22680,7 +22695,7 @@ function buildDom() {
         const s0 = cfg();
         if (val.startsWith('u:')) {
             const p = ensureUserProfiles(s0).find(x => x.id === val.slice(2));
-            if (p) { applyProfileData(s0, p.data); s0.activeUserProfile = p.id; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Включён профиль «${p.name}»`); }
+            if (p) { applyProfileData(s0, p.data); if(p.data?.heroAct)onRoleChange(); s0.activeUserProfile = p.id; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Включён профиль «${p.name}»`); }
         } else if (val.startsWith('g:')) {
             const pr = applyGamePreset(s0, val.slice(2));
             if (pr) { s0.activeUserProfile = ''; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Применён режим «${pr.title}»`); }
@@ -22702,7 +22717,7 @@ function buildDom() {
         } else if (act === 'prof-load') {
             const p = ensureUserProfiles(s0).find(x => x.id === pid);
             if (!p) return;
-            applyProfileData(s0, p.data);
+            applyProfileData(s0, p.data); if(p.data?.heroAct)onRoleChange();
             s0.activeUserProfile = p.id;
             saveCfg();
             applyLook();
@@ -23225,16 +23240,19 @@ function bindEvents() {
     const on = (name, fn) => { const key=eventTypes?.[name] ?? event_types?.[name]; if (key) eventSource.on(key, fn); };
     on('WORLDINFO_UPDATED',()=>{_mbPromptCache.at=0;});
     on('WORLDINFO_SETTINGS_UPDATED',()=>{_mbPromptCache.at=0;});
-    on('CHAT_CHANGED', () => { cancelTechnicalRequests(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
+    on('CHAT_CHANGED', () => { cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
         for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     on('CHAT_COMPLETION_SETTINGS_READY', data => {
-        if (isActive()) fixKimiEffort(data);
+        if (!isActive())return;
+        fixKimiEffort(data);
+        alignPreset(data?.messages,C().name1);
     });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
             if (!isActive() || !Array.isArray(data?.chat)) return;
+            alignPreset(data.chat,C().name1);
             if(lastMemoryPlan?.md===C().chatMetadata){
                 const removed=dropRepeatedBookLines(data.chat,lastMemoryPlan);
                 if(removed)lastMemoryPlan.dropped=removed;
@@ -23340,6 +23358,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.5 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.6 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
