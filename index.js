@@ -1,4 +1,4 @@
-import {positionChoices,roomRole,basementArea,addressText as currentAddress} from './modules/positions.js';
+import {positionChoices,floorEquals,pickFloor,roomRole,basementArea,addressText as currentAddress} from './modules/positions.js';
 import {recordLabel,requestedDay,timelineRule,calendarDay,markSceneDates,sceneTime,sceneIndex} from './modules/chronology.js';
 import {identifyEffect, effectIdentity, describeEffect, separateEffects, publishEffects} from './modules/record-effects.js';
 import {retryPrompt,parseTurnRetry,issueSnapshot} from './modules/turn-retry.js';
@@ -14,7 +14,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.9 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.10 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -41,7 +41,7 @@ import { renderRelationGraphSvg } from './modules/rel-graph.js';
 import { renderTimelineHtml } from './modules/timeline.js';
 import { downloadWorldInfoBook } from './modules/worldinfo.js';
 import { STATUS_PRESETS, pruneExpiredStatuses, statusBonusSum, renderStatusChipsHtml, statusesPromptForNarrator, findClothingAttrKey, renderOutfitsStripHtml } from './modules/statuses-outfits.js';
-import { isVoiceInputSupported, isVoiceListening, toggleVoiceInput, toggleSpeakText } from './modules/voice.js';
+import { canRecordVoice, isVoiceListening, voicePhase, cancelVoiceInput, toggleVoiceInput, toggleSpeakText } from './modules/voice.js';
 import { ensurePlayerNotes, notesPromptForNarrator, DEFAULT_MACROS, renderMacrosHtml } from './modules/notes.js';
 import { renderCampaignStatsHtml } from './modules/analytics.js';
 import { parseYmd, fmtYmd, collectCalendarEvents, renderCalendarHtml } from './modules/calendar.js';
@@ -3448,7 +3448,7 @@ function getBuildingRoomsFromEnt(locEnt, bldPrefix, floorName = '') {
         return floors.flatMap(f => f.rooms);
     }
     const flLow = String(floorName || '').trim().toLowerCase();
-    const hit = floors.find(f => f.name.toLowerCase() === flLow);
+    const hit = pickFloor(floors,flLow);
     return hit ? hit.rooms : [];
 }
 
@@ -3595,7 +3595,7 @@ function buildLocationInteriorBlueprint(st, locName, bldSpec, exitJump = '__back
     const resolvedLoc = locEnt?.n || locName;
     const floors = getBuildingFloorsFromEnt(locEnt, bldPrefix);
     const hasMultiFloors = floors.length > 1;
-    const activeFloorObj = floors.find(f => f.name.toLowerCase() === floorName.toLowerCase()) || { name: floorName, rooms: [] };
+    const activeFloorObj = pickFloor(floors,floorName) || { name: floorName, rooms: [] };
     const resolvedFloor = activeFloorObj.name || DEFAULT_FLOOR_NAME;
     const roomsData = activeFloorObj.rooms || [];
     const baseDesc = String(locEnt?.a?.[bldPrefix] || '').trim();
@@ -3861,7 +3861,7 @@ function namedAddress(st,text){
     const floors=getBuildingFloorsFromEnt(loc,addr.tab);
     // В автоматически созданной планировке коридор может существовать только на плане.
     const floor=addr.floor||(floors.length===1?floors[0].name:'');
-    if(!floor||!floors.some(f=>same(f.name,floor)))return addr;
+    if(!floor||!pickFloor(floors,floor))return addr;
     const bp=buildLocationInteriorBlueprint(st,addr.locName,makeBldFloorSpec(addr.tab,floor));
     const candidates=bp.rooms.filter(r=>roomRole(r.name)===role);
     if(candidates.length!==1)return addr;
@@ -3892,11 +3892,13 @@ function mapPlace(st,text){
     if((list.length>1&&!matchesWordExact(text,old.locName))||copies.length>1)return {ambiguous:true,label:text};
     return {...old,floor:p.floor,room:p.name};
 }
-function matchCustomInteriorRoomId(st,ch,rooms,bldSpec) {
+function matchCustomInteriorRoomId(st,ch,rooms,bldSpec,known) {
     const {bldPrefix,floorName}=parseBldFloorSpec(bldSpec);
-    const info=getCharLocationInfo(st,ch);
-    if(!info?.room||!same(info.tab,bldPrefix)||!same(info.floor,floorName))return '';
-    return rooms.find(r=>!r.portal&&same(r.locName,info.locName)&&same(r.name,info.room))?.id||'';
+    const info=known===undefined?getCharLocationInfo(st,ch):known;
+    if(!info?.room||!same(info.tab,bldPrefix)||!floorEquals(info.floor,floorName))return '';
+    const valid=rooms.filter(r=>!r.portal&&same(r.locName,info.locName));
+    const exact=info.attrKey&&info.attrKey!==info.tab&&valid.find(r=>same(r.attrKey,info.attrKey));
+    return (exact||valid.find(r=>same(r.name,info.room)||same(sub(r.name),info.room)))?.id||'';
 }
 function planAt(st,a){
     if(!a?.room||!a.floor||!a.tab)return null;
@@ -4001,7 +4003,7 @@ function mapPromptForNarrator(st){
 
 function matchManorRoomId(st, ch, subKey, rooms = [], known=null) {
     if (String(subKey || '').startsWith('bld:')) {
-        return matchCustomInteriorRoomId(st, ch, rooms, String(subKey).slice(4));
+        return matchCustomInteriorRoomId(st, ch, rooms, String(subKey).slice(4),known||undefined);
     }
     const info = known||getCharLocationInfo(st, ch);
     if(!info?.locName||!same(info.locName,getManorEnt(st)?.n))return '';
@@ -4077,7 +4079,7 @@ function resolveCharsByNode(st, levelId, subKey, items) {
         }
         if (String(levelId || '').startsWith('int:')) {
             const [, bldPref] = String(levelId).slice(4).split('::');
-            const rid = matchCustomInteriorRoomId(st, ch, items, bldPref || '');
+            const rid = matchCustomInteriorRoomId(st, ch, items, bldPref || '',info);
             if (rid) put(rid, { ent: ch, isCaptive, where:info?.label });
             continue;
         }
@@ -4376,15 +4378,15 @@ async function editMapEdgesDialog(levelId) {
     toast('success', 'Дороги на карте обновлены');
 }
 
-function renderSvgTokenStrip(occList, cx, cy) {
+function renderSvgTokenStrip(occList, cx, cy, preview=false) {
     if (!occList || !occList.length) return '';
     if(occList.length>2){
         const lead=occList.find(x=>x.ent.p)||occList[0];
         const names=occList.map(x=>x.ent.n);
         const text='Здесь персонажей · '+names.length;
-        return renderSvgTokenStrip([lead],cx-11,cy)
-            + `<g class="hw-svg-tok hw-people-more" transform="translate(${cx+11} ${cy})" role="button" tabindex="0" data-mact="people-here" data-people="${esc(JSON.stringify(names))}" aria-label="${text}">`
-            + `<title>${text} · открыть список</title><circle r="11.5" style="fill:#38261f;stroke:#ffdb91;stroke-width:1.6"/><text y="3.3" text-anchor="middle" style="font:700 ${names.length>100?7:9}px system-ui;fill:#fff2cf;stroke:none;pointer-events:none">+${names.length-1}</text></g>`;
+        return renderSvgTokenStrip([lead],cx-11,cy,preview)
+            + `<g class="hw-svg-tok hw-people-more" transform="translate(${cx+11} ${cy})" ${preview?'':`role="button" tabindex="0" data-mact="people-here" data-people="${esc(JSON.stringify(names))}" aria-label="${text}"`}>`
+            + `<title>${text}${preview?'':' · открыть список'}</title><circle r="11.5" style="fill:#38261f;stroke:#ffdb91;stroke-width:1.6"/><text y="3.3" text-anchor="middle" style="font:700 ${names.length>100?7:9}px system-ui;fill:#fff2cf;stroke:none;pointer-events:none">+${names.length-1}</text></g>`;
     }
     const r = 11;
     const step = 20;
@@ -4394,10 +4396,10 @@ function renderSvgTokenStrip(occList, cx, cy) {
         const ty = Math.round(cy);
         const u = safeUrl(imgOf(o.ent));
         const letter = esc((firstWord(o.ent.n)[0] || '?').toUpperCase());
-        const clipId = `hwc_${idx}_${tx}_${ty}_${Math.abs(o.ent.n.length)}`;
+        const clipId = `hwc_${preview?'draft_':''}${idx}_${tx}_${ty}_${Math.abs(o.ent.n.length)}`;
         const stroke = o.isCaptive ? '#ff6b6b' : (o.ent.p ? '#62d989' : '#e6b95c');
-        return `<g class='hw-svg-tok' data-mact='char' data-ent='${esc(o.ent.n)}' role="button" tabindex="0" aria-label="${esc(o.ent.n+(o.where?' · '+o.where:''))}">`
-            + `<title>${esc(o.ent.n)}${o.isCaptive ? ' (узник)' : ''}${o.where?' · '+esc(o.where):''} — открыть профиль</title>`
+        return `<g class='hw-svg-tok' ${preview?'':`data-mact='char' data-ent='${esc(o.ent.n)}' role="button" tabindex="0" aria-label="${esc(o.ent.n+(o.where?' · '+o.where:''))}"`}>`
+            + `<title>${esc(o.ent.n)}${o.isCaptive ? ' (узник)' : ''}${o.where?' · '+esc(o.where):''}${preview?'':' — открыть профиль'}</title>`
             + (u ? `<defs><clipPath id='${clipId}'><circle cx='${tx}' cy='${ty}' r='${r - 1}'/></clipPath></defs>` : '')
             + `<circle cx='${tx}' cy='${ty}' r='${r}' fill='#5d4270' stroke='${stroke}' stroke-width='2'/>`
             + (u
@@ -5202,7 +5204,7 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
         }
     }
     const houseFloor=isManor&&bp&&['house1','house2'].includes(mapSubTab)?(mapSubTab==='house2'?'2-й этаж':'1-й этаж'):'';
-    if(houseFloor||bp?.isCustomInterior&&bp.bldPrefix){
+    if(houseFloor){
         const floor=houseFloor||bp.floorName;
         const unknown=mapPeople(st).filter(e=>{
             const a=getCharLocationInfo(st,e);
@@ -5264,6 +5266,20 @@ function updateMapSelectionUi() {
     }
 }
 
+function floorRoster(st,bp){
+    if(!bp?.isCustomInterior)return '';
+    const partial=[],unspecified=[];
+    for(const e of mapPeople(st)){
+        const p=getCharLocationInfo(st,e);
+        if(!same(p?.locName,bp.locName)||!same(p?.tab,bp.bldPrefix))continue;
+        if(!p.floor)unspecified.push(e);
+        else if(floorEquals(p.floor,bp.floorName)&&!p.room)partial.push(e);
+    }
+    const strip=(list,label)=>list.length?`<div class="hw-mp-subbar hw-floor-roster"><span>${label}</span>`+
+        list.slice(0,4).map(e=>`<button type="button" data-mact="char" data-ent="${esc(e.n)}" title="${esc(e.n)}">${avatar(e,'hw-av')}${esc(firstWord(e.n))}</button>`).join('')+
+        (list.length>4?`<button type="button" data-mact="people-here" data-people="${esc(JSON.stringify(list.map(e=>e.n)))}">+${list.length-4}</button>`:'')+'</div>':'';
+    return strip(partial,'Комната не указана')+strip(unspecified,'Этаж не указан');
+}
 function renderMapModal() {
     classicMap=cfg().mapTheme==='classic';
     fantasyMap=!classicMap&&cfg().mapTheme!=='blueprint';
@@ -5314,7 +5330,7 @@ function renderMapModal() {
         }
         const activeFloors = activeBldPrefix ? getBuildingFloorsFromEnt(manorEnt, activeBldPrefix) : [];
         if (activeBldPrefix && activeFloors.length && !activeFloors.some(f => f.name.toLowerCase() === activeFloorName.toLowerCase())) {
-            activeFloorName = activeFloors[0].name;
+            activeFloorName = (pickFloor(activeFloors,activeFloorName)||activeFloors[0]).name;
             mapSubTab = `bld:${makeBldFloorSpec(activeBldPrefix, activeFloorName)}`;
         }
         const activeSpec = activeBldPrefix ? makeBldFloorSpec(activeBldPrefix, activeFloorName) : '';
@@ -5352,7 +5368,7 @@ function renderMapModal() {
         const { bldPrefix: bldPref, floorName: curFl } = parseBldFloorSpec(bldSpecRaw || '');
         const locEnt = (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === String(locNm || '').toLowerCase());
         const fls = getBuildingFloorsFromEnt(locEnt, bldPref);
-        const effFl = (fls.find(f => f.name.toLowerCase() === curFl.toLowerCase()) || fls[0])?.name || curFl;
+        const effFl = (pickFloor(fls,curFl) || fls[0])?.name || curFl;
         const effSpec = makeBldFloorSpec(bldPref, effFl);
         const floorBtns = fls.length > 1
             ? fls.map(fl => {
@@ -5388,12 +5404,14 @@ function renderMapModal() {
     if (isManor) {
         const bp = buildManorBlueprint(st, mapSubTab);
         const occMap = resolveCharsByNode(st, 'manor', mapSubTab, bp.rooms);
+        subBarHtml+=floorRoster(st,bp);
         svgHtml = renderManorSvg(st, mapSubTab, occMap, bp);
         sideHtml = buildMapSideHtml(st, cur, true, null, occMap, bp);
     } else if (isInterior) {
         const [locNm, bldPref] = cur.id.slice(4).split('::');
         const bp = buildLocationInteriorBlueprint(st, locNm, bldPref, '__back__', 'Выход на план локации');
         const occMap = resolveCharsByNode(st, cur.id, '', bp.rooms);
+        subBarHtml+=floorRoster(st,bp);
         svgHtml = renderManorSvg(st, '', occMap, bp, cur.id);
         sideHtml = buildMapSideHtml(st, cur, false, null, occMap, bp);
     } else {
@@ -5479,7 +5497,7 @@ async function systemStudio(zone){
     const byRoom=resolveCharsByNode(st,'manor',zone,bp.rooms);
     const occupants=k=>(byRoom.get(initial.cells.find(x=>x.key===k)?.id)||[]).map(x=>x.ent.n);
     const exits=zone==='house1'?[{kind:'exit',jumpSub:'yard',label:'Входная дверь во двор'}]:[];
-    const plan=await studio({ctx,initial,title:bp.title,meta:NON_ROOM_META_RE,occupants,exits,fixed:true});
+    const plan=await studio({ctx,initial,title:bp.title,meta:NON_ROOM_META_RE,occupants,exits,fixed:true,tokens:(c,x,y)=>renderSvgTokenStrip(byRoom.get(c.id),x,y,true)});
     if(!plan||!sameChat(ctx)||base.idx!==findState().idx||(base.idx!==-2&&st!==findState().state)||updating||generating)return;
     await mutate(s=>writeSystemPlan(s,zone,plan));
     mapViews.clear();mapSel=null;renderMapModal();
@@ -5542,7 +5560,7 @@ function floorDestinations(st,loc,b,f){
 function commitDraft(st,loc,b,f,plan){
     const ent=st.ents.find(e=>e.g==='Локации'&&same(e.n,loc));if(!ent)throw Error('Карточка локации не найдена.');
     const old=getBuildingRoomsFromEnt(ent,b,f);
-    const mapped=mapPeople(st).map(e=>[e,getCharLocationInfo(st,e)]).filter(([,a])=>same(a?.tab,b)&&same(a?.floor,f)&&same(a?.locName,loc)&&a?.room);
+    const mapped=mapPeople(st).map(e=>[e,getCharLocationInfo(st,e)]).filter(([,a])=>same(a?.tab,b)&&floorEquals(a?.floor,f)&&same(a?.locName,loc)&&a?.room);
     const changes=plan.cells.map(c=>({c,key:c.attrKey&&c.original===c.key?c.attrKey:buildingAttrKeyFor(ent,b,f,c.key)}));
     for(const [,a] of mapped)if(!changes.some(({c})=>same(c.original||c.key,a.room)))throw Error('Сначала перемести жильцов из комнаты «'+a.room+'».');
     if(!changes.length||new Set(changes.map(x=>x.key.toLowerCase())).size!==changes.length)throw Error('Проверь названия комнат.');
@@ -5566,17 +5584,21 @@ function commitDraft(st,loc,b,f,plan){
 }
 async function openStudio(loc,spec){
     const ctx=C(),base=findState(),st=base.state;
-    const {bldPrefix:b,floorName:f}=parseBldFloorSpec(spec);
+    const {bldPrefix:b,floorName:requested}=parseBldFloorSpec(spec);
     const ent=st.ents.find(x=>x.g==='Локации'&&same(x.n,loc));
+    const f=pickFloor(getBuildingFloorsFromEnt(ent,b),requested)?.name||requested;
     const makeLoc=!ent&&st.map?.levels?.['loc:'+loc]?.nodes?.some(x=>same(x.name,b))&&!findEnt(st,loc);
     if(!b||(!ent&&!makeLoc))return toast('warning','Здание не найдено.');
     const initial=draftFloor(st,loc,b,f);
     const exits=floorDestinations(st,loc,b,f);
     initial.portals=initial.portals.filter(p=>exits.some(x=>x.jumpSub===p.jumpSub));
     if(!initial.portals.length&&exits.length)initial.portals=[{...exits[0],id:'door_main',anchorRoom:(initial.cells.find(c=>c.kind==='corridor')||initial.cells[0]).key,pos:'bottom'}];
-    const people=mapPeople(st).map(e=>[e.n,getCharLocationInfo(st,e)]);
-    const occupants=k=>people.filter(([,a])=>same(a?.locName,loc)&&same(a?.tab,b)&&same(a?.floor,f)&&same(a?.room,k)).map(x=>x[0]);
-    const plan=await studio({ctx,initial,title:[loc,b,f].join(' / ')+(makeLoc?' · При сохранении создастся карточка локации':''),meta:NON_ROOM_META_RE,occupants,exits});
+    const people=mapPeople(st).map(ent=>({ent,pos:getCharLocationInfo(st,ent)}))
+        .filter(({pos:a})=>same(a?.locName,loc)&&same(a?.tab,b)&&floorEquals(a?.floor,f));
+    const inRoom=k=>people.filter(o=>same(o.pos.room,k)||same(o.pos.room,sub(k)));
+    const occupants=k=>inRoom(k).map(x=>x.ent.n);
+    const tokens=(c,x,y)=>renderSvgTokenStrip(inRoom(c.original||c.key),x,y,true);
+    const plan=await studio({ctx,initial,title:[loc,b,f].join(' / ')+(makeLoc?' · При сохранении создастся карточка локации':''),meta:NON_ROOM_META_RE,occupants,exits,tokens});
     if(!plan)return;
     if(firstStorey(f)&&!plan.portals.some(p=>p.kind==='exit')&&!await ctx.callGenericPopup('На первом этаже нет входа с улицы. Сохранить только внутренние переходы?',ctx.POPUP_TYPE.CONFIRM))return;
     const lost=disconnected(plan);
@@ -5601,7 +5623,7 @@ function sheetSide(st,bp,rm){
     const a=plan.cells.find(x=>x.id===rm.id);
     if(!a)return '';
     const hero=mapPeople(st).find(e=>e.p),pos=hero&&getCharLocationInfo(st,hero);
-    const src=same(pos?.locName,bp.locName)&&same(pos?.tab,bp.bldPrefix)&&same(pos?.floor,bp.floorName)?pos?.room:'';
+    const src=same(pos?.locName,bp.locName)&&same(pos?.tab,bp.bldPrefix)&&floorEquals(pos?.floor,bp.floorName)?pos?.room:'';
     const result=src&&src!==a.key?path(plan,src,a.key):null;
     const items=itemNames(st,bp.locName,rm.attrKey);
     const info=[items.length?'Вещи · '+items.join(', '):'',sizeText(a,plan.scale)+' · '+areaText(a,plan.scale),a.silent?'Звукоизоляция':'',a.light==='dark'?'Темнота':a.light==='dim'?'Сумерки':''];
@@ -7700,6 +7722,36 @@ async function onMessageSwiped(mesId) {
         refreshSoon();
     }
 }
+// Если ход уже рассчитан, повторяем только запись текущего снимка. Не пересчитываем
+// таймеры, хронику и изменения персонажей при отказе диска или соединения.
+const pendingWrites=new WeakMap();
+function pendingWrite(msg){
+    const item=pendingWrites.get(msg);
+    if(!item||item.valid())return item;
+    pendingWrites.delete(msg);
+}
+function rememberWrite(msg,valid,write,after){
+    const item={valid,async retry(){
+        if(pendingWrite(msg)!==item)return;
+        if(item.saving)return item.saving;
+        item.saving=(async()=>{
+            const saved=await write();
+            if(pendingWrite(msg)!==item)return;
+            if(!saved){
+                lastError='Карточки рассчитаны, но SillyTavern не подтвердил запись. Не закрывай страницу. Повтори сохранение без запроса к модели.';
+                item.error=lastError;
+                refreshSoon();
+                throw Object.assign(new Error(lastError),{writeFailure:true});
+            }
+            pendingWrites.delete(msg);
+            if(lastError===item.error)lastError='';
+            after?.();
+        })();
+        try{return await item.saving;}finally{item.saving=null;}
+    }};
+    pendingWrites.set(msg,item);
+    return item;
+}
 async function writeState(st) {
     syncWorldClock(st);
     stripPersistedMapPlans(st);
@@ -7713,7 +7765,10 @@ async function writeState(st) {
         msg.extra.hw_state = st;
         await saveSwipeSnapshot(msg, st, msg.extra.hw_src || hashOf(msg), msg.extra.hw_sugs);
         if (!sameChat(c) || msg.extra.hw_state!==st) return;
-        if (!await scheduleSaveChat(C)) throw new Error('Не удалось сохранить состояние чата');
+        const signature=messageHash(msg),sid=Number(msg.swipe_id)||0,id=c.getCurrentChatId?.();
+        const valid=()=>sameChat(c)&&C().getCurrentChatId?.()===id&&c.chat[f.idx]===msg&&msg.extra?.hw_state===st&&
+            messageHash(msg)===signature&&(Number(msg.swipe_id)||0)===sid;
+        await rememberWrite(msg,valid,()=>scheduleSaveChat(C,false,valid)).retry();
     } else {
         c.chatMetadata.hw_init = st;
         if (!await scheduleSaveMetadata(C)) throw new Error('Не удалось сохранить начальное состояние');
@@ -11787,6 +11842,8 @@ async function doUpdate(idx) {
     const chatId = c.getCurrentChatId();
     const msg = c.chat[idx];
     if (!msg || msg.is_user || msg.is_system) return;
+    const pending=pendingWrite(msg);
+    if(pending)return pending.retry();
     const signature=messageHash(msg), swipeId=Number(msg.swipe_id)||0;
     const base=msg.extra?.hw_state, prev=c.chat[idx-1], prevHash=messageHash(prev);
     const stale = () => !sameChat(c) || C().getCurrentChatId()!==chatId || C().chat[idx]!==msg
@@ -11956,23 +12013,25 @@ async function doUpdate(idx) {
     if (stale() || msg.extra.hw_state!==st) return;
     _promptStatsCache.st = null;
     prune();
-    if (!await scheduleSaveChat(C, true) || stale()) return;
-    if(msg.extra.hw_state===st)publishCurrentEffects(st);
-    const s = cfg();
-    for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
-    if (!o.auto && (info.hoursSkipped || 0) >= 6) pendingWorldTickHours = Math.round(info.hoursSkipped);
-    if (s.autoBg) autoPlaceBg(st.loc);
-    if (!o.auto && s.confirmAutoCreate !== false && Array.isArray(info.created) && info.created.length) {
-        const createdCopy = [...info.created];
-        setTimeout(() => { if (!stale()) confirmAutoCreatedEntitiesDialog(createdCopy); }, 180);
-    }
+    const valid=()=>!stale()&&msg.extra?.hw_state===st;
+    return rememberWrite(msg,valid,()=>scheduleSaveChat(C,true,valid),()=>{
+        if(msg.extra.hw_state===st)publishCurrentEffects(st);
+        const s = cfg();
+        for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
+        if (!o.auto && (info.hoursSkipped || 0) >= 6) pendingWorldTickHours = Math.round(info.hoursSkipped);
+        if (s.autoBg) autoPlaceBg(st.loc);
+        if (!o.auto && s.confirmAutoCreate !== false && Array.isArray(info.created) && info.created.length) {
+            const createdCopy = [...info.created];
+            setTimeout(() => { if (!stale()) confirmAutoCreatedEntitiesDialog(createdCopy); }, 180);
+        }
+    }).retry();
 }
 function queueUpdate(job) {
     const origin=C(), queuedToken=taskAbortToken;
     const run = async () => {
         if (!sameChat(origin)||queuedToken!==taskAbortToken) return;
         try { lastError = ''; turnDiagnostics=null; refreshAll(); await job(); }
-        catch (e) { if(!sameChat(origin)||queuedToken!==taskAbortToken)return; if(!e?.techFailure)console.error('[HW] ошибка обновления карточек', e); lastError = 'Ошибка учёта: ' + (e?.message || e); toast('warning', lastError); }
+        catch (e) { if(!sameChat(origin)||queuedToken!==taskAbortToken)return; if(!e?.techFailure&&!e?.writeFailure)console.error('[HW] ошибка обновления карточек', e); lastError = e?.writeFailure?e.message:'Ошибка учёта: ' + (e?.message || e); toast('warning', lastError); }
     };
     const p = (updating || Promise.resolve()).then(run);
     updating = p;
@@ -12628,7 +12687,8 @@ function renderLeft(st) {
     const stopBtn = (updating || techControllers.size) ? ` <button type='button' class='hw-stop-btn' data-act='abort-task' title='Остановить зависшую задачу'><i class='fa-solid fa-xmark'></i></button>` : '';
     const details=lastError && turnDiagnostics?.valid()
         ? "<button type='button' class='hw-retry-btn' data-act='turn-diagnostic'>Где ошибка</button>":'';
-    const errHtml = lastError ? `${esc(lastError)} <button type='button' class='hw-retry-btn' data-act='retry-update' title='Повторить учёт карточек'><i class='fa-solid fa-rotate-right'></i> Повторить</button>${details}` : '';
+    const retrySave=lastError&&pendingWrite(C().chat?.[lastNarrIdx()]);
+    const errHtml = retrySave ? `${esc(lastError)} <button type="button" class="hw-retry-btn" data-act="retry-save">Сохранить без ИИ</button>` : lastError ? `${esc(lastError)} <button type='button' class='hw-retry-btn' data-act='retry-update' title='Повторить учёт карточек'><i class='fa-solid fa-rotate-right'></i> Повторить</button>${details}` : '';
     const status = `<div class='hw-status${busy ? ' active' : ''}${lastError && !busy ? ' err' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}${stopBtn}` : errHtml}</div>`;
     const wObj = weatherObjOf(st);
     const wChip = `<span class='hw-w-chip' data-act='weather' title='Погода: ${esc(wObj.label)} (клик — изменить)'><i class='fa-solid ${wObj.icon}'></i> ${esc(wObj.label)}</span>`;
@@ -13014,11 +13074,29 @@ function getCharLocationInfo(st, charEnt) {
     const isHereNow=charEnt.p||st.here?.includes(charEnt.n);
     const sceneMatch=isHereNow&&st.loc?mapPlace(st,st.loc):null;
     let named=namedAddress(st,head);
+    const headHasBuilding=!!named?.tab;
     if((!named||named.ambiguous)&&!basementArea(manor,head)&&!/^В заточении · Подвал · К[1-6]/i.test(head)){
-        for(const hint of [a['Адрес'],a['Местоположение']]){
+        for(const hint of [a['Адрес'],a['Местоположение'],a['Здание'],a['Локация']]){
             if(!hint||hint===rawPlace)continue;
             const loc=namedAddress(st,hint);
             if(loc?.locName){named=loc;break;}
+        }
+    }
+    if(named?.tab&&!named.room&&!['Дом','Подвал','Двор'].includes(named.tab)){
+        const compatible=p=>p&&same(named.locName,p.locName)&&same(named.tab,p.tab)&&
+            (!named.floor||!p.floor||floorEquals(named.floor,p.floor));
+        const story=String(a['Этаж']||'').trim();
+        const room=String(a['Комната']||a['Помещение']||'').trim();
+        const details=[a['Адрес'],a['Местоположение'],/^\d+$/.test(story)?story+' этаж':story,/^\d+$/.test(room)?'Комната №'+room:room];
+        if(!headHasBuilding&&head)details.push(head);
+        if(head!==clean)details.push(...clean.split(/\s+\|\s+/).slice(1).filter(t=>/^(?:в\s+|этаж|комнат|спальн|коридор|зал\b|помещени|адрес|место|\d+\s*[-й]*\s*эт)/i.test(t)));
+        for(const part of details){
+            if(!part||part===rawPlace||/вчера|прежде|раньше|планирует|собирается|завтра|вспоминает/i.test(part))continue;
+            const other=namedAddress(st,part);
+            if(other?.locName&&!compatible(other))continue;
+            const combined=namedAddress(st,[named.locName,named.tab,named.floor,part].filter(Boolean).join(' · '));
+            if(compatible(combined)&&(combined.room||!named.floor&&combined.floor))named=combined;
+            if(named.room)break;
         }
     }
     let cardMatch=named||mapPlace(st,placeClause);
@@ -13046,10 +13124,34 @@ function getCharLocationInfo(st, charEnt) {
     // Старое предположение «Дом / этаж» уступает явно указанному зданию.
     const manualAddress=manual&&(!named||manual.source==='manual'||manual.source==='model'&&manual.tab!=='Дом'||
         same(manual.tab,named.tab))?manual:null;
+    const refine=(broad,fine)=>broad&&fine?.tab&&same(broad.locName,fine.locName)&&
+        (!broad.tab||same(broad.tab,fine.tab))&&(!broad.floor||floorEquals(broad.floor,fine.floor))&&
+        (!broad.tab||!broad.room&&(fine.room||!broad.floor&&fine.floor));
+    if(!cardMatch?.room&&refine(cardMatch,sceneMatch)&&cardMatch.tab&&isHereNow)cardMatch=sceneMatch;
+    // «В спальне» уточняет неполную отметку только в том же здании и на том же этаже.
+    const buildingHint=manualAddress?.source==='model'?manualAddress:sceneMatch;
+    const inferredHouse=!named&&cardMatch?.tab==='Дом'&&!/(?:^|[^а-яё])(?:дом[аеу]?|особняк[ае]?|подвал[ае]?|двор[ае]?)(?![а-яё])/i.test(head);
+    if(buildingHint?.tab&&!['Подвал','Дом','Двор'].includes(buildingHint.tab)&&!buildingHint.room&&
+        (inferredHouse||!cardMatch?.tab||same(cardMatch.tab,buildingHint.tab))&&!cardMatch?.room&&
+        (!cardMatch?.locName||same(cardMatch.locName,buildingHint.locName))&&
+        /^(?:(?:находится|сидит|стоит|отдыхает|спит)\s+)?(?:в\s+)?(?:спальн|комнат|коридор|холл|зал|поко[яйе]|кухн|столов|кладов|кабинет)/i.test(head)){
+        const candidate=namedAddress(st,[buildingHint.locName,buildingHint.tab,buildingHint.floor,head].filter(Boolean).join(' · '));
+        if(candidate?.room&&refine(buildingHint,candidate))cardMatch=candidate;
+    }
     const legacy=!cardMatch&&old&&!/^(?:зал|холл|спальня|комната|коридор|этаж|кухня|двор)$/i.test(old)?mapPlace(st,old):null;
-    const heroPlace=sceneMatch?.locName&&!sceneMatch.tab&&cardMatch?.tab&&same(sceneMatch.locName,cardMatch.locName)
+    const heroPlace=refine(sceneMatch,cardMatch)
         ?cardMatch:sceneMatch||(st.loc?null:cardMatch);
-    let matched=manualAddress||legacy||(charEnt.p?heroPlace:(cardMatch||(!rawPlace?sceneMatch:null)));
+    let matched=(manualAddress?.source==='model'&&refine(manualAddress,cardMatch)?cardMatch:manualAddress)||legacy||(charEnt.p?heroPlace:(cardMatch||(!rawPlace?sceneMatch:null)));
+    if(matched?.tab&&matched.floor&&!['Дом','Подвал','Двор'].includes(matched.tab)){
+        const loc=st.ents.find(x=>x.g==='Локации'&&same(x.n,matched.locName));
+        const f=pickFloor(getBuildingFloorsFromEnt(loc,matched.tab),matched.floor);
+        const row=f?.rooms.find(r=>same(r.attrKey,matched.attrKey))||f?.rooms.find(r=>same(r.name,matched.room));
+        if(f&&(row||!same(f.name,matched.floor))){
+            matched={...matched,locName:loc.n,floor:f.name,room:row?.name||matched.room,tab:row?.attrKey.split(' / ')[0]||matched.tab};
+            if(row){matched.attrKey=row.attrKey;matched.sub=row.attrKey.split(' / ').slice(1).join(' / ');}
+            matched.label=[matched.locName,matched.tab,matched.floor,matched.room].filter(Boolean).join(' · ');
+        }
+    }
     if(matched?.ambiguous)return {label:matched.label,ambiguous:true,unopened:true,isCaptive:false};
     const atCell=matched?.locName===manor?.n&&/^Подвал\s*\/\s*К[1-6]$/i.test(matched?.attrKey||'');
     const elsewhere=matched?.locName&&(!same(matched.locName,manor?.n)||matched.tab&&!same(matched.tab,'Подвал'));
@@ -13347,8 +13449,9 @@ async function peopleDialog(names,title='Персонажи здесь',fromMap=
         const a=getCharLocationInfo(st,e);
         const address=a?.label||'Адрес не уточнён';
         return {name:e.n,match:(e.n+' '+address).toLowerCase().replaceAll('ё','е'),
-            html:`<button type="button" data-person="${i}">${a?.isCaptive?custodyIcon:''}<b>${esc(e.n)}</b><small>${esc(address)}</small></button>`};
+            html:`<button type="button" data-person="${i}">${avatar(e,'hw-av hw-person-pic')}<span class="hw-person-info">${a?.isCaptive?custodyIcon:''}<b>${esc(e.n)}</b><small>${esc(address)}</small></span></button>`};
     });
+    root.addEventListener('error',ev=>{if(ev.target?.matches?.('.hw-person-pic img'))ev.target.remove();},true);
     root.innerHTML=`<h3>${esc(title)} · ${rows.length}</h3>`+
         (rows.length>6?`<input type="search" class="text_pole" data-search-people aria-label="Поиск по имени или адресу" placeholder="Имя, этаж или комната">`:'')+
         rows.map(r=>r.html).join('')+'<small data-none hidden>Совпадений нет</small>';
@@ -13735,7 +13838,7 @@ function renderLocBody(e, attrs, cm, st) {
     const partial=byBuilding.get(curTab.name)||[];
     for(const floor of new Set(partial.map(x=>x.floor))){
         if(floor){
-            const floorRows=positionChoices({ents:[e]},NON_ROOM_META_RE).filter(x=>x.tab===curTab.name&&x.floor===floor&&x.sub);
+            const floorRows=positionChoices({ents:[e]},NON_ROOM_META_RE).filter(x=>x.tab===curTab.name&&floorEquals(x.floor,floor)&&x.sub);
             if(floorRows.length&&!floorRows.some(x=>x.attrKey===curItem.attr.name))continue;
         }
         const sameFloor=partial.filter(x=>x.floor===floor);
@@ -13931,6 +14034,43 @@ function optionsFromMessage(message){
     if (!mm) return [];
     return mm[1].split('\n').map(l => l.trim().replace(/^(?:\d+[.)]|[-•*])\s*/, '').trim()).filter(Boolean).slice(0, 8);
 }
+function voiceButtons(){
+    const state=voicePhase(),busy=isVoiceListening();
+    const status=({opening:'Доступ к микрофону…',recording:'Стоп · распознать',browser:'Слушаю · стоп',recognizing:'Whisper · отменить',waiting:'Обработка · отменить'})[state];
+    const label=status||('Диктовать · '+(cfg().voiceMode==='whisper'?'Whisper':'браузер'));
+    const icon=!busy?'microphone':state==='recording'||state==='browser'?'stop':'xmark';
+    return `<button type="button" class="hw-opt-dirbtn hw-mic${busy?' on':''}" data-act="voice-in" title="${label}" aria-label="${label}"><i class="fa-solid fa-${icon}"></i>${status?' '+status:''}</button>`+
+        `<button type="button" data-act="voice-mode" class="hw-opt-dirbtn" title="Настройки диктовки" aria-label="Настройки диктовки" ${busy?'disabled':''}><i class="fa-solid fa-sliders"></i></button>`;
+}
+async function voiceDialog(reason=''){
+    const c=C(),id=c.getCurrentChatId?.(),old=cfg().voiceMode||'browser';
+    if(isVoiceListening())return;
+    const available=canRecordVoice()&&typeof c.getRequestHeaders==='function';
+    const root=document.createElement('div');
+    const proposed=available&&(reason||old==='whisper');
+    root.innerHTML=`<h3>Голосовой ввод</h3>${reason?'<p>'+esc(reason)+'</p>':''}`+
+        `<label>Способ распознавания<select class="text_pole" data-voice-mode><option value="browser">Встроенный в браузер</option>`+
+        `<option value="whisper" ${proposed?'selected':''} ${available?'':'disabled'}>Whisper на сервере SillyTavern</option></select></label>`+
+        (available?'<p>При выборе Whisper запись отправляется на сервер этого SillyTavern. При первом запуске серверу может понадобиться скачать модель. Нажми микрофон для записи, затем ещё раз для распознавания. Максимум одна минута.</p>':
+        '<p>Whisper недоступен. Проверь доступ к микрофону, HTTPS или localhost и поддержку записи в браузере.</p>')+
+        '<small>Текст добавляется в черновик. Отправка вручную. Можно также поставить курсор в поле сообщения и включить системную диктовку.</small>';
+    const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:'Сохранить',cancelButton:'Отмена'});
+    if(!ok||Number(ok)<0||!sameChat(c)||id!==C().getCurrentChatId?.()||isVoiceListening())return;
+    cfg().voiceMode=available&&root.querySelector('[data-voice-mode]')?.value==='whisper'?'whisper':'browser';
+    saveCfg();renderOptions();
+    toast('info',cfg().voiceMode==='whisper'?'Whisper включён. Нажми микрофон и продиктуй фразу заново.':'Включено распознавание в браузере.');
+}
+function dictate(){
+    const c=C(),id=c.getCurrentChatId?.();
+    return toggleVoiceInput({mode:cfg().voiceMode,headers:()=>c.getRequestHeaders(),
+        valid:()=>sameChat(c)&&C().getCurrentChatId?.()===id&&!generating,
+        onText:txt=>{
+            const ta=document.getElementById('send_textarea');
+            if(!ta)return;
+            ta.value=(ta.value?ta.value+' ':'')+txt;
+            ta.dispatchEvent(new Event('input',{bubbles:true}));ta.focus();
+        },onStateChange:()=>renderOptions(),onError:m=>toast('warning',m),onFallback:voiceDialog});
+}
 function renderOptions() {
     const el = document.getElementById('hw-options');
     if (!el) return;
@@ -13938,18 +14078,18 @@ function renderOptions() {
     const opts = active ? parseOptions() : [];
     const hasDir = active && !!directorNote.text;
     const canGenFallback = active && !opts.length && lastNarrIdx() > 0;
-    if (!opts.length && !hasDir && !canGenFallback) { el.style.display = 'none'; el.innerHTML = ''; return; }
+    if (!active) { el.style.display = 'none'; el.innerHTML = ''; return; }
     const s = cfg();
     el.style.display = 'block';
     const dirStrip = hasDir
         ? `<div class='hw-dir-banner' data-act='director' title='Клик — изменить или очистить режиссёрскую заметку'><i class='fa-solid fa-clapperboard'></i> <b>Режиссёр${directorNote.pin ? ' (закреп.)' : ' (1 ход)'}:</b> <span>${esc(directorNote.text)}</span></div>`
         : '';
     const optHtml = opts.length
-        ? `<div class='hw-opt-head'><span>ВАРИАНТЫ (${opts.length})</span><span class='hw-opt-hbtns'><button type='button' data-act='director' class='hw-opt-dirbtn${directorNote.text ? ' on' : ''}' title='Режиссёрская заметка на следующий ход (Alt+D)'><i class='fa-solid fa-clapperboard'></i></button>${isVoiceInputSupported() ? `<button type='button' data-act='voice-in' class='hw-opt-dirbtn${isVoiceListening() ? ' on' : ''}' title='Голосовой ввод хода в строку ввода'><i class='fa-solid fa-microphone'></i></button>` : ''}<button type='button' data-act='opt-toggle'>${s.optOpen ? `<i class='fa-solid fa-chevron-down'></i> Скрыть` : `<i class='fa-solid fa-chevron-up'></i> Показать`}</button></span></div>`
+        ? `<div class='hw-opt-head'><span>ВАРИАНТЫ (${opts.length})</span><span class='hw-opt-hbtns'><button type='button' data-act='director' class='hw-opt-dirbtn${directorNote.text ? ' on' : ''}' title='Режиссёрская заметка на следующий ход (Alt+D)'><i class='fa-solid fa-clapperboard'></i></button>${voiceButtons()}<button type='button' data-act='opt-toggle'>${s.optOpen ? `<i class='fa-solid fa-chevron-down'></i> Скрыть` : `<i class='fa-solid fa-chevron-up'></i> Показать`}</button></span></div>`
             + (s.optOpen ? `<div class='hw-opt-list'>${opts.map((o, i) => `<div class='hw-opt' role='button' tabindex='0' data-act='opt' data-i='${i}' title='Клик — отправить сразу (Alt+${i + 1}); карандаш или Shift+клик — перенести в строку ввода'><b>${i + 1}</b> <span class='hw-opt-txt'>${rich(sub(o), `opt|${i}`)}</span><button type='button' class='hw-opt-edit' data-act='opt-fill' data-i='${i}' title='Перенести в строку ввода для редактирования (Alt+Shift+${i + 1})' aria-label='Перенести в строку ввода для редактирования'><i class='fa-solid fa-pen-to-square'></i></button></div>`).join('')}</div>` : '')
         : '';
-    const fbBar = canGenFallback ? `<div class='hw-opt-head'><span>ВАРИАНТЫ ОТВЕТА</span><span class='hw-opt-hbtns'><button type='button' data-act='opt-gen' title='Сгенерировать 4 варианта действий и реплик через техническую модель'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать варианты</button><button type='button' data-act='director' class='hw-opt-dirbtn${directorNote.text ? ' on' : ''}' title='Режиссёрская заметка (Alt+D)'><i class='fa-solid fa-clapperboard'></i></button>${isVoiceInputSupported() ? `<button type='button' data-act='voice-in' class='hw-opt-dirbtn${isVoiceListening() ? ' on' : ''}' title='Голосовой ввод'><i class='fa-solid fa-microphone'></i></button>` : ''}</span></div>` : '';
-    el.innerHTML = dirStrip + (optHtml || fbBar);
+    const fbBar = canGenFallback ? `<div class='hw-opt-head'><span>ВАРИАНТЫ ОТВЕТА</span><span class='hw-opt-hbtns'><button type='button' data-act='opt-gen' title='Сгенерировать 4 варианта действий и реплик через техническую модель'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать варианты</button><button type='button' data-act='director' class='hw-opt-dirbtn${directorNote.text ? ' on' : ''}' title='Режиссёрская заметка (Alt+D)'><i class='fa-solid fa-clapperboard'></i></button>${voiceButtons()}</span></div>` : '';
+    el.innerHTML = dirStrip + (optHtml || fbBar || `<div class="hw-opt-head"><span>ДИКТОВКА</span><span class="hw-opt-hbtns">${voiceButtons()}</span></div>`);
 }
 // 2.4: мысль, записанная как «*текст*» (курсив внутри кавычек), — тоже голубая; остальные варианты красит style.css
 const Q_EDGE = /^[\s«»"“”„'.,!?…—–-]*$/;
@@ -15171,7 +15311,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.9</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.10</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -17523,7 +17663,7 @@ function floorView(st,loc,floor,entries){
     };
     const manor=loc===getManorEnt(st);
     for(const entry of entries){
-        const occupants=inhabitants.filter(({pos})=>pos.attrKey===entry.key&&(!pos.floor||pos.attrKey!==pos.tab));
+        const occupants=inhabitants.filter(({pos})=>pos.attrKey===entry.key&&(!pos.tab||pos.attrKey!==pos.tab||!pos.floor&&entry.key===floor));
         const zone=manor&&({'Дом / 1-й этаж':'house1','Дом / 2-й этаж':'house2'})[entry.key];
         if(!zone){put(entry,occupants);continue;}
         const real=buildManorBlueprint(st,zone).rooms.filter(r=>r.attrKey===entry.key);
@@ -17535,7 +17675,7 @@ function floorView(st,loc,floor,entries){
     // Для созданного конструктором прохода может не быть отдельной текстовой характеристики.
     const [tab,storey]=floor.split(' / ');
     const actual=storey||DEFAULT_FLOOR_NAME;
-    const belongs=inhabitants.filter(({pos:p})=>p.tab===tab&&p.attrKey===tab&&same(p.floor,actual));
+    const belongs=inhabitants.filter(({pos:p})=>p.tab===tab&&p.attrKey===tab&&(!p.floor||floorEquals(p.floor,actual)));
     for(const name of new Set(belongs.map(x=>x.pos.room).filter(Boolean))){
         const people=belongs.filter(x=>x.pos.room===name);
         put({key:'',room:name,desc:actual,generated:true},people);
@@ -17582,7 +17722,15 @@ async function floorPlanDialog(locName = '') {
             + `<div class='hw-fp-top'>${locSel}<button type='button' class='menu_button' data-fpact='add-floor'><i class='fa-solid fa-plus'></i> Этаж / зона</button><button type='button' class='menu_button' data-fpact='add-room'><i class='fa-solid fa-door-open'></i> + Комната</button><button type='button' class='menu_button hw-gr-aibtn' data-fpact='ai-plan'><i class='fa-solid fa-wand-magic-sparkles'></i> План через ИИ</button></div>`
             + `<div class='hw-mx-bar'>${floorTabs}</div>`
             + `<div class='hw-fp-canvas'>${renderFloorPlanSvg(targetLoc.n,curFloor,rooms,occMap,renderSvgTokenStrip)}</div>`
-            + (unplaced.length?`<button type="button" class="menu_button" data-fpunknown="${esc(JSON.stringify(unplaced.map(x=>x.ent.n)))}">Комната не уточнена · ${unplaced.length}</button>`:'')
+            + [true,false].map(onFloor=>{
+                const group=unplaced.filter(o=>!!o.pos.floor===onFloor);
+                if(!group.length)return '';
+                const names=group.map(x=>x.ent.n);
+                return `<button type="button" class="menu_button hw-fp-unplaced" data-fpunknown="${esc(JSON.stringify(names))}">`+
+                    `<span>${onFloor?'Комната не указана':'Этаж не указан'}</span>`+
+                    group.slice(0,4).map(({ent})=>`<span>${avatar(ent,'hw-av')}${esc(firstWord(ent.n))}</span>`).join('')+
+                    (names.length>4?'+'+(names.length-4):'')+'</button>';
+            }).join('')
             + `<small class='hw-ed-note'>Фишка открывает персонажа, счётчик показывает список. Нажми на помещение, чтобы изменить описание и чары его раздела.</small>`;
     };
 
@@ -20652,7 +20800,7 @@ function diagnosticDialog(){
 
 function updateLast() {
     const idx = lastNarrIdx();
-    if (idx > 0) return queueUpdate(() => doUpdate(idx));
+    if (idx > 0) return scheduleTurn(idx,true)||updating||Promise.resolve();
     toast('info', 'Нет ответа рассказчика, по которому можно пересчитать карточки');
     return Promise.resolve();
 }
@@ -22386,7 +22534,7 @@ function registerCommands() {
 
 // ---------- события ----------
 const pendingTurns=new WeakMap();
-function scheduleTurn(idx) {
+function scheduleTurn(idx,force=false) {
     const c=C(), msg=c.chat[idx];
     if (!msg) return;
     const sig=messageHash(msg), sid=Number(msg.swipe_id)||0;
@@ -22395,7 +22543,7 @@ function scheduleTurn(idx) {
     pendingTurns.set(msg,key);
     return queueUpdate(()=>{
         if (c.chat[idx]===msg && messageHash(msg)===sig && (Number(msg.swipe_id)||0)===sid &&
-            !(msg.extra?.hw_state && sourceMatches(msg,msg.extra.hw_src))) return doUpdate(idx);
+            (force||pendingWrite(msg)||!(msg.extra?.hw_state && sourceMatches(msg,msg.extra.hw_src)))) return doUpdate(idx);
     }).finally(()=>{if (pendingTurns.get(msg)===key) pendingTurns.delete(msg);});
 }
 function onCharMessage(id, type) {
@@ -22412,7 +22560,7 @@ function onCharMessage(id, type) {
         const warns = checkCanonContradictions(prevSt, stripNarr(m.mes || ''), { getCharLocationInfo, getItemHolders, strictPowers: cfg().strictPowers, antiParanoia: cfg().antiParanoia, hasPowerTrigger, lastUserText: lastU });
         lastCanonWarnings = { mesId: id, list: warns };
     }
-    if (cfg().autoUpdate && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && type !== 'first_message' && !(m.extra?.hw_state && sourceMatches(m,m.extra.hw_src))) {
+    if (cfg().autoUpdate && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && type !== 'first_message' && (pendingWrite(m)||!(m.extra?.hw_state && sourceMatches(m,m.extra.hw_src)))) {
         scheduleTurn(id);
     } else refreshSoon();
     if (cfg().fallbackOpts && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && !/<options>/i.test(m.mes || '')) {
@@ -22565,6 +22713,12 @@ function onClick(ev) {
         case 'time': editTime(); break;
         case 'update': updateLast(); break;
         case 'turn-diagnostic': diagnosticDialog(); break;
+        case 'retry-save': {
+            const item=pendingWrite(C().chat?.[lastNarrIdx()]);
+            if(item)return queueUpdate(()=>item.retry());
+            else refreshAll();
+            break;
+        }
         case 'retry-update': lastError = ''; updateLast(); break;
         case 'undo-diff': undoDiffDialog(); break;
         case 'world-search': worldSearchDialog(); break;
@@ -22615,7 +22769,8 @@ function onClick(ev) {
         case 'st-del': { ev.stopPropagation(); const sti = Number(t.dataset.sti); if (entName && Number.isFinite(sti)) mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e || !Array.isArray(e.statuses)) return false; e.statuses.splice(sti, 1); }); break; }
         case 'outfit-save': outfitSaveDialog(entName); break;
         case 'outfit-use': { const oi = Number(t.dataset.oi); if (entName && Number.isFinite(oi)) applyCharacterOutfit(entName, oi); break; }
-        case 'voice-in': toggleVoiceInput({ onText: (txt) => { const ta = document.getElementById('send_textarea'); if (ta) { ta.value = (ta.value ? ta.value + ' ' : '') + txt; ta.dispatchEvent(new Event('input', { bubbles: true })); ta.focus(); } }, onStateChange: () => renderOptions(), onError: (m) => toast('warning', m) }); break;
+        case "voice-in": return dictate();
+        case "voice-mode": return voiceDialog();
         case 'saves': savesDialog(); break;
         case 'notes': playerNotesDialog(); break;
         case 'macros': macrosDialog(); break;
@@ -22749,7 +22904,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.9</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.10</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22769,7 +22924,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.9</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.10</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -23733,7 +23888,7 @@ function bindEvents() {
     const on = (name, fn) => { const key=eventTypes?.[name] ?? event_types?.[name]; if (key) eventSource.on(key, fn); };
     on('WORLDINFO_UPDATED',()=>{_mbPromptCache.at=0;});
     on('WORLDINFO_SETTINGS_UPDATED',()=>{_mbPromptCache.at=0;});
-    on('CHAT_CHANGED', () => { cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
+    on('CHAT_CHANGED', () => { cancelVoiceInput(); cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
         for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     on('CHAT_COMPLETION_SETTINGS_READY', data => {
@@ -23795,6 +23950,7 @@ function bindEvents() {
     on('CONNECTION_PROFILE_LOADED', refreshSoon);
     on('GENERATION_STARTED', (type, _opts, dryRun) => {
         if (dryRun || type === 'quiet') return;
+        cancelVoiceInput();
         generating = true;
         renderLeftOnly();
         renderOptions();
@@ -23854,6 +24010,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.9 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.10 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
