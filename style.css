@@ -5325,3 +5325,24 @@ body.hw-on #hw-left > * {
 
 .hw-fx-top:has(.hw-fx-site) {flex-wrap:wrap;}
 .hw-fx-who.hw-fx-site {white-space:normal;overflow-wrap:break-word;max-width:100%;min-width:0;}
+
+/* HW 26.0.9. Состав локации и персональная настройка из карточки. */
+.hw-loc-head-occ,.hw-who-strip {align-items:center;}
+#hw-right .hw-people-count,.hw-custody-controls button {
+    display:inline-flex;align-items:center;justify-content:center;min-height:26px;
+    background:#e6b95c1a;border:1px solid #e6b95c66;color:#ffe4a9;cursor:pointer;
+    border-radius:8px;font:600 12px/1.35 system-ui,sans-serif;padding:4px 8px;white-space:normal;
+}
+#hw-right .hw-people-count {min-width:36px;border-radius:20px;line-height:1;font-variant-numeric:tabular-nums;}
+#hw-right .hw-people-count:hover,.hw-custody-controls button:hover {background:#e6b95c38;border-color:#e6b95cbf;}
+.hw-loc-occ-cnt[data-act] {cursor:pointer;padding:3px 6px;}
+.hw-loc-occ-cnt[data-act]:hover {box-shadow:0 0 0 1px currentColor;}
+.hw-loc-occ-cnt[data-act]:focus-visible,.hw-people-count:focus-visible,.hw-svg-tok:focus-visible circle {outline:2px solid #8adfff;outline-offset:2px;}
+.hw-custody-controls {display:flex;flex-wrap:wrap;gap:6px;margin:0 0 8px;}
+.hw-custody-controls [data-act="cell-release"] {color:#ffd3c7;border-color:#cf746c99;background:#b33d3d33;}
+.hw-place-picker input[data-custody-since] {width:100%;margin:0;box-sizing:border-box;min-width:0;}
+.hw-people-popup {grid-auto-rows:max-content;align-content:start;padding:0 5px 5px;}
+.hw-people-popup > input[type="search"] {position:sticky;top:0;background:#211e20;color:#fff;z-index:1;box-sizing:border-box;width:100%;margin:0;}
+.hw-people-popup [hidden] {display:none!important;}
+.hw-people-popup small {line-height:1.35;margin-top:3px;}
+.hw-people-popup .hw-custody-icon {margin-right:5px;}
