@@ -74,7 +74,7 @@ function guarded(action,signal) {
             .then(resolve,reject).finally(()=>signal.removeEventListener('abort',onAbort));
     });
 }
-export async function requestTech(c,{id,messages,limit,temperature,controller,parse,valid,compact,fallback,probe=false,timeoutMs=120000}) {
+export async function requestTech(c,{id,messages,limit,temperature,controller,parse,valid,compact,fallback,measure,probe=false,timeoutMs=120000}) {
     const {signal}=controller;
     const service=c.ConnectionManagerRequestService;
     const profiles=c.extensionSettings?.connectionManager?.profiles;
@@ -89,9 +89,10 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
             throw failure('missing','Сохранённый профиль отсутствует. Обнови список и выбери профиль');
         for(let attempt=0;attempt<2;attempt++){
             check();
+            let note;
             try{
                 const input=messages.map(m=>({...m}));
-                const r=await guarded(()=>{check();return id
+                const r=await guarded(()=>{check();note=measure?.(input,attempt);return id
                     ?service.sendRequest(id,input,limit,{stream:false,extractData:extract,includePreset:false,includeInstruct:false,signal},temperature==null?{}:{temperature})
                     :c.generateRaw({prompt:input,responseLength:limit,signal});},signal);
                 check();
@@ -109,16 +110,19 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                     }catch{}
                     check();
                 }
+                note?.('ответ',null,response?.usage||response?.data?.usage||response?.usageMetadata);
                 const text=readTechResponse(response);
+                note?.('ответ',text);
                 if(!parse)return text;
-                try{return parse(text);}
+                try{const parsed=parse(text);note?.('готово');return parsed;}
                 catch(err){
                     const reason=err?.turnIssue||'не удалось разобрать изменения';
                     throw failure('json',(alternate?'Резервный учёт (строки/JSON) — ':'JSON учёта — ')+reason+' (ответ '+text.length+' симв.). Изменения не применены.');
                 }
             }catch(err){
-                check();
                 const e=explain(err);
+                note?.(e.kind);
+                check();
                 if(attempt || probe)throw e;
                 if(e.kind==='limit'&&compact){
                     messages=compact();
@@ -137,6 +141,7 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                 }else if(e.kind==='temperature'&&id)temperature=null;
                 else if(['empty','transient','rate'].includes(e.kind)){
                     if(e.kind==='empty')extract=false;
+                    if(compact&&messages.reduce((n,m)=>n+m.content.length,0)>42000)messages=compact();
                     await guarded(()=>new Promise(r=>setTimeout(r,e.kind==='rate'?2300:e.kind==='empty'?350:900)),signal);
                 }else throw e;
             }

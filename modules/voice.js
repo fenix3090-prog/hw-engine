@@ -1,6 +1,45 @@
 // Распознавание в браузере или по явному выбору на том же сервере SillyTavern.
 // Звук и результат не записываются в журнал и не запускают генерацию.
-let active=null;
+let active=null,worker=null,workerTimer;
+function unload(){
+    clearTimeout(workerTimer);
+    worker?.terminate();
+    worker=null;
+}
+export function localVoiceReady(){
+    return canRecordVoice()&&typeof globalThis.Worker==='function';
+}
+function recognizeLocal(s,pcm){
+    if(!localVoiceReady())return fail(s,'Браузер не поддерживает локальный режим. Поставь курсор в поле сообщения и нажми Win + H.',true);
+    phase(s,'loading',300000);
+    const broken=()=>{
+        if(s===active)fail(s,'Браузер не смог запустить Whisper или загрузить файлы модели. Проверь доступ к jsDelivr и Hugging Face или выбери диктовку Windows.',true);
+    };
+    try{
+        clearTimeout(workerTimer);
+        worker??=new globalThis.Worker(new URL('./dictation-worker.js',import.meta.url),{type:'module',name:'hw-whisper'});
+        s.localWorker=worker;
+        worker.onerror=ev=>{ev.preventDefault?.();broken();};
+        worker.onmessageerror=broken;
+        worker.onmessage=({data})=>{
+            if(s!==active)return;
+            if(data?.error)return broken();
+            if(data?.running)return phase(s,'recognizing',180000);
+            if(data?.loading!=null){
+                const step=10*Math.floor(data.loading/10);
+                if(step!==s.progress){s.progress=step;s.onStateChange?.(true);}
+                return;
+            }
+            s.localWorker=null;
+            worker.onmessage=null;worker.onerror=null;worker.onmessageerror=null;
+            workerTimer=setTimeout(unload,90000);
+            workerTimer.unref?.();
+            result(s,data?.text);
+        };
+        worker.postMessage(pcm,[pcm.buffer]);
+    }catch{broken();}
+}
+export function voiceProgress(){return active?.progress;}
 const browser=()=>globalThis.window?.SpeechRecognition||globalThis.window?.webkitSpeechRecognition;
 const audioSystem=()=>globalThis.window?.AudioContext||globalThis.window?.webkitAudioContext;
 const devices=()=>globalThis.navigator?.mediaDevices;
@@ -19,6 +58,7 @@ function releaseMic(s){
 function finish(s){
     if(s!==active)return false;
     active=null;
+    if(s.localWorker)unload();
     clearTimeout(s.timeout);
     releaseMic(s);
     s.controller.abort();
@@ -28,9 +68,9 @@ function finish(s){
     return true;
 }
 export function cancelVoiceInput(){if(active)finish(active);}
-function fail(s,msg,offer=false){
+function fail(s,msg,offer=false,pcm){
     if(!finish(s)||s.valid?.()===false)return;
-    if(offer&&s.onFallback)s.onFallback(msg);
+    if(offer&&s.onFallback)s.onFallback(msg,pcm);
     else s.onError?.(msg);
 }
 function result(s,raw){
@@ -41,7 +81,7 @@ function result(s,raw){
 function phase(s,name,ms){
     s.phase=name;
     clearTimeout(s.timeout);
-    s.timeout=setTimeout(()=>fail(s,name==='recognizing'?'Whisper не ответил за три минуты. Проверь сервер SillyTavern и загрузку модели.':'Время ожидания микрофона истекло. Попробуй ещё раз.'),ms);
+    s.timeout=setTimeout(()=>fail(s,name==='loading'||name==='recognizing'&&s.mode==='device'?'Время ожидания локальной модели истекло. Попробуй диктовку Windows.':name==='recognizing'?'Whisper не ответил за три минуты. Проверь сервер SillyTavern и загрузку модели.':'Время ожидания микрофона истекло. Попробуй ещё раз.'),ms);
     s.onStateChange?.(true);
 }
 const permission='Браузер не разрешил доступ к микрофону. Проверь разрешение для этой страницы и открывай её через HTTPS или localhost.';
@@ -71,7 +111,7 @@ function startBrowser(s){
     }catch{fail(s,'Браузер не запустил распознавание речи.',true);}
 }
 // Моно PCM16, 16 кГц. Передаём WAV в том же формате, что и клиент ST.
-export function voiceWav(buffer){
+export function voiceWav(buffer,floatOnly=false){
     const channels=Array.from({length:buffer.numberOfChannels},(_,i)=>buffer.getChannelData(i));
     const rate=16000,ratio=buffer.sampleRate/rate;
     const count=Math.floor(buffer.length/ratio);
@@ -92,6 +132,7 @@ export function voiceWav(buffer){
         view.setInt16(44+2*i,Math.round(sample*32767),true);
     }
     if(loud<100)return '';
+    if(floatOnly)return Float32Array.from({length:count},(_,i)=>view.getInt16(44+2*i,true)/32768);
     let str='';
     for(let i=0;i<bytes.length;i+=8192)str+=String.fromCharCode(...bytes.subarray(i,i+8192));
     return 'data:audio/wav;base64,'+btoa(str);
@@ -101,23 +142,29 @@ async function transcribe(s,chunks){
     releaseMic(s);
     if(s.valid?.()===false)return finish(s);
     phase(s,'recognizing',180000);
-    let audio;
+    let audio,buffer;
     try{
         const file=new Blob(chunks,{type:s.recorder.mimeType});
         if(!file.size)return fail(s,errors['no-speech']);
-        audio=voiceWav(await s.audio.decodeAudioData(await file.arrayBuffer()));
+        buffer=await s.audio.decodeAudioData(await file.arrayBuffer());
+        audio=voiceWav(buffer,s.mode==='device');
     }catch{return fail(s,'Не удалось прочитать запись в этом браузере. Попробуй другую программу или системную диктовку.');}
     if(active!==s)return;
     if(!audio)return fail(s,errors['no-speech']);
     if(s.valid?.()===false)return finish(s);
     try{
+        if(s.mode==='device')return recognizeLocal(s,audio);
         const response=await fetch('/api/speech/recognize',{method:'POST',headers:s.headers(),redirect:'error',
             body:JSON.stringify({audio,lang:s.lang.split('-')[0],model:'Xenova/whisper-base'}),signal:s.controller.signal});
         if(!response.ok){
+            if([502,503,504].includes(response.status)){
+                const msg='Whisper · HTTP '+response.status+'. Сервер распознавания не ответил через шлюз. Можно обработать эту запись на компьютере, не отправляя её повторно.';
+                return fail(s,msg,true,localVoiceReady()?voiceWav(buffer,true):undefined);
+            }
             const hint=response.status===404?'На сервере SillyTavern нет маршрута распознавания речи.':
                 [401,403].includes(response.status)?'Обнови страницу SillyTavern и проверь доступ к серверу.':
                 'Проверь журнал SillyTavern и загрузку модели Whisper.';
-            return fail(s,'Whisper · HTTP '+response.status+'. '+hint);
+            return fail(s,'Whisper · HTTP '+response.status+'. '+hint,true);
         }
         const data=await response.json().catch(()=>null);
         if(typeof data?.text!=='string')return fail(s,'Сервер SillyTavern не вернул текст распознавания.');
@@ -125,7 +172,7 @@ async function transcribe(s,chunks){
     }catch{fail(s,'Не удалось связаться с сервером SillyTavern для распознавания речи. Проверь соединение.');}
 }
 async function startServer(s){
-    if(!canRecordVoice()||typeof s.headers!=='function')return fail(s,'Запись недоступна. Для неё нужен браузер с доступом к микрофону по HTTPS или localhost и поддержка Whisper в SillyTavern.');
+    if(!canRecordVoice()||s.mode!=='device'&&typeof s.headers!=='function')return fail(s,'Запись недоступна. Для неё нужен браузер с доступом к микрофону по HTTPS или localhost и поддержка Whisper в SillyTavern.');
     phase(s,'opening',45000);
     try{
         const Audio=audioSystem();
@@ -154,7 +201,8 @@ function stop(s){
 export function toggleVoiceInput(options={}){
     if(active)return stop(active);
     const s=active={lang:'ru-RU',...options,controller:new AbortController()};
-    return s.mode==='whisper'?startServer(s):startBrowser(s);
+    if(s.mode==='device'&&s.recording instanceof Float32Array)return recognizeLocal(s,s.recording);
+    return ['device','whisper'].includes(s.mode)?startServer(s):startBrowser(s);
 }
 
 let _speakingId = null;

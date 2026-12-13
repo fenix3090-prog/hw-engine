@@ -5,7 +5,7 @@ const types=[
     ['mind','Триггер','триггер'],['mind','Запрет','запрет'],['mind','Приказ','приказ'],
     ['ether','Руна','рун[аы]'],['ether','Печать','печат(?:ь|и)'],
     ['ether','Зачарование','зачаровани[ея]'],['ether','Проклятие','прокляти[ея]'],
-    ['ether','Ритуал','ритуал'],['ether','Чары','чары|заклинани[ея]'],
+    ['ether','Ритуал','ритуал'],['ether','Чары','чары|заклинани[еяй]|spell'],
     ['life','Метка','метк[аи]'],['life','Био-свойство','био[- ]?свойство'],
     ['life','Эффект','эффект'],['matter','Свойство','свойство']
 ].map(([aspect,sub,pattern])=>({aspect,sub,re:new RegExp('^(?:'+pattern+')(?![\\p{L}\\p{N}])','iu')}));
@@ -26,18 +26,25 @@ function match(s){
 export function identifyEffect(e,force=false){
     if(!e||!e.n||e.p||(!force&&(e.groupLocked||e.templateLocked||e.posManual)))return null;
     if(!force&&!['Предметы','Characters','Установки','Записи','Гримуар','Эффекты','Руны','Печати','Заклинания','Внушения','Способности'].includes(e.g))return null;
-    const name=String(e.n).trim(), explicit=field(e,/^(тип|категория|вид|тип эффекта|подтип|sub)$/i);
+    const name=String(e.n).trim(), explicit=Object.entries(e.a||{}).filter(([k,v])=>/^(тип|категория|вид|тип эффекта|подтип|sub)$/i.test(k.trim())&&v).map(([,v])=>String(v).trim()).sort((a,b)=>Number(!!match(b))-Number(!!match(a)))[0]||'';
     const identity=field(e,/^(возраст|биография|родство|внешность|характер|здоровье)/i);
     if(!force&&e.g==='Characters'&&identity)return null;
     const desc=field(e,/^(?:описание и свойства|описание и возраст|описание|полное описание|краткое описание содержимого|название|суть|текст эффекта|full)$/i)
         .replace(/^(?:описание и свойства|описание)\s*:\s*/i,'');
-    const typed=match(explicit)||match(e.tpl),named=match(name);
+    const subtype=name.match(/\s*(?:\(|\[|(?:—|–|-|·)\s+)(?:магическое\s+)?(заклинание|чары|spell)\s*[\])]?\s*$/i);
+    const category=field(e,/^(тип заклинания|школа магии|формула заклинания|действие заклинания)$/i);
+    const heading=desc.replace(/^(?:тип|вид|категория)\s*:\s*/i,'').replace(/^(?:это\s+)?(?:(?:новое|постоянное|временное|активное|пассивное|мощное|бытовое|исцеляющее|лечебное|универсальное|боевое|сотвор[её]нное|авторское|магическое|защитное)\s+){0,3}/i,'');
+    const standalone=/^(?:заклинание|чары|spell)(?![\p{L}])/iu.test(heading)&&!/^(?:заклинание|чары)\s+(?:на|внутри|в)\s+(?:книге|свитке|кольце|амулете|медальоне|артефакте)/i.test(heading);
+    const affirm=!!subtype||!!category||standalone||/^(?:\[\s*)?заклинание\s*:/i.test(desc);
+    const named=match(name)|| (subtype?{...match('чары'),rest:clean(name.slice(0,subtype.index))}:null);
+    const typed=match(explicit)||match(e.tpl)||(affirm?match('чары'):null);
     const tag=desc.match(/^\s*\[([а-яё -]+)(?::|\])/i)?.[1];
     const found=named||typed||match(e.g)||match(tag);
     if(!found)return null;
     if(!force){
         // Предмет с нанесённой руной и сама руна имеют разные карточки.
         const magicSignal=additional.test([name,explicit,desc].join(' '));
+        if(found.sub==='Чары'&&(!named||subtype)&&(material.test(name)||/^(?:книга|фолиант|свиток|рукопись|гримуар|рецепт|письмо|записка|трактат|черт[её]ж|учебник|страниц[аы]|том|носитель)(?![а-яё])/i.test(name)))return null;
         if((!named&&material.test(name))||ordinary.test(name)||/^(?:механическ|физическ|материальн|техническ|алхимическ|печатн|промышленн)/i.test(explicit))return null;
         if(/^(?:установка\s+(?:для|по|из)|печать\s+(?:дома|рода|короля|лорда|гильдии)|руна\s+из\s+)/i.test(name)&&!magicSignal)return null;
         if(ordinary.test(desc.slice(0,120))&&!magicSignal&&!typed)return null;

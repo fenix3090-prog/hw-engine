@@ -31,7 +31,7 @@ export function otherBooks(c, wi, main) {
     const file=String(char?.avatar||'').replace(/\.[^.]+$/,'');
     const linked=Array.isArray(wi?.charLore) && file ? wi.charLore.find(x=>x?.name===file||x?.name===char.avatar)?.extraBooks : [];
     const auto=o.booksAuto===false ? [] : [...names(linked),...names(char?.data?.extensions?.extraBooks),
-        ...names(md.extraBooks), ...names(md.stmemorybooks?.extraBooks), ...names(md.memory_books?.extraBooks)];
+        ...names(md.extraBooks), ...names(md.STMemoryBooks?.extraBooks),...names(md.stmemorybooks?.extraBooks), ...names(md.memory_books?.extraBooks)];
     if (o.globalBooks && o.booksAuto!==false) auto.push(...names(wi?.globalSelect));
     return uniq([...names(o.books),...names(o.earlier), ...auto]).filter(n=>n!==main && !names(o.excludeBooks).includes(n));
 }
@@ -55,7 +55,7 @@ export function readChapters(data,book,{main=false,chat='',explicit=false}={}) {
     }
     return rows.sort((a,b)=>a.endMsg-b.endMsg);
 }
-export function createLibraryCache(ctx,fetchBook,mainName,settings=worldSettings) {
+export function createLibraryCache(ctx,fetchBook,mainName,settings=worldSettings,onMain=null) {
     const cache={entries:[],past:[],sources:[],failures:[],at:0,loading:null};
     const identity=c=>{
         const o=c.chatMetadata?.hw_play||{};
@@ -76,11 +76,13 @@ export function createLibraryCache(ctx,fetchBook,mainName,settings=worldSettings
             if(!current() || cache.loading!==task) return [];
             const sources=otherBooks(c,wi,book), work=book?[book,...sources]:sources.slice();
             const groups=new Map(), failures=[];
+            let mainData=null;
             async function worker() {
                 while(work.length && current() && cache.loading===task) {
                     const name=work.shift();
                     try {
                         const data=await fetchBook(name);
+                        if(name===book)mainData=data;
                         groups.set(name,readChapters(data,name,{main:name===book,chat:chatId,explicit:names(md?.hw_play?.books).includes(name)}));
                     } catch { failures.push(name); }
                 }
@@ -95,6 +97,7 @@ export function createLibraryCache(ctx,fetchBook,mainName,settings=worldSettings
             });
             Object.assign(cache,{at:Date.now(),entries,past,sources,failures,postings:null,earlier:names(md?.hw_play?.earlier)});
             void buildSearch(past).then(index=>{if(cache.past===past)cache.postings=index;}).catch(()=>{});
+            if(mainData&&onMain)onMain(c,book,mainData);
             return entries;
         }).finally(()=>{ if(cache.loading===task)cache.loading=null; });
         cache.loading=task;

@@ -1,0 +1,117 @@
+import {estimateTokens,esc} from './utils.js';
+import {hashArchiveText} from './archive-v3.js';
+
+const baseSystem='Ты ведёшь учёт RPG. Единственный ответ — JSON фактических изменений. Не пиши рассуждения, пустые секции, старые значения и правила. Не откатывай постоянные свойства. Время строго вперёд или стоит (стоп-кадр, 0 минут). Диалог 1–3 мин, быт до 10, явный пропуск по тексту. Создавай именные сущности со всеми известными полями шаблона, без массовки. В log только имена, факты, обещания и последствия либо "". Контролируй точные сроки, договорённости и «Активные таймеры» без дублей.';
+const common=[
+    'Состояние и место NPC — Возбуждение, Страх, Стыд, Покорность, Дурман, при необходимости Гнев/Боль. Обычно X/7 (0 покой, 1–2 фон, 3–4 явно, 5–6 сильно, 7 предел), X/10 только при подтверждённом сверхпределе. Спокойные нули опусти, кроме возбуждения в близких сценах.',
+    'Сверяй Мир / Время, адреса, слои одежды, опыт и партнёров, зависимости, сроки [ВРЕМЕННО] и [ЗАКЛАДКА]. Утром обновляй раны, задания с дня 4, цикл (1–5, 11–17 риск, у зверолюдок выше фон), беременность X/10 с отцом и стадиями 1–3, 4–6, 7–9, на 10 роды, запись обоим родителям и 3 дня восстановления до исцеления.',
+    'Репутация и молва только словами (Имя в народе | Отношение кругов | Свежая молва). Реакции индивидуальны, только на доступные улики и сведения.'
+];
+export function trackerHeader(s,notes,routine,scene=''){
+    const original=hashArchiveText(JSON.stringify(s.tracker_system))==='18mn5yc_1ditco9';
+    const stock=hashArchiveText(JSON.stringify(s.tracker_notes))==='hsy6y5_1x4qstq';
+    // Не сокращаем пользовательскую редакцию.
+    const guidance=!stock?s.tracker_notes:routine?common:common.concat(notes.filter((n,i)=>
+        i===3 || i===1&&/сознани|внуш|заклад|приказ|мысл|установк|ментал|памят|подчин|телепат/i.test(scene) ||
+        i===2&&/плот[иь]|жизн|тело|телес|био|исцел|ожив|здоров|зачати|вылеч|регенер|ранен|трансформ|бессмерт/i.test(scene) ||
+        i===4&&/ошейник|табу|корон|реликви/i.test(scene)
+    ));
+    return (original?baseSystem:s.tracker_system)+'\n'+(guidance||[]).join('\n');
+}
+
+const marker='⟪часть⟫';
+const important=/состояние|место|локация|адрес|таймер|срок|статус|положение|здоровье|деньги|время|прогресс/i;
+const relevance=(field,q)=>field.toLowerCase().split(/[^а-яёa-z]+/).some(w=>w.length>=5&&q.includes(w.slice(0,5)));
+const key=s=>String(s).trim().toLowerCase();
+function excerpt(v,n){
+    const simple=v.replace(/\s*\|\|[^\]\n]+(?=\])/g,'');
+    if(simple.length<=n)return marker+' '+simple;
+    const a=Math.floor(n*.53),b=n-a;
+    const first=simple.slice(0,a).replace(/\[[^\]]*$/,'').replace(/[\uD800-\uDBFF]$/,'');
+    const last=simple.slice(-b).replace(/^[^\[]*?\]/,'').replace(/^[\uDC00-\uDFFF]/,'');
+    return first+marker+last;
+}
+export function cardPlan(requested,tight,scene){
+    const cap=Math.min(tight?2900:Infinity, [3500,6500,11000].includes(+requested)?+requested:6500);
+    const rules=new Map(), partial=new WeakMap(), rows=[], query=String(scene).toLowerCase();
+    let reduced=0;
+    return {
+        partial,
+        field(ent,a,v){
+            const priority=(important.test(a.name)?9:0)+(relevance(a.name,query)?6:0)+
+                (ent.p?2:0)+(v.length<280?3:0)+(/^[А-ЯЁ][а-яё]{2,}/.test(ent.n)&&query.includes(ent.n.split(' ')[0].toLowerCase())?3:0);
+            const row={ent,a,v,priority,cost:estimateTokens(v)};
+            rows.push(row);
+            return ()=>'- '+a.name+': '+row.v;
+        },
+        rules(ent,hints){
+            if(!hints.length)return;
+            const id=hints.join(' | ');
+            if(!rules.has(id))rules.set(id,[]);
+            rules.get(id).push(ent.n);
+        },
+        render(blocks,lines=false){
+            const ruleText=Array.from(rules,([text,names])=>'Правила полей · '+names.join(', ')+' — '+text).join('\n');
+            const base=estimateTokens(ruleText)+rows.reduce((n,x)=>n+estimateTokens(x.a.name)+2,0);
+            let budget=cap-base;
+            for(const r of rows){
+                r.floor=Math.min(r.cost,r.priority>=9?105:r.priority>=5?60:26);
+                budget-=r.floor;
+            }
+            rows.sort((a,b)=>b.priority-a.priority||a.cost-b.cost);
+            for(const r of rows){
+                const extra=Math.min(Math.max(0,budget),r.cost-r.floor,Math.max(0,(r.priority>=8?1300:690)-r.floor));
+                budget-=extra;
+                if(r.cost<=r.floor+extra||r.a.meta?.type==='number')continue;
+                r.v=excerpt(r.v,Math.max(8,Math.floor((r.floor+extra-3)*3.1)));
+                if(!partial.has(r.ent))partial.set(r.ent,new Set());
+                partial.get(r.ent).add(key(r.a.name));
+                reduced++;
+            }
+            const list=blocks.map(fn=>fn()).join('\n\n');
+            return [ruleText,list,reduced&&lines?'В строке SET для поля '+marker+' укажи только новый факт. Не копируй маркер.':reduced?'Поле '+marker+' показано частично. Не переписывай его целиком. Для нового факта используй {"append":"только добавка"}, для точечной правки {"replace":["точная уникальная старая фраза","новая фраза"]}. Не копируй маркер.':''].filter(Boolean).join('\n');
+        },
+        get reduced(){return reduced;}
+    };
+}
+// Обрезанное представление живёт лишь до ответа модели. Правка применяется к оригиналу.
+export function protectedValue(partial,ent,field,value){
+    const limited=partial?.get(ent)?.has(key(field));
+    if(!limited&&!Array.isArray(value?.replace))return value;
+    const previous=String(ent.a[field]??'');
+    if(!previous)return Array.isArray(value?.replace)?previous:value;
+    if(Array.isArray(value?.replace)){
+        const [from,to]=value.replace;
+        if(typeof from!=='string'||typeof to!=='string'||from.trim().length<3||from.includes(marker)||to.includes(marker))return previous;
+        const pos=previous.indexOf(from);
+        if(pos<0||previous.lastIndexOf(from)!==pos)return previous;
+        const before=previous.slice(0,pos);
+        if(before.lastIndexOf('[')>before.lastIndexOf(']')||from.includes('[')||from.includes(']'))return previous;
+        return before+to+previous.slice(pos+from.length);
+    }
+    if(typeof value==='string'&&value.startsWith(previous))return value.includes(marker)?previous:value;
+    const add=typeof value==='string'?value:value?.append;
+    const parts=[add].flat().filter(t=>typeof t==='string'&&t.trim()&&!t.includes(marker)&&!previous.includes(t.trim()));
+    return parts.length?{append:parts}:previous;
+}
+export function usageNumbers(row,usage){
+    if(!usage||typeof usage!=='object')return;
+    const input=usage.prompt_tokens??usage.input_tokens??usage.promptTokenCount;
+    const output=usage.completion_tokens??usage.output_tokens??usage.candidatesTokenCount;
+    const cached=usage.prompt_tokens_details?.cached_tokens??usage.input_tokens_details?.cached_tokens??usage.prompt_cache_hit_tokens??usage.cachedContentTokenCount;
+    if(Number.isSafeInteger(input)&&input>0)row.billedInput=input;
+    if(Number.isSafeInteger(output)&&output>=0)row.billedOutput=output;
+    if(Number.isSafeInteger(cached)&&cached>0&&cached<=input)row.cached=cached;
+}
+const names={stop:'Отмена',transient:'Сбой сети',json:'Ошибка JSON',limit:'Контекст',rate:'Частота',quota:'Квота',temperature:'Температура',truncated:'Обрезан',empty:'Пустой ответ',auth:'Доступ',profile:'Профиль',other:'Сбой'};
+export function usageHtml(log){
+    if(!log.length)return '<p>Здесь появятся запросы к технической модели из HW Engine в этом чате после обновления.</p>';
+    const total=log.reduce((n,r)=>n+(r.billedInput??r.input),0),approx=log.some(x=>x.billedInput==null);
+    const display=x=>'<tr><td>'+esc(x.time)+'</td><td>'+esc(x.name)+(x.attempt?' · повтор':'')+'</td><td>'+
+        (x.billedInput??'~'+x.input)+' → '+(x.billedOutput??(x.output==null?'—':'~'+x.output))+
+        (x.cached?'<br><small>из кэша '+x.cached+'</small>':'')+'</td><td>'+esc(names[x.result]||x.result)+'</td></tr>';
+    return '<details open><summary>Техническая модель · последние попытки ('+log.length+') · '+(approx?'~':'')+total+' входных токенов</summary>'+
+        '<div style="overflow:auto"><table style="width:100%"><tr><th>Время</th><th>Задача</th><th>Вход → выход</th><th>Итог</th></tr>'+
+        log.map(display).join('')+
+        '</table></div><small>Числа без ~ получены из ответа API. С ~ приведена оценка HW по тексту без скрытых рассуждений и дополнений сервера. Здесь только запросы HW за текущий чат, включая неудачные попытки. Журнал очищается при смене чата.</small></details>';
+}

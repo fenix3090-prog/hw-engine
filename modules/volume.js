@@ -1,3 +1,4 @@
+import {bookMetaKey,mainBook} from './book-progress.js';
 import {capturePlaces,verifyPlaces,keepPlaceTags,mergePlaceCatalog} from './place-effects.js';
 import {calendarDay,sceneIndex,sceneTime} from './chronology.js';
 // HW Engine v20.6 — Перенос мира в «Том 2» (с метаданными SillyTavern/расширений) и Оптимизатор веса чата
@@ -16,7 +17,7 @@ const SKIP_EXT_META_KEYS = new Set([
 
 export function collectExternalMetaKeys(chatMetadata) {
     if (!chatMetadata || typeof chatMetadata !== 'object') return [];
-    return Object.keys(chatMetadata).filter(k => !SKIP_EXT_META_KEYS.has(k) && chatMetadata[k] !== undefined && chatMetadata[k] !== null);
+    return Object.keys(chatMetadata).filter(k => !SKIP_EXT_META_KEYS.has(k)&&!bookMetaKey(k) && chatMetadata[k] !== undefined && chatMetadata[k] !== null);
 }
 
 export function detachArchiveForTransfer(entries, volTag = '') {
@@ -75,7 +76,10 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
             if (md[k] !== undefined) stMeta[k] = clone(md[k]);
         }
     }
-    if (opts.keepWorldInfo !== false && md.world_info !== undefined) {
+    const previousBook=Object.keys(md).some(bookMetaKey)?mainBook(md):'';
+    const play=clone(md.hw_play||{});
+    if(previousBook)play.earlier=[...new Set([...(Array.isArray(play.earlier)?play.earlier:[]),previousBook])];
+    if (opts.keepWorldInfo !== false && md.world_info !== undefined && md.world_info!==previousBook) {
         stMeta.world_info = clone(md.world_info);
     }
     if (opts.keepSummarize !== false) {
@@ -100,7 +104,7 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
         hw: {
             hw_volume:vol+1,
             placeEffects:places,
-            hw_play:clone(md.hw_play||{}),
+            hw_play:play,
             hw_story_gz:historyGz||undefined,hw_story:historyGz?undefined:history,
             gzState: stGz || undefined,
             state: stGz ? undefined : cleanSt,
@@ -184,18 +188,25 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
     else { md.hw_arc = detached; delete md.hw_arc_gz; }
 
+    // В ранних экспортах попадал STMemoryBooks, включая привязку и счётчик старого чата.
+    const oldKeys=Object.keys(pkg.extraExt||{}).filter(bookMetaKey);
+    const oldBook=oldKeys.length?mainBook({...pkg.extraExt,world_info:pkg.stMeta?.world_info}):'';
+    if(oldBook&&oldBook!==mainBook(md)){
+        const play=md.hw_play??={};
+        play.earlier=[...new Set([...(Array.isArray(play.earlier)?play.earlier:[]),oldBook])];
+    }
     let restoredExtCount = 0;
     if (opts.applyStMeta !== false && pkg.stMeta && typeof pkg.stMeta === 'object') {
         for (const [k, v] of Object.entries(pkg.stMeta)) {
             if(!['world_info','memory','summary','note_prompt','note_interval','note_position','note_depth','note_role'].includes(k))continue;
-            if(k==='world_info' && md.world_info && md.world_info!==v)continue;
+            if(k==='world_info' && (oldBook===v||mainBook(md)&&mainBook(md)!==v||md.hw_play?.earlier?.includes?.(v)))continue;
             md[k] = clone(v);
             restoredExtCount++;
         }
     }
     if (opts.applyOtherExt !== false && pkg.extraExt && typeof pkg.extraExt === 'object') {
         for (const [k, v] of Object.entries(pkg.extraExt)) {
-            if (!SKIP_EXT_META_KEYS.has(k)) {
+            if (!SKIP_EXT_META_KEYS.has(k)&&!bookMetaKey(k)) {
                 md[k] = clone(v);
                 restoredExtCount++;
             }
@@ -238,8 +249,10 @@ export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadData
     const chat = ctx?.chat || [];
     const md = ctx?.chatMetadata || {};
     await hydrateArchiveAsync(md);
-    const sizeOf = (o) => { try { return JSON.stringify(o || {}).length; } catch (_) { return 0; } };
-    const beforeBytes = sizeOf(chat) + sizeOf(md);
+    // Считаем UTF-8 по сообщениям. Для большого чата не нужна вторая полная копия.
+    const sizeOf = o => { try { return new Blob([JSON.stringify(o)]).size; } catch (_) { return 0; } };
+    const chatSize=()=>chat.reduce((n,m)=>n+sizeOf(m??null),2+Math.max(0,chat.length-1));
+    const beforeBytes = chatSize() + sizeOf(md);
 
     let prunedStates = 0, prunedSwipes = 0, compressedItems = 0;
 
@@ -336,7 +349,7 @@ export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadData
     }
 
     await hydrateArchiveAsync(md);
-    const afterBytes = sizeOf(chat) + sizeOf(md);
+    const afterBytes = chatSize() + sizeOf(md);
     return {
         beforeKb: Math.round(beforeBytes / 1024),
         afterKb: Math.round(afterBytes / 1024),
