@@ -1,3 +1,4 @@
+import {recordLabel,timeKey,calendarDay,requestedDay,shortWhen} from './chronology.js';
 // HW Engine v20.5 — Многослойная память для длинных кампаний (1000+ ходов):
 // личная память NPC со свидетелями, несгораемые якоря, дневные дайджесты без двойного сжатия, Канон мира, Recall v2 и gzip-архив.
 import { esc, firstWord, shortEntityLabel, stem, clamp } from './utils.js';
@@ -32,7 +33,7 @@ export function addNpcMemory(ent, entry) {
     const txt = String(entry.s).trim();
     if (!txt) return;
     const key = memoryKey(txt);
-    const same = ent.mem.find(m => memoryKey(m?.s) === key);
+    const same = ent.mem.find(m => timeKey(m)===timeKey(entry) && memoryKey(m?.s) === key);
     if (same) {
         if (entry.pin) same.pin = true;
         if (entry.sourceHash && same.sourceHash) {
@@ -62,7 +63,8 @@ export function addAnchor(st, entry) {
     const txt = String(entry?.s || '').trim();
     if (!txt) return;
     const key = memoryKey(txt);
-    const same = st.anchors.find(a=>memoryKey(a?.s)===key);
+    const day=timeKey({t:entry.t||st.time});
+    const same = st.anchors.find(a=>timeKey(a)===day && memoryKey(a?.s)===key);
     if (same) {
         if (entry.sourceHash && same.sourceHash) Object.assign(same,{sourceId:entry.id,chatIdx:entry.chatIdx,sourceHash:entry.sourceHash,...(entry.userHash?{userHash:entry.userHash,userIdx:entry.userIdx}:{})});
         return;
@@ -180,18 +182,23 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     return createdEntry;
 }
 
-export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub, query = '', level = 0, recent = [], active = ()=>true, acceptFact = ()=>true }) {
+export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub, query = '', level = 0, recent = [], active = ()=>true, acceptFact = ()=>true, learnedAt, focusDate }) {
     const score = sceneScorer(query);
 
     const blocks = [];
+    const key=x=>timeKey(x)+'|'+memoryKey(x.s);
+    const target=focusDate===undefined?requestedDay(query,st.time):focusDate;
     for (const e of fullEnts || []) {
         if (e.p || !['Characters','Спутники и творения'].includes(e.g)) continue;
-        const represented = new Set(recent.filter(a=>a.who?.includes(e.n)).map(a=>memoryKey(a.s)));
+        const represented = new Set(recent.filter(a=>a.who?.includes(e.n)).map(key));
         const facts = relevantRows((Array.isArray(e.knows)?e.knows:[]).filter(x=>x && acceptFact(e,x)), [8,6,4,3][level], score, 2);
-        const pool = (Array.isArray(e.mem)?e.mem:[]).filter(m => m?.s && active(m) && !represented.has(memoryKey(m.s)));
+        const pool = (Array.isArray(e.mem)?e.mem:[]).filter(m => m?.s && active(m) && !represented.has(key(m)));
         const picked = relevantRows(pool, [6,5,4,3][level], m =>
-            (m.pin ? 10 : 0) + (Number(m.imp)||2) + score(m.s)*2, 1);
-        const lines = [...facts.map(f=>'✓ '+f), ...picked.map(m => '[' + stamp(m.t) + '] ' + m.s)];
+            (target!=null&&calendarDay(m.t)===target?20:0)+(m.pin ? 10 : 0) + (Number(m.imp)||2) + score(m.s)*2, 1);
+        const lines = [...facts.map(f=>{
+            const t=learnedAt?.(e,f);
+            return '✓ '+(calendarDay(t)!=null?'[узнал(а) '+shortWhen(st.time,t,f)+'] ':'')+f;
+        }),...picked.map(m=>'['+recordLabel(st.time,m.t,stamp,m.s)+'] '+m.s)];
         if (lines.length) blocks.push('• ' + e.n + ' — ' + lines.join(' | '));
     }
     return blocks.length ? sub('[ЛИЧНАЯ ПАМЯТЬ NPC. Каждый помнит свои эпизоды и подтверждённые факты ✓. Не разыгрывай их заново и не передавай другим.]\n'+blocks.join('\n')) : '';
@@ -217,14 +224,14 @@ export function lorePromptForNarrator(st, sceneText, { sub, limit = 12 }) {
         + matched.sort((a,b) => Number(!!b.always)-Number(!!a.always)).slice(0, limit).map(f => `• ${f.title}: ${f.text}`).join('\n'));
 }
 
-export function anchorsPromptForNarrator(st, { stamp, sub, query='', limit=15, active = ()=>true }) {
+export function anchorsPromptForNarrator(st, { stamp, sub, query='', limit=15, active = ()=>true, focusDate=requestedDay(query,st.time) }) {
     const anc = Array.isArray(st?.anchors) ? st.anchors.filter(active) : [];
     if (!anc.length) return '';
     const score = sceneScorer(query);
     const here = new Set((st.here || []).map(memoryKey));
-    const rows = relevantRows(anc, limit, a=>score(a.s)*2+(a.who?.some(n=>here.has(memoryKey(n)))?3:0));
+    const rows = relevantRows(anc, limit, a=>(focusDate!=null&&calendarDay(a.t)===focusDate?20:0)+score(a.s)*2+(a.who?.some(n=>here.has(memoryKey(n)))?3:0));
     return sub('[НЕСГОРАЕМЫЕ ЯКОРЯ ИСТОРИИ — ключевые клятвы, переломы и факты, которые помнят их участники]\n'
-        + rows.map(a => `★ ${stamp(a.t)}${a.who?.length ? ` (${a.who.map(shortEntityLabel).join(', ')})` : ''}: ${a.s}`).join('\n'));
+        + rows.map(a => `★ ${recordLabel(st.time,a.t,stamp,a.s)}${a.who?.length ? ` (${a.who.map(shortEntityLabel).join(', ')})` : ''}: ${a.s}`).join('\n'));
 }
 
 export function dayDigestsPrompt(st, { sub }) {
@@ -440,7 +447,7 @@ export function recallListV2(chatMetadata, list, st, { stripNarr, sub, wordsOf, 
     return out.sort((x, z) => (x.t < z.t ? -1 : x.t > z.t ? 1 : 0));
 }
 
-export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, logMax, logPack, sumMax, sumPack, SUM_SYS }) {
+export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, logMax, logPack, sumMax, sumPack, SUM_SYS, validTime }) {
     const arc = [];
     // Все запросы выполняются на черновике. При ошибке второго дня первый не пропадает.
     const dest = st;
@@ -451,7 +458,8 @@ export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp,
     const curDay = dayNo(st.time);
     const pack = async (text, title) => cleanText(await callTech(SUM_SYS, sub(`${title}\n${text}\n\nСожми строго по фактам: события, сдвиги отношений, полученные вещи/силы, обещания и незакрытые хвосты.`), 950, 0.2));
 
-    const oldDayLogs = (st.log || []).filter(x => dayNo(x.t) < curDay);
+    const dated=validTime||((t)=>t!=null&&String(t).trim()!=='');
+    const oldDayLogs = (st.log || []).filter(x => dated(x.t)&&dayNo(x.t) < curDay);
     if (oldDayLogs.length >= 4) {
         const byDay = new Map();
         for (const x of oldDayLogs) {
@@ -476,24 +484,28 @@ export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp,
         st.days.sort((a, b) => a.day - b.day);
     }
 
-    if (st.log.length > Math.max(6, Number(logMax) || 36)) {
-        const n = clamp(Number(logPack) || 24, 2, st.log.length - 1);
-        const part = st.log.slice(0, n);
+    const datedLog=st.log.filter(x=>dated(x.t));
+    if (datedLog.length > Math.max(6, Number(logMax) || 36)) {
+        const n = clamp(Number(logPack) || 24, 2, datedLog.length - 1);
+        const part = datedLog.slice(0, n);
         const meaningful = part.filter(x => (x.imp ?? 2) >= 2 || x.pin);
         const src = meaningful.length ? meaningful : part;
         const txt = await pack(src.map(x => `${stamp(x.t)} — ${x.s}`).join('\n'), 'Записи хроники периода:');
         if (txt.length > 30) {
             st.sum.push({ a: part[0].t, b: part[part.length - 1].t, s: txt.slice(0, 1800) });
             arc.push(...part);
-            st.log = st.log.slice(n);
+            const packed=new Set(part);
+            st.log = st.log.filter(x=>!packed.has(x));
         }
     }
-    if (st.sum.length > Math.max(4, Number(sumMax) || 12)) {
-        const n = clamp(Number(sumPack) || 5, 2, st.sum.length - 1);
-        const part = st.sum.slice(0, n);
+    const datedSum=st.sum.filter(x=>dated(x.a)&&dated(x.b));
+    if (datedSum.length > Math.max(4, Number(sumMax) || 12)) {
+        const n = clamp(Number(sumPack) || 5, 2, datedSum.length - 1);
+        const part = datedSum.slice(0, n);
         const txt = await pack(part.map(x => `${stamp(x.a)} — ${stamp(x.b)}: ${x.s}`).join('\n'), 'Сводки периодов:');
         if (txt.length > 30) {
-            st.sum = [{ a: part[0].a, b: part[part.length - 1].b, s: txt.slice(0, 2400) }].concat(st.sum.slice(n));
+            const packed=new Set(part);
+            st.sum = [{ a: part[0].a, b: part[part.length - 1].b, s: txt.slice(0, 2400) }].concat(st.sum.filter(x=>!packed.has(x)));
         }
     }
     Object.assign(dest, {days:st.days, log:st.log, sum:st.sum});

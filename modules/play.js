@@ -1,3 +1,4 @@
+import {shortWhen} from './chronology.js';
 import {memoryKey,sceneScorer} from './memory-context.js';
 import {resolvePerson,describe} from './story.js';
 import {firstWord} from './utils.js';
@@ -59,7 +60,7 @@ export function narrationGuide(st,view,o,scenario,messages,clean,day) {
                 && st.here?.includes(r.who) && !view.valid.slice(0,4).some(v=>v.id===r.node));
             if(open.length){
                 const item=open[Math.floor(view.valid.length/pace)%open.length];
-                lines.push('Если к месту, дай NPC проявить инициативу по старой теме. Не меняй канон и не прерывай выбор игрока. '+describe(item));
+                lines.push('Если к месту, дай NPC проявить инициативу по старой теме. Не меняй канон и не прерывай выбор игрока. ['+shortWhen(st.time,item.t,item.text)+'] '+describe(item));
             }
         }
     }

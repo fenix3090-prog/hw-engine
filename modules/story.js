@@ -1,3 +1,4 @@
+import {shortWhen,requestedDay,calendarDay} from './chronology.js';
 // История мира хранится в метаданных чата один раз. Снимки содержат только ID вершины.
 // Узлы альтернативных ответов не удаляются, запрос идёт по цепочке активного снимка.
 import {hashArchiveText,messageHash} from './archive-v3.js';
@@ -155,7 +156,7 @@ export function validateStory(log,head){
 export function viewStory(md,st,chat) {
     const {valid,invalid}=lineage(md,st,chat);
     const latest=new Map(),bonds=new Map(),rejected=new Set(),confirmed=new Set(),hidden=new Set(list(st.hwMuted));
-    const rows=[],alerts=[];
+    const rows=[],alerts=[],learned=new Map(),forgotten=new Set();
     for(const {id,n} of invalid){
         alerts.push(n?'Изменён источник #'+n.idx+'. Его записи исключены.':'Обрыв истории '+id);
         for(const r of list(n?.rows)) if(r.kind==='known')rejected.add(JSON.stringify([r.who,r.text]));
@@ -163,8 +164,11 @@ export function viewStory(md,st,chat) {
     for(const {id,n} of valid){
         for(let i=n.rows.length-1;i>=0;i--){
             const r=n.rows[i], key=keyOf(r), rid=id+'.'+i;
+            if(r.kind==='belief' && r.source==='забыл' && !hidden.has(rid))forgotten.add(JSON.stringify([r.who,r.text]));
             if(r.kind==='known'){
-                (hidden.has(rid)?rejected:confirmed).add(JSON.stringify([r.who,r.text]));
+                const idFact=JSON.stringify([r.who,r.text]);
+                (hidden.has(rid)?rejected:confirmed).add(idFact);
+                if(!hidden.has(rid)&&!forgotten.has(idFact)&&calendarDay(n.t)!=null)learned.set(idFact,n.t);
             }
             if(hidden.has(rid))continue;
             const historic=latest.has(key) && !['emotion','trade','known','bond'].includes(r.kind);
@@ -178,7 +182,8 @@ export function viewStory(md,st,chat) {
     for(const k of confirmed)rejected.delete(k);
     for(const r of latest.values())if(r.kind==='belief' && r.source==='забыл')rejected.add(JSON.stringify([r.who,r.text]));
     const accepted=(e,x)=>!rejected.has(JSON.stringify([e.n,x]));
-    return {valid,invalid,rows,alerts,latest,accepted,hidden};
+    const learnedAt=(e,x)=>accepted(e,x)?learned.get(JSON.stringify([e.n,x])):undefined;
+    return {valid,invalid,rows,alerts,latest,accepted,hidden,learnedAt};
 }
 export function describe(r) {
     const prefix=types[r.kind]+' · '+r.who+(r.target?' → '+r.target:'');
@@ -188,10 +193,10 @@ export function describe(r) {
     return prefix+detail+(extra?' ('+extra+')':'')+' — '+(r.old?r.old+' → ':'')+r.text;
 }
 const personal=new Set(['belief','voice','emotion','rumor','bond','goal']);
-export function storyPrompt(view,st,query,level,full) {
+export function storyPrompt(view,st,query,level,full,focusDate=requestedDay(query,st.time)) {
     const score=sceneScorer(query),place=memoryKey(st.loc);
     const here=new Set([...list(st.here),...full.filter(e=>e.p).map(e=>e.n)]);
-    const past=/раньше|было|вспом|помни|прежн|истори|почему|обещ|тогда|куда дел|как менял/i.test(query);
+    const past=focusDate!=null||/раньше|было|вспом|помни|прежн|истори|почему|обещ|тогда|куда дел|как менял/i.test(query);
     const rows=[];
     for(const r of view.rows){
         if(r.kind==='known' || (r.closed && !past) || (r.historic && (!past || ['belief','promise','goal','rumor'].includes(r.kind))))continue;
@@ -203,8 +208,9 @@ export function storyPrompt(view,st,query,level,full) {
         const due=r.kind==='promise'||r.kind==='goal';
         if(r.kind==='change' && !past) continue;
         const hit=score([r.who,r.target,r.topic,r.text,r.trigger,past?r.old:''].join(' '));
-        if(!hit && !now && !(nearby && r.kind!=='change') && !(atPlace && ['place','item','trade'].includes(r.kind)))continue;
-        const rank=hit*4+(now?15:0)+(nearby?5:0)+(due?r.priority||3:0)+(r.trigger&&score(r.trigger)?10:0)
+        const sameDay=focusDate!=null&&calendarDay(r.t)===focusDate;
+        if(!hit && !now && !(sameDay&&r.kind==='change') && !(nearby && r.kind!=='change') && !(atPlace && ['place','item','trade'].includes(r.kind)))continue;
+        const rank=(sameDay?18:0)+hit*4+(now?15:0)+(nearby?5:0)+(due?r.priority||3:0)+(r.trigger&&score(r.trigger)?10:0)
             +(r.strength||0)/30+(r.kind==='voice'?3:0)-(r.historic?4:0);
         rows.push({r,rank});
     }
@@ -212,7 +218,7 @@ export function storyPrompt(view,st,query,level,full) {
     const lines=['[История. Изменения датированы, текущее состояние смотри в карточках. Мнения и слухи субъективны и доступны только носителю. Срок не означает выполнения.]'];
     let budget=[1250,900,570,370][level];
     for(const {r} of rows.sort((a,b)=>b.rank-a.rank)){
-        const line='• '+r.t+(r.historic?' (прежде)':'')+' '+describe(r)+(r.cause && r.cause!==r.text?' · '+r.cause.slice(0,95):'');
+        const line='• '+(r.t||'')+' ['+shortWhen(st.time,r.t,r.text+' '+(r.cause||''))+']'+(r.historic?' (прежде)':'')+' '+describe(r)+(r.cause && r.cause!==r.text?' · '+r.cause.slice(0,95):'');
         const cost=estimateTokens(line);
         if(cost>budget)continue;
         lines.push(line); budget-=cost;

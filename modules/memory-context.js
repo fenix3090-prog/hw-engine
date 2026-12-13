@@ -1,3 +1,4 @@
+import {calendarDay,campaignDate,recordLabel,requestedDay,chapterDate} from './chronology.js';
 // HW Engine 22.6. Подбор контекста никогда не меняет сохранённые события.
 import { estimateTokens, ruStem, clamp } from './utils.js';
 
@@ -32,29 +33,50 @@ export function memoryLimit({context, budget, used, limit}) {
 }
 
 const header = '[ПАМЯТЬ РАССКАЗЧИКА. Это прошлое. Продолжай последнюю сцену. Актуальные карточки и поздние изменения важнее. Знания NPC ограничены их свидетельствами и личными фактами.]';
-export function selectMemory({ st, history, recall, query, limit, stamp, sub, stateText = '', recallMax = 2600 }) {
+export function selectMemory({ st, history, recall, query, limit, stamp, sub, stateText = '', recallMax = 2600, start='', focusDate }) {
     if (!(limit>0)) return {text:'',tokens:0,limit:0,total:0,chosen:[]};
     const score = sceneScorer(query);
     const rows = [];
+    const target=focusDate===undefined?requestedDay(query,st.time,start):focusDate;
+    const today=calendarDay(st.time);
+    const presentLines=stateText.split('\n');
+    const dated=(t,v)=>recordLabel(st.time,t,stamp,sub(String(v||'')));
     function add(kind, a, date, label, priority) {
         const s = sub(String(a?.s || '')).trim();
-        if (!s || stateText.includes(s)) return;
+        if(!s)return;
+        const day=calendarDay(date);
+        if(day!=null&&today!=null&&day>today)return;
+        // Повтор одной сцены в разные дни не является дублем.
+        if(stateText.includes(s)&&(day==null||presentLines.some(line=>line.includes(label.split(' · знания NPC')[0])&&line.includes(s))))return;
         const witnesses = Array.isArray(a.who) && a.who.length ? ' · свидетели: ' + a.who.join(', ') : '';
         const where = a.loc ? ' · '+ a.loc : '';
         const prefix = sub('• [' + label + where + witnesses + '] ');
         const line = prefix + s;
         const quote = a.q && !s.includes(a.q) ? ' | Цитата: ' + sub(a.q) : '';
-        const rank = priority + score(s + ' ' + (a.tags || []).join(' ')) * 2 + (a.pin ? 10 : 0) + (Number(a.imp)||0);
-        rows.push({kind, bookText:a.origin?s:'',date: String(date || ''), line, prefix, quote, rank, key:memoryKey(s), seq:rows.length});
+        const rank = priority + (day!=null&&day===target?28:0) + score(s + ' ' + (a.tags || []).join(' ')) * 2 + (a.pin ? 10 : 0) + (Number(a.imp)||0);
+        rows.push({kind, bookText:a.origin?s:'',date: String(date || ''), line, prefix, quote, rank, key:(day??'')+'|'+memoryKey(s), seq:rows.length, day});
     }
     const days = history ? (st.days || []) : [];
     const periods = history ? (st.sum || []) : [];
-    days.forEach((a,i)=>add('days', a, a.date, 'День '+a.day, i===days.length-1 ? 17 : 1));
-    periods.forEach((a,i)=>add('sum', a, a.b, stamp(a.a)+' — '+stamp(a.b), i===periods.length-1 ? 12 : 1));
-    (history?.logs || []).forEach((a,i,arr)=>add('log', a, a.t, stamp(a.t), 4+Math.max(0,8-(arr.length-i))));
+    days.forEach((a,i)=>{
+        let date=a.date?(calendarDay(a.date)!=null?a.date:''):campaignDate(start,a.day);
+        const conflict=date&&today!=null&&calendarDay(date)>today;
+        if(conflict&&!a.date)date='';
+        add('days',a,date,date?dated(date,a.s):!conflict&&!a.date&&Number(a.day)>0?'День '+a.day:'дата неизвестна',i===days.length-1 ? 17 : 1);
+    });
+    periods.forEach((a,i)=>{
+        const same=calendarDay(a.a)!=null&&calendarDay(a.a)===calendarDay(a.b);
+        const label=same?dated(a.a,a.s)+' — '+(String(a.b).includes(':')?stamp(a.b):a.b):
+            'период '+dated(a.a)+' — '+dated(a.b);
+        add('sum',a,a.b,label,i===periods.length-1 ? 12 : 1);
+    });
+    (history?.logs||[]).forEach((a,i,arr)=>add('log',a,a.t,dated(a.t,a.s),4+Math.max(0,8-(arr.length-i))));
     for (const a of recall) {
-        add('archive', a, a.t, (a.t ? stamp(a.t) : a.src==='mb' ? a.origin || 'Книга' : 'Архив') +
-            (a.who?.length ? '' : ' · знания NPC не подтверждены'), 10 + Math.min(16, 95*(a._score||0)));
+        const book=a.src==='mb';
+        const date=a.t || (book&&!a.origin?chapterDate({title:/^\[([^\]]+)\]/.exec(a.s||'')?.[1],body:a.s},st.time,start):'');
+        const origin=book?(a.origin||'Книга')+' · ':!date?'Архив · ':'';
+        add('archive',a,date,origin+dated(date,a.s)+(a.who?.length?'':' · знания NPC не подтверждены'),
+            10+Math.min(16,95*(a._score||0)));
     }
     rows.sort((a,b)=>b.rank-a.rank || b.seq-a.seq);
     const chosen=[], seen=new Set();
@@ -80,6 +102,7 @@ export function selectMemory({ st, history, recall, query, limit, stamp, sub, st
         chosen.push(r);
     }
     // Сначала оставляем место для подходящего архивного факта, затем добираем сводки.
+    if(target!=null)for(const r of rows)if(r.day===target){pick(r);if(chosen.length)break;}
     for(const r of rows) if(r.kind==='archive') { pick(r); if(chosen.length) break; }
     for(const r of rows) pick(r);
     for(const r of chosen) {

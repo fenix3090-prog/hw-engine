@@ -1,3 +1,4 @@
+import {shortWhen,calendarDay} from './chronology.js';
 import {locateSite,localNodes} from './geography.js';
 // Сведения о завершённых разговорах. Ничего не отправляем от лица игрока.
 import {firstWord,hasName,estimateTokens} from './utils.js';
@@ -11,6 +12,7 @@ function exchange(text){
 }
 export function continuity(st,view,chat,query,archive,active=activeArchiveEntry){
     const score=sceneScorer(query);
+    const when=(r,body=r?.s)=>' ['+shortWhen(st.time,r?.t,body)+']';
     const here=new Set(st.here||[]);
     const relevant=st.ents.filter(e=>!e.p && (e.g==='Characters'||e.g==='Спутники и творения') &&
         (here.has(e.n)||hasName(query,e.n))).sort((a,b)=>Number(here.has(b.n))-Number(here.has(a.n))).slice(0,7);
@@ -42,12 +44,15 @@ export function continuity(st,view,chat,query,archive,active=activeArchiveEntry)
         }
         const accepted=facts.filter(x=>correction.test(x)).sort((a,b)=>score(b)-score(a))[0];
         const retold=view.rows.find(r=>r.kind==='belief' && !r.historic && !r.closed && r.who===e.n && correction.test(r.text));
-        if(retold)add(name+' уже слышал(а) · '+retold.text.slice(0,200),e.n+retold.text);
-        if(accepted)add(name+' уже в курсе · '+accepted.slice(0,200),e.n+accepted);
+        if(retold)add(name+' уже слышал(а)'+when(retold,retold.text)+' · '+retold.text.slice(0,200),e.n+retold.text);
+        if(accepted){
+            const t=view.learnedAt?.(e,accepted);
+            add(name+' уже в курсе'+(calendarDay(t)!=null?' [узнал(а) '+shortWhen(st.time,t,accepted)+']':'')+' · '+accepted.slice(0,200),e.n+accepted);
+        }
         const last=meetings.sort((a,b)=>String(b.t||'').localeCompare(String(a.t||'')))[0];
-        if(last)add(name+' участвовал(а) в прежнем разговоре или был(а) его свидетелем. Учитывай уже состоявшееся знакомство, если оно следует из эпизода · '+last.s.slice(0,200),e.n+last.s);
+        if(last)add(name+' участвовал(а) в прежнем разговоре или был(а) его свидетелем'+when(last)+' · '+last.s.slice(0,200),e.n+last.s);
         const fixed=pool.filter(x=>correction.test(x.s)).sort((a,b)=>String(b.t||'').localeCompare(String(a.t||'')))[0];
-        if(fixed && fixed!==last)add(name+' помнит уточнение · '+fixed.s.slice(0,200),e.n+fixed.s);
+        if(fixed && fixed!==last)add(name+' помнит уточнение'+when(fixed)+' · '+fixed.s.slice(0,200),e.n+fixed.s);
     }
     if(revisit){
         const address=revisit.tab||revisit.locName;
@@ -59,7 +64,7 @@ export function continuity(st,view,chat,query,archive,active=activeArchiveEntry)
             if(!samePlace(x)){away=true;continue;}
             if(!away||x.s.length>180||/тайн|ш[её]пот|секрет|возможно|по слухам|предполож/i.test(x.s))continue;
             if(!/купил|продал|заказал|обещал|договорил|оставил|взял|передал|заплатил|долг|встретил|отказал/i.test(x.s))continue;
-            if(!lines.some(l=>l.includes(x.s)))add('Прошлый визит в «'+address+'» · '+x.s+' Это контекст героя, не общее знание.',address+x.s);
+            if(!lines.some(l=>l.includes(x.s)))add('Прошлый визит в «'+address+'»'+when(x)+' · '+x.s+' Это контекст героя, не общее знание.',address+x.s);
             break;
         }
     }

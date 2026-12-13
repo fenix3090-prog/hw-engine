@@ -1,6 +1,7 @@
+import {calendarDay,sceneIndex,sceneTime} from './chronology.js';
 // HW Engine v20.6 — Перенос мира в «Том 2» (с метаданными SillyTavern/расширений) и Оптимизатор веса чата
 import {detachStory,validateStory,viewStory} from './story.js';
-import { hashArchiveText, activeArchiveEntry } from './archive-v3.js';
+import { hashArchiveText, activeArchiveEntry, messageHash } from './archive-v3.js';
 import { esc, clone } from './utils.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
@@ -54,14 +55,16 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     const stGz = await compressJsonObj(cleanSt);
 
     const prologueCount = Math.max(0, Math.min(20, Number.isFinite(Number(opts.prologueCount)) ? Math.floor(Number(opts.prologueCount)) : 6));
-    const coreMsgs = (ctx?.chat || []).filter(m => m && !m.is_system);
-    const prologue = prologueCount > 0
-        ? coreMsgs.slice(-prologueCount).map(m => ({
-            is_user: !!m.is_user,
-            name: String(m.name || ''),
-            text: sub(stripNarr(m.mes || '')).trim().slice(0, 2400),
-        })).filter(x => x.text)
-        : [];
+    const index=sceneIndex(view);
+    const prologue=[];
+    for(let i=(ctx.chat?.length||0)-1;i>=0&&prologue.length<prologueCount;i--){
+        const m=ctx.chat[i];
+        if(!m||m.is_system||st.hwSkippedTurns?.some(([lo,hi])=>i>=lo&&i<=hi))continue;
+        const text=sub(stripNarr(m.mes||'')).trim().slice(0,2400);
+        if(!text)continue;
+        const time=sceneTime(m,i,(x,h)=>h==='v2:'+messageHash(x),index);
+        prologue.unshift({is_user:!!m.is_user,name:String(m.name||''),text,...(calendarDay(time)!=null?{time}:{})});
+    }
 
     const stMeta = {};
     if (opts.keepAuthorNote !== false) {
@@ -204,7 +207,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
         const when=st.time||pkg.gameTime;
         const label=typeof opts.dayNo==='function' && when ? `День ${opts.dayNo(when)}, ` : '';
         const recapText = `[ТОМ ${volume} — ПРОДОЛЖЕНИЕ ИСТОРИИ (на момент переноса — ${label}${when}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
-            + pkg.prologue.map(p => (p.is_user ? `> **${p.name || 'Герой'}:** ${p.text}` : p.text)).join('\n\n---\n\n');
+            + pkg.prologue.map(p => (p.is_user ? `> **${p.name || 'Герой'}:** ${p.text}` : (calendarDay(p.time)!=null?'[Дата сцены '+p.time+']\n':'')+p.text)).join('\n\n---\n\n');
         chat[lastAiIdx].mes = recapText;
         chat[lastAiIdx].extra = chat[lastAiIdx].extra || {};
         chat[lastAiIdx].extra.hw_state = clone(st);

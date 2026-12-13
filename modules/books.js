@@ -1,3 +1,4 @@
+import {calendarDay,chapterDate} from './chronology.js';
 // Изолированный режим чтения. Текущую книгу подставляет World Info.
 // Никаких запросов записи, команд скрытия или изменения метаданных STMB.
 import {lookup,buildSearch} from './book-index.js';
@@ -41,6 +42,7 @@ export function readChapters(data,book,{main=false,chat='',explicit=false}={}) {
         const text=String(e.content||'').trim();
         const title=String(e.comment||'').trim() || 'Глава #'+(e.uid??id);
         const match=/\(messages?\s*(\d+)\s*[-–]\s*(\d+)\)/i.exec(title);
+        const begin=e.STMB_start ?? /STMB_start\s*:\s*(\d+)/i.exec(text)?.[1] ?? match?.[1];
         const end=e.STMB_end ?? /STMB_end\s*:\s*(\d+)/i.exec(text)?.[1] ?? match?.[2];
         const src=String(e.STMB_chatId||'').trim();
         const marked=!!(e.stmemorybooks || e.STMB_start!=null || end!=null || e.STMB_summary);
@@ -49,7 +51,7 @@ export function readChapters(data,book,{main=false,chat='',explicit=false}={}) {
         if(e.characterFilter?.names?.length && !explicit && !main)continue;
         const body=text.replace(/<!--[\s\S]*?-->/g,'').replace(/^\s*STMB_(?:start|end|branch|id|chatId)\s*:.*$/gim,'').replace(/\s+/g,' ').trim();
         if(body.length<5) continue;
-        rows.push({uid:e.uid??id,title,endMsg:Number(end)||0,body,keys:names(e.key),book,src,marked,main,explicit,constant:!!e.constant});
+        rows.push({uid:e.uid??id,title,startMsg:begin!=null&&end!=null&&String(begin).trim()!==''&&String(end).trim()!==''?Number(begin):null,endMsg:Number(end)||0,body,keys:names(e.key),book,src,marked,main,explicit,constant:!!e.constant});
     }
     return rows.sort((a,b)=>a.endMsg-b.endMsg);
 }
@@ -100,23 +102,28 @@ export function createLibraryCache(ctx,fetchBook,mainName,settings=worldSettings
     }
     return {cache,refresh,current};
 }
-export function priorChapters(cache,query,mode='auto',already='') {
+export function priorChapters(cache,query,mode='auto',already='',{now,start,snapshot,focusDate}={}) {
     if(mode==='st' || !query) return [];
     const score=sceneScorer(query);
-    const history=/помни|помню|когда|прежн|был[оаи]? |раньше|тогда|обещ|договор|вспом|тот день|в прошл|откуда|почему|снова|перв[а-яё]* том/i.test(query);
+    const history=focusDate!=null||/помни|помню|когда|прежн|был[оаи]? |раньше|тогда|обещ|договор|вспом|тот день|в прошл|откуда|почему|снова|перв[а-яё]* том/i.test(query);
     const rows=[];
-    for(const e of [...lookup(cache.postings,query,cache.past),...(mode==='search'?cache.entries.filter(x=>x.marked):[])]) {
+    const candidates=focusDate==null?lookup(cache.postings,query,cache.past):cache.past;
+    for(const e of [...candidates,...(mode==='search'?cache.entries.filter(x=>x.marked):[])]) {
         if(e.constant && !e.explicit && mode!=='search' && !cache.earlier?.includes(e.book))continue;
         const relevant=score(e.title+' '+e.body+' '+e.keys.join(' '));
-        if(!relevant || (!history && mode!=='search' && relevant<4 && !/[?？]/.test(query))) continue;
+        if(!relevant&&focusDate==null)continue;
+        const t=chapterDate(e,now,start,snapshot);
+        const matchDay=focusDate!=null&&calendarDay(t)===focusDate;
+        if((!relevant&&!matchDay) || (!history && mode!=='search' && relevant<4 && !/[?？]/.test(query))) continue;
         const bits=e.body.split(/(?<=[.!?…])\s+/u);
         const best=bits.map((s,i)=>({s,i,rank:score(s)})).sort((a,b)=>b.rank-a.rank || a.i-b.i)[0];
         let s=best.s;
         if(!best.rank && s.length<150 && bits[1])s+=' '+bits[1];
-        if(s.length>560 || already.includes(s))continue;
-        rows.push({src:'mb',id:'read_'+hashArchiveText(e.book+'|'+e.uid),s,who:[],imp:3,
+        if(s.length>560)continue;
+        if(already.includes(s)&&!t)continue;
+        rows.push({src:'mb',t,id:'read_'+hashArchiveText(e.book+'|'+e.uid),s,who:[],imp:3,
             origin:(e.main?'Книга чата':'Прошлый том')+' · '+e.book.slice(0,55)+' · '+e.title.slice(0,70),
-            tags:e.keys.slice(0,8),_score:Math.min(.18,(relevant+best.rank)*.023)});
+            tags:e.keys.slice(0,8),_score:(matchDay ? 0.2 : 0)+Math.min(.18,(relevant+best.rank)*.023)});
     }
     return rows.sort((a,b)=>b._score-a._score).slice(0,mode==='search'?4:2);
 }
@@ -139,7 +146,8 @@ export function dropRepeatedBookLines(messages,plan){
         const [p,k]=own;
         const rest=p[k].replace('\n'+r.line,'');
         if(!rest.includes(r.bookText) && !blocks.some(([o,z])=>o!==p&&o[z].includes(r.bookText)))continue;
-        p[k]=rest;
+        // Глава уже подана SillyTavern. Если у HW есть дата, оставляем только привязку к заголовку.
+        p[k]=r.day==null?rest:p[k].replace('\n'+r.line,()=>'\n'+r.prefix.trimEnd());
         count++;
     }
     return count;

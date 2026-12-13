@@ -1,3 +1,4 @@
+import {calendarDay,requestedDay,timeKey} from './chronology.js';
 // HW Engine v22.0 — Архив v3: гибридная семантическая память (Qwen3-Embedding-8B + BM25 + концепт-теги + живые цитаты + анти-метагейминг свидетелей)
 // Все плотные векторы хранятся локально в IndexedDB браузера (0 байт в .jsonl и 0 нагрузки на сервер SillyTavern).
 import { firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, ruStem, clamp } from './utils.js';
@@ -592,7 +593,7 @@ export function isStoryMessageForArchive(m) {
     return true;
 }
 
-export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat = null, queryText = '', queryVec = null, isManualSearch = false, deferBudget = false }) {
+export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat = null, queryText = '', queryVec = null, isManualSearch = false, deferBudget = false, focusDate }) {
     if (!Array.isArray(arc) || !arc.length) return [];
     const ec = resolveEmbConfig(cfgObj);
     const core = (list || []).filter(m => m && !m.is_system);
@@ -632,17 +633,22 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
 
     const focus = new Set(tokenizeRuV3(isManualSearch ? qStr : String(core.at(-1)?.mes || '')));
     const cands = [];
+    const target=focusDate===undefined?requestedDay(isManualSearch?qStr:core.at(-1)?.mes||queryText,st?.time):focusDate;
+    const today=calendarDay(st?.time);
     for (let i = 0; i < arc.length; i++) {
         const y = arc[i];
         if (!y || !y.s) continue;
         if (!isManualSearch && !activeArchiveEntry(y,fc,st)) continue;
+        const date=calendarDay(y.t);
+        if(!isManualSearch&&today!=null&&date!=null&&date>today)continue;
+        const dateMatch=target!=null&&date===target;
         if (!isManualSearch && y.src !== 'prev_vol' && y.src !== 'mb') {
             if (Number.isFinite(y.chatIdx)) {
                 if (fullLen > 0 && y.chatIdx >= fullLen) continue;
-                if (lastVisibleChatIdxs.has(y.chatIdx)) continue;
+                if (!dateMatch && lastVisibleChatIdxs.has(y.chatIdx)) continue;
             } else if (Number.isFinite(y.i)) {
                 if (fullLen > 0 && y.i >= fullLen) continue;
-                if (y.i < core.length && y.i >= recentCutoff) continue;
+                if (!dateMatch && y.i < core.length && y.i >= recentCutoff) continue;
             }
         }
 
@@ -676,9 +682,9 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
         const passesLex = (focusHits>0 && (isManualSearch || N<=6 || lexScore>=0.65)) || lexScore >= (isManualSearch ? 0.65 : 1.55) || (tagHits >= 1 && lexScore >= 0.9);
         const passesWitnessPin = !isManualSearch && witnessMatch && (y.pin || (imp >= 4 && (lexScore >= 0.5 || vecSim >= ec.minSim - 0.06)));
 
-        if (!passesVec && !passesLex && !passesWitnessPin) continue;
+        if (!passesVec && !passesLex && !passesWitnessPin && !dateMatch) continue;
 
-        cands.push({ y, i, lexScore, vecSim, witnessMatch, locMatch, imp, tagHits, focusHits });
+        cands.push({ dateMatch, y, i, lexScore, vecSim, witnessMatch, locMatch, imp, tagHits, focusHits });
     }
 
     if (!cands.length) return [];
@@ -700,7 +706,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
         if (c.locMatch && c.imp >= 3) score += 0.008;
         if (c.y.pin) score += 0.025;
         else if (c.imp >= 4) score += 0.01;
-        c.finalScore = score;
+        c.finalScore = score+(c.dateMatch?0.12:0);
     }
 
     cands.sort((a, b2) => b2.finalScore - a.finalScore);
@@ -712,7 +718,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     let used = 0;
 
     for (const c of cands) {
-        const sig = memoryKey(c.y.s);
+        const sig = timeKey(c.y)+'|'+memoryKey(c.y.s);
         if (seenSig.has(sig)) continue;
         const estLen = (c.y.s?.length || 0) + (c.y.q?.length || 0) + 52;
         if (!deferBudget && !isManualSearch && out.length > 0 && (used + estLen) > maxChars) continue;
@@ -781,11 +787,10 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
         if (!activeArchiveEntry(a,rawChat,st)) continue;
         if (Number.isFinite(a?.chatIdx)) existingChatIdxs.add(a.chatIdx);
         if (a?.id) existingIds.add(String(a.id));
-        if (a?.s && !Number.isInteger(a.chatIdx)) existingSigs.add(memoryKey(a.s));
+        if (a?.s && !Number.isInteger(a.chatIdx)) existingSigs.add(timeKey(a)+'|'+memoryKey(a.s));
     }
 
     const out = [];
-    let lastKnownTime = '';
     let lastKnownLoc = '';
     let lastUserTxt = '';
 
@@ -794,7 +799,6 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
         if (m && !m.is_system) coreIdx++;
         if (st?.hwSkippedTurns?.some(([lo,hi])=>rawIdx>=lo && rawIdx<=hi)) continue;
         if (!isStoryMessageForArchive(m)) continue;
-        if (m.extra?.hw_state?.time) lastKnownTime = m.extra.hw_state.time;
         if (m.extra?.hw_state?.loc) lastKnownLoc = m.extra.hw_state.loc;
 
         if (m.is_user) {
@@ -812,7 +816,9 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
         if (!narrTxt) continue;
 
         const turnBlob = `${userTxt}\n${narrTxt}`;
-        const stateLogs = Array.isArray(m.extra?.hw_state?.log) ? m.extra.hw_state.log : [];
+        const signed=String(m.extra?.hw_src||'');
+        const snap=signed.startsWith('v2:')&&signed!=='v2:'+messageHash(m)?null:m.extra?.hw_state;
+        const stateLogs = Array.isArray(snap?.log) ? snap.log : [];
         const matchedLog = stateLogs.find(x=>x?.chatIdx===rawIdx && (!x.sourceHash || x.sourceHash===messageHash(m)))
             || (!m.is_system && stateLogs.find(x=>x && !Number.isInteger(x.chatIdx) && x.i===coreIdx && x.t===m.extra.hw_state.time));
         // Одно упоминание имени в тексте не подтверждает личного участия.
@@ -822,11 +828,13 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
             : `${userTxt ? `Игрок: ${userTxt.slice(0, 140)}. ` : ''}${excerpt(narrTxt.replace(/\s+/g, ' '),650)}`;
 
         const liveQ = extractLiveQuoteFromTurn(userTxt, narrTxt, 260);
-        if (existingSigs.has(memoryKey(summary))) continue;
+        // Отсутствие снимка не даёт оснований присваивать дате события дату предыдущего ответа.
+        const t=matchedLog?.t||snap?.time||'';
+        if (existingSigs.has(timeKey({t})+'|'+memoryKey(summary))) continue;
         const isHidden = !!m.is_system;
         out.push({
             id,
-            t: m.extra?.hw_state?.time || lastKnownTime || '',
+            t,
             i: null,
             chatIdx: rawIdx,
             sourceHash: messageHash(m),
