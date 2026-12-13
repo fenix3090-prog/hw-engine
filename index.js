@@ -1,3 +1,4 @@
+import {positionChoices,addressText as currentAddress} from './modules/positions.js';
 import {recordLabel,requestedDay,timelineRule,calendarDay,markSceneDates,sceneTime,sceneIndex} from './modules/chronology.js';
 import {identifyEffect, effectIdentity, describeEffect, separateEffects, publishEffects} from './modules/record-effects.js';
 import {retryPrompt,parseTurnRetry,issueSnapshot} from './modules/turn-retry.js';
@@ -13,7 +14,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.7 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.8 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -875,8 +876,9 @@ function findLinkedFx(st, title, full, ownerName) {
         return nm.length >= 3 && (cleaned === nm || cleaned.startsWith(nm) || grimNameMatches(hay, nm));
     };
     if (ownerFw) {
-        const exactOwner = active.find(fx => firstWord(fx.target).toLowerCase() === ownerFw && matchName(fx));
+        const exactOwner = active.find(fx => effectTargetMatches(st,fx.target,ownerName) && matchName(fx));
         if (exactOwner) return exactOwner;
+        if(effectSite(st,ownerName))return null;
     }
     return active.find(matchName) || null;
 }
@@ -1185,7 +1187,10 @@ function retitle(st, a, b) {
     if (st.chg && a in st.chg) { st.chg[b] = st.chg[a]; delete st.chg[a]; }
     if (Array.isArray(st.here)) st.here = st.here.map(x => (x === a ? b : x));
     if (st.seen && a in st.seen) { st.seen[b] = st.seen[a]; delete st.seen[a]; }
-    if (Array.isArray(st.fx)) for (const fx of st.fx) if (fx && fx.target === a) fx.target = b;
+    if (Array.isArray(st.fx)) for (const fx of st.fx) {
+        if(fx?.target===a)fx.target=b;
+        else if(fx?.target?.startsWith?.(a+' · '))fx.target=b+fx.target.slice(a.length);
+    }
     if (st.cells && typeof st.cells === 'object') {
         for (const c of Object.values(st.cells)) {
             if (Array.isArray(c?.occupants)) c.occupants = c.occupants.map(x => (x === a ? b : x));
@@ -1843,6 +1848,19 @@ function processActiveFx(st, fire) {
         }
     }
 }
+// Карточки двух усадеб или двух комнат могут начинаться одинаково.
+function effectSite(st,raw){
+    const parts=String(raw||'').trim().split(/\s*·\s*|\s+\/\s+/);
+    const site=st?.ents?.find(e=>e.g==='Локации'&&same(e.n,parts[0]));
+    if(!site)return null;
+    return {locName:site.n,tab:parts[1]||'',sub:parts.slice(2).join(' / '),label:[site.n,...parts.slice(1)].join(' · ')};
+}
+function effectTargetMatches(st,target,other,includeRooms=false){
+    if(same(target,other))return true;
+    const a=effectSite(st,target),b=effectSite(st,other);
+    if(a||b)return !!(a&&b&&(same(a.label,b.label)||includeRooms&&!b.tab&&same(a.locName,b.locName)));
+    return firstWord(target).toLowerCase()===firstWord(other).toLowerCase();
+}
 function applyFxAction(st, raw) {
     if (!st || !raw || typeof raw !== 'object') return false;
     st.fx = Array.isArray(st.fx) ? st.fx : [];
@@ -1851,7 +1869,7 @@ function applyFxAction(st, raw) {
     const rawTarget = String(raw.target || '').trim();
     if (!effName && !raw.id) return false;
     const targetEnt = rawTarget ? findEnt(st, rawTarget) : null;
-    const targetName = targetEnt ? targetEnt.n : rawTarget;
+    const targetName = effectSite(st,rawTarget)?.label || (targetEnt ? targetEnt.n : rawTarget);
     const allGrim = ensureGrimoire();
     const grim = (raw.grimId && allGrim.find(x => x.id === raw.grimId))
         || allGrim.find(x => String(x.name || '').trim().toLowerCase() === effName.toLowerCase())
@@ -1862,7 +1880,7 @@ function applyFxAction(st, raw) {
         (raw.id && x.id === raw.id)
         || (
             ((grim && x.grimId === grim.id) || grimNameSimilar(x.name, canonicalName))
-            && (!targetName || firstWord(x.target).toLowerCase() === firstWord(targetName).toLowerCase())
+            && (!targetName || effectTargetMatches(st,x.target,targetName))
         )
     );
     let fx = findExisting();
@@ -2062,7 +2080,7 @@ function activeFxPromptForNarrator(st, list) {
     const recent = recentText(4, list);
     const blocks = [];
     for (const fx of active) {
-        const targetEnt = findEnt(st, fx.target);
+        const targetEnt = findEnt(st, effectSite(st,fx.target)?.locName||fx.target);
         const relevant = active.length <= 6 || !targetEnt || inScene(targetEnt, recent, st) || hasName(recent, fx.target);
         if (!relevant) continue;
         const info = fxCurrentSummary(st, fx);
@@ -2309,9 +2327,21 @@ async function releaseDialog(code,name){
     mapChangeAllowed(ctx,base);
     await mutate(st=>releaseResident(st,name,code,to));renderMapModal();
 }
-function renderCellPanel(st, roomCode, hasOccupants) {
+// Метка относится к фактическому заточению, а не к состоянию двери или наличию посетителя.
+const lockShape=`<path d="M6 10V7a6 6 0 0 1 12 0v3h-2.7V7a3.3 3.3 0 0 0-6.6 0v3Z M4 10Q4 9 5 9H19Q20 9 20 10V20Q20 22 18 22H6Q4 22 4 20Z M12 13a1.8 1.8 0 0 0-1 3.3V19h2v-2.7a1.8 1.8 0 0 0-1-3.3Z" fill="currentColor" fill-rule="evenodd" stroke="none"/>`;
+const custodyIcon=`<svg class="hw-custody-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 24 24">${lockShape}</svg>`;
+function cellMarker(people,x,y,w,h) {
+    if(!people?.some(o=>o.isCaptive))return '';
+    const size=Math.min(25,w*.29,h*.31);
+    const tx=x+w-size/2-6,ty=y+size/2+6;
+    return `<g class="hw-cell-mark" pointer-events="none" transform="translate(${tx} ${ty}) scale(${size/24})">`
+        + `<circle r="12" fill="#aa2635" stroke="#ffe0bd" stroke-width="1.5"/><g color="#fff4e8" transform="translate(-8.4 -8.4) scale(.7)">${lockShape}</g></g>`;
+}
+function renderCellPanel(st, roomCode, occupants=[]) {
     const code = String(roomCode || '').trim().toUpperCase().replace(/^K/, 'К');
     if (!/^К[1-6]$/.test(code)) return '';
+    const captives=occupants.filter(o=>o.isCaptive);
+    const hasOccupants=captives.length>0;
     const hasData = !!(st.cells && st.cells[code]);
     if (!hasOccupants && !hasData) {
         return `<div class='hw-cell-empty'><button type='button' data-act='cell-cfg' data-cell='${esc(code)}'><i class='fa-solid fa-sliders'></i> Настроить условия комнаты ${esc(code)} (температура, удобство, рацион)</button></div>`;
@@ -2324,11 +2354,20 @@ function renderCellPanel(st, roomCode, hasOccupants) {
     const waterVal = cell.water.ever
         ? `${m.waterDur} назад · ${cell.water.lastAmount || 'вода'} (${cell.water.count}×)`
         : `Не поили · ${m.waterDur}`;
-    const roster=(st.hwCustody?.active||[]).filter(x=>x.code===code);
-    const people=roster.map(x=>`<div class="hw-care"><b>${esc(x.name)}</b> · с ${esc(x.since)}${x.arrived&&x.arrived!==x.since?' · здесь с '+esc(x.arrived):''}<br>Еда · ${esc(x.food.ever?x.food.lastAt:'нет записи')} / Вода · ${esc(x.water.ever?x.water.lastAt:'нет записи')}<button type="button" data-act="cell-release" data-cell="${esc(code)}" data-name="${esc(x.name)}">Освобождение</button></div>`).join('');
-    return `<div class='hw-cell-box' data-cell='${esc(code)}'>`+people+(roster.length>1?'<small>Показаны самые ранние отметки. Быстрые действия относятся ко всей комнате.</small>':'')
-        + `<div class='hw-cell-head'><span><i class='fa-solid fa-dungeon'></i> Условия содержания · ${esc(code)}${hasOccupants ? ` <small>(с начала учёта ${esc(m.totalDur)})</small>` : ' <small>(пуста)</small>'}</span>`
-        + `<button type='button' class='hw-cell-cfgbtn' data-act='cell-cfg' data-cell='${esc(code)}' title='Настроить все параметры или заполнить через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Настроить</button></div>`
+    const roster=captives.map(({ent})=>st.hwCustody?.active?.find(p=>p.name===ent.n&&p.code===code) || {name:ent.n});
+    const people=roster.map(x=>{
+        const duration=x.since?elapsedStr(x.since,st.time):'';
+        const care=x.food&&x.water?`<small>Еда · ${esc(x.food.ever?x.food.lastAt:'нет записи')}<br>Вода · ${esc(x.water.ever?x.water.lastAt:'нет записи')}</small>`:'';
+        return `<div class="hw-care"><div class="hw-care-name"><b>${esc(x.name)}</b>${duration?`<span title="С ${esc(x.since)}">${esc(duration)}</span>`:''}</div>`
+            + (x.since?`<small>С ${esc(stamp(x.since))}${x.arrived&&x.arrived!==x.since?' · здесь с '+esc(stamp(x.arrived)):''}</small>`:'')
+            + (roster.length>1?care:'')
+            + (x.since?`<button type="button" data-act="cell-release" data-cell="${esc(code)}" data-name="${esc(x.name)}" aria-label="Освободить · ${esc(x.name)}">Освободить</button>`:'')
+            + '</div>';
+    }).join('');
+    return `<div class='hw-cell-box${hasOccupants?' hw-cell-occupied':''}' data-cell='${esc(code)}'>`
+        + `<div class='hw-cell-head'><strong>${hasOccupants?custodyIcon+'Заточение':'Условия'} · ${esc(code)}</strong>`
+        + `<button type='button' class='hw-cell-cfgbtn' data-act='cell-cfg' data-cell='${esc(code)}' title='Настроить условия комнаты ${esc(code)}'>Настроить</button></div>`
+        + people + (roster.length>1?'<small>Внизу указаны самые ранние отметки. Быстрые действия относятся ко всей комнате.</small>':'')
         + `<div class='hw-cell-grid'>`
         + `<div class='hw-cell-stat sev-${m.foodSev}'><i class='fa-solid fa-utensils'></i><div><b>Еда</b><span>${esc(foodVal)}</span></div></div>`
         + `<div class='hw-cell-stat sev-${m.waterSev}'><i class='fa-solid fa-droplet'></i><div><b>Вода</b><span>${esc(waterVal)}</span></div></div>`
@@ -2358,20 +2397,23 @@ function renderCharCellMini(st, charEnt) {
         + `</div>`;
 }
 function renderActiveFxList(st, targetName = null) {
-    const list = (Array.isArray(st?.fx) ? st.fx : []).filter(fx => fx && fx.active !== false && (!targetName || firstWord(fx.target).toLowerCase() === firstWord(targetName).toLowerCase()));
+    const list = (Array.isArray(st?.fx) ? st.fx : []).filter(fx => fx && fx.active !== false && (!targetName || effectTargetMatches(st,fx.target,targetName,true)));
     if (!list.length) return '';
     return list.map(fx => {
         const info = fxCurrentSummary(st, fx);
         const cls = tagColorClass(fx.tag);
-        const targetChip = !targetName ? `<span class='hw-fx-who' data-act='goto' data-ent='${esc(fx.target)}'>${esc(firstWord(fx.target))}</span>` : '';
+        const site=effectSite(st,fx.target);
+        const targetChip = site&&(!targetName||site.tab)
+            ? `<span class='hw-fx-who hw-fx-site' data-act='goto-loc' data-loc='${esc(site.locName)}' data-ltab='${esc(site.tab)}' data-lsub='${esc(site.sub)}'>${esc(site.label)}</span>`
+            : !targetName ? `<span class='hw-fx-who' data-act='goto' data-ent='${esc(fx.target)}'>${esc(firstWord(fx.target))}</span>` : '';
         const countBadge = info.cStr
             ? `<span class='hw-fx-cnt${info.reached ? ' done' : ''}'>${esc(info.cStr)}${info.reached ? ' ✓' : ''}</span>`
             : '';
         const branchSel = info.branches.length > 1
-            ? `<div class='hw-fx-brrow'><span>Ветка:</span><select data-chg='fx-branch'>`
+            ? `<label class='hw-fx-brrow hw-track-field'><span>Ветка эффекта</span><select data-chg='fx-branch'>`
                 + `<option value='auto'${!fx.branchLock ? ' selected' : ''}>Авто (${esc(info.activeBranch?.name || '—')})</option>`
                 + info.branches.map(b => `<option value='${esc(b.id)}'${fx.branchLock && fx.branchId === b.id ? ' selected' : ''}>${esc(b.name)} (${esc(condShortLabel(b.when, b.cond))})</option>`).join('')
-                + `</select></div>`
+                + `</select></label>`
             : '';
         const modeHint = info.thr > 0
             ? `<div class='hw-fx-sub'>${info.reached ? '<b>После порога:</b> ' + esc(info.mc?.afterThreshold || 'принятие') : '<b>До порога:</b> ' + esc(info.mc?.beforeThreshold || 'сопротивление')}</div>`
@@ -2440,8 +2482,8 @@ async function cellConfigDialog(code) {
         + `<label>Сколько и чего пили</label><input class='text_pole' data-cl='w-amt' value='${esc(cell.water.lastAmount)}' placeholder='полкружки воды, кувшин…'></div></div>`
         + `<label>Температура (пресет или свой текст)</label>`
         + `<div class='hw-gr-chips'>${CELL_TEMP_PRESETS.map(p => `<button type='button' class='hw-gr-chip${p.level === cell.temp.level ? ' on' : ''}' data-clt='${p.level}' data-cllbl='${esc(p.label)}'>${esc(p.short)}</button>`).join('')}</div>`
-        + `<div class='flex-container'><div class='flex1'><input class='text_pole' data-cl='t-cur' value='${esc(cell.temp.current)}' placeholder='например: Прохладно (~12°C)'></div>`
-        + `<div class='flex1'><input class='text_pole' data-cl='t-since' value='${esc(cell.temp.since)}' title='С какого времени держится эта температура'></div></div>`
+        + `<div class='flex-container'><div class='flex1'><label>Температура</label><input class='text_pole' data-cl='t-cur' value='${esc(cell.temp.current)}' placeholder='например: Прохладно (~12°C)'></div>`
+        + `<div class='flex1'><label>С какого времени</label><input class='text_pole' data-cl='t-since' value='${esc(cell.temp.since)}' title='С какого времени держится эта температура'></div></div>`
         + `<input type='hidden' data-cl='t-lvl' value='${esc(cell.temp.level)}'>`
         + `<div class='flex-container'><div class='flex1'><label>Удобство комнаты</label><input class='text_pole' data-cl='c-room' value='${esc(cell.comfort.room)}' placeholder='камень, матрас, одеяло, мебель…'></div>`
         + `<div class='flex1'><label>Условия сна</label><input class='text_pole' data-cl='c-sleep' value='${esc(cell.comfort.sleep)}' placeholder='тяжёлый, спокойный, глубокий…'></div></div>`
@@ -2542,15 +2584,18 @@ async function applyGrimFxDialog(grimItem) {
     const targets = (st.ents || []).filter(e => ['Characters', 'Предметы', 'Локации'].includes(e.g)).map(e => e.n);
     const root = document.createElement('div');
     root.className = 'hw-ed';
+    const locationTargets=positionChoices(st,NON_ROOM_META_RE).filter(x=>x.tab&&x.attrKey&&(!x.floor||x.sub))
+        .map(x=>x.locName+' · '+x.attrKey.split(' / ').join(' · '));
+    const suggestions=[...new Set([...targets,...locationTargets])].map(v=>`<option value="${esc(v)}"></option>`).join('');
     const hasStages = totalStagesCount(grimItem.mech) > 0;
     const hasP0 = getMechPhase0s(grimItem.mech).length > 0;
     root.innerHTML = `<h3>Наложить «${esc(grimItem.name)}» в активный трекер</h3>`
         + `<p class='hw-ed-note'>Эффект начнёт точно отслеживаться движком: ИИ будет каждый ход получать актуальную стадию, счётчик и правила.</p>`
-        + `<label>Цель (персонаж, предмет или локация)</label>`
+        + `<label for='hw-fx-target'>Цель эффекта</label>`
         + `<div class='hw-gr-chips'>${targets.slice(0, 10).map(nm => `<button type='button' class='hw-gr-chip' data-fxt='${esc(nm)}'>${esc(firstWord(nm))}</button>`).join('')}</div>`
-        + `<input class='text_pole' data-fxf='target' placeholder='выберите выше или введите имя цели'>`
+        + `<input class='text_pole' id='hw-fx-target' data-fxf='target' list='hw-fx-addresses' placeholder='Имя, здание или комната'><datalist id='hw-fx-addresses'>${suggestions}</datalist>`
         + `<label class='checkbox_label'><input type='checkbox' data-fxf='trig' checked> Сработал триггер сразу (+1 к счётчику${hasP0 ? ', запустить Фазу 0' : (hasStages ? ', запустить Этап 1' : '')})</label>`
-        + `<label>Заметка / особые условия (необязательно)</label><input class='text_pole' data-fxf='note' placeholder='например: скрыто, действует только дома'>`;
+        + `<label for='hw-fx-note'>Заметка или особые условия</label><input class='text_pole' id='hw-fx-note' data-fxf='note' placeholder='например: скрыто, действует только дома'>`;
     root.addEventListener('click', (ev) => {
         const ch = ev.target.closest('[data-fxt]');
         if (!ch) return;
@@ -3206,7 +3251,7 @@ function applyMapPatch(st, mp, ctx={}) {
             const to=String(mv.to).trim();
             if(/^(?:зал|холл|спальня|комната|коридор|этаж|кухня|двор)$/i.test(to))continue;
             const a=mapPlace(st,to);
-            if(a?.locName){unpin(st,ent.n);pin(st,ent,{region:a.region,zone:a.zone,point:a.point,locName:a.locName,tab:a.tab,attrKey:a.attrKey,sub:a.sub,floor:a.floor,room:a.room});}
+            if(a?.locName){unpin(st,ent.n);pin(st,ent,{source:'model',region:a.region,zone:a.zone,point:a.point,locName:a.locName,tab:a.tab,attrKey:a.attrKey,sub:a.sub,floor:a.floor,room:a.room});}
         }
     }
 }
@@ -3717,7 +3762,7 @@ const mapPeople=st=>(st.ents||[]).filter(e=>['Characters','Спутники и �
 function mapPlace(st,text){
     if(!text)return null;
     const precise=addressMatch(st,text,NON_ROOM_META_RE);
-    if(precise?.room)return precise;
+    if(precise?.room||precise?.floor||precise?.ambiguous)return precise;
     const site=locateSite(st,text);
     if(site)return {...site,zone:'loc:'+site.region,point:site.nodeId};
     if(precise)return precise;
@@ -3806,7 +3851,7 @@ async function pinCharToMapNodeDialog(nodeName){
             unpin(s,ch.n);
         }else{
             if(ch.p)addr.before=pinned(s,ch)?.before||s.loc;
-            pin(s,ch,addr);
+            pin(s,ch,{...addr,source:'manual'});
         }
     });
     renderMapModal();
@@ -3855,13 +3900,17 @@ function matchManorRoomId(st, ch, subKey, rooms = [], known=null) {
     }
     if(subKey!=='yard'&&info.tab&&!['Дом','Подвал'].includes(info.tab))return '';
     if(info.zone===subKey&&info.point)return rooms.find(r=>r.id===info.point)?.id||'';
-    const pin = String(st.map?.pins?.[ch.n] || '').trim().toLowerCase();
+    const fixed=pinned(st,ch);
+    const pin = fixed&&same(fixed.locName,info.locName)&&same(fixed.tab,info.tab)?String(fixed.label||'').toLowerCase():'';
     const isHereNow = ch.p || (Array.isArray(st.here) && st.here.includes(ch.n));
     const card=String(ch.a?.['Состояние и место']||ch.a?.['Местоположение']||'').split(/[|;]/)[0];
     const rawText = (pin||(ch.p&&st.loc?st.loc:card)||(isHereNow?st.loc:'')||'').toLowerCase();
 
     if (subKey === 'basement') {
+        if(info.tab!=='Подвал')return '';
         if (info?.cellCode) return `b_k${info.cellCode.slice(1)}`;
+        const visitor=/^Подвал \/ К([1-6])$/i.exec(info?.attrKey||'');
+        if(visitor)return 'b_k'+visitor[1];
         if (pin.includes('погреб') || info?.attrKey === 'Подвал / Погреб и вход') return 'b_entry';
         if (pin.includes('коридор подвал') || info?.attrKey === 'Подвал / Общее и коридор' || (info?.tab === 'Подвал' && !info.cellCode)) return 'b_corridor';
         return '';
@@ -3883,6 +3932,7 @@ function matchManorRoomId(st, ch, subKey, rooms = [], known=null) {
         if (info?.tab === 'Дом') return 'y_house';
         return '';
     }
+    if(info.tab!=='Дом')return '';
     if (subKey === 'house2') {
         if (info?.attrKey === 'Дом / Чердак' || pin.includes('чердак')) return 'h2_attic';
         if (info?.attrKey === 'Дом / 2-й этаж' || pin.includes('2-й этаж') || pin.includes('комната') || pin.includes('коридор 2')) {
@@ -3912,7 +3962,7 @@ function resolveCharsByNode(st, levelId, subKey, items) {
         const info = getCharLocationInfo(st, ch);
         const isCaptive = !!info?.isCaptive;
         if (levelId === 'manor') {
-            const rid = matchManorRoomId(st, ch, subKey, items);
+            const rid = matchManorRoomId(st, ch, subKey, items, info);
             if (rid) put(rid, { ent: ch, isCaptive });
             continue;
         }
@@ -4219,6 +4269,14 @@ async function editMapEdgesDialog(levelId) {
 
 function renderSvgTokenStrip(occList, cx, cy) {
     if (!occList || !occList.length) return '';
+    if(occList.length>2){
+        const lead=occList.find(x=>x.ent.p)||occList[0];
+        const names=occList.map(x=>x.ent.n);
+        const text='Здесь персонажей · '+names.length;
+        return renderSvgTokenStrip([lead],cx-11,cy)
+            + `<g class="hw-svg-tok hw-people-more" transform="translate(${cx+11} ${cy})" role="button" tabindex="0" data-mact="people-here" data-people="${esc(JSON.stringify(names))}" aria-label="${text}">`
+            + `<title>${text} · открыть список</title><circle r="11.5" style="fill:#38261f;stroke:#ffdb91;stroke-width:1.6"/><text y="3.3" text-anchor="middle" style="font:700 ${names.length>100?7:9}px system-ui;fill:#fff2cf;stroke:none;pointer-events:none">+${names.length-1}</text></g>`;
+    }
     const r = 11;
     const step = 20;
     const startX = cx - ((occList.length - 1) * step) / 2;
@@ -4355,7 +4413,9 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
     const bp = bpOverride || buildManorBlueprint(st, subKey);
     if(coreLevels.includes(subKey)&&!classicMap){
         const plan=systemPlan(st,subKey,bp);
-        return drawing(plan,{fantasy:fantasyMap,grid:mapShowGrid,selected:mapSel?.id,vb:getMapViewBox('manor:'+subKey),tokens:(c,x,y)=>renderSvgTokenStrip(occMap.get(c.id),x,y)});
+        return drawing(plan,{fantasy:fantasyMap,grid:mapShowGrid,selected:mapSel?.id,vb:getMapViewBox('manor:'+subKey),
+            roomMark:subKey==='basement'?(c,x,y,w,h)=>/^b_k[1-6]$/.test(c.id)?cellMarker(occMap.get(c.id),x,y,w,h):'':undefined,
+            tokens:(c,x,y)=>renderSvgTokenStrip(occMap.get(c.id),x,y)});
     }
     if(bp.isCustomInterior && !classicMap){
         const plan=floorPlan(bp,getBuildingLayoutConfig(st,bp.locName,bp.bldPrefix,bp.floorName));
@@ -4401,7 +4461,7 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
         const hasHero = occ.some(o => o.ent.p);
         const cell = rm.cellCode ? st.cells?.[rm.cellCode] : null;
         const cellM = cell ? cellMetrics(st, cell) : null;
-        const isCrit = cellM && (cellM.foodSev === 'crit' || cellM.waterSev === 'crit' || cellM.tempSev === 'crit');
+        const isCrit = hasCap && cellM && (cellM.foodSev === 'crit' || cellM.waterSev === 'crit' || cellM.tempSev === 'crit');
         const runeCnt = rm.desc ? extractTags(normalizeBareTags(rm.desc)).length : 0;
         const cls = [
             'hw-bp-room',
@@ -4458,6 +4518,7 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
             + (rm.glyph && rm.w >= 72 && !fantasyMap ? `<text x='${rm.x + 8}' y='${rm.y + (rm.h < 50 ? 15 : 18)}' class='hw-bp-glyph'>${esc(rm.glyph)}</text>` : '')
             + (isCrit ? `<circle cx='${rm.x + rm.w - 11}' cy='${rm.y + 11}' r='4.5' fill='#ff5e5e'><title>Критическое состояние узника!</title></circle>` : '')
             + titleEl
+            + (rm.cellCode&&hasCap?cellMarker(occ,rm.x,rm.y+rm.h*.31,rm.w,rm.h*.55):'')
             + (subLine && !isTallNarrow ? `<text x='${cx}' y='${subY}' text-anchor='middle' class='hw-bp-rsub'>${esc(subLine)}</text>` : '')
             + renderSvgTokenStrip(occ, cx, rm.y + rm.h - (rm.h < 56 ? 12 : 18))
             + `</g>`;
@@ -4917,7 +4978,7 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
                             return `<span class='hw-who-chip${o.isCaptive ? ' hw-who-cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}'><span class='hw-mini-av'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : `<b>${esc((nm[0] || '?').toUpperCase())}</b>`}</span>${o.isCaptive ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}<span class='hw-who-nm'>${esc(nm)}</span></span>`;
                         }).join('')}</div>`
                         : '';
-                    const cellHtml = rm.cellCode ? renderCellPanel(st, rm.cellCode, occ.length > 0) : '';
+                    const cellHtml = rm.cellCode ? renderCellPanel(st, rm.cellCode, occ) : '';
                     const jumpBtn = rm.jumpSub
                         ? (rm.jumpSub === '__back__'
                             ? `<button type='button' class='go' data-mact='map-back'><i class='fa-solid fa-arrow-left'></i> Вернуться на план локации</button>`
@@ -5030,6 +5091,14 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
                 }
             }
         }
+    }
+    if(bp?.isCustomInterior&&bp.bldPrefix){
+        const unknown=mapPeople(st).filter(e=>{
+            const a=getCharLocationInfo(st,e);
+            return a&&!a.room&&same(a.locName,bp.locName)&&same(a.tab,bp.bldPrefix)&&same(a.floor,bp.floorName);
+        });
+        if(unknown.length)sideHtml+=`<div class="hw-who-strip hw-floor-only"><span class="hw-who-lbl">${esc(bp.floorName)} · комната не указана</span>`
+            +unknown.map(e=>`<button type="button" class="hw-who-chip" data-mact="char" data-ent="${esc(e.n)}">${esc(e.n)}</button>`).join('')+'</div>';
     }
     return sideHtml;
 }
@@ -6721,6 +6790,32 @@ function onMapClick(ev) {
             mapSel = null;
             renderMapModal();
             break;
+        case 'people-here': {
+            ev.stopPropagation();
+            const ctx=C(),st=findState().state;
+            const names=new Set(JSON.parse(btn.dataset.people));
+            const list=mapPeople(st).filter(e=>names.has(e.n));
+            const root=document.createElement('div');
+            root.className='hw-people-popup';
+            root.innerHTML=`<h3>Персонажи здесь · ${list.length}</h3>`+list.map((e,i)=>{
+                const a=getCharLocationInfo(st,e);
+                return `<button type="button" data-person="${i}">${a?.isCaptive?custodyIcon:''}<b>${esc(e.n)}</b><small>${esc(a?.label||'')}</small></button>`;
+            }).join('');
+            let chosen=null;
+            root.addEventListener('click',ev=>{
+                const b=ev.target.closest('[data-person]');if(!b)return;
+                chosen=list[Number(b.dataset.person)];
+                const dialog=root.closest('dialog');
+                const close=dialog?.querySelector('.popup-button-ok, .popup-button-close');
+                if(close)close.click();
+                else if(dialog?.open)dialog.close();
+                else if(chosen&&sameChat(ctx)){openMap=false;applyLayout();openEntityCard(chosen.n);chosen=null;}
+            });
+            Promise.resolve(ctx.callGenericPopup(root,ctx.POPUP_TYPE.TEXT,'',{okButton:'Закрыть'})).then(()=>{
+                if(chosen&&sameChat(ctx)){openMap=false;applyLayout();openEntityCard(chosen.n);}
+            });
+            break;
+        }
         case 'char': {
             ev.stopPropagation();
             const entName = btn.dataset.ent;
@@ -7243,7 +7338,7 @@ function migrateManorRooms(manor) {
     const corridorSentences = [];
 
     if (sourceRaw) {
-        const isStockOnly = /^коридор\s+за\s+погребом\s+на\s+6\s+глухих\s+железных\s+комнат[\s\S]*сейчас\s+пусты\.?$/i.test(sourceRaw);
+        const isStockOnly = !/\[|рун|печат|свойств|оберег|зачарова|эффект/i.test(sourceRaw)&&/^коридор\s+за\s+погребом\s+на\s+6\s+глухих\s+железных\s+комнат[\s\S]*сейчас\s+пусты\.?$/i.test(sourceRaw);
         if (!isStockOnly) {
             const sents = splitSentencesBalanced(sourceRaw);
             for (const sent of sents) {
@@ -7268,6 +7363,8 @@ function migrateManorRooms(manor) {
     }
 
     const sharedBlock = sharedRoomSentences.join(' ').trim();
+    // Самостоятельные изменения коридора храним в его разделе.
+    if(sharedKey&&manor.a[sharedKey]&&(!corridorSentences.length||oldKey))corridorSentences.push(String(manor.a[sharedKey]));
     const nextA = {};
     let insertedCells = false;
     const emitCells = () => {
@@ -7279,7 +7376,7 @@ function migrateManorRooms(manor) {
         for (let n = 1; n <= 6; n++) {
             const k = `Подвал / К${n}`;
             let val = (k in manor.a && String(manor.a[k] ?? '').trim()) ? String(manor.a[k]).trim() : '';
-            const isStockCell = !val || /^глухая\s+железная\s+комната\s+к[1-6]\s+без\s+окон:\s*деревянная\s+койка/i.test(val);
+            const isStockCell = !val || val===DEFAULT_CELL_TEXT(n);
             const hasCaptiveNote = !isStockCell && !/^[^.\n]*сейчас\s+пуста\.?$/i.test(val);
 
             if (isStockCell) {
@@ -7351,7 +7448,9 @@ function norm(st, force = false) {
                 const sv = String(v ?? '').trim();
                 if (!sv) continue;
                 if (k === 'Устав и состояние') {
-                    if (!/^обычный семейный устав\.\s*дом ухожен/i.test(sv)) extraNotes.push(sv);
+                    if (/\[[^\]]+\]/.test(sv)||!/^обычный семейный устав\.\s*дом ухожен/i.test(sv)) extraNotes.push(sv);
+                } else if (/\[[^\]]+\]|зачарова|руна|руны|печать|печати|свойств|оберег|эффект/i.test(sv)){
+                    nextA[k]=sv;
                 } else if (!['Расположение и облик', 'Двор и постройки', 'Жилой дом (1–2 этажи и чердак)', 'Тайный подвал (К1–К6)'].includes(k)) {
                     nextA[k] = sv;
                 } else if (/перенесено из|к1|к2|руна|чар|голем|ошейник/i.test(sv) && sv.length > 260) {
@@ -7657,7 +7756,7 @@ function isClearlyElsewhere(e, st) {
         const src=mapPlace(st,st.loc),other=getCharLocationInfo(st,e);
         if(src?.locName&&other?.locName){
             for(const k of ['locName','tab','floor','room'])if(src[k]&&other[k]&&!same(src[k],other[k]))return true;
-            if(src.room&&other.room)return false;
+            if(src.room&&other.room||pinned(st,e))return false;
         }
     }
     const eLoc = String(e.a?.['Состояние и место'] || '').toLowerCase();
@@ -8508,7 +8607,7 @@ function filterUnauthorizedPowers(st, patch) {
                 (fxc.id && ex.id === fxc.id)
                 || (
                     effNm && grimNameSimilar(ex.name, effNm)
-                    && (!tgtFw || firstWord(ex.target).toLowerCase() === tgtFw)
+                    && (!tgtFw || effectTargetMatches(st,ex.target,fxc.target))
                 )
             );
             if (act === 'apply' && !alreadyActive) { blocked++; continue; }
@@ -10011,8 +10110,18 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
     const stripDetails = !withRules && cfg().ecoStripDetails;
     const fieldLimit = withRules ? 0 : (compactLevel >= 3 ? 360 : (compactLevel === 2 ? 520 : (compactLevel === 1 ? 760 : (eco ? 950 : 1400))));
     const ruleHints = [];
+    const fixed=st&&!e.p&&actorGroup(e.g)?pinned(st,e):null;
     const lines = picked.map(a => {
         let val = stripLeakedRuleMeta(String(a.value ?? ''));
+        if(fixed?.label&&['model','manual'].includes(fixed.source)&&/^(Состояние и место|Адрес|Местоположение|Локация)$/i.test(a.name)){
+            // В подсказку идёт выбранная позиция. Оригинал блока состояния остаётся в сохранении.
+            const split=val.search(/\s+\|\s+/);
+            if(a.name!=='Состояние и место'||split>=0){
+                const head=split>=0?val.slice(0,split):val;
+                const tags=(head.match(/\[[^\]]+\]/g)||[]).filter(t=>!/^\[(место|адрес|локация)\s*:/i.test(t));
+                val=[fixed.label,...tags].join(' ')+(split>=0?val.slice(split):'');
+            }
+        }
         if (stripDetails && val.includes('||')) {
             val = val.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
         }
@@ -10032,6 +10141,10 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
     });
     if(omitted.length)lines.push(omitted.length>8?'Вне сцены ещё разделов · '+omitted.length:'Вне сцены · '+omitted.join(', '));
     if (ruleHints.length) lines.push(`(Правила полей этой карточки — НЕ копировать в текст значений: ${ruleHints.join(' | ')})`);
+    if(st&&!e.p&&['Characters','Спутники и творения'].includes(e.g)){
+        const pos=getCharLocationInfo(st,e);
+        if(pos?.locName&&(pos.floor||pos.cellCode||pinned(st,e))&&pos.label&&!lines.some(x=>x.includes(pos.label)))lines.unshift('Текущий адрес · '+pos.label+(pos.isCaptive?' · в заточении':''));
+    }
     return `### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n${lines.join('\n')}`;
 }
 function briefOf(e) {
@@ -10606,6 +10719,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
 
     user += `\n\n=== 2. ЧАСЫ, ЛОКАЦИЯ, ТАЙМЕРЫ ===`
         + `\nТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)} с ${String(S.start_time).slice(0, 10)}, сквозной для всех томов)`
+        + `\nПри смене места NPC пиши «Состояние и место» в формате «Локация · здание · этаж · комната | состояние». Только известные части. У флигеля свои этажи. Заточение только в К1–К6 подвала усадьбы.`
         + `\nВ журнале и фактах фиксируй даты мира. Пересказ старого события не переносит его на день разговора. Различай дату события, дату получения сведений и срок.`
         + `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если не уходили — повтори дословно)`
         + `\nАКТИВНЫЕ ТАЙМЕРЫ (timers):\n${timersText(st) || 'нет'}`;
@@ -11189,6 +11303,7 @@ function applyPatch(st, p, opt = {}) {
         if(add.length)applyMapPatch(st,{add},mapTurn);
     }
     syncMapFromState(st,mapTurn);
+    if(p.map?.move?.length)syncCellsFromState(st);
     if(opt.sourceHash&&playOpts().auto){
         const perception=cfg().modMap===false?null:perceptionFor(st,opt.turnText);
         info.issues=filterWitnesses(st,p,{...opt,perception});
@@ -12395,7 +12510,7 @@ function modelSelect() {
     const list = (cm?.profiles || []).filter(p => p.id !== cfg().profileId);
     if (!list.length) return '';
     const cur = cm.selectedProfile;
-    return `<label class='hw-model' title='Быстрая смена модели рассказчика (профиль подключения)'><span>МОДЕЛЬ</span><select data-chg='profile'>`
+    return `<label class='hw-model hw-track-field' title='Быстрая смена модели рассказчика (профиль подключения)'><span>МОДЕЛЬ</span><select data-chg='profile'>`
         + (list.some(p => p.id === cur) ? '' : `<option value='' selected>— текущее подключение —</option>`)
         + list.map(p => `<option value='${esc(p.id)}'${p.id === cur ? ' selected' : ''}>${esc(p.name || p.id)}</option>`).join('') + '</select></label>';
 }
@@ -12631,7 +12746,7 @@ function matchLocSectionInText(st, text) {
     const transitYard = /(?:уш[ёе]л|выш[ёе]?л|прош[ёе]?л|беж|идёт|направля)[а-яё]*\s+(?:через|по)\s+(?:двор|калитк|ворот)/i.test(low);
 
     // 1) Приоритет: конкретная комната подвала К1–К6 (только при позитивном нахождении, не после «не/без/о/из»)
-    const cm = /(?:^|[^а-яёa-z0-9_])[кk]\s*([1-6])(?![0-9])/i.exec(low);
+    const cm = /(?:^|[^а-яёa-z0-9_])[кk]\s*[-№]?\s*([1-6])(?![0-9а-яёa-z]|\s*[-–]?\s*(?:му|й|м)?\s*этаж)/i.exec(low);
     if (cm && manor && !outsideManor) {
         const before = low.slice(Math.max(0, cm.index - 24), cm.index);
         if (!/(?:не\s+зна[а-яё]*|не\s+был[а-яё]*|не\s+заход[а-яё]*|без|кроме|о\s+комнат[а-яё]*|об?\s+|про\s+|из\s+)\s*$/i.test(before)) {
@@ -12783,28 +12898,46 @@ function extractShortPlacePhrase(raw) {
 }
 function getCharLocationInfo(st, charEnt) {
     if (!st || !charEnt) return null;
-    const rawPlace = String(charEnt.a?.['Состояние и место'] || charEnt.a?.['Местоположение'] || charEnt.a?.['Локация'] || '').trim();
-    const placeClause = extractCurrentPlaceClause(rawPlace);
-    const captiveRe = /заперт|заточ|прикован|в\s+плен|узник|узниц|в\s+оковах|на\s+цепи|в\s+камер/i;
-
-    const manor=getManorEnt(st),status=confinement(st,charEnt,manor,placeClause);
+    const a=charEnt.a||{},manor=getManorEnt(st);
+    const rawPlace=String(a['Состояние и место']||a['Местоположение']||a['Локация']||a['Адрес']||'').trim();
+    const text=rawPlace.replace(/\[(?:место|адрес|локация)\s*:\s*([^\]]+)\]/gi,' $1 ').replace(/\[(К[1-6]|K[1-6])\]/gi,' $1 ');
+    const clean=currentAddress(text);
+    const placeClause=extractCurrentPlaceClause(clean);
+    const isHereNow=charEnt.p||st.here?.includes(charEnt.n);
+    const sceneMatch=isHereNow&&st.loc?mapPlace(st,st.loc):null;
+    let named=addressMatch(st,clean,NON_ROOM_META_RE);
+    if(!named||named.ambiguous){
+        for(const hint of [a['Адрес'],a['Местоположение']]){
+            if(!hint||hint===rawPlace)continue;
+            const loc=addressMatch(st,hint,NON_ROOM_META_RE);
+            if(loc?.locName){named=loc;break;}
+        }
+    }
+    let cardMatch=named||mapPlace(st,placeClause);
+    if(!cardMatch)for(const alt of [a['Местоположение'],a['Адрес'],a['Локация']]){
+        if(alt&&alt!==rawPlace&&(cardMatch=mapPlace(st,currentAddress(alt))))break;
+    }
+    const manual=pinned(st,charEnt);
+    const old=st.map?.placements?.[charEnt.n]?'':String(st.map?.pins?.[charEnt.n]||'').trim();
+    // Старое предположение «Дом / этаж» уступает явно указанному зданию.
+    const manualAddress=manual&&(!named||manual.source==='manual'||manual.source==='model'&&manual.tab!=='Дом'||
+        same(manual.tab,named.tab))?manual:null;
+    const legacy=!cardMatch&&old&&!/^(?:зал|холл|спальня|комната|коридор|этаж|кухня|двор)$/i.test(old)?mapPlace(st,old):null;
+    let matched=manualAddress||legacy||(charEnt.p?(sceneMatch||(st.loc?null:cardMatch)):(cardMatch||(!rawPlace?sceneMatch:null)));
+    if(matched?.ambiguous)return {label:matched.label,ambiguous:true,unopened:true,isCaptive:false};
+    const atCell=matched?.locName===manor?.n&&/^Подвал\s*\/\s*К[1-6]$/i.test(matched?.attrKey||'');
+    const elsewhere=matched?.locName&&(!same(matched.locName,manor?.n)||matched.tab&&!same(matched.tab,'Подвал'));
+    const direct=/(?:^|[^а-яa-z0-9])[кk]\s*[-№]?\s*[1-6](?![а-яёa-z0-9]|\s*[-–]?\s*(?:му|й|м)?\s*этаж)/i.test(clean);
+    const flagged=/\[(?:в заточении|пленни[кц]а?|под стражей|узни[кц]а?)\]/i.test(rawPlace);
+    const evidence=(flagged?'В заточении. ':'')+clean+(atCell&&!direct?' '+matched.sub:'');
+    const skipCustody=charEnt.p||elsewhere||manualAddress&&(!atCell||manualAddress.source==='manual');
+    const status=skipCustody?{}:confinement(st,charEnt,manor,evidence);
     if(status.code){
         const code=status.code;
         return {locName:manor.n,attrKey:'Подвал / '+code,tab:'Подвал',sub:code,label:'Подвал · '+code,
             cellCode:code,isCaptive:true,floor:'Подвал',zone:'basement',room:'Комната '+code,point:'b_k'+code.slice(1)};
     }
-    // 2) Если персонаж сейчас в сцене (st.here) или это сам герой — сначала проверяем актуальное st.loc
-    const isHereNow = charEnt.p || (Array.isArray(st.here) && st.here.includes(charEnt.n));
-    const sceneMatch = (isHereNow && st.loc) ? mapPlace(st, st.loc) : null;
-    let cardMatch = placeClause ? mapPlace(st, placeClause) : null;
-    if(status.released&&cardMatch?.isCell)cardMatch=null;
-    const manual=pinned(st,charEnt);
-    const legacy=st.map?.placements?.[charEnt.n]?'':String(st.map?.pins?.[charEnt.n]||'').trim();
-    const explicit=manual||(!/^(?:зал|холл|спальня|комната|коридор|этаж|кухня|двор)$/i.test(legacy)&&mapPlace(st,legacy));
-    const matched=explicit||(charEnt.p?(sceneMatch||(st.loc?null:cardMatch)):(cardMatch||(!rawPlace?sceneMatch:null)));
-    if(matched?.ambiguous)return {label:matched.label,ambiguous:true,unopened:true};
-    const isCaptive = !charEnt.p&&!status.free&&!status.visitor&&(status.captive||captiveRe.test(placeClause));
-
+    if(status.released&&atCell)matched=null;
     if (matched) {
         return attachSystemRoom(st,charEnt,{
             floor:matched.floor,room:matched.room,zone:matched.zone,point:matched.point,
@@ -12813,15 +12946,15 @@ function getCharLocationInfo(st, charEnt) {
             tab: matched.tab,
             sub: matched.sub,
             label: matched.label,
-            cellCode: isCaptive&&matched.cellCode || '',
-            isCaptive,
+            cellCode: '',
+            isCaptive:false,
         });
     }
 
     // 3) Локация не открыта во вкладке «Локации» — возвращаем некликабельный статус без привязки к Усадьбе
     const fallback = (isHereNow && st.loc && (charEnt.p||!rawPlace)) ? st.loc : extractShortPlacePhrase(rawPlace);
-    if (!fallback && !isCaptive) return null;
-    return { locName: '', attrKey: '', tab: '', sub: '', label: fallback || 'Локация ещё не открыта', cellCode: '', isCaptive, unopened: true };
+    if (!fallback) return null;
+    return { locName: '', attrKey: '', tab: '', sub: '', label: fallback || 'Локация ещё не открыта', cellCode: '', isCaptive:false, unopened: true };
 }
 function getLocOccupants(st, locEnt, attrKey = null) {
     if (!st || !locEnt) return [];
@@ -12835,10 +12968,8 @@ function getLocOccupants(st, locEnt, attrKey = null) {
     };
 
     // 1) Основной источник истины — актуальное местоположение каждого персонажа
-    const charInfos = new Map();
     for (const ch of chars) {
         const info = getCharLocationInfo(st, ch);
-        charInfos.set(ch.n, info);
         if (!info || info.locName !== locEnt.n) continue;
         if (attrKey) {
             if (info.attrKey === attrKey) push(ch, info.isCaptive, info.label);
@@ -13092,6 +13223,71 @@ function renderWhoChips(list, compact = false) {
             + `</span>`;
     }).join('');
 }
+// Исправление адреса не подменяет текст состояния и не создаёт ход.
+function renderPositionField(st,e){
+    const pos=getCharLocationInfo(st,e);
+    const fixed=pinned(st,e);
+    const label=pos?.isCaptive?'Заточение':fixed?.source==='manual'?'Местоположение · вручную':'Местоположение';
+    const value=pos?.ambiguous?'Нужно уточнить здание':pos?.label||'Не указано';
+    return `<div class="hw-track-field hw-char-place"><span>${label}</span>`+
+        `<button type="button" class="${pos?.isCaptive?'hw-char-captive':''}" data-act="${pos?.isCaptive?'goto-loc':'position-edit'}"`+
+        (pos?.isCaptive?` data-loc="${esc(pos.locName)}" data-ltab="Подвал" data-lsub="${esc(pos.cellCode)}"`:'')+
+        `>${pos?.isCaptive?custodyIcon:'<i class="fa-solid fa-location-dot"></i>'}<span>${esc(value)}</span><i class="fa-solid ${pos?.isCaptive?'fa-chevron-right':'fa-pen'}"></i></button></div>`;
+}
+async function positionDialog(name){
+    const ctx=C(),base=findState(),st=base.state;
+    const e=mapPeople(st).find(x=>x.n===name);if(!e||e.p)return;
+    const pos=getCharLocationInfo(st,e);if(pos?.isCaptive)return;
+    const rows=positionChoices(st,NON_ROOM_META_RE);
+    // В доме на один раздел карточки приходится несколько комнат на плане.
+    if(getManorEnt(st))for(const zone of ['house1','house2']){
+        for(const room of buildManorBlueprint(st,zone).rooms){
+            const addr=scopedNode(st,{id:'manor'},zone,room.id,room.name);
+            if(!addr?.room||addr.tab!=='Дом'||addr.attrKey!=='Дом / '+addr.floor)continue;
+            if(!rows.some(x=>x.locName===addr.locName&&x.attrKey===addr.attrKey&&x.room===addr.room))
+                rows.push(addr);
+        }
+    }
+    const root=document.createElement('div');root.className='hw-ed hw-place-picker';
+    const names=['Локация','Здание или раздел','Этаж','Комната'];
+    const keys=['locName','tab','floor','room'];
+    const initial=rows.find(a=>a.locName===pos?.locName&&a.attrKey===pos?.attrKey&&a.point&&a.point===pos?.point)
+        ||rows.find(a=>a.locName===pos?.locName&&a.attrKey===pos?.attrKey&&same(a.floor,pos?.floor))||pos;
+    let selected=keys.map(k=>initial?.[k]||'');
+    const draw=()=>{
+        let available=rows;
+        root.innerHTML='<h3>'+esc(name)+'</h3>'+keys.map((k,i)=>{
+            const values=[...new Set(available.map(a=>a[k]).filter(Boolean))];
+            if(k==='floor'&&values.length===1&&same(values[0],selected[1])){
+                selected[i]=values[0];available=available.filter(a=>a.floor===selected[i]);return '';
+            }
+            if(!values.includes(selected[i]))selected[i]='';
+            const options=values.map(v=>`<option value="${esc(v)}"${selected[i]===v?' selected':''}>${esc(v)}</option>`).join('');
+            available=available.filter(a=>(a[k]||'')===selected[i]);
+            if(!values.length&&i>0)return '';
+            return `<label class="hw-track-field"><span>${names[i]}</span><select data-place="${i}"><option value="">${i===0?'Авто по карточке':'Не уточнять'}</option>${options}</select></label>`;
+        }).join('')+'<p class="hw-ed-note">Можно указать только здание и этаж. Новое место в карточке обновит адрес. Размещение в подвале само по себе не означает заточения.</p>';
+    };
+    root.addEventListener('change',ev=>{
+        if(ev.target.dataset.place==null)return;
+        const i=Number(ev.target.dataset.place);
+        selected[i]=ev.target.value;selected.fill('',i+1);draw();
+        root.querySelector('[data-place="'+i+'"]')?.focus();
+    });
+    draw();
+    if(!await ctx.callGenericPopup(root,ctx.POPUP_TYPE.CONFIRM,'',{okButton:'Сохранить',cancelButton:'Отмена'}))return;
+    if(!sameChat(ctx)||base.idx!==findState().idx||(base.idx!==-2&&findState().state!==st))return toast('warning','Сцена изменилась. Открой адрес ещё раз.');
+    const target=rows.find(a=>keys.every((k,i)=>(a[k]||'')===selected[i]))
+        ||(!selected[3]&&selected[2]===selected[1]?rows.find(a=>a.locName===selected[0]&&a.tab===selected[1]&&!a.sub):null);
+    if(selected[0]&&!target)return toast('warning','Этот адрес отсутствует на карте.');
+    await mutate(s=>{
+        const person=mapPeople(s).find(x=>x.n===name);
+        if(!person||getCharLocationInfo(s,person)?.isCaptive)return false;
+        if(!target)unpin(s,name);else pin(s,person,{...target,source:'manual'});
+        syncCellsFromState(s);
+    });
+    if(openMap)renderMapModal();
+}
 function renderCharPlaceBadges(st, charEnt, compact = false) {
     const info = getCharLocationInfo(st, charEnt);
     if (!info) return '';
@@ -13099,21 +13295,23 @@ function renderCharPlaceBadges(st, charEnt, compact = false) {
         ? (st.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === info.locName.toLowerCase())
         : null;
     const hasLink = !!locEnt;
+    const targetSub=info.sub||(info.floor&&locEnt?positionChoices({ents:[locEnt]},NON_ROOM_META_RE)
+        .find(a=>a.tab===info.tab&&a.floor===info.floor&&a.sub)?.sub:'');
     const linkAttrs = hasLink
-        ? ` data-act='goto-loc' data-loc='${esc(locEnt.n)}' data-ltab='${esc(info.tab)}' data-lsub='${esc(info.sub)}'`
+        ? ` data-act='goto-loc' data-loc='${esc(locEnt.n)}' data-ltab='${esc(info.tab)}' data-lsub='${esc(targetSub||'')}'`
         : '';
     let html = '';
     if (info.isCaptive) {
         const capLabel = info.cellCode ? `Заточение · ${info.cellCode}` : 'В заточении';
         const capTip = hasLink ? `В заточении (${info.label}) — клик, чтобы перейти в комнату` : 'Персонаж в заточении';
         html += `<span class='hw-char-badge hw-char-captive${hasLink ? ' clickable' : ''}${compact ? ' compact' : ''}'${linkAttrs} title='${esc(capTip)}'>`
-            + `<i class='fa-solid fa-lock'></i> ${esc(capLabel)}</span>`;
+            + `${custodyIcon} ${esc(capLabel)}</span>`;
     }
     if (info.label && (!info.isCaptive || !info.cellCode)) {
-        const locTip = hasLink
+        const locTip = info.ambiguous?'Уточни здание в поле «Местоположение»':hasLink
             ? `Местоположение: ${locEnt.n} (${info.label}) — клик, чтобы открыть локацию`
             : `Локация ещё не открыта: ${info.label}`;
-        const unopenedNote = !hasLink ? (compact ? ' · не откр.' : ' (локация ещё не открыта)') : '';
+        const unopenedNote = info.ambiguous?' · уточнить здание':!hasLink ? (compact ? ' · не откр.' : ' (локация ещё не открыта)') : '';
         html += `<span class='hw-char-badge hw-char-loc${hasLink ? ' clickable' : ' unopened'}${compact ? ' compact' : ''}'${linkAttrs} title='${esc(locTip)}'>`
             + `<i class='fa-solid fa-location-dot'></i> ${esc(info.label)}${unopenedNote}</span>`;
     }
@@ -13287,18 +13485,25 @@ function renderLocBody(e, attrs, cm, st) {
     const curItem = curTab.items.find(x => x.sub === nav.sub) || curTab.items[0];
     locNav.set(e.n, { tab: curTab.name, sub: curItem.sub });
 
-    const occByKey = new Map();
-    for (const t of tabs) {
-        for (const x of t.items) occByKey.set(x.attr.name, getLocOccupants(st, e, x.attr.name));
+    const occByKey=new Map(),byBuilding=new Map();
+    const keys=new Set(attrs.map(a=>a.name));
+    for(const ch of mapPeople(st)){
+        const pos=getCharLocationInfo(st,ch);
+        if(!pos||pos.locName!==e.n||!pos.tab)continue;
+        const exact=keys.has(pos.attrKey)&&(!pos.floor||pos.attrKey!==pos.tab);
+        const dest=exact?occByKey:byBuilding,key=exact?pos.attrKey:pos.tab;
+        if(!dest.has(key))dest.set(key,[]);
+        dest.get(key).push({ent:ch,isCaptive:!!pos.isCaptive,where:pos.label,floor:pos.floor});
     }
 
     let h = `<div class='hw-loc-tabs'>`
         + tabs.map(t => {
             const dot = cm && t.items.some(x => cm[x.attr.name] !== undefined) ? `<i class='hw-dot'></i>` : '';
             const cnt = (t.items.length > 1 || t.items[0].sub) ? ` <small>${t.items.length}</small>` : '';
-            const occCnt = new Set(t.items.flatMap(x => (occByKey.get(x.attr.name) || []).map(o => o.ent.n))).size;
-            const hasCap = t.items.some(x => (occByKey.get(x.attr.name) || []).some(o => o.isCaptive));
-            const occBadge = occCnt ? ` <span class='hw-loc-occ-cnt${hasCap ? ' cap' : ''}' title='Персонажей в разделе: ${occCnt}'>${hasCap ? "<i class='fa-solid fa-lock'></i>" : "<i class='fa-solid fa-user'></i>"}${occCnt}</span>` : '';
+            const occCnt = t.items.reduce((n,x)=>n+(occByKey.get(x.attr.name)?.length||0),byBuilding.get(t.name)?.length||0);
+            const capCount=t.items.reduce((n,x)=>n+(occByKey.get(x.attr.name)||[]).filter(o=>o.isCaptive).length,0);
+            const hasCap = capCount>0;
+            const occBadge = occCnt ? ` <span class='hw-loc-occ-cnt${hasCap ? ' cap' : ''}' title='Персонажей в разделе: ${occCnt}'>${hasCap ? custodyIcon : "<i class='fa-solid fa-user'></i>"}${capCount||occCnt}</span>` : '';
             return `<button data-act='loc-tab' data-ltab='${esc(t.name)}' class='${t === curTab ? 'on' : ''}'>${esc(t.name)}${cnt}${occBadge}${dot}</button>`;
         }).join('')
         + `<button class='hw-loc-add' data-act='loc-tab-add' title='Добавить вкладку (здание, зону)'>+ Вкладка</button></div>`;
@@ -13310,19 +13515,27 @@ function renderLocBody(e, attrs, cm, st) {
             const dot = cm && cm[x.attr.name] !== undefined ? `<i class='hw-dot'></i>` : '';
             const occ = occByKey.get(x.attr.name) || [];
             const hasCap = occ.some(o => o.isCaptive);
-            const occPill = occ.length ? ` <span class='hw-loc-occ-cnt${hasCap ? ' cap' : ''}' title='${esc(occ.map(o => o.ent.n).join(', '))}'>${hasCap ? "<i class='fa-solid fa-lock'></i>" : ''}${occ.length}</span>` : '';
+            const occPill = occ.length ? ` <span class='hw-loc-occ-cnt${hasCap ? ' cap' : ''}' title='${esc(occ.map(o => o.ent.n).join(', '))}'>${hasCap ? custodyIcon : ''}${hasCap?occ.filter(o=>o.isCaptive).length:occ.length}</span>` : '';
             return `<button data-act='loc-sub' data-ltab='${esc(curTab.name)}' data-lsub='${esc(x.sub)}' class='${x === curItem ? 'on' : ''}${occ.length ? ' has-occ' : ''}'>${esc(label)}${occPill}${dot}</button>`;
         }).join('');
     }
     h += `<button class='hw-loc-add' data-act='loc-sub-add' data-ltab='${esc(curTab.name)}' title='Добавить подвкладку внутрь «${esc(curTab.name)}»'>+ Подвкладка</button></div>`;
 
+    const partial=byBuilding.get(curTab.name)||[];
+    for(const floor of new Set(partial.map(x=>x.floor))){
+        if(floor){
+            const floorRows=positionChoices({ents:[e]},NON_ROOM_META_RE).filter(x=>x.tab===curTab.name&&x.floor===floor&&x.sub);
+            if(floorRows.length&&!floorRows.some(x=>x.attrKey===curItem.attr.name))continue;
+        }
+        h+=`<div class="hw-who-strip hw-floor-only"><span class="hw-who-lbl">${esc(floor||curTab.name)} · комната не указана</span>${renderWhoChips(partial.filter(x=>x.floor===floor))}</div>`;
+    }
     const a = curItem.attr;
     const was = cm?.[a.name];
     const ch = was !== undefined;
     const k = `${e.n}|${a.name}`;
     const displayTitle = curItem.sub ? `${curTab.name} · ${curItem.sub}` : curTab.name;
     const curOcc = occByKey.get(a.name) || [];
-    const cellM = /^подвал\s*\/\s*[кk]([1-6])$/i.exec(a.name.trim());
+    const cellM = e===getManorEnt(st) && /^подвал\s*\/\s*[кk]([1-6])$/i.exec(a.name.trim());
     const occStrip = curOcc.length
         ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${curOcc.some(o => o.isCaptive) ? 'В комнате:' : 'Кто здесь:'}</span>${renderWhoChips(curOcc, false)}</div>`
         : '';
@@ -13331,7 +13544,7 @@ function renderLocBody(e, attrs, cm, st) {
         + `<div class='hw-attr-n'><span>${esc(displayTitle)}</span><em class='hw-ic'><i class='fa-solid fa-image' data-act='loc-img' title='Фото этой комнаты / зоны (загрузить с ПК или по ссылке)'></i><i class='fa-solid fa-pen' data-act='edit' title='Изменить описание'></i><i class='fa-solid fa-tag' data-act='attr-ren' title='Переименовать вкладку / подвкладку'></i><i class='fa-solid fa-trash-can' data-act='attr-del' title='Удалить этот раздел'></i></em></div>`
         + (roomImg ? `<div class='hw-ent-img hw-loc-room-img'><img src='${esc(safeUrl(roomImg))}' referrerpolicy='no-referrer' alt=''></div>` : '')
         + occStrip
-        + (cellM ? renderCellPanel(st, `К${cellM[1]}`, curOcc.length > 0) : '')
+        + (cellM ? renderCellPanel(st, `К${cellM[1]}`, curOcc) : '')
         + `<div class='hw-attr-v full' data-act='more'>${rich(sub(a.value), k)}</div>`
         + (ch && was !== '' ? `<div class='hw-was'>Было: ${esc(sub(was))}</div>` : '')
         + `</div>`;
@@ -13344,7 +13557,7 @@ function entRow(e, st) {
     const num = attrs.find(a => a.meta.type === 'number' && a.meta.max != null);
     const u = imgOf(e);
     const isLoc = e.g === 'Локации';
-    const isChar = e.g === 'Characters' && !e.p;
+    const isChar = ['Characters','Спутники и творения'].includes(e.g) && !e.p;
     const isQuest = e.g === 'Quests';
     const headBadges = isChar
         ? renderCharPlaceBadges(st, e, true)
@@ -13356,7 +13569,7 @@ function entRow(e, st) {
         const hidBtn = grouped.hiddenCount > 0
             ? `<button data-act='reveal-ent' class='hw-btn-hid${grouped.showAll ? ' on' : ''}' title='Показать или скрыть скрытые характеристики этой карточки'><i class='fa-regular fa-eye${grouped.showAll ? '-slash' : ''}'></i> ${grouped.showAll ? 'Скрыть' : 'Скрыто'} (${grouped.hiddenCount})</button>`
             : '';
-        const bodyCharPlace = isChar ? (renderCharPlaceBadges(st, e, false) + renderStatusChipsHtml(e, st, { leftStr }) + renderOutfitsStripHtml(e) + renderNpcMemStripHtml(e, { stamp, sub }) + renderCharCellMini(st, e)) : (isQuest ? renderQuestControlsHtml(e, st, { sub, stamp, leftStr }) : '');
+        const bodyCharPlace = isChar ? (renderPositionField(st,e) + renderCharCellMini(st, e) + renderStatusChipsHtml(e, st, { leftStr }) + renderOutfitsStripHtml(e) + renderNpcMemStripHtml(e, { stamp, sub })) : (isQuest ? renderQuestControlsHtml(e, st, { sub, stamp, leftStr }) : '');
         const bodyFxHtml = renderActiveFxList(st, e.n);
         if(e.hwClockNote)grouped.html+=`<details><summary>Предыдущая текстовая пометка о времени</summary>${esc(e.hwClockNote)}</details>`;
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
@@ -14743,7 +14956,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.7</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.8</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -14875,7 +15088,8 @@ async function volumeTransferDialog() {
         toast('info', 'Собираю и сжимаю пакет «Следующий том»…');
         if(!action.opts.keepWorldInfo)await Promise.race([refreshMemoryBookCache(false),new Promise(r=>setTimeout(r,3000))]);
         if(!sameChat(c))return;
-        const pkg = await buildVolumePackage(c, st, action.opts, { hydrateArchiveAsync, stripNarr, sub });
+        ensureGrimoire();
+        const pkg = await buildVolumePackage(c, st, {...action.opts,grimoireSettings:cfg()}, { hydrateArchiveAsync, stripNarr, sub });
         if(!sameChat(c))return;
         if(!action.opts.keepWorldInfo && books23.current() && _mbPromptCache.entries.some(e=>e.marked)){
             const opts=pkg.hw.hw_play;
@@ -14898,9 +15112,13 @@ async function volumeTransferDialog() {
                     c.POPUP_TYPE.CONFIRM
                 );
                 if (!ok) return;
-                const res = await applyVolumePackage(c, pkg, { applyStMeta: true, applyOtherExt: true, insertPrologue: true, dayNo }, { hydrateArchiveAsync, scheduleSaveMetadata, scheduleSaveChat });
+                ensureGrimoire();
+                const res = await applyVolumePackage(c, pkg, { applyStMeta: true, applyOtherExt: true, insertPrologue: true, dayNo, grimoireSettings:cfg(),prepareWorld:x=>norm(x,true) }, { hydrateArchiveAsync, scheduleSaveMetadata, scheduleSaveChat });
+                if(res.effects.added||res.effects.types){syncGrimTags(false);saveCfg();}
+                invalidateStateCache();
                 refreshAll();
-                toast('success', `Том загружен! Карточек: ${res.st.ents.length}, перенесено метаданных ST/расширений: ${res.restoredExtCount}${res.prologueUsed ? ', пролог добавлен' : ''}.`);
+                if(res.effects.conflicts)toast('warning','В Гримуаре есть отличающиеся версии эффектов. Оставлены текущие записи · '+res.effects.conflicts);
+                toast('success', `Том загружен! Полей локаций с эффектами · ${res.effects.fields}. Восстановлено в Гримуаре · ${res.effects.added}.  Карточек: ${res.st.ents.length}, перенесено метаданных ST/расширений: ${res.restoredExtCount}${res.prologueUsed ? ', пролог добавлен' : ''}.`);
             } catch (e) {
                 toast('error', 'Ошибка загрузки следующего тома: ' + (e?.message || e));
             }
@@ -22166,6 +22384,7 @@ function onClick(ev) {
         case 'right-wide': if (s.rightWide || (Number.isFinite(Number(s.rightW)) && Number(s.rightW) > 0)) { s.rightWide = false; s.rightW = null; } else { s.rightWide = true; } saveCfg(); renderRightOnly(); break;
         case 'right-min': if (narrow()) openR = false; else s.rightMin = true; saveCfg(); applyLayout(); break;
         case 'goto': ev.stopPropagation(); openEntityCard(entName); break;
+        case 'position-edit': ev.stopPropagation(); positionDialog(entName).catch(err=>toast('warning',err.message)); break;
         case 'goto-loc': ev.stopPropagation(); openLocationSection(t.dataset.loc, t.dataset.ltab || '', t.dataset.lsub || ''); break;
         case 'item-cat': s.itemCat = t.dataset.icat || 'all'; saveCfg(); renderRightOnly(); break;
         case 'item-clr': itemSearch = ''; renderRightOnly(); break;
@@ -22270,7 +22489,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.8</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22290,7 +22509,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.8</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -22996,6 +23215,9 @@ function buildDom() {
         let pinchStartZoom = 1;
 
         mapEl.addEventListener('click', onMapClick);
+        mapEl.addEventListener('keydown',ev=>{
+            if(['Enter',' '].includes(ev.key)&&ev.target.closest?.('[data-mact="people-here"]')){ev.preventDefault();onMapClick(ev);}
+        });
         mapEl.addEventListener('wheel', (ev) => {
             const board = ev.target.closest('.hw-mp-board-wrap');
             if (!board) return;
@@ -23369,6 +23591,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.7 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.8 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
