@@ -12,7 +12,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.4 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.5 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -68,24 +68,42 @@ import { renderAiFillBox, bindAiFillBox } from './modules/ai-fill.js';
 
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
 // Рассказчику подмешиваются карточки, хроника (долгая память) и стиль повествования; рисуются HUD и панели «Игрок» / «Мир».
+// Клиент передаёт серверу уровень SillyTavern, а не шкалу API.
+// Для NanoGPT сервер сопоставляет min/low/medium/high/max с none/minimal/low/medium/high.
+// Меняем только текущий запрос, чтобы выбор другого профиля не унаследовал правку.
+function fixKimiEffort(data) {
+    if (typeof data?.model !== 'string' || !/(?:^|\/)kimi-k3\.1-pro-abliterated(?:$|[:@])/i.test(data.model)) return false;
+    if (String(data.chat_completion_source || '').toLowerCase() !== 'nanogpt') return false;
+    const level = String(data.reasoning_effort ?? '').trim().toLowerCase();
+    const nested = typeof data.reasoning?.effort === 'string' ? data.reasoning.effort.trim().toLowerCase() : '';
+    const requested = level || nested;
+    if (!requested || requested === 'auto') return false;
+    // Повторная обработка уже исправленного запроса оставляет medium и max на месте.
+    const strong = requested === 'high' || requested === 'max';
+    const client = strong ? 'max' : 'medium';
+    const api = strong ? 'high' : 'low';
+    let changed = false;
+    if (data.reasoning_effort !== client) {
+        data.reasoning_effort = client;
+        changed = true;
+    }
+    if (nested && data.reasoning.effort !== api) {
+        data.reasoning = { ...data.reasoning, effort: api };
+        changed = true;
+    }
+    return changed;
+}
+
 if (!globalThis._hwFetchPatched) {
     globalThis._hwFetchPatched = true;
     const fixApiBody = (raw) => {
         if (typeof raw !== 'string') return null;
-        const hasKimi = raw.includes('kimi-k3.1');
+        const hasKimi = /kimi-k3\.1-pro-abliterated/i.test(raw);
         const hasNoSchemaModel = raw.includes('deepseek-v4.1-flash-1017-abliterated');
         if (!hasKimi && !hasNoSchemaModel) return null;
         const data = JSON.parse(raw);
-        if (!data || typeof data.model !== 'string' || !/kimi-k3\.1|deepseek-v4\.1-flash-1017-abliterated/i.test(data.model)) return null;
-        let changed = false;
-        if (hasKimi && data.model.includes('kimi-k3.1')) {
-            const ok = ['low', 'high', 'max'];
-            if (!ok.includes(String(data.reasoning_effort || '').toLowerCase())) { data.reasoning_effort = 'low'; changed = true; }
-            if (data.reasoning && typeof data.reasoning === 'object' && !ok.includes(String(data.reasoning.effort || '').toLowerCase())) {
-                data.reasoning.effort = 'low';
-                changed = true;
-            }
-        }
+        if (typeof data?.model !== 'string') return null;
+        let changed = hasKimi && fixKimiEffort(data);
         if (hasNoSchemaModel && data.model.includes('deepseek-v4.1-flash-1017-abliterated') && (data.response_format || data.json_schema)) {
             delete data.response_format;
             delete data.json_schema;
@@ -98,9 +116,9 @@ if (!globalThis._hwFetchPatched) {
     globalThis.fetch = async (input, init) => {
         try {
             const isReq = typeof Request !== 'undefined' && input instanceof Request;
-            const url = typeof input === 'string' ? input : (input?.url || '');
-            if (isActive() && url.includes('/api/backends/chat-completions/generate')) {
-                const rawBody = typeof init?.body === 'string' ? init.body : (isReq ? await input.clone().text() : '');
+            const url = typeof input === 'string' ? input : (input?.url || input?.href || '');
+            if (url.includes('/api/backends/chat-completions/generate') && isActive()) {
+                const rawBody = typeof init?.body === 'string' ? init.body : (isReq && init?.body == null ? await input.clone().text() : '');
                 const fixed = fixApiBody(rawBody);
                 if (fixed) {
                     if (isReq && !init?.body) input = new Request(input, { body: fixed });
@@ -14730,7 +14748,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.4</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.5</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -22240,7 +22258,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.4</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22260,7 +22278,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -23210,13 +23228,13 @@ function bindEvents() {
     on('CHAT_CHANGED', () => { cancelTechnicalRequests(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
         for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+    on('CHAT_COMPLETION_SETTINGS_READY', data => {
+        if (isActive()) fixKimiEffort(data);
+    });
     // имена и безопасная очистка старых <options> в готовом запросе (уже ПОСЛЕ Vector Storage, без поломки хэшей)
     on('CHAT_COMPLETION_PROMPT_READY', (data) => {
         try {
             if (!isActive() || !Array.isArray(data?.chat)) return;
-            if (/kimi-k3\.1/i.test(String(data?.model || '')) && data?.reasoning?.effort && !['low', 'high', 'max'].includes(data.reasoning.effort)) {
-                data.reasoning.effort = 'low';
-            }
             if(lastMemoryPlan?.md===C().chatMetadata){
                 const removed=dropRepeatedBookLines(data.chat,lastMemoryPlan);
                 if(removed)lastMemoryPlan.dropped=removed;
@@ -23322,6 +23340,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.4 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.5 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
