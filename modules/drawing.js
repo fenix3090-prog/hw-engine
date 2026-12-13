@@ -39,7 +39,16 @@ export function drawing(plan,{fantasy=false,selected='',grid=true,edit=false,vb,
         if(edit)out+=edge(x+w-16,y+h-16,13,13,'grip');
         else {
             if(roomMark)out+=roomMark(c,x,y,w,h);
-            out+=tokens(c,cx,y+h-14);
+            // Нижний вход и лестница не должны накрывать фишки в узком проходе.
+            const bottom=portals.filter(p=>same(p.anchorRoom,c.key)&&['bottom','bl','br'].includes(p.pos||'bottom'));
+            let tx=cx,ty=y+h-16;
+            if(bottom.length){
+                if(w>=138&&bottom.length===1)tx=x+(bottom[0].pos==='bl'?w-32:32);
+                else if(h>=92)ty-=27;
+                else ty=y+14;
+            }
+            const group=tokens(c,tx,ty);
+            if(group)out+=w<50?`<g transform="translate(${tx} ${ty}) scale(.79) translate(${-tx} ${-ty})">${group}</g>`:group;
         }
         out+='</g>';
     });

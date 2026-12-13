@@ -85,11 +85,18 @@ export function resolveBuilding(st,value,meta){
     if(options.some(b=>!same(a.locName,b.locName)||!same(a.tab,b.tab)))return {ambiguous:true,label:raw};
     if(floor)options=options.filter(x=>same(x.floor,floor));
     else if(options.some(x=>x.floor&&score(x.floor)))options=options.filter(x=>score(x.floor)>0);
+    // Одно обиходное название («в зале») может обозначать «Общий зал».
+    // Уточняем только в пределах одного здания и не выбираем из одинаковых комнат на разных этажах.
+    const role=roomRole(raw);
+    if(role&&options.length&&!options.some(x=>x.room&&score(x.room))){
+        const subset=options.filter(x=>roomRole(x.room)===role);
+        if(subset.length===1)hits.set(subset[0].room,2);
+    }
     const r=Math.max(0,...options.map(x=>score(x.room)));
     if(r)options=options.filter(x=>score(x.room)===r);
     const exact=options.length===1&&(r>0||(!options[0].room&&(!options[0].floor||floor)));
     const ref=exact?options[0]:null;
-    const result={locName:a.locName,tab:a.tab,floor:ref?.floor||floor||'',room:ref?.room||'',
+    const result={locName:a.locName,tab:a.tab,floor:ref?.floor||floor||(options.length&&options.every(x=>x.floor===options[0].floor)&&score(options[0].floor)?options[0].floor:''),room:ref?.room||'',
         attrKey:ref?.attrKey||a.tab,sub:ref?.sub||''};
     result.label=[result.locName,result.tab,result.floor,result.room].filter(Boolean).join(' · ');
     return result;
@@ -108,4 +115,30 @@ export function positionChoices(st,meta){
         add(a);
     }
     return rows;
+}
+
+export function roomRole(v){
+    const t=norm(v);
+    if(/(?:^|[^а-я])(?:коридор|холл|проходн)[а-я]*/.test(t))return 'passage';
+    if(/(?:^|[^а-я])зал(?:а|е|у|ом)?(?![а-я])/.test(t))return 'hall';
+    return '';
+}
+// У общего помещения и коридора один раздел карточки и одна область чертежа.
+export function basementArea(manor,raw){
+    if(!manor?.a)return null;
+    const t=norm(raw).split(/\s+\|\s+/)[0];
+    const b=/(?:^|[^а-я])(?:подвал[аеу]?|подвалом|подвальн[а-я]*|погреб[аеу]?|погребом)(?![а-я])/.test(t);
+    const shared=/общее и коридор|общ[а-я]* помещени[еяи] подвал/.test(t);
+    if(!b&&!shared)return null;
+    if(/(?:выш(?:ел|ла|ли)|уш(?:ел|ла|ли)|сбежал[аи]?|поднял[а-я]*|вернул[а-я]*)\s+из\s+(?:подвал|погреб)|(?:не в|вне|возле входа в|у входа в|из|мимо)\s+(?:подвал|погреб)|покинул[аи]?\s+(?:подвал|погреб)/.test(t))return null;
+    const hasCode=/(?:^|[^а-яa-z0-9])[кk]\s*[-№]?\s*[1-6](?![а-яa-z0-9])/.test(t);
+    const outside=/(?:у двери|напротив|у входа в камеру|перед камерой|возле камеры|рядом с камерой|мимо камеры|между камер)/.test(t);
+    if(hasCode&&!outside)return null;
+    const entrance=/погреб|подвал\s*[·/,-]\s*вход|входн[а-я]* помещени/.test(t)&&!/(?:коридор|общ[а-я]* помещени)/.test(t);
+    const sub=entrance?'Погреб и вход':'Общее и коридор';
+    const attrKey='Подвал / '+sub;
+    if(!Object.hasOwn(manor.a,attrKey))return null;
+    const room=entrance?'Погреб и вход':/коридор|проход|перед камерой|у двери/.test(t)?'Коридор подвала':'Общее помещение';
+    return {locName:manor.n,locEnt:manor,tab:'Подвал',sub,attrKey,room,zone:'basement',floor:'Подвал',
+        point:entrance?'b_entry':'b_corridor',label:'Подвал · '+room,isCell:false,cellCode:''};
 }

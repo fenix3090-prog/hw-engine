@@ -88,7 +88,8 @@ export function senses(a,b,plan,proof=''){
         if(!a[k]||!b[k])return null;
     }
     if(!a.room||!b.room||!plan)return null;
-    const src=plan.cells.find(c=>same(c.key,a.room)),dst=plan.cells.find(c=>same(c.key,b.room));
+    const resolve=address=>plan.cells.find(c=>address.point&&c.ref===address.point)||plan.cells.find(c=>same(c.key,address.room));
+    const src=resolve(a),dst=resolve(b);
     if(!src||!dst)return null;
     const sound=path(plan,src.key,dst.key,'sound');
     const door=links(plan).find(l=>pair(l.a,l.b)===pair(src.key,dst.key));
