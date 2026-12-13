@@ -10,7 +10,22 @@ function label(v) {
     if(typeof v!=='string'||!v.trim())invalid('пустое имя карточки или поля');
     return v.trim();
 }
+function packed(value){
+    if(typeof value!=='string'||!/^\s*[\[{]/.test(value))return value;
+    const source=value.trim(),decoded=decodeOne(source,0);
+    if(decoded.end!==source.length)invalid('после вложенного JSON остался текст');
+    return decoded.value;
+}
+function asFields(raw){
+    const attrs=packed(raw);
+    if(!Array.isArray(attrs))return attrs;
+    const entries=attrs.map(x=>[label(x?.name??x?.field??x?.attribute??x?.key),x?.value]);
+    if(entries.some(([,v])=>v===undefined)||new Set(entries.map(([n])=>n)).size!==entries.length)
+        invalid('в списке полей пропущено значение или повторяется имя');
+    return Object.fromEntries(entries);
+}
 function mergeFields(out,n,attrs) {
+    attrs=asFields(attrs);
     const name=label(n);
     if(!object(attrs))invalid('в set нужны поля карточки');
     const old=Object.hasOwn(out,name)?out[name]:{};
@@ -21,7 +36,7 @@ function mergeFields(out,n,attrs) {
 }
 function normalizeSet(value) {
     const result={};
-    if(object(value)&&typeof (value.name??value.entity)==='string'&&(value.attribute||value.field||value.attributes||value.attrs))value=[value];
+    if(object(value)&&typeof (value.name??value.entity??value.card)==='string'&&(value.attribute||value.field||value.attributes||value.attrs||value.fields||value.changes||value.set))value=[value];
     if(Array.isArray(value)){
         for(const row of value){
             if(!object(row))invalid('неверная строка set');
@@ -34,7 +49,8 @@ function normalizeSet(value) {
         }
     }else if(object(value)){
         for(const [name,v] of Object.entries(value)){
-            const fields=object(v)&&Object.keys(v).length===1?(v.attributes??v.attrs??v.fields??v):v;
+            const fields=object(v)&&Object.keys(v).length===1?(v.attributes??v.attrs??v.fields??v):
+                object(v)&&Object.keys(v).length===2&&(v.field||v.attribute)&&Object.hasOwn(v,'value')?[v]:v;
             mergeFields(result,name,fields);
         }
     }else invalid('set должен содержать изменения по именам карточек');
@@ -52,12 +68,7 @@ function normalizeCreate(value) {
     return value.map(row=>{
         if(!object(row))invalid('неверная строка create');
         const name=label(row.name);
-        let attrs=row.attributes??row.attrs??row.fields??{};
-        if(Array.isArray(attrs)){
-            const entries=attrs.map(x=>[label(x?.name??x?.field),x?.value]);
-            if(entries.some(([,v])=>v===undefined)||new Set(entries.map(([n])=>n)).size!==entries.length)invalid('неверные поля create');
-            attrs=Object.fromEntries(entries);
-        }
+        const attrs=asFields(row.attributes??row.attrs??row.fields??{});
         if(!object(attrs))invalid('в create нужны поля карточки');
         return {...row,name,attributes:attrs};
     });
@@ -73,8 +84,26 @@ function normalize(obj,depth=0){
         invalid('в ответе нет изменений хода');
     }
     const p={...obj};
+    for(const k of ['set','create','present','log_who','log_tags','grimoire_add','npc_knows','insights','fx']){
+        if(typeof p[k]==='string'&&(!p[k].trim()||p[k].trim()==='null')){delete p[k];continue;}
+        if(p[k]!=null)p[k]=packed(p[k]);
+    }
     if(p.set!=null)p.set=normalizeSet(p.set);
     if(p.create!=null)p.create=normalizeCreate(p.create);
+    if(object(p.log)&&typeof p.log.text==='string'){
+        const fields={who:'log_who',tags:'log_tags',imp:'log_imp',pin:'log_pin'};
+        for(const [k,v] of Object.entries(p.log)){
+            if(k==='text')continue;
+            if(!Object.hasOwn(fields,k)||p[fields[k]]!=null&&JSON.stringify(p[fields[k]])!==JSON.stringify(v))
+                invalid('неоднозначные поля записи в журнале');
+            p[fields[k]]=v;
+        }
+        p.log=p.log.text;
+    }
+    if(Array.isArray(p.log)&&p.log.length===1)p.log=p.log[0];
+    for(const k of ['log_tags','log_who','present']){
+        if(typeof p[k]==='string'&&p[k].trim()&&!/[,;|\n]/.test(p[k])&&!/^(?:нет|none|[-—])$/i.test(p[k].trim()))p[k]=[p[k].trim()];
+    }
     if(p.log!=null&&typeof p.log!=='string')invalid('в log ожидается текст');
     for(const k of ['present','delete','log_who','log_tags']){
         if(p[k]!=null&&(!Array.isArray(p[k])||p[k].some(x=>typeof x!=='string')))invalid('неверный список '+k);

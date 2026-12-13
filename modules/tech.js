@@ -22,31 +22,38 @@ function explain(e) {
 }
 function contentOf(value,depth=0) {
     if(depth>9 || value==null)return '';
-    if(typeof value==='string')return value.trim();
-    if(Array.isArray(value))return value.filter(x=>!/reasoning|thinking/i.test(x?.type||'')).map(x=>contentOf(x,depth+1)).join('').trim();
+    if(typeof value==='string')return value;
+    if(Array.isArray(value))return value.filter(x=>!/reasoning|thinking|redacted/i.test(x?.type||'')&&!x?.thought)
+        .map(x=>contentOf(x,depth+1)).join('');
     if(typeof value!=='object')return '';
-    if(value.error||Number(value.status)>=400){
+    if(value.error||Number(value.status)>=400||value.ok===false||value.success===false){
         const err=value.error===true?value.message:value.error;
         throw explain({status:value.status||err?.status||err?.code,message:err?.message||err||value.message});
     }
     const choice=value.choices?.[0];
     if(['length','max_tokens'].includes(value.finish_reason||value.stop_reason||choice?.finish_reason))
         throw failure('truncated','Ответ оборвался на лимите вывода. Увеличь лимит ответа технической модели');
-    const args=choice?.message?.tool_calls?.[0]?.function?.arguments??choice?.message?.function_call?.arguments??value.function_call?.arguments;
+    const calls=choice?.message?.tool_calls??value.tool_calls;
+    if(calls?.length>1)throw failure('json','В ответе несколько вызовов функций. Нужен один завершённый ход');
+    const args=calls?.[0]?.function?.arguments??choice?.message?.function_call?.arguments??value.function_call?.arguments??
+        (value.type==='function_call'?value.arguments:null);
     const structured=choice?.message?.parsed??value.parsed??args;
     if(structured!=null)return typeof structured==='string'?structured:JSON.stringify(structured);
+    if(value.type==='reasoning'||value.type==='thinking'||value.thought===true)return '';
     if(Object.hasOwn(value,'set')||Object.hasOwn(value,'create')||Object.hasOwn(value,'patch')||Object.hasOwn(value,'hw_patch')||
         typeof value.log==='string'||typeof value.time==='string' && /^\d{1,4}-\d/.test(value.time)||
-        Array.isArray(value.present)||Array.isArray(value.insights)||Array.isArray(value.grimoire_add))return JSON.stringify(value);
+        Array.isArray(value.present)||Array.isArray(value.insights)||Array.isArray(value.grimoire_add)||
+        ['timers','npc_knows','fx','cells','quests','log_who','log_tags'].some(k=>value[k]&&typeof value[k]==='object')||
+        typeof value.loc==='string'||typeof value.log==='object'&&value.log?.text)return JSON.stringify(value);
     for(const v of [value.content,choice?.message,choice?.text,choice?.delta?.content,value.output_text,value.text?.value,value.text,value.message?.content,
-        value.data,value.output,value.candidates?.[0]?.content?.parts,value.parts,value.result,value.response]){
+        value.data,value.output,value.candidates?.[0]?.content?.parts,value.parts,value.result,value.response,value.patch,value.updates,value.changes,value.payload,value.json]){
         const out=contentOf(v,depth+1);
-        if(out)return out;
+        if(out.trim())return out;
     }
     return '';
 }
 export function readTechResponse(response) {
-    const out=contentOf(response);
+    const out=contentOf(response).trim();
     if(!out || !out.replace(/<think>[\s\S]*?<\/think>/gi,'').trim())
         throw failure('empty','Профиль вернул пустой ответ. Проверь лимит вывода и режим рассуждений');
     if(/^\s*\{/.test(out)){
@@ -90,7 +97,11 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                 check();
                 let response=r;
                 if(typeof Response!=='undefined' && r instanceof Response){
-                    if(!r.ok)throw explain({status:r.status});
+                    if(!r.ok){
+                        let problem;
+                        try{problem=await guarded(()=>r.json(),signal);}catch{}
+                        throw explain({status:r.status,message:problem?.error?.message||problem?.message});
+                    }
                     response=await guarded(()=>r.text(),signal);
                     try{
                         const obj=JSON.parse(response);

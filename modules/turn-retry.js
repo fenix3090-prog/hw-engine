@@ -30,8 +30,15 @@ function fail(reason){
 export function parseTurnRetry(raw,{st,templates,parseT,allowPowers}){
     if(typeof raw!=='string')return parseTurnResponse(raw);
     if(raw.length>384000)fail('слишком длинный ответ');
-    const body=raw.trim().replace(/^(?:<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*)+/i,'')
+    let body=raw.trim().replace(/^(?:<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*)+/i,'')
         .replace(/^```(?:txt|text)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i,'$1').trim();
+    // Допускаем только целые, явно ограниченные строки, включая обёртки Markdown.
+    if(/^```(?:plaintext|markdown|md|json|hw)?[ \t]*\r?\n\s*(?:\*\*)?HW[-‑–]TURN/i.test(body)&&body.endsWith('```'))
+        body=body.slice(body.indexOf('\n')+1,-3).trim();
+    if(/^(?:\*\*)?HW[-‑–]TURN(?:\*\*)?\s*$/im.test(body)){
+        body=body.replace(/^[ \t]*(?:\*\*)?HW[-‑–]TURN(?:\*\*)?[ \t]*$/im,'HW-TURN')
+            .replace(/^[ \t]*(?:\*\*)?END(?:\*\*)?[ \t]*$/im,'END');
+    }
     // Некоторые профили принудительно возвращают JSON и на второй запрос.
     if(!/^HW-TURN\b/i.test(body)){
         if(/^(?:HW-TURN|END)\s*$|^(?:TIME|LOG|SET|NEW|LOC|KNOW|HERE|GRIM|WHO|TIMER)\s*\|/im.test(body))
@@ -54,15 +61,24 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers}){
         if(person&&(e.hero||!['Characters','Спутники и творения'].includes(e.group)))fail('ожидалось имя NPC');
         return e.name;
     }
-    const list=value=>value==='-'?[]:[...new Set(value.split(';').map(x=>resolve(x.trim(),true)))];
+    const list=value=>{
+        if(/^[-—–]$/.test(value))return [];
+        const names=value.split(';').flatMap(part=>{
+            if(!part.includes(',')||cards.some(e=>key(e.name)===key(part.trim())))return [part];
+            return part.split(',');
+        });
+        return [...new Set(names.map(x=>resolve(x.trim(),true)))];
+    };
     function date(value){
+        value=value.replace(/^(\d{1,4}-\d\d-\d\d)T(\d\d:\d\d)(?::00)?$/,'$1 $2');
         if(!/^\d{1,4}-\d\d-\d\d \d\d:\d\d$/.test(value)||!parseT(value))fail('неверная дата или время');
         return value;
     }
     const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
     const records=lines.map((row,i)=>{
-        const parts=row.split('|');
-        const op=parts.shift().trim(), size=sizes.get(op);
+        const cleaned=row.replace(/^(\*{2})([A-Za-z]+)\1\s*(?=[|｜])/,'$2');
+        const parts=cleaned.split(/^[a-z]+\s*｜/i.test(cleaned)?'｜':'|');
+        const op=parts.shift().trim().toUpperCase(), size=sizes.get(op);
         const bad=()=>fail('неверная запись в строке '+(i+2));
         if(!size||parts.length<size)bad();
         // В последнем текстовом поле могут быть ||, кавычки, JSON-подобные метки и запятые.

@@ -36,7 +36,15 @@ export function drawing(plan,{fantasy=false,selected='',grid=true,edit=false,vb,
         if(span>75)out+=text(0,13,esc(sizeText(c,scale)),'measure');
         out+='</g>';
         if(c.silent||c.light==='dark')out+=text(x+12,y+13,c.silent?'И':'Т','scale');
-        if(edit)out+=edge(x+w-16,y+h-16,13,13,'grip');
+        if(edit){
+            const marks=tokens(c,cx,h>=74?y+h-18:y+13);
+            if(marks){
+                const scale=(w<63||h<74) ? .68 : .86;
+                const x0=cx-(w<63&&h>=74?5:0),y0=h>=74?y+h-18:y+13;
+                out+=`<g class="hw-draft-people" aria-hidden="true" pointer-events="none" transform="translate(${x0} ${y0}) scale(${scale}) translate(${-cx} ${-y0})">${marks}</g>`;
+            }
+            out+=edge(x+w-16,y+h-16,13,13,'grip');
+        }
         else {
             if(roomMark)out+=roomMark(c,x,y,w,h);
             // Нижний вход и лестница не должны накрывать фишки в узком проходе.
@@ -170,7 +178,7 @@ export async function studio(api){
         const removal=initial.cells.filter(x=>x.original&&!plan.cells.some(y=>y.original===x.original));
         root.innerHTML=`<header><strong>${esc(title)}</strong> ${btn('undo','↶ Отменить',!past.length)}${btn('redo','↷ Вернуть',!future.length)}
         ${btn('add','+ Комната')}${btn('corr','+ Коридор')}${btn('out','−',zoom<=80)}${btn('in','+',zoom>=210)}</header>
-        <div class="hw-draw-body"><main><div class="hw-paper">${drawing(plan,{selected,edit:true,zoom})}</div>
+        <div class="hw-draw-body"><main><div class="hw-paper">${drawing(plan,{selected,edit:true,zoom,tokens:api.tokens})}</div>
         <small>Тяни комнату за центр, размер меняй за угол. Пустое место на сетке добавляет комнату двойным щелчком.</small>
         <div class="hw-key">Открытая дверь · <span>Закрытая</span> · <b>Запертая</b> · И — изоляция · Т — темнота</div>
         <output role="status">${esc(error||(lost.length?'Нет пути от входа или лестницы · '+lost.join(', '):'Все комнаты доступны'))}</output>
