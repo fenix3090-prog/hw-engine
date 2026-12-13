@@ -51,14 +51,63 @@ export function statusesPromptForNarrator(st) {
 }
 
 export function findClothingAttrKey(ent) {
-    const keys = Object.keys(ent?.a || {});
-    return keys.find(k => /одежд|экипиров|наряд|внешност/i.test(k)) || 'Одежда';
+    const keys=Object.keys(ent?.a||{});
+    return keys.find(k=>/^(одежда|экипировка|наряд|одежда и экипировка)$/i.test(k.trim()))||
+        keys.find(k=>/одежд|экипиров|наряд|костюм|гардероб/i.test(k)&&!/внешност|параметр|биограф/i.test(k))||'Одежда';
 }
-
+const canon=v=>String(v||'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+export function legacyLook(row){
+    return !!row?.clothKey&&!/одежд|экипиров|костюм|гардероб|наряд/i.test(row.clothKey)||/внешност|параметр/i.test(row?.clothKey||'');
+}
+export function lookupOutfit(e,index,id){
+    if(!Array.isArray(e?.outfits))return null;
+    const match=e.outfits[index];
+    if(match&&String(match.id??'')===String(id??''))return match;
+    return id?e.outfits.find(x=>x?.id===id)||null:null;
+}
+export function wear(e,row){
+    if(!row||legacyLook(row))throw Error('Проверь одежду в старом образе.');
+    if(typeof row.cloth==='string'&&row.cloth.trim()){
+        e.a??={};
+        const k=findClothingAttrKey(e);
+        e.a[k]=row.cloth;
+        row.clothKey=k;
+    }
+    e.activeOutfit=row.id;
+}
+export function putOutfit(e,draft,old=null,apply=false){
+    const name=String(draft.name||'').trim().replace(/\s+/g,' ');
+    const cloth=String(draft.cloth||'').trim();
+    if(!name||name.length>60||(!cloth&&!draft.img))throw Error('Укажи название и добавь одежду или портрет.');
+    if(!Array.isArray(e.outfits))e.outfits=[];
+    if(old&&!e.outfits.includes(old))throw Error('Список образов изменился.');
+    if(e.outfits.some(o=>o&&o!==old&&canon(o.name)===canon(name)))throw Error('Такой образ уже есть. Укажи другое название.');
+    const row=old||{};
+    row.id||='out_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,8);
+    Object.assign(row,{name,cloth,clothKey:findClothingAttrKey(e),img:draft.img||''});
+    if(!old)e.outfits.push(row);
+    if(apply)wear(e,row);
+    else if(e.activeOutfit===row.id)delete e.activeOutfit;
+    return row;
+}
+export function dropOutfit(e,row){
+    const i=e?.outfits?.indexOf(row)??-1;
+    if(!row||i<0)return false;
+    e.outfits.splice(i,1);
+    if(e.activeOutfit===row.id)delete e.activeOutfit;
+    return true;
+}
 export function renderOutfitsStripHtml(ent) {
-    const list = Array.isArray(ent?.outfits) ? ent.outfits : [];
-    if (!list.length) return '';
-    return `<div class='hw-out-row'><span class='hw-who-lbl'>Образы:</span>`
-        + list.map((o, idx) => `<button type='button' class='hw-out-chip${ent.activeOutfit === o.id ? ' on' : ''}' data-act='outfit-use' data-oi='${idx}' title='Переодеть в образ «${esc(o.name)}»'>${esc(o.name)}</button>`).join('')
-        + `</div>`;
+    const list=Array.isArray(ent?.outfits)?ent.outfits:[];
+    const chips=list.map((o,i)=>{
+        if(!o)return '';
+        const data=`data-oi="${i}" data-oid="${esc(o.id||'')}"`, name=esc(o.name||'Без названия');
+        return `<span class="hw-look-group${o.id&&ent.activeOutfit===o.id?' on':''}">
+            <button type="button" class="hw-out-chip" data-act="outfit-use" ${data} title="${legacyLook(o)?'Проверить старый образ':'Надеть'} · ${name}">${name}</button>
+            <button type="button" data-act="outfit-edit" ${data} title="Изменить образ" aria-label="Изменить · ${name}"><i class="fa-solid fa-pen"></i></button>
+            <button type="button" data-act="outfit-delete" ${data} title="Удалить образ" aria-label="Удалить · ${name}"><i class="fa-solid fa-trash-can"></i></button>
+        </span>`;
+    }).join('');
+    return `<div class="hw-out-row"><div class="hw-look-top"><span>Образы</span>
+        <button type="button" data-act="outfit-photo" title="Создать образ по референсам"><i class="fa-solid fa-camera"></i> По фото</button></div>${chips}</div>`;
 }
