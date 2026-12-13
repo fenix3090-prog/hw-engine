@@ -5360,3 +5360,11 @@ body.hw-on #hw-left > * {
 .hw-fp-dlg .hw-fp-unplaced {display:flex;align-items:center;gap:8px;max-width:100%;width:fit-content;flex-wrap:wrap;margin:7px auto;}
 .hw-fp-dlg .hw-fp-unplaced > span {display:inline-flex;align-items:center;gap:4px;}
 .hw-fp-dlg .hw-fp-unplaced .hw-av {width:23px;height:23px;font-size:12px;}
+
+/* Не скрываем историю и не трогаем .mes или их номера. */
+@supports (content-visibility: auto) {
+    body.hw-on.hw-fast-chat #chat .mes[mesid]:nth-last-child(n+28):not(:focus-within) .mes_text {
+        content-visibility:auto;
+        contain-intrinsic-block-size:auto 200px;
+    }
+}
