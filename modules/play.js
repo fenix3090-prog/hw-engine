@@ -2,12 +2,13 @@ import {memoryKey,sceneScorer} from './memory-context.js';
 import {resolvePerson,describe} from './story.js';
 import {firstWord} from './utils.js';
 export const paces={normal:'Обычный',micro:'По шагам',talk:'Разговор',cinema:'Кино',fast:'Быстро',routine:'Рутина',event:'До события'};
-const rhythm={
-    micro:'Покажи одну немедленную реакцию мира. Остановись перед следующим действием игрока.',
+export const rhythm={
+    normal:'Покажи заданный ход и его ближайшие последствия. Не перескакивай через существенные события.',
+    micro:'Исполни заданный ход, включая порученную речь. Покажи одну немедленную реакцию мира и остановись.',
     talk:'Держись живого диалога. Описывай только значимые реакции.',
     cinema:'Выстрой сцену через детали обстановки, движение и индивидуальную речь.',
-    fast:'Кратко пропусти второстепенное в заявленном действии. Остановись перед выбором.',
-    routine:'Сверни уже выбранную игроком рутину. Не делай новых выборов за него.',
+    fast:'Сократи второстепенные подробности. Сохрани порученные реплики и результат действия.',
+    routine:'Сверни повторяющиеся дела в краткий итог. Сохрани значимые события и порученные реплики.',
     event:'Если игрок указал ожидание или длительное действие, остановись на первом значимом событии или выборе.',
 };
 export function nextBoundary(st,scenario,view) {
@@ -39,7 +40,6 @@ export async function expandIntent(text,mode,generate) {
 }
 export function narrationGuide(st,view,o,scenario,messages,clean,day) {
     const lines=[];
-    if(o.strict) lines.push('Остановись перед новым действием, решением, репликой или внутренней реакцией героя. Не дописывай выбор за игрока.');
     if(rhythm[o.pace])lines.push(rhythm[o.pace]);
     if(o.pace==='event'){
         const t=nextBoundary(st,scenario,view);
