@@ -10,7 +10,7 @@ const color={open:'#58ebc6',closed:'#ffbf69',locked:'#ff8079',arch:'#98d5ff'};
 const tiny=(s,n)=>esc(s.length>n?s.slice(0,Math.max(1,n-1))+'…':s);
 const text=(x,y,t,cls='')=>`<text x="${x}" y="${y}" class="${cls}" pointer-events="none" text-anchor="middle">${t}</text>`;
 const edge=(x,y,w,h,cls='')=>`<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="${h}"/>`;
-export function drawing(plan,{fantasy=false,selected='',grid=true,edit=false,vb,tokens=()=>'',zoom=100}={}){
+export function drawing(plan,{fantasy=false,selected='',grid=true,edit=false,vb,tokens=()=>'',roomMark,zoom=100}={}){
     const {cells,portals=[],scale}=plan;
     const G=46,X=44,Y=33,H=Math.max(6,...cells.map(c=>c.gy+c.gh))+(edit?4:0);
     const id=edit?'hwEditGrid':'hwSheetGrid',box=vb||{x:0,y:0,w:640,h:Y+H*G+32};
@@ -37,7 +37,10 @@ export function drawing(plan,{fantasy=false,selected='',grid=true,edit=false,vb,
         out+='</g>';
         if(c.silent||c.light==='dark')out+=text(x+12,y+13,c.silent?'И':'Т','scale');
         if(edit)out+=edge(x+w-16,y+h-16,13,13,'grip');
-        else out+=tokens(c,cx,y+h-14);
+        else {
+            if(roomMark)out+=roomMark(c,x,y,w,h);
+            out+=tokens(c,cx,y+h-14);
+        }
         out+='</g>';
     });
     for(const d of links(plan)){

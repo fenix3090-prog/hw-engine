@@ -1,42 +1,47 @@
 // Именной учёт состояния. Место и бытовые условия комнаты остаются независимыми.
 import {hasName,firstWord,clone} from './utils.js';
-const hold=/заточ[её]н|пленни|под стражей|удержива|под замком|заперт[аы]? (?:в|под)|заключ[её]н|узни[кц]|в плену|в качестве плен/i;
+const hold=/заточ[её]н|пленни|под стражей|удержива|под замком|заперт[аы]?(?![а-яё])|прикован[аы]?|в\s+оковах|на\s+цепи|заключ[её]н|узни[кц]|в плену|в качестве плен/i;
 const free=/(?:^|\s)(?:на свободе|отпущен[аы]?|освобожд[её]н[аы]?|больше не (?:заперт|узни|в плену)|снят[аы]? с уч[её]та|покинул[аи]? подвал|сбежал[аи]? из)/i;
-const guest=/навеща|навестил|в гостях|сопровожда|проверя[ею]т|посети[лт]|приносит|прин[её]с|ухажива|охраня|дежури|сторожит|обход|пришл[аи] (?:к|дать)|вош[её]л (?:к|дать)|спустил[а-яё]* (?:к|дать)/i;
+const guest=/навеща|навестил|в\s+гостях|проверил|заш[её]л|зашла|загляну|осматрив|гостит|у\s+двери|перед\s+камерой|в гостях|сопровожда|проверя[ею]т|посети[лт]|приносит|прин[её]с|ухажива|охраня|дежури|сторожит|обход|пришл[аи] (?:к|дать)|вош[её]л (?:к|дать)|спустил[а-яё]* (?:к|дать)/i;
 const empty=/пуст[аоы]?([.,! ]|$)|никого|никто|раньше|прежде|бывш|покинул|перевед[её]н[аы]? из|отсюда перевели|был[аи]? заточен|выш(?:ел|ла|ли)|освобожд|отпущен|пустует|больше нет|нет жильц|не находится|не заперт|планирует/i;
 const current=(s)=>String(s||'').replace(/\[[^\]]+\]/g,'').trim();
-const codes=t=>[...t.matchAll(/(?:^|[^а-яa-z0-9])(?:к|k)\s*([1-6])(?!\d)/gi)].map(m=>'К'+m[1]);
+const codes=t=>[...t.matchAll(/(?:^|[^а-яa-z0-9])(?:к|k)\s*[-№]?\s*([1-6])(?![а-яёa-z0-9]|\s*[-–]?\s*(?:му|й|м)?\s*этаж)/gi)].map(m=>'К'+m[1]);
 const identity=(s,e,st)=>hasName(s,e.n)&&(s.toLowerCase().includes(e.n.toLowerCase())||st.ents.filter(x=>firstWord(x.n)===firstWord(e.n)).length===1);
+const sameResident=(text,e)=>[e.n,firstWord(e.n)].some(n=>n.toLowerCase()===text.trim().replace(/[.,;!]$/,'').toLowerCase());
 export function confinement(st,e,manor,clause){
     if(!manor?.a||e.p)return {code:'',free:true};
     const place=current(clause),history=st.hwCustody?.released?.find(a=>a.name===e.n);
     const released=free.test(place)&&!/(?:не |ещё не |если )+(?:освобожд|отпущ|на свободе)/i.test(place);
-    const captive=hold.test(place)&&!empty.test(place)&&!released;
+    const denied=/(?:^|[\s,])(?:не (?:узни|заточ|в плену|под страж|прикован|заключ|в камере|заперт)|не в [кk]\s*[1-6]|бывш|вчера|прежде|завтра|собирается|планирует|если )/i.test(place);
+    if(released||guest.test(place)||denied)return {free:true,released};
+    const captive=hold.test(place)&&!empty.test(place);
     const direct=codes(place);
     const previous=st.hwCustody?.active?.find(p=>p.name===e.n);
+    const assigned=direct.length===1&&st.cells?.[direct[0]]?.occupants?.includes(e.n)&&!history;
+    if(assigned&&!empty.test(place)&&Object.hasOwn(manor.a,'Подвал / '+direct[0]))return {code:direct[0],captive:true};
     const transfer=previous&&/(?:перевед[её]н[аы]?|перемещ[её]н[аы]?|перевели|перешл[аи]|переш[её]л|перевод).{0,30}в\s*(?:комнату\s*)?[кk]\s*[1-6]/i.test(place);
     if(previous&&direct.length&&!released&&!guest.test(place)&&!/(?:если|завтра|не перев|планир|собира|хочет|раньше|ранее|прежде)/i.test(place)&&
         (transfer||!empty.test(place)&&previous.code===direct.at(-1))&&Object.hasOwn(manor.a,'Подвал / '+direct.at(-1)))
         return {code:direct.at(-1),captive:true};
-    if(captive&&direct.length&&Object.hasOwn(manor.a,'Подвал / '+direct.at(-1)))
+    if(captive&&(new Set(direct).size===1||transfer)&&Object.hasOwn(manor.a,'Подвал / '+direct.at(-1)))
         return {code:direct.at(-1),captive:true};
-    if(released||!captive&&guest.test(place))return {free:true,released};
+    if(new Set(direct).size>1)return {free:true};
     if(history&&!captive&&current(manor.a['Подвал / '+history.code]).slice(0,480)===history.before)return {free:true,released:true};
     const hits=[];
     for(const [k,v] of Object.entries(manor.a||{})){
         const m=/^Подвал\s*\/\s*[КK]([1-6])$/i.exec(k);
-        if(!m||typeof v!=='string'||!hasName(v,e.n))continue;
+        if(!m||direct.length&&direct[0]!=='К'+m[1]||typeof v!=='string'||!hasName(v,e.n))continue;
         const lines=current(v).split(/(?<=[.!?;])\s+|\n+/);
         let hit=false;
         for(const sentence of lines){
             if(empty.test(sentence)&&(/сейчас|пуст|никого/i.test(sentence)||identity(sentence,e,st))){hit=false;continue;}
             if(identity(sentence,e,st)&&!guest.test(sentence)&&!/(?:имя|портрет|вещи|послание|следы|письмо|для |ожидает|вспоминает)/i.test(sentence)&&
-                (hold.test(sentence)||/обитател|жильц|содержится|находится|сидит|помещ[её]н|занята|сейчас (?:здесь|внутри)|внутри[: ]/i.test(sentence)||sentence.trim()===e.n))hit=true;
+                (hold.test(sentence)||/обитател|жильц|содержится|помещ[её]н|занята|сейчас (?:здесь|внутри)|внутри[: ]/i.test(sentence)||sameResident(sentence,e)))hit=true;
         }
         if(hit)hits.push('К'+m[1]);
     }
     const code=hits.length===1?hits[0]:'';
-    return {code,captive:!!code||captive,visitor:!captive&&direct.length>0};
+    return {code,captive:!!code,visitor:!code&&direct.length>0};
 }
 export function personCare(st,name,room){
     const p=st.hwCustody?.active?.find(x=>x.name===name);

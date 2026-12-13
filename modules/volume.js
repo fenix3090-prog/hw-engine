@@ -1,3 +1,4 @@
+import {capturePlaces,verifyPlaces,keepPlaceTags,mergePlaceCatalog} from './place-effects.js';
 import {calendarDay,sceneIndex,sceneTime} from './chronology.js';
 // HW Engine v20.6 — Перенос мира в «Том 2» (с метаданными SillyTavern/расширений) и Оптимизатор веса чата
 import {detachStory,validateStory,viewStory} from './story.js';
@@ -52,7 +53,9 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     if(view.invalid.length)for(const e of cleanSt.ents)if(Array.isArray(e.knows))e.knows=e.knows.filter(x=>view.accepted(e,x));
     const history=detachStory(md,cleanSt,ctx.chat,vol);
     const historyGz=await compressJsonObj(history);
+    const places=capturePlaces(cleanSt,opts.grimoireSettings||ctx.extensionSettings?.['hw-engine']);
     const stGz = await compressJsonObj(cleanSt);
+    verifyPlaces(stGz?await decompressJsonObj(stGz):cleanSt,places);
 
     const prologueCount = Math.max(0, Math.min(20, Number.isFinite(Number(opts.prologueCount)) ? Math.floor(Number(opts.prologueCount)) : 6));
     const index=sceneIndex(view);
@@ -96,6 +99,7 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
         loc: String(st?.loc || ''),
         hw: {
             hw_volume:vol+1,
+            placeEffects:places,
             hw_play:clone(md.hw_play||{}),
             hw_story_gz:historyGz||undefined,hw_story:historyGz?undefined:history,
             gzState: stGz || undefined,
@@ -139,6 +143,8 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     const st = pkg.hw.gzState ? await decompressJsonObj(pkg.hw.gzState) : clone(pkg.hw.state);
     if (!st || !Array.isArray(st.ents)) throw new Error('В файле тома повреждено состояние мира');
 
+    const places=pkg.hw.placeEffects;
+    verifyPlaces(st,places);
     const story = pkg.hw.hw_story_gz ? await decompressJsonObj(pkg.hw.hw_story_gz) : clone(pkg.hw.hw_story);
     if(pkg.hw.hw_story_gz&&!story)throw Error('Повреждена история тома');
     validateStory(story,st.hwHead);
@@ -155,6 +161,11 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     const current=()=>globalThis.SillyTavern?.getContext?.() || ctx;
     if (current().chatMetadata!==ctx.chatMetadata || current().chat!==ctx.chat)
         throw new Error('Чат сменился. Перенос отменён.');
+    if(opts.prepareWorld){
+        const before=places||capturePlaces(st);
+        opts.prepareWorld(st);
+        keepPlaceTags(st,before);
+    }
     const md = ctx.chatMetadata = ctx.chatMetadata || {};
     md.hw_story=story||{version:1,nodes:{}};
     md.hw_volume=volume;
@@ -218,7 +229,9 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
 
     await hydrateArchiveAsync(md);
     if (current().chatMetadata!==md || await scheduleSaveChat(current,true)===false) throw new Error('Не удалось подтвердить сохранение тома.');
-    return {st,restoredExtCount,prologueUsed};
+    const effects=mergePlaceCatalog(places,opts.grimoireSettings||ctx.extensionSettings?.['hw-engine']);
+    if(effects.added||effects.types)ctx.saveSettingsDebounced?.();
+    return {st,restoredExtCount,prologueUsed,effects};
 }
 
 export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadDataUrl = null, keepStates = 5, milestoneEvery = 40 } = {}) {

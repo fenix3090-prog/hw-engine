@@ -1,0 +1,111 @@
+// Адрес NPC разбираем по справочнику существующих зданий. Состояние, эффекты и старые
+// маршруты не дают оснований назначать комнату. Название этажа имеет смысл внутри здания.
+const norm=v=>String(v||'').trim().toLowerCase().replaceAll('ё','е');
+const same=(a,b)=>norm(a)===norm(b);
+const baseFloor='1-й этаж';
+const house=/^(?:дом|двор|подвал)$/i;
+const manor=/^усадьба(?:\s+сильверов)?$/i;
+const floorPattern=/^(?:\d+(?:-?(?:й|м|ом|го|ой|му))?|перв[а-я]*|втор[а-я]*|трет[а-я]*|четверт[а-я]*|пят[а-я]*)\s+этаж[а-я]*$/;
+const order={перв:1,втор:2,трет:3,четв:4,пят:5,шест:6,седь:7,вось:8,девя:9,деся:10};
+function floorOf(v){
+    const t=norm(v);
+    const m=/(?:^|[^\p{L}\d])(?:(\d{1,2})(?:\s*[-–]?\s*(?:й|м|ом|го|ой|му))?|((?:перв|втор|трет|четверт|пят|шест|седьм|восьм|девят|десят)[а-я]*))\s*этаж[а-я]*(?!\p{L})/u.exec(t);
+    const n=m?(Number(m[1])||order[m[2]?.slice(0,4)]||order[m[2]?.slice(0,3)]):Number(/этаж\s*№?\s*(\d{1,2})(?!\d)/.exec(t)?.[1]);
+    return n?n+'-й этаж':'';
+}
+const canonFloor=f=>floorPattern.test(norm(f))?floorOf(f)||f:f;
+const words=s=>norm(s).match(/[\p{L}\d]+/gu)||[];
+const stems=new Map();
+function stem(w){
+    if(w.length<4||!/[а-я]/.test(w))return w;
+    // Ограниченный словарь окончаний. Сохраняем числовые идентификаторы и короткие имена.
+    const a=w.replace(/(?:иями|ами|ями|ыми|ими|ого|его|ому|ему|ую|юю|ом|ем|ой|ей|ая|яя|ое|ее|ий|ый|ых|их|ам|ям|ах|ях|ов|ия|ие|а|я|ь|у|е|и|ы|ю)$/,'');
+    return a.length>=3?a:w;
+}
+const roots=s=>{
+    if(!stems.has(s)){
+        if(stems.size>1600)stems.clear();
+        stems.set(s,words(s).filter(w=>!['для','во','в','на','к','у','из'].includes(w)).map(stem));
+    }
+    return stems.get(s);
+};
+function strength(text,seq,name){
+    const raw=words(name).join(' ');
+    if(!raw)return 0;
+    if(text.includes(' '+raw+' '))return raw.length*3+9;
+    const tokens=roots(name);
+    if(!tokens.length)return 0;
+    if(seq.includes(' '+tokens.join(' ')+' '))return raw.length*3+3;
+    // «Во флигеле» допустимо лишь при единственном подходящем флигеле.
+    return tokens.length>1&&/^(флигел|таверн|башн|корпус|трактир|казарм|пристройк)$/.test(tokens[0])&&seq.includes(' '+tokens[0]+' ')?1:0;
+}
+export function addressText(raw){
+    const s=String(raw||'').replace(/\[[^\]]*\]/g,' ').replace(/\s+/g,' ').trim();
+    const parts=s.split(/(?:^|[\s,.;])(?:теперь|сейчас|затем|ныне|переш[её]л|перешла|переместил[а-яё]*)\s*[:—-]?\s+/i);
+    // Вторая часть «сейчас отдыхает» описывает действие, а не переезд.
+    if(parts.length>1&&/^(?:спит|отдыха|сидит|работа|лежит|боле|занят|читает|ранен|жд[её]т|без сознания|бодрств)/i.test(parts.at(-1))&&!/(?:^|\s)(?:на|во?|у)\s/i.test(parts.at(-1)))parts.splice(-2,2,parts.slice(-2).join(' '));
+    const place=parts.at(-1).replace(/(?:^|[\s,.;])(?:раньше|прежде|ранее|вчера|завтра|собира[а-яё]+|планиру[а-яё]+|вспомина[а-яё]+|бывш[а-яё]+|не в|вне|мимо|покину[лв]а?|уш[её]л из|в сторону)\s+[^,.;|]+/gi,' ');
+    return place.replace(/(?:^|\s)из\s+[^,.;|]+?\s+(в|на)\s+/i,' $1 ').trim();
+}
+export function buildingRows(st,meta){
+    const rows=[];
+    for(const l of st.ents||[]){
+        if(l.g!=='Локации')continue;
+        for(const attrKey of Object.keys(l.a||{})){
+            const p=attrKey.split(/\s+\/\s+/);
+            if(!p[0]||meta?.test(p[0])||meta?.test(p.at(-1)))continue;
+            const tab=p[0],sub=p.slice(1).join(' / '),built=manor.test(l.n)&&house.test(tab);
+            const floorOnly=p.length===2&&floorPattern.test(norm(p[1]));
+            const floor=built?(floorOnly?p[1]:tab==='Подвал'?'Подвал':''):p.length>2||floorOnly?canonFloor(p[1]):p.length===2?baseFloor:'';
+            const room=floorOnly?'':p.slice(p.length>2?2:1).join(' / ');
+            rows.push({locName:l.n,attrKey,tab,room,floor,sub,built});
+        }
+    }
+    return rows;
+}
+export function resolveBuilding(st,value,meta){
+    const raw=addressText(value);
+    if(!raw)return null;
+    const text=' '+words(raw).join(' ')+' ',seq=' '+roots(raw).join(' ')+' ';
+    const floor=floorOf(raw),rows=buildingRows(st,meta).filter(a=>!a.built);
+    const hits=new Map();
+    const score=name=>{if(!hits.has(name))hits.set(name,strength(text,seq,name));return hits.get(name);};
+    let options=rows.filter(a=>score(a.tab)>0 && (a.sub||floor||score(a.locName)>0));
+    if(!options.length){
+        // Не угадываем главный дом по одному номеру этажа.
+        if(floor&&rows.some(x=>same(x.floor,floor))&&!/(?:^|\s)(?:дом(?:а|е|у)?|особняк[ае]?|подвал[ае]?|двор[ае]?)(?![а-яё])/i.test(raw)
+            && !rows.some(x=>score(x.locName)&&!manor.test(x.locName)))return {ambiguous:true,label:raw};
+        return null;
+    }
+    const best=Math.max(...options.map(x=>score(x.tab)));
+    options=options.filter(a=>score(a.tab)===best);
+    const site=Math.max(...options.map(x=>score(x.locName)));
+    if(site)options=options.filter(x=>score(x.locName)===site);
+    const a=options[0];
+    if(options.some(b=>!same(a.locName,b.locName)||!same(a.tab,b.tab)))return {ambiguous:true,label:raw};
+    if(floor)options=options.filter(x=>same(x.floor,floor));
+    else if(options.some(x=>x.floor&&score(x.floor)))options=options.filter(x=>score(x.floor)>0);
+    const r=Math.max(0,...options.map(x=>score(x.room)));
+    if(r)options=options.filter(x=>score(x.room)===r);
+    const exact=options.length===1&&(r>0||(!options[0].room&&(!options[0].floor||floor)));
+    const ref=exact?options[0]:null;
+    const result={locName:a.locName,tab:a.tab,floor:ref?.floor||floor||'',room:ref?.room||'',
+        attrKey:ref?.attrKey||a.tab,sub:ref?.sub||''};
+    result.label=[result.locName,result.tab,result.floor,result.room].filter(Boolean).join(' · ');
+    return result;
+}
+// Для формы используем существующие ключи, в том числе если названия комнат повторяются.
+export function positionChoices(st,meta){
+    const rows=[];
+    const add=a=>{
+        const text=[a.locName,a.tab,a.floor===a.tab?'':a.floor,a.room].filter(Boolean).join(' · ');
+        if(!rows.some(x=>x.label===text))rows.push({...a,label:text});
+    };
+    for(const e of st.ents||[])if(e.g==='Локации')add({locName:e.n});
+    for(const {built,...a} of buildingRows(st,meta)){
+        add({locName:a.locName,tab:a.tab,attrKey:a.tab});
+        if(!built&&a.floor&&a.room)add({locName:a.locName,tab:a.tab,floor:a.floor,attrKey:a.tab});
+        add(a);
+    }
+    return rows;
+}

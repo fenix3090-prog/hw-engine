@@ -3,8 +3,8 @@ export const ground = '1-й этаж';
 const norm = v=>String(v??'').trim().toLowerCase().replace(/ё/g,'е');
 export const same=(a,b)=>norm(a)===norm(b);
 export const layoutKey=(loc,b,f=ground)=>[loc,b].map(norm).join('::')+(same(f,ground)?'':'@@'+norm(f));
-export const labelOf=a=>[a.locName,a.tab,a.floor,a.room].filter(Boolean).join(' · ');
-export const positionOf=e=>String(e?.a?.['Состояние и место']||e?.a?.['Местоположение']||e?.a?.['Локация']||'');
+export const labelOf=a=>[a.locName,a.tab,same(a.tab,a.floor)?'':a.floor,a.room].filter(Boolean).join(' · ');
+export const positionOf=e=>String(e?.a?.['Состояние и место']||e?.a?.['Местоположение']||e?.a?.['Локация']||e?.a?.['Адрес']||'');
 const num=(n,a,b)=>Math.max(a,Math.min(b,Math.round(Number(n)||0)));
 export const collision=(a,b)=>a.gx<b.gx+b.gw && b.gx<a.gx+a.gw && a.gy<b.gy+b.gh && b.gy<a.gy+a.gh;
 export function fit(cells,cell,seek=false){
@@ -109,45 +109,11 @@ export function unpin(st,name){
     if(st.map?.pins)delete st.map.pins[name];
     if(st.map?.placements)delete st.map.placements[name];
 }
+// При правке состояния после разделителя адрес остаётся тем же.
+const placeHead=raw=>String(raw??'').split(/\s+\|\s+/)[0].trim();
 export function pinned(st,e){
     const a=st.map?.placements?.[e.n];
-    if(!a||st.map.pins?.[e.n]!==a.label||a.base!==positionOf(e)||(e.p&&!same(a.label,st.loc)))return null;
+    if(!a||st.map.pins?.[e.n]!==a.label||(a.base!==positionOf(e)&&!(a.source==='manual'&&placeHead(a.base)===placeHead(positionOf(e))))||(e.p&&!same(a.label,st.loc)))return null;
     return a;
 }
-export function addressMatch(st,text,meta){
-    const raw=norm(text).replace(/(?:^|\s)(?:не в|вне|мимо|покину[лв]а?|уш[её]л из|в сторону)\s+[^,.;|]+/g,' ');
-    if(!raw)return null;
-    const t=' '+raw.replace(/(?:перв[а-яё]*|1-(?:й|м|ом))\s+этаж[а-яё]*/g,'1-й этаж')
-        .replace(/(?:втор[а-яё]*|2-(?:й|м|ом))\s+этаж[а-яё]*/g,'2-й этаж')
-        .replace(/(?:трет[а-яё]*|3-(?:й|м|ом))\s+этаж[а-яё]*/g,'3-й этаж').replace(/[^\p{L}\d]+/gu,' ').trim()+' ';
-    const hit=w=>!!w&&t.includes(' '+norm(w).replace(/[^\p{L}\d]+/gu,' ').trim()+' ');
-    const locs=st.ents.filter(e=>e.g==='Локации');
-    const explicit=locs.filter(l=>hit(l.n));
-    const choices=[];
-    for(const l of (explicit.length?explicit:locs)){
-        for(const attrKey of Object.keys(l.a||{})){
-            const parts=attrKey.split(/\s+\/\s+/);
-            if(parts.length<2||meta?.test(parts.at(-1))||meta?.test(parts[0]))continue;
-            const tab=parts[0],room=parts.slice(parts.length>2?2:1).join(' / '),floor=parts.length>2?parts[1]:ground;
-            if(!hit(tab)||(/усадьб|сильвер/i.test(l.n)&&/^(дом|двор|подвал)$/i.test(tab)))continue;
-            const f=hit(floor),r=hit(room);
-            choices.push({locName:l.n,attrKey,tab,room,floor,f,r,sub:parts.slice(1).join(' / ')});
-        }
-    }
-    if(!choices.length)return null;
-    const longest=choices.reduce((m,x)=>Math.max(m,x.tab.length),0);
-    let list=choices.filter(x=>x.tab.length===longest);
-    if(list.some(x=>x.f))list=list.filter(x=>x.f);
-    else if(/\d+\s+(?:й |м )?этаж|подвал|чердак/.test(t))return null;
-    if(list.some(x=>x.r)){
-        list=list.filter(x=>x.r);
-        const size=Math.max(...list.map(x=>x.room.length));
-        list=list.filter(x=>x.room.length===size);
-    }
-    const a=list[0];
-    if(list.some(x=>x.locName!==a.locName||x.tab!==a.tab))return {ambiguous:true,label:text};
-    const exact=list.length===1 && a.r;
-    const result={locName:a.locName,tab:a.tab,floor:exact||a.f?a.floor:'',attrKey:exact?a.attrKey:a.tab,
-        room:exact?a.room:'',sub:exact?a.sub:''};
-    return {...result,label:labelOf(result)};
-}
+export {resolveBuilding as addressMatch} from './positions.js';

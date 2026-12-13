@@ -62,7 +62,6 @@ export function toggleQuestStepInEnt(ent, stepIdx) {
 
 export function renderQuestControlsHtml(ent, st, { sub, stamp, leftStr }) {
     const status = questStatusOf(ent);
-    const stObj = QUEST_STATUSES.find(s => s.id === status) || QUEST_STATUSES[0];
     const steps = extractQuestChecklist(ent);
     const doneCnt = steps.filter(s => s.done).length;
     const dueHtml = ent.qDue
@@ -79,7 +78,7 @@ export function renderQuestControlsHtml(ent, st, { sub, stamp, leftStr }) {
         ).join('') + `</div>`
         : '';
     return `<div class='hw-q-box q-${status}'>`
-        + `<div class='hw-q-top'><span class='hw-q-badge q-${status}'><i class='fa-solid ${stObj.icon}'></i> ${esc(stObj.label)}${steps.length ? ` · ${doneCnt}/${steps.length}` : ''}</span>${statusSel}${dueHtml}</div>`
+        + `<div class='hw-q-top'><label class='hw-track-field'><span>Статус задания${steps.length ? ` · ${doneCnt}/${steps.length}` : ''}</span>${statusSel}</label>${dueHtml}</div>`
         + stepsHtml
         + `<div class='hw-q-acts'><button type='button' data-act='q-step-add'><i class='fa-solid fa-plus'></i> Шаг</button><button type='button' data-act='q-due'><i class='fa-regular fa-clock'></i> Дедлайн</button></div>`
         + `</div>`;
