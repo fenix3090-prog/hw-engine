@@ -1,3 +1,5 @@
+import {referenceController,referenceForm,addPhotoItem,describeReferences} from './modules/references.js';
+import {isAmbrosia,intakeInScene,guardAutomaticFx} from './modules/phase-events.js';
 import {cardPlan,protectedValue,trackerHeader,usageHtml,usageNumbers} from './modules/tracker-economy.js';
 import {prepareSpells,normalizeSpellText} from './modules/spell-tags.js';
 import {mainBook,bookStatus,repairBook} from './modules/book-progress.js';
@@ -17,7 +19,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.11 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.12 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -43,7 +45,7 @@ import { buildAntiSlopPrompt } from './modules/antislop.js';
 import { renderRelationGraphSvg } from './modules/rel-graph.js';
 import { renderTimelineHtml } from './modules/timeline.js';
 import { downloadWorldInfoBook } from './modules/worldinfo.js';
-import { STATUS_PRESETS, pruneExpiredStatuses, statusBonusSum, renderStatusChipsHtml, statusesPromptForNarrator, findClothingAttrKey, renderOutfitsStripHtml } from './modules/statuses-outfits.js';
+import { STATUS_PRESETS, pruneExpiredStatuses, statusBonusSum, renderStatusChipsHtml, statusesPromptForNarrator, findClothingAttrKey, renderOutfitsStripHtml, putOutfit, wear, dropOutfit, lookupOutfit, legacyLook } from './modules/statuses-outfits.js';
 import { localVoiceReady, voiceProgress, canRecordVoice, isVoiceListening, voicePhase, cancelVoiceInput, toggleVoiceInput, toggleSpeakText } from './modules/voice.js';
 import { ensurePlayerNotes, notesPromptForNarrator, DEFAULT_MACROS, renderMacrosHtml } from './modules/notes.js';
 import { renderCampaignStatsHtml } from './modules/analytics.js';
@@ -1887,7 +1889,9 @@ function applyFxAction(st, raw) {
     const targetEnt = rawTarget ? findEnt(st, rawTarget) : null;
     const targetName = effectSite(st,rawTarget)?.label || (targetEnt ? targetEnt.n : rawTarget);
     const allGrim = ensureGrimoire();
-    const grim = (raw.grimId && allGrim.find(x => x.id === raw.grimId))
+    const exactFx=raw.id&&st.fx.find(x=>x.id===raw.id);
+    if(raw.id&&!exactFx&&!effName)return false;
+    const grim = (exactFx&&findGrimForFx(exactFx)) || (raw.grimId && allGrim.find(x => x.id === raw.grimId))
         || allGrim.find(x => String(x.name || '').trim().toLowerCase() === effName.toLowerCase())
         || allGrim.find(x => grimNameSimilar(x.name, effName))
         || null;
@@ -1899,7 +1903,8 @@ function applyFxAction(st, raw) {
             && (!targetName || effectTargetMatches(st,x.target,targetName))
         )
     );
-    let fx = findExisting();
+    let fx = exactFx || findExisting();
+    if(act==='phase0_done'&&!fx?.inPhase0)return false;
     const existedBefore = !!fx;
     const mc = grim?.mech || null;
 
@@ -1962,7 +1967,7 @@ function applyFxAction(st, raw) {
         }
     } else if (
         ['trigger', 'reset', 'restart', 'dose', 'intake', 'refresh', 'retrigger', 'phase0', 'start_phase0'].includes(act)
-        || (act === 'apply' && (raw.triggerNow || (existedBefore && raw.stage === undefined && raw.count === undefined)))
+        || (act === 'apply' && (raw.triggerNow===true || (existedBefore && raw.triggerNow===undefined && raw.stage === undefined && raw.count === undefined&&!isAmbrosia(fx,grim))))
     ) {
         if (Number.isFinite(Number(raw.count)) && Number(raw.count) > (Number(fx.count) || 0)) {
             fx.count = Number(raw.count);
@@ -1983,16 +1988,8 @@ function applyFxAction(st, raw) {
             fx.stageUntil = calcStageUntil(st.time, stgs[0]);
         }
     } else if (act === 'phase0_done') {
-        const wasInPhase0 = !!fx.inPhase0;
         const p0s = resolveFxPhase0s(mc, fx, st);
         const nextSpec = String(p0s[0]?.p0?.nextStage || '').trim().toLowerCase();
-        // Если модель ошибочно прислала phase0_done с активного этапа (> 0) для сброса после новой дозы —
-        // засчитываем count + 1 (если передан deltaCount/count или эффект уже ушёл дальше этапа 1) и запускаем цикл заново
-        if (!wasInPhase0 && Number.isFinite(Number(raw.count)) && Number(raw.count) > (Number(fx.count) || 0)) {
-            fx.count = Number(raw.count);
-        } else if (!wasInPhase0 && (Number(fx.stage) || 0) >= 1 && raw.noIncrement !== true) {
-            fx.count = Math.max(0, Number(fx.count) || 0) + 1;
-        }
         fx.inPhase0 = false;
         fx.phase0Name = '';
         const br = activeBr();
@@ -2103,6 +2100,7 @@ function activeFxPromptForNarrator(st, list) {
         const mc = info.mc;
         const brTag = info.branches.length > 1 && info.activeBranch ? ` [Ветка: ${info.activeBranch.name}]` : '';
         const lines = [`• [${fx.tag}: «${fx.name}»] → Цель: ${fx.target}${brTag}`];
+        if(isAmbrosia(fx,info.g))lines.push('  Встреча, еда и обычные напитки ничего не запускают. Не придумывай повторный приём.'+(fx.manualTrigger?' Запуск вручную.':''));
         if (mc?.trigger) lines.push(`  Триггер: ${mc.trigger}`);
         if (info.thr > 0) {
             const modeTxt = info.reached
@@ -2163,13 +2161,14 @@ function activeFxPromptForTracker(st, includeCatalog = true) {
             const info = fxCurrentSummary(st, fx);
             const trig = info.mc?.trigger ? ` | триггер: ${info.mc.trigger}` : '';
             const rules = info.mc?.rules ? ` | правила: ${String(info.mc.rules).replace(/\s+/g, ' ').trim().slice(0, 260)}` : '';
-            const ph0 = info.activeP0s.length ? ` | Фаза 0: ${info.activeP0s.map(x => x.p0.name).join('/')}` : '';
+            const ph0 = fx.inPhase0&&info.activeP0s.length ? ` | Фаза 0: ${info.activeP0s.map(x => x.p0.name).join('/')}` : '';
             const brs = info.branches.length > 1 ? ` | ветки: ${info.branches.map(b => b.name).join('/')}` : '';
             return `• ${fx.name} → ${fx.target}: ${info.cStr ? info.cStr + ', ' : ''}${info.phaseStr}${trig}${rules}${ph0}${brs}`;
         }).join('\n');
     } else {
         out += 'Сейчас активных многоступенчатых эффектов нет.';
     }
+    if(active.some(fx=>isAmbrosia(fx,findGrimForFx(fx))))out+='\nДля «Амброзии» движок сам учитывает новый приём. Не повторяй её фазу или счётчик в fx, log и карточках.';
     if (complexGrim.length) {
         out += '\nДоступные многоступенчатые механики в Гримуаре: ' + complexGrim.map(x => {
             const p0n = getMechPhase0s(x.mech).length;
@@ -2179,7 +2178,7 @@ function activeFxPromptForTracker(st, includeCatalog = true) {
     }
     out += '\nКоманды в поле "fx" (передавай только если в ходе что-то произошло с механикой):'
         + '\n  - {"action":"apply","effect":"Название","target":"Имя","triggerNow":false,"branch":"...","note":"..."} — наложить механику из Гримуара;'
-        + '\n  - {"action":"trigger","effect":"Название","target":"Имя","phase0":"...","skipPhase0":false} — КРИТИЧНО: вызывай при КАЖДОМ срабатывании триггера (в т.ч. повторная доза/поглощение на ЛЮБОЙ активной ступени 1, 2, 3… Срыв!). Движок САМ сделает count + 1 (счётчик НЕ сбрасывается!), пересчитает ветку и СБРОСИТ текущую ступень назад в Фазу 0 (или сразу в Этап 1 с новым таймером при "skipPhase0":true или если Фазы 0 нет);'
+        + '\n  - {"action":"trigger","effect":"Название","target":"Имя","phase0":"...","skipPhase0":false} — только реально произошедший сейчас триггер. Присутствие, цитаты, планы, обычное питьё и повтор старой записи не считаются. Не обновляй счётчик вручную.'
         + '\n  - {"action":"phase0_done","effect":"Название","target":"Имя"} — ТОЛЬКО когда уже активная Фаза 0 завершилась → движок переведёт в Этап 1 и запустит таймер ступени (НЕ прибавляет count и НЕ используется вместо trigger при новой дозе!);'
         + '\n  - {"action":"set_branch","effect":"Название","target":"Имя","branch":"Название ветки"} — переключить ветку вручную (или "auto");'
         + '\n  - {"action":"set","effect":"Название","target":"Имя","count":2,"stage":3} — прямая поправка счётчика/этапа;'
@@ -2488,6 +2487,56 @@ function renderCharCellMini(st, charEnt) {
         + `<span class='sev-${m.comfSev}'><i class='fa-solid fa-bed'></i> ${cell.comfort.score}/10</span>`
         + `</div>`;
 }
+function changeAmbrosia(st,id,changes){
+    const fx=st.fx?.find(x=>x.id===id);
+    if(!fx||!isAmbrosia(fx,findGrimForFx(fx)))return false;
+    const count=Number(changes.count),stage=Number(changes.stage);
+    if(String(changes.count).trim()===''||!Number.isSafeInteger(count)||count<0||!Number.isInteger(stage)||stage< -1)return false;
+    const info=fxCurrentSummary(st,{...fx,count});
+    if(stage>info.stages.length||stage===-1&&!info.activeP0s.length)return false;
+    const phase=fx.inPhase0?-1:Number(fx.stage)||0;
+    fx.manualTrigger=!!changes.manual;
+    fx.count=count;
+    if(phase!==stage){
+        fx.inPhase0=stage===-1;
+        fx.phase0Name='';
+        fx.stage=Math.max(0,stage);
+        fx.stageUntil=stage>0?calcStageUntil(st.time,info.stages[stage-1]):'';
+        fx.updatedAt=st.time;
+    }
+    if(!fx.branchLock&&info.activeBranch)fx.branchId=info.activeBranch.id;
+    if(st.chg)st.chg.__tm__={'*':''};
+    return true;
+}
+async function editAmbrosia(id){
+    const c=C(),original=findState(),st=original.state,fx=st.fx?.find(x=>x.id===id);
+    if(!fx)return;
+    const root=document.createElement('div');
+    const stage=fx.inPhase0?-1:Number(fx.stage)||0;
+    root.className='hw-ref-editor';
+    root.innerHTML=`<h3>${esc(fx.name)} · ${esc(fx.target)}</h3>
+        <label>Счётчик<input class="text_pole" type="number" min="0" step="1" value="${Number(fx.count)||0}" data-count></label>
+        <label>Фаза или этап<select class="text_pole" data-phase></select></label>
+        <label class="hw-ref-check"><input type="checkbox" data-manual ${fx.manualTrigger?'checked':''}> Запускать только кнопкой «+1 триггер»</label>
+        <small>Автоматический запуск учитывает только новый приём, явно описанный для этого персонажа. При смене этапа его срок начнётся с текущего игрового времени. Правка счётчика сама по себе не перезапускает таймер.</small>`;
+    const counter=root.querySelector('[data-count]'),select=root.querySelector('[data-phase]');
+    function fill(){
+        const info2=fxCurrentSummary(st,{...fx,count:Number(counter.value)||0});
+        const list=[[0,'Ожидание срабатывания'],...(info2.activeP0s.length?[[-1,'Фаза 0']]:[]),...info2.stages.map((s,i)=>[i+1,'Этап '+(i+1)+' · '+s.name])];
+        const chosen=Number(select.value||stage);
+        select.innerHTML=list.map(([v,n])=>`<option value="${v}" ${v===chosen?'selected':''}>${esc(n)}</option>`).join('');
+        if(!list.some(([v])=>v===chosen))select.selectedIndex=-1;
+    }
+    fill();counter.oninput=fill;
+    const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:'Сохранить',cancelButton:'Отмена'});
+    if(!(ok===true||ok===1))return;
+    if(!sameChat(c)||original.idx!==-2&&findState().state!==st||generating||updating)throw Error('Состояние изменилось. Открой настройку заново.');
+    await mutate(next=>{
+        markTurnEdit(next,'effects',id);
+        if(select.selectedIndex<0||!changeAmbrosia(next,id,{count:counter.value,stage:select.value,manual:root.querySelector('[data-manual]').checked}))
+            throw Error('Проверь целое значение счётчика и выбери доступный этап.');
+    });
+}
 function renderActiveFxList(st, targetName = null) {
     const list = (Array.isArray(st?.fx) ? st.fx : []).filter(fx => fx && fx.active !== false && (!targetName || effectTargetMatches(st,fx.target,targetName,true)));
     if (!list.length) return '';
@@ -2533,6 +2582,7 @@ function renderActiveFxList(st, targetName = null) {
             + (isFolded ? '' : (
                 branchSel + modeHint + curDesc
                 + `<div class='hw-fx-btns'>`
+                + (isAmbrosia(fx,info.g)?`<button type='button' data-act='fx-fix' title='Исправить фазу и счётчик без нового срабатывания'><i class='fa-solid fa-sliders'></i> ${fx.manualTrigger?'Вручную':'Настроить'}</button>`:'')
                 + `<button type='button' data-act='fx-trig' title='Срабатывание триггера (+1 счётчик, Фаза 0 / Этап 1)'><i class='fa-solid fa-bolt'></i> +1 триггер</button>`
                 + (fx.inPhase0 ? `<button type='button' data-act='fx-p0done' class='go' title='Завершить Фазу 0 и перейти к Этапу 1'><i class='fa-solid fa-forward-step'></i> К этапу 1</button>` : '')
                 + (info.stages.length ? `<button type='button' data-act='fx-prev' title='Предыдущий этап'><i class='fa-solid fa-chevron-left'></i></button><button type='button' data-act='fx-next' title='Следующий этап'><i class='fa-solid fa-chevron-right'></i></button>` : '')
@@ -11451,10 +11501,17 @@ function applyPatch(st, p, opt = {}) {
     }
     info.touchedFxIds = new Set();
     if (Array.isArray(p.fx)) {
+        const acceptedFx=[];
         for (const fxCmd of p.fx) {
-            const res = applyFxAction(st, fxCmd);
-            if (typeof res === 'string') info.touchedFxIds.add(res);
+            const cmd=opt.manualFx?fxCmd:guardAutomaticFx(st,fxCmd,findGrimForFx,grimNameSimilar,{
+                narrative:opt.narrative,allowNew:!!opt.createAmbrosia,allowRemove:!!opt.removeAmbrosia
+            });
+            if(!cmd)continue;
+            const res=applyFxAction(st,cmd);
+            if(res)acceptedFx.push(cmd);
+            if (typeof res === 'string'&&!(cmd.action==='apply'&&isAmbrosia(cmd))) info.touchedFxIds.add(res);
         }
+        p.fx=acceptedFx;
     }
     syncCellsFromState(st);
     if (p.cells && typeof p.cells === 'object') {
@@ -11818,6 +11875,16 @@ function autoDetectActiveFxTriggers(st, patch, userText, narrText, touchedFxIds)
         const targetName = String(fx.target || '').trim();
         if (!targetName) continue;
 
+        if(isAmbrosia(fx,g)){
+            if(!intakeInScene(st,fx,g,narrText))continue;
+            const done=applyFxAction(st,{id:fx.id,action:'trigger',effect:fx.name,target:fx.target});
+            if(done){
+                touched.add(fx.id);
+                fx.lastTriggerAt=st.time;
+                triggered.push({name:fx.name,target:fx.target,count:fx.count,reason:'подтверждено в текущей сцене'});
+            }
+            continue;
+        }
         const targetInHere = hereList.some(h => sameEntityName(h, targetName) || firstWord(h).toLowerCase() === firstWord(targetName).toLowerCase());
         const targetMentioned = hasName(turnText, targetName);
         if (!targetInHere && !targetMentioned) continue;
@@ -11842,7 +11909,7 @@ function autoDetectActiveFxTriggers(st, patch, userText, narrText, touchedFxIds)
             if (mCnt && Number(mCnt[1]) > (Number(fx.count) || 0)) {
                 explicitCount = Number(mCnt[1]);
                 hitReason = 'синхронизация с записью карточки';
-            } else if (/(?:нов\w+\s+доз|получил[ао]?\s+доз|сброс\w*\s+ступен|фаза\s*0|поглощени[еяю])/i.test(patchBlob)) {
+            } else if (/(?:нов\w+\s+доз|получил[ао]?\s+доз|сброс\w*\s+ступен|поглощени[еяю])/i.test(patchBlob)) {
                 hitReason = 'упоминание сброса в отчёте хода';
             }
         }
@@ -11883,6 +11950,41 @@ function autoDetectActiveFxTriggers(st, patch, userText, narrText, touchedFxIds)
     }
     return triggered;
 }
+// Сохраняем только идентификаторы ручных правок этого варианта ответа.
+// Значения уже есть в снимке. При следующем ходе метка не наследуется.
+function editSource(chat,i){
+    return [messageHash(chat[i-1]),messageHash(chat[i]),Number(chat[i]?.swipe_id)||0].join('/');
+}
+function markTurnEdit(st,key,id){
+    const idx=findState().idx;
+    if(idx<0||!id)return;
+    const source=editSource(C().chat,idx);
+    if(st.hwTurnEdits?.source!==source)st.hwTurnEdits={source};
+    const keys=st.hwTurnEdits[key]??=[];
+    if(!keys.includes(id))keys.push(id);
+}
+function restoreTurnEdits(st,base,edits){
+    if(!edits)return;
+    for(const id of edits.effects||[]){
+        const old=base.fx?.find(x=>x.id===id);
+        const pos=st.fx.findIndex(x=>x.id===id);
+        if(!old){if(pos>=0)st.fx.splice(pos,1);continue;}
+        if(pos>=0)st.fx[pos]=clone(old);
+        else st.fx.push(clone(old));
+    }
+    for(const name of edits.looks||[]){
+        const e=st.ents.find(x=>x.n===name),old=base.ents.find(x=>x.n===name);
+        if(!e||!old)continue;
+        e.outfits=clone(old.outfits||[]);
+        if(old.activeOutfit)e.activeOutfit=old.activeOutfit;
+        else delete e.activeOutfit;
+        if(edits.worn?.includes(name)){
+            const key=findClothingAttrKey(old);
+            if(old.a?.[key]!==undefined)(e.a??={})[key]=old.a[key];
+        }
+    }
+    st.hwTurnEdits=clone(edits);
+}
 async function doUpdate(idx) {
     const c = C();
     const chatId = c.getCurrentChatId();
@@ -11900,6 +12002,8 @@ async function doUpdate(idx) {
     const baselineTurn=findState(idx-1);
     const previous=baselineTurn.state;
     const st=norm(clone(previous));
+    const edits=base?.hwTurnEdits?.source===editSource(c.chat,idx)?base.hwTurnEdits:null;
+    delete st.hwTurnEdits;
     const o=playOpts();
     let userIdx=-1;
     // Сохраняем карточки, которые игрок добавил вручную / через «Найти в чате (ИИ)» / через OOC-консоль уже после предыдущего хода,
@@ -11969,17 +12073,22 @@ async function doUpdate(idx) {
     }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
     const info = applyPatch(st, patch, {
+        narrative:stripNarr(msg.mes),
+        createAmbrosia:powerAllowed&&/амбрози|ambrosia/i.test(userText),
+        removeAmbrosia:/амбрози|ambrosia/i.test(userText)&&/(?:снимаю|удаляю|отменяю|снять|развеять|убираю|развеиваю)/i.test(userText),
         partial, logIdx: coreIdx, chatIdx:idx, sourceHash:signature,userIdx,userHash:userIdx<0?'':messageHash(c.chat[userIdx]),
         turnText: `${userText}\n${stripNarr(msg.mes)}`,
         guardCumulative: true,
         hasExpired: prevPend.length > 0,
     });
+    for(const id of edits?.effects||[])info.touchedFxIds.add(id);
     const autoFxHits = autoDetectActiveFxTriggers(st, patch, userText, stripNarr(msg.mes), info.touchedFxIds);
     if (autoFxHits.length) {
-        toast('info', 'Авто-сброс трекера: ' + autoFxHits.map(x => `«${x.name}» (${firstWord(x.target)}, #${x.count})`).join(', '));
+        toast('info', 'Подтверждено срабатывание · ' + autoFxHits.map(x => `«${x.name}» (${firstWord(x.target)}, #${x.count})`).join(', '));
     }
     processEvents(st, true);
     processTimers(st, true);
+    restoreTurnEdits(st,base,edits);
     if(o.rules)advanceDeadlines(previous,st,S,dayNo,parseT);
     const prepared=o.auto?prepareNode(previous,st,patch,c,idx,userIdx,info.logEntry,
         [...(info.issues||[]),...warnings.map(x=>x.title)]):null;
@@ -12495,7 +12604,18 @@ async function setImg(name, url) {
         const hist = Array.isArray(c.chatMetadata.hw_img_hist[name]) ? c.chatMetadata.hw_img_hist[name] : [];
         c.chatMetadata.hw_img_hist[name] = [prev, ...hist.filter(u => u && u !== prev && u !== url)].slice(0, 6);
     }
-    if (url) c.chatMetadata.hw_img[name] = url; else delete c.chatMetadata.hw_img[name];
+    if(url)c.chatMetadata.hw_img[name]=url;
+    else {
+        delete c.chatMetadata.hw_img[name];
+        const e=findState().state.ents.find(x=>x.n===name&&x.photoItem);
+        if(e?.img){
+            await mutate(s=>{
+                const item=s.ents.find(x=>x.n===name&&x.photoItem);
+                if(item)item.img='';
+            });
+            if(!sameChat(c))return;
+        }
+    }
     await scheduleSaveMetadata(C);
     document.querySelectorAll('#chat .custom-hw-say[data-hw]').forEach(el => { el.removeAttribute('data-hw'); const av = el.querySelector('.custom-hw-ava'); if (av) { av.classList.remove('hw-has-ava'); av.style.backgroundImage = ''; av.querySelector('img')?.remove(); } });
     refreshAll();
@@ -12527,7 +12647,7 @@ async function imgHistoryDialog(entName) {
         toast('success', `Портрет «${entName}» восстановлен`);
     }
 }
-async function genPortrait(name, manual) {
+async function genPortrait(name, manual, outfitId='') {
     const chatId = C().getCurrentChatId();
     const e = findState().state.ents.find(x => x.n === name);
     if (!e) return;
@@ -12545,6 +12665,17 @@ async function genPortrait(name, manual) {
     const extraNeg = (kind === 'location' || kind === 'thing') ? [PLACE_NEG, eff.neg].filter(Boolean).join(', ') : eff.neg;
     const url = await sdGenerate(prompt, eff.size, extraNeg);
     if (C().getCurrentChatId() !== chatId) return;
+    if(outfitId){
+        const actor=findState().state.ents.find(x=>x.n===name);
+        if(actor?.activeOutfit!==outfitId||!actor.outfits?.some(x=>x.id===outfitId))return;
+        if(!/^data:/i.test(url))await mutate(st=>{
+            markTurnEdit(st,'looks',name);
+            const look=st.ents.find(x=>x.n===name)?.outfits?.find(x=>x.id===outfitId);
+            if(look)look.img=url;
+            else return false;
+        });
+        if(C().getCurrentChatId()!==chatId)return;
+    }
     await setImg(name, url);
 }
 async function redrawMsg(idx, m) {
@@ -13824,7 +13955,7 @@ function renderItemsTab(st, items) {
         ? `<div class='hw-item-grid'>${sorted.map(e => renderItemTile(e, st)).join('')}</div>`
         : `<div class='hw-attr'><div class='hw-attr-v full' style='color:var(--hw-dim)'>${items.length ? 'В этой категории / по поиску предметов нет.' : 'Уникальных материальных предметов и артефактов пока нет.'}</div></div>`;
 
-    return catBar + ctrlBar + grid;
+    return `<button type="button" class="hw-item-photo" data-act="item-photo"><i class="fa-solid fa-camera"></i> Создать по фото</button>`+catBar + ctrlBar + grid;
 }
 
 function parseLocTree(attrs) {
@@ -15405,7 +15536,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.11</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.12</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -16327,7 +16458,10 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         }
         if (Array.isArray(p.fx)) {
             for (const fxc of p.fx) {
-                if (fxc && typeof fxc === 'object') applyFxAction(st, { target: e.n, ...fxc });
+                if (fxc && typeof fxc === 'object') {
+                    const cmd=guardAutomaticFx(st,{target:e.n,...fxc},findGrimForFx,grimNameSimilar,{});
+                    if(cmd)applyFxAction(st,cmd);
+                }
             }
         }
     });
@@ -17119,11 +17253,11 @@ async function crystallizeEntityDialog(entName, defOpts = {}) {
 }
 
 async function outfitAiDialog(entName) {
-    const c = C();
+    const c = C(),valid=watchWardrobe(c);
     const cur = findState().state.ents.find(x => x.n === entName);
     if (!cur) return;
     const wish = await ask(`Опишите новый образ / костюм для «${esc(entName)}» (например: «вечернее тёмно-синее платье для приёма» или «походная кожаная куртка и плащ»):`, '', 2);
-    if (!wish || !wish.trim()) return;
+    if (!wish || !wish.trim()||!valid()) return;
     toast('info', `Создаю образ для «${entName}» через ИИ…`);
     try {
         const clothKey = findClothingAttrKey(cur);
@@ -17133,17 +17267,17 @@ async function outfitAiDialog(entName) {
             500, 0.55
         ));
         if (!p.name || !p.cloth) throw new Error('неполный ответ ИИ');
-        await mutate(st => {
-            const e = st.ents.find(x => x.n === entName);
-            if (!e) return false;
-            e.a[clothKey] = String(p.cloth).trim();
-            e.outfits = Array.isArray(e.outfits) ? e.outfits : [];
-            const id = 'out_' + Date.now().toString(36);
-            e.outfits.push({ id, name: String(p.name).trim().slice(0, 32), clothKey, cloth: String(p.cloth).trim(), img: imgOf(e) });
-            e.activeOutfit = id;
+        if(!valid())throw Error('Состояние изменилось. Повтори создание образа.');
+        let id;
+        await mutate(st=>{
+            const e=st.ents.find(x=>x.n===entName);
+            if(!e)throw Error('Персонаж больше не найден.');
+            markTurnEdit(st,'looks',e.n);markTurnEdit(st,'worn',e.n);
+            id=putOutfit(e,{name:String(p.name).slice(0,60),cloth:p.cloth,img:imgOf(e)},null,true).id;
         });
+        if(!sameChat(c))return;
         const genNew = await c.callGenericPopup(`Образ <b>«${esc(p.name)}»</b> применён!<br><small>${esc(p.cloth)}</small><br><br>Нарисовать новый портрет под этот образ?`, c.POPUP_TYPE.CONFIRM);
-        if (genNew) queueImg(() => genPortrait(entName, false));
+        if ((genNew===true||genNew===1)&&sameChat(c)) queueImg(() => sameChat(c)&&genPortrait(entName, false, id));
     } catch (e) {
         toast('error', 'Не удалось создать образ: ' + (e?.message || e));
     }
@@ -17361,39 +17495,142 @@ async function statusAddDialog(entName) {
     });
 }
 
-async function outfitSaveDialog(entName) {
-    const cur = findState().state.ents.find(x => x.n === entName);
-    if (!cur) return;
-    const clothKey = findClothingAttrKey(cur);
-    const curCloth = String(cur.a?.[clothKey] ?? '').trim();
-    const curImg = imgOf(cur);
-    const nm = await ask(`Название образа / костюма для «${esc(entName)}» (например: «Домашний», «Парадный», «Дорожный»):<br><small>Сохранит текущее поле «${esc(clothKey)}» и текущий портрет персонажа.</small>`, 'Повседневный', 1);
-    if (!nm || !nm.trim()) return;
-    await mutate(st => {
-        const e = st.ents.find(x => x.n === entName);
-        if (!e) return false;
-        e.outfits = Array.isArray(e.outfits) ? e.outfits : [];
-        const id = 'out_' + Date.now().toString(36);
-        const exist = e.outfits.find(o => o.name.toLowerCase() === nm.trim().toLowerCase());
-        if (exist) { exist.clothKey = clothKey; exist.cloth = curCloth; exist.img = curImg; e.activeOutfit = exist.id; }
-        else { e.outfits.push({ id, name: nm.trim().slice(0, 32), clothKey, cloth: curCloth, img: curImg }); e.activeOutfit = id; }
-    });
-    toast('success', `Образ «${nm.trim()}» сохранён для ${entName}`);
+function watchWardrobe(c){
+    const snapshot=findState(),ownerId=c.getCurrentChatId?.(),chat=c.chat,md=c.chatMetadata,len=chat.length;
+    return ()=>{
+        const next=C();
+        if(next.chat!==chat||next.chatMetadata!==md||ownerId!==next.getCurrentChatId?.()||next.chat.length!==len||generating||updating)return false;
+        const now=findState();
+        return snapshot.idx===now.idx&&(snapshot.idx===-2||snapshot.state===now.state);
+    };
 }
-
-async function applyCharacterOutfit(entName, outfitIdx) {
-    const cur = findState().state.ents.find(x => x.n === entName);
-    const outfit = cur?.outfits?.[outfitIdx];
-    if (!cur || !outfit) return;
-    await mutate(st => {
-        const e = st.ents.find(x => x.n === entName);
-        if (!e) return false;
-        const k = outfit.clothKey || findClothingAttrKey(e);
-        if (outfit.cloth) e.a[k] = outfit.cloth;
-        e.activeOutfit = outfit.id;
+function outfitOwner(st,name){
+    const e=st.ents.find(x=>x.n===name);
+    if(!e)throw Error('Карточка персонажа изменилась.');
+    return e;
+}
+async function outfitSaveDialog(entName) {
+    const c=C(),valid=watchWardrobe(c),cur=outfitOwner(findState().state,entName);
+    const nm=await ask(`Сохранить текущую одежду и портрет «${esc(entName)}». Как назвать образ?`,'',1);
+    if(!nm?.trim()||!valid())return;
+    const dup=cur.outfits?.find(o=>o?.name?.toLowerCase()===nm.trim().toLowerCase());
+    if(dup){
+        const ok=await c.callGenericPopup(`Обновить образ «${esc(dup.name)}» текущей одеждой и портретом?`,c.POPUP_TYPE.CONFIRM,'',{okButton:'Обновить',cancelButton:'Отмена'});
+        if(!(ok===true||ok===1)||!valid())return;
+    }
+    const pic=imgOf(cur);
+    const img=/^data:/i.test(pic)?await storeReferenceImage(pic):pic;
+    if(!valid())return;
+    await mutate(st=>{
+        const e=outfitOwner(st,entName);
+        markTurnEdit(st,'looks',e.n);markTurnEdit(st,'worn',e.n);
+        putOutfit(e,{name:nm,cloth:e.a[findClothingAttrKey(e)],img},dup?lookupOutfit(e,cur.outfits.indexOf(dup),dup.id):null,true);
     });
-    if (outfit.img && outfit.img !== imgOf(cur)) await setImg(entName, outfit.img);
-    toast('success', `${entName}: применен образ «${outfit.name}»`);
+    if(sameChat(c))toast('success',`Образ «${nm.trim()}» сохранён для ${entName}`);
+}
+async function applyCharacterOutfit(entName,i,id) {
+    const c=C(),cur=outfitOwner(findState().state,entName);
+    if(generating||updating)throw Error('Дождись завершения текущего хода.');
+    id??=cur.outfits?.[i]?.id;
+    const outfit=lookupOutfit(cur,i,id);
+    if(!outfit)return;
+    if(legacyLook(outfit))return openReferences(entName,i,id);
+    await mutate(st=>{
+        const e=outfitOwner(st,entName);
+        wear(e,lookupOutfit(e,i,id));
+        markTurnEdit(st,'looks',e.n);markTurnEdit(st,'worn',e.n);
+    });
+    if(!sameChat(c))return;
+    if(outfit.img&&outfit.img!==imgOf(cur))await setImg(entName,outfit.img);
+    if(sameChat(c))toast('success',`${entName} · ${outfit.name}`);
+}
+async function deleteOutfit(entName,i,id){
+    const c=C(),valid=watchWardrobe(c),cur=outfitOwner(findState().state,entName);
+    const row=lookupOutfit(cur,i,id);
+    if(!row)return;
+    const ok=await c.callGenericPopup(`Удалить образ «${esc(row.name)}» у ${esc(entName)}?<br>Текущая одежда, портрет и предметы сохранятся.`,c.POPUP_TYPE.CONFIRM,'',{okButton:'Удалить образ',cancelButton:'Отмена'});
+    if(!(ok===true||ok===1))return;
+    if(!valid())throw Error('Состояние изменилось. Повтори удаление.');
+    await mutate(st=>{
+        const e=outfitOwner(st,entName);
+        markTurnEdit(st,'looks',e.n);
+        if(!dropOutfit(e,lookupOutfit(e,i,id)))throw Error('Не удалось найти выбранный образ.');
+    });
+    if(sameChat(c))toast('success','Образ удалён.');
+}
+async function storeReferenceImage(url){
+    const file=await uploadDataUrlToServer(url);
+    if(!file||/^data:/i.test(file))throw Error('Сервер не сохранил фото. Повтори или сохрани без него.');
+    return file;
+}
+function makePhotoItem(st,draft){
+    return addPhotoItem(st,draft,(world,n)=>{
+        const types=templatesForGroup('Предметы');
+        const tpl=types.find(x=>importantTemplate(x)&&!isDocumentTemplate(x))||types.find(x=>!isDocumentTemplate(x));
+        return createEnt(world,n,tpl?.title||'Важный предмет','Предметы');
+    });
+}
+async function openReferences(name='',i=-1,id=''){
+    const c=C(),valid=watchWardrobe(c),st=findState().state;
+    if(!valid())throw Error('Дождись завершения текущего хода.');
+    const actor=name?outfitOwner(st,name):null;
+    const outfit=i>=0?lookupOutfit(actor,i,id):null;
+    if(i>=0&&!outfit)throw Error('Образ больше не найден.');
+    const prefs=cfg(),cm=c.extensionSettings?.connectionManager;
+    const profiles=Array.isArray(cm?.profiles)&&c.ConnectionManagerRequestService?.sendRequest?
+        cm.profiles.filter(p=>p?.id&&p.mode!=='tc').map(p=>({id:String(p.id),name:p.name})):[];
+    const profile=[prefs.refProfile,prefs.imgProfileId,prefs.profileId,cm?.selectedProfile].map(x=>String(x||'')).find(pid=>profiles.some(p=>p.id===pid))||'';
+    const root=document.createElement('div');
+    root.className='hw-ref-editor';
+    const api={valid,actor,outfit,profiles,profile,currentImage:actor?imgOf(actor):'',categories:ITEM_CATS,
+        actors:st.ents.filter(e=>e.p||e.g==='Characters'),locations:st.ents.filter(e=>e.g==='Локации'),
+        mode:actor?'outfit':prefs.itemCat==='equip'?'equip':'item',safeUrl,upload:storeReferenceImage,
+        duplicate:n=>(actor?(actor.outfits||[]):st.ents).some(x=>x&&x!==outfit&&String(actor?x.name:x.n).trim().toLowerCase()===n.toLowerCase()),
+        read:async req=>{
+            techControllers.add(req.controller);
+            try{
+                const result=await describeReferences(c,{...req,measure:(input,attempt)=>measureTech('Фото ×'+req.refs.length+' (~ без снимков)',
+                    input.map(x=>({content:typeof x.content==='string'?x.content:x.content[0].text})),attempt)});
+                if(req.valid()){prefs.refProfile=req.id;saveCfg();}
+                return result;
+            }finally{techControllers.delete(req.controller);}
+        }};
+    root.innerHTML=referenceForm(api);
+    const controller=referenceController(root,api);
+    let draft;
+    try{
+        while(valid()){
+            const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:outfit?'Сохранить':'Создать',cancelButton:'Отмена',wide:true,allowVerticalScrolling:true});
+            if(!(ok===true||ok===1))return;
+            if(!valid())break;
+            try{
+                draft=await controller.draft();
+                if(/^data:/i.test(draft.img)&&draft.img!==outfit?.img)draft.img=await storeReferenceImage(draft.img);
+                break;
+            }catch(err){
+                draft=null;
+                controller.warn(err.message);
+                toast('warning',err.message);
+            }
+        }
+    }finally{controller.destroy();}
+    if(!draft||!valid())throw Error('Чат или состояние изменились. Изменения не внесены.');
+    await mutate(next=>{
+        if(!actor){makePhotoItem(next,draft);return;}
+        const e=outfitOwner(next,name),existing=outfit?lookupOutfit(e,i,id):null;
+        if(outfit&&!existing)throw Error('Образ больше не найден.');
+        putOutfit(e,{...draft,cloth:draft.description},existing,draft.apply);
+        markTurnEdit(next,'looks',e.n);
+        if(draft.apply&&draft.description)markTurnEdit(next,'worn',e.n);
+    });
+    if(!sameChat(c))return;
+    if(actor){
+        if(draft.apply&&draft.img&&draft.img!==imgOf(actor))await setImg(name,draft.img);
+    }else{
+        prefs.tab='items';prefs.itemCat='all';itemSearch='';openEnts.add(draft.name);
+        saveCfg();renderRightOnly();
+    }
+    if(sameChat(c))toast('success',(actor?'Образ сохранён · ':'Предмет создан · ')+draft.name);
 }
 
 // ---------- v19.4: Точки сохранения (Сейвы), Блокнот игрока, Быстрые макросы, Статистика прохождения, Авто-сводка и Менеджер сценариев ----------
@@ -18729,6 +18966,12 @@ async function mutate(fn) {
     if (res === false) return;
     if (!sameChat(owner) || (original.idx!==-2 && original.state!==findState().state))
         throw new Error('За время правки изменился чат или состояние. Повторите правку.');
+    if(original.idx>=0){
+        const old=original.state.fx||[],next=st.fx||[];
+        for(const f of old)if(f&&isAmbrosia(f)&&JSON.stringify(f)!==JSON.stringify(next.find(x=>x.id===f.id)))
+            markTurnEdit(st,'effects',f.id);
+        for(const f of next)if(f&&isAmbrosia(f)&&!old.some(x=>x.id===f.id))markTurnEdit(st,'effects',f.id);
+    }
     await writeState(st);
     refreshAll();
 }
@@ -21869,7 +22112,7 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
     // 4. Применяем правки состояния мира (карточки, переименования, переносы, таймеры, трекер fx, подвал, карта, база, тайны, тактика, память)
     let createdNames = [];
     await mutate(st => {
-        const info = applyPatch(st, p, { allowBack:true, forceDelete:true,
+        const info = applyPatch(st, p, { allowBack:true, forceDelete:true, manualFx:true,
             ...(p.log ? {logIdx:(c.chat||[]).filter(m=>!m.is_system).length} : {}) });
         if (info.logEntry) { info.logEntry.id='arc_note_'+Date.now().toString(36); info.logEntry.src='note'; }
         createdNames = info?.created || [];
@@ -22653,6 +22896,7 @@ function registerCommands() {
     if (!taken.has('найти')) add('найти', 'Найти в чате обсуждаемых персонажей, существ, предметы или локации и создать карточки', async () => { if (guard()) await scanChatEntitiesDialog(); return ''; });
     if (!taken.has('том')) add('том', 'Перенос мира в том и оптимизация веса чата', async () => { if (guard()) await volumeTransferDialog(); return ''; });
     add('hw-wi', 'HW Engine: экспорт карточек в World Info (Lorebook)', async () => { if (guard()) exportWorldInfoAction(); return ''; });
+    add('hw-photo','Создать предмет или одежду по фото',async()=>{if(guard())await openReferences().catch(e=>toast('warning',e.message));return '';});
     add('hw-play','Игра и память',async()=>{if(guard())await openPlayHub();return '';});
     add('hw-zen', 'HW Engine: переключить режим чтения (Zen Mode)', async () => { if (guard()) toggleZenMode(); return ''; });
     add('hw-doctor', 'HW Engine: диагностика и авто-лечение карточек', async () => { if (guard()) await stateDoctorDialog(); return ''; });
@@ -22828,6 +23072,7 @@ function onClick(ev) {
         case 'cell-feed': quickCellFeed(t.dataset.cell); break;
         case 'cell-water': quickCellWater(t.dataset.cell); break;
         case 'cell-cfg': ev.stopPropagation(); cellConfigDialog(t.dataset.cell).catch(e=>toast('warning',e.message)); break;
+        case 'fx-fix': editAmbrosia(t.closest('[data-fxid]')?.dataset.fxid).catch(e=>toast('warning',e.message)); break;
         case 'fx-trig': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) mutate(st => applyFxAction(st, { id, action: 'trigger' })); break; }
         case 'fx-p0done': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) mutate(st => applyFxAction(st, { id, action: 'phase0_done' })); break; }
         case 'fx-next': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) mutate(st => applyFxAction(st, { id, action: 'next_stage' })); break; }
@@ -22896,8 +23141,12 @@ function onClick(ev) {
         case 'zen': toggleZenMode(); break;
         case 'st-add': statusAddDialog(entName); break;
         case 'st-del': { ev.stopPropagation(); const sti = Number(t.dataset.sti); if (entName && Number.isFinite(sti)) mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e || !Array.isArray(e.statuses)) return false; e.statuses.splice(sti, 1); }); break; }
-        case 'outfit-save': outfitSaveDialog(entName); break;
-        case 'outfit-use': { const oi = Number(t.dataset.oi); if (entName && Number.isFinite(oi)) applyCharacterOutfit(entName, oi); break; }
+        case 'item-photo': return openReferences().catch(e=>toast('warning',e.message));
+        case 'outfit-photo': return openReferences(entName).catch(e=>toast('warning',e.message));
+        case 'outfit-edit': return openReferences(entName,Number(t.dataset.oi),t.dataset.oid).catch(e=>toast('warning',e.message));
+        case 'outfit-delete': return deleteOutfit(entName,Number(t.dataset.oi),t.dataset.oid).catch(e=>toast('warning',e.message));
+        case 'outfit-save': return outfitSaveDialog(entName).catch(e=>toast('warning',e.message));
+        case 'outfit-use': return applyCharacterOutfit(entName,Number(t.dataset.oi),t.dataset.oid).catch(e=>toast('warning',e.message));
         case "voice-in": return dictate();
         case "voice-mode": return voiceDialog();
         case 'saves': savesDialog(); break;
@@ -23033,7 +23282,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.11</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.12</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -23053,7 +23302,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.11</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.12</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -24142,6 +24391,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.11 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.12 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
