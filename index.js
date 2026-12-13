@@ -1,3 +1,4 @@
+import {recordLabel,requestedDay,timelineRule,calendarDay,markSceneDates,sceneTime,sceneIndex} from './modules/chronology.js';
 import {identifyEffect, effectIdentity, describeEffect, separateEffects, publishEffects} from './modules/record-effects.js';
 import {retryPrompt,parseTurnRetry,issueSnapshot} from './modules/turn-retry.js';
 import {parseTurnResponse} from './modules/turn-response.js';
@@ -12,7 +13,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.6 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.7 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -288,7 +289,7 @@ const IMG_SYS = {
     place: 'You convert the description of a place from a fantasy RPG into a prompt for an image generator. The picture is a background and must show the place completely empty. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — what kind of place it is (interior or exterior), architecture, materials, furniture and objects, time of day, light, weather, atmosphere. Never mention people, characters, creatures, figures, silhouettes or body parts, even if the source text describes them. No names, no story, no explanations, no quotes.',
     scene: 'You convert a scene from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 90 words: comma-separated visual descriptors only — the place, time of day and light, who is visible (species, apparent age — every character is an adult, hair, build, clothing), their poses and what they are doing at this very moment, mood. No names, no dialogue, no explanations, no quotes.',
 };
-const SUM_SYS = 'Ты — архивариус текстовой RPG для взрослых. Сжимай записи хроники без потери важных фактов: кто что сделал, о чём договорились, что изменилось навсегда (тела, отношения, внушения, вещи, долги, обещания, тайны), кто где оказался. Пиши по-русски, сухо, по именам, без оценок и цензуры, одним абзацем до 160 слов. Выведи только текст сводки.';
+const SUM_SYS = 'Сохраняй дату каждого события и срок отдельно. В сводке используй игровые даты или дни от начала игры вместо «вчера», «сегодня», «завтра». Ты — архивариус текстовой RPG для взрослых. Сжимай записи хроники без потери важных фактов: кто что сделал, о чём договорились, что изменилось навсегда (тела, отношения, внушения, вещи, долги, обещания, тайны), кто где оказался. Пиши по-русски, сухо, по именам, без оценок и цензуры, одним абзацем до 160 слов. Выведи только текст сводки.';
 
 let S = null;                       // сценарий (scenario.json)
 let updating = null;                // Promise текущего обновления карточек
@@ -1361,19 +1362,16 @@ function fmtT(d) { return `${String(d.getUTCFullYear()).padStart(4, '0')}-${p2(d
 function clock(s) { const d = parseT(s); return d ? `${p2(d.getUTCHours())}:${p2(d.getUTCMinutes())}` : '—'; }
 function humanDate(s) { const d = parseT(s); return d ? `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()} г.` : String(s ?? ''); }
 function dayNo(s) {
-    const a = parseT(S.start_time), b = parseT(s);
-    if (!a || !b) return 1;
-    const da = a.setUTCHours(0,0,0,0);
-    const db = b.setUTCHours(0,0,0,0);
-    return Math.floor((db - da) / 86400000) + 1;
+    const first=calendarDay(S.start_time),when=calendarDay(s);
+    return first==null||when==null?1:when-first+1;
 }
-const stamp = (t) => `День ${dayNo(t)}, ${clock(t)}`;
+const stamp = t=>calendarDay(t)==null?'без даты':'День '+dayNo(t)+(String(t).includes(':')?', '+clock(t):'');
 // Одна шкала времени для HUD, нового тома и обеих моделей. Старые события остаются датированы по-своему.
 function calendarNow(st,c) {
     if(!parseT(st.time))return '';
     const volume=Number(c.chatMetadata?.hw_volume)||Number((c.chat||[]).slice(0,3).map(m=>String(m?.mes||'').slice(0,64)).join(' ').match(/\[ТОМ\s+(\d+)/i)?.[1]);
     const note=volume>1?' Номер тома обозначает часть истории. Счёт дней продолжается.':'';
-    return `[Сейчас День ${dayNo(st.time)} с начала игры, ${humanDate(st.time)}, ${clock(st.time)}.${note} При расхождении с воспоминаниями верна эта дата.]`;
+    return `[Сейчас День ${dayNo(st.time)} с начала игры, ${humanDate(st.time)}, ${clock(st.time)}.${note} При расхождении с воспоминаниями верна эта дата.${timelineRule(st.time,S.start_time)}]`;
 }
 function syncWorldClock(st) {
     if(!parseT(st?.time))return;
@@ -10137,17 +10135,23 @@ function planMemory(st,list,cut,stateText,otherBlocks,opts={}) {
         let n=0;
         rawBoundary=fc.findIndex(m=>m && !m.is_system && n++===cut);
     }
+    const live=lastUserTextOf(list)||recentText(2,list);
+    const focusDate=requestedDay(lastUserTextOf(list),st.time,S.start_time);
     const history = s.memory && {
         logs: (st.log||[]).filter(x=>activeArchiveEntry(x,fc,st) && (Number(s.keepMsgs)<=0 ||
             (Number.isInteger(x.chatIdx) && rawBoundary>=0 ? x.chatIdx<rawBoundary || fc[x.chatIdx]?.is_system :
-            (x.i??0)<cut || (Number.isInteger(x.chatIdx) && fc[x.chatIdx]?.is_system) || x.src==='prev_vol')))
+            (x.i??0)<cut || (Number.isInteger(x.chatIdx) && fc[x.chatIdx]?.is_system) || x.src==='prev_vol') || (focusDate!=null&&calendarDay(x.t)===focusDate)))
     };
-    const live=lastUserTextOf(list)||recentText(2,list);
     const query=(live+' '+(opts.intent??localIntent(live))).trim();
     const mode=playOpts().booksMode;
     const cache=books23.current()?_mbPromptCache:null;
-    const extra=cache&&mode!=='st' && (s.memory || s.recall) ? priorChapters(cache,live,mode,stateText+' '+recentText(6,list)):[];
-    const recall=recallList(list,st,{...opts,deferBudget:true}).filter(x=>{
+    const snapshot=(i,source)=>{
+        if(source!==C().getCurrentChatId()||st.hwSkippedTurns?.some(([lo,hi])=>i>=lo&&i<=hi))return '';
+        return sceneTime(fc[i],i,sourceMatches,opts.sceneDates);
+    };
+    const extra=cache&&mode!=='st' && (s.memory || s.recall) ? priorChapters(cache,live,mode,stateText+' '+recentText(6,list),
+        {now:st.time,start:S.start_time,snapshot,focusDate}):[];
+    const recall=recallList(list,st,{...opts,deferBudget:true,focusDate}).filter(x=>{
         if(x.src!=='mb')return true;
         if(mode==='st')return false;
         if(x.book && (playOpts().excludeBooks.includes(x.book)||cache?.sources.includes(x.book)||x.book===cache?.book))return false;
@@ -10155,7 +10159,7 @@ function planMemory(st,list,cut,stateText,otherBlocks,opts={}) {
         return ![...cache.entries,...cache.past].some(e=>x.book===e.book || String(x.s).includes(e.body));
     });
     return selectMemory({st,history,recall:[...recall,...extra],query,
-        limit, stamp, sub, stateText, recallMax:s.recallMax});
+        limit, stamp, sub, stateText, recallMax:s.recallMax, start:S.start_time,focusDate});
 }
 
 const books23=createLibraryCache(()=>C(),name=>mbFetchBook(name),mbDetectBookName);
@@ -10203,7 +10207,7 @@ function recentLogPromptForNarrator(st, logs) {
     const tail = logs;
     const lines = tail.map(x => {
         const whoStr = Array.isArray(x.who) && x.who.length ? ` (${[...new Set(x.who.map(shortEntityLabel))].join(', ')})` : '';
-        return `• [${stamp(x.t)}]${whoStr || ' (знания NPC не подтверждены)'}: ${x.s}`;
+        return `• [${recordLabel(st.time,x.t,stamp,x.s)}]${whoStr || ' (знания NPC не подтверждены)'}: ${x.s}`;
     });
     return sub('[НЕДАВНИЕ СОБЫТИЯ СЦЕНЫ (хронология последних ходов) — всё это УЖЕ СВЕРШИЛОСЬ; продолжай историю строго после последнего пункта, не повторяя и не откатывая уже пройденные встречи и сделки]\n' + lines.join('\n'));
 }
@@ -10384,19 +10388,20 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
         pushSec('Подвал К1–К6', custodyPrompt(st,extraQuery||lastUserTextOf(list)));
     }
     const sceneQuery = ((lastUserTextOf(list)||text)+' '+extraQuery).trim();
+    const focusDate=requestedDay(lastUserTextOf(list),st.time,S.start_time);
     const chatForMemory=C().chat;
     const active=x=>activeArchiveEntry(x,chatForMemory,st);
     const recent = s.memory ? (st.log||[]).filter(active).slice(-[8,6,4,3][compactLevel]) : [];
     pushSec('Недавние события сцены', recentLogPromptForNarrator(st,recent));
 
     if(playOpts().auto) {
-        pushSec('История изменений',storyPrompt(view,st,sceneQuery,compactLevel,full));
+        pushSec('История изменений',storyPrompt(view,st,sceneQuery,compactLevel,full,focusDate));
         if(compactLevel<2)pushSec('Планы и рынок',localGuide(st,view,{...playOpts(),economy:playOpts().economy&&s.modSim!==false},sceneQuery));
     }
-    pushSec('Знания и память NPC в сцене', npcMemoryPromptForNarrator(st, full, { stamp, sub, query:sceneQuery, level:compactLevel, recent, active,acceptFact:view.accepted }));
+    pushSec('Знания и память NPC в сцене', npcMemoryPromptForNarrator(st, full, { stamp, sub, query:sceneQuery, level:compactLevel, recent, active,acceptFact:view.accepted,learnedAt:view.learnedAt,focusDate }));
 
     if (s.modLore !== false) {
-        pushSec('Несгораемые якоря', anchorsPromptForNarrator(st, { stamp, sub, query:sceneQuery, limit:[10,8,5,3][compactLevel], active }));
+        pushSec('Несгораемые якоря', anchorsPromptForNarrator(st, { stamp, sub, query:sceneQuery, limit:[10,8,5,3][compactLevel], active,focusDate }));
         pushSec('Канон мира', lorePromptForNarrator(st, text + ' ' + (st.loc || ''), { sub, limit:[10,8,4,2][compactLevel] }));
     }
     if (s.modSim !== false && compactLevel < 2) {
@@ -10601,6 +10606,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
 
     user += `\n\n=== 2. ЧАСЫ, ЛОКАЦИЯ, ТАЙМЕРЫ ===`
         + `\nТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)} с ${String(S.start_time).slice(0, 10)}, сквозной для всех томов)`
+        + `\nВ журнале и фактах фиксируй даты мира. Пересказ старого события не переносит его на день разговора. Различай дату события, дату получения сведений и срок.`
         + `\nТЕКУЩАЯ ЛОКАЦИЯ (loc): ${st.loc || 'не задана'} (если не уходили — повтори дословно)`
         + `\nАКТИВНЫЕ ТАЙМЕРЫ (timers):\n${timersText(st) || 'нет'}`;
 
@@ -10617,11 +10623,11 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         const trackerMemLines = [],trackerView=storyView(st);
         const tasks = questMemoryText(st.ents, text, 2);
         if (tasks) trackerMemLines.push(tasks);
-        const known = npcMemoryPromptForNarrator(st,full,{stamp,sub,query:text,level:3,acceptFact:trackerView.accepted,recent:st.log?.slice(-5)||[],active:x=>activeArchiveEntry(x,C().chat,st)});
+        const known = npcMemoryPromptForNarrator(st,full,{stamp,sub,query:text,level:3,acceptFact:trackerView.accepted,learnedAt:trackerView.learnedAt,recent:st.log?.slice(-5)||[],active:x=>activeArchiveEntry(x,C().chat,st)});
         if (known) trackerMemLines.push(known);
         const recentLogs = Array.isArray(st.log) ? st.log.filter(x=>activeArchiveEntry(x,C().chat,st)).slice(-5) : [];
         for (const lg of recentLogs) {
-            if (lg?.s) trackerMemLines.push(`• [${stamp(lg.t)}]: ${lg.s}`);
+            if (lg?.s) trackerMemLines.push(`• [${recordLabel(st.time,lg.t,stamp,lg.s)}]: ${lg.s}`);
         }
         if(playOpts().auto){
             const threads=storyPrompt(trackerView,st,text,3,full);
@@ -11293,6 +11299,7 @@ function recallList(list, stOverride = null, opt = {}) {
         queryVec: opt.queryVec || null,
         isManualSearch: !!opt.isManualSearch,
         deferBudget: !!opt.deferBudget,
+        focusDate: opt.focusDate,
     });
 }
 function recallText(list, stOverride = null, opt = {}) {
@@ -11303,7 +11310,7 @@ function recallText(list, stOverride = null, opt = {}) {
 async function consolidate(st) {
     const s = cfg();
     if (!s.memory) return [];
-    return await consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, logMax: s.logMax, logPack: s.logPack, sumMax: s.sumMax, sumPack: s.sumPack, SUM_SYS });
+    return await consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, validTime:t=>calendarDay(t)!=null, logMax: s.logMax, logPack: s.logPack, sumMax: s.sumMax, sumPack: s.sumPack, SUM_SYS });
 }
 function extractTags(str) {
     const out = [], re = sugRe();
@@ -11901,8 +11908,9 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         const cmdTxt = type === 'quiet' ? '' : commandText(list);
         const nowTxt=type==='quiet'?'':[calendarNow(st,c),
             play.auto?sub(continuity(st,view,c.chat,live,cfg().recall?getArchiveSync(c.chatMetadata):[])):''].filter(Boolean).join('\n');
+        const sceneDates=sceneIndex(view);
         const plan = planMemory(st,list,cut,stateTxt,[rulesTxt,nowTxt,styleTxt,nmTxt,dirTxt,oocBriefTxt,fateTxt,notesTxt,slopTxt,cmdTxt],
-            {context:_ctxSize,queryText:sceneQuery,queryVec,intent});
+            {context:_ctxSize,queryText:sceneQuery,queryVec,intent,sceneDates});
         const memFull=plan.text;
         if (!memFull) cut=0;
         const stDepth = clamp(Math.floor(Number(cfg().depth)||0),0,Math.max(0,list.length-cut-1));
@@ -11926,7 +11934,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
                 else chat.splice(0,rawCutIdx);
             }
         }
-        if (type!=='quiet') lastMemoryPlan={...plan,nowTxt,md:c.chatMetadata,semantic:!!queryVec,cut,stDepth,memDepth};
+        if (type!=='quiet') lastMemoryPlan={...plan,nowTxt,sceneDates,worldTime:st.time,skipped:st.hwSkippedTurns||[],md:c.chatMetadata,semantic:!!queryVec,cut,stDepth,memDepth};
     } catch (e) {
         if (sameChat(c)) for (const k of PROMPT_KEYS) c.setExtensionPrompt(k,'',1,0);
         console.error('[HW] interceptor', e);
@@ -14735,7 +14743,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.6</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.7</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -22262,7 +22270,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -22282,7 +22290,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -23254,6 +23262,9 @@ function bindEvents() {
             if (!isActive() || !Array.isArray(data?.chat)) return;
             alignPreset(data.chat,C().name1);
             if(lastMemoryPlan?.md===C().chatMetadata){
+                if(lastMemoryPlan.nowTxt&&data.chat!==C().chat){
+                    markSceneDates(data.chat,C().chat,lastMemoryPlan.worldTime,stamp,sourceMatches,lastMemoryPlan.skipped,lastMemoryPlan.sceneDates);
+                }
                 const removed=dropRepeatedBookLines(data.chat,lastMemoryPlan);
                 if(removed)lastMemoryPlan.dropped=removed;
             }
@@ -23358,6 +23369,6 @@ jQuery(async () => {
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.6 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.7 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
