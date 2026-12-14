@@ -1,4 +1,5 @@
 // HW Engine v20.0 — Временные статусы персонажей (с поправками к броскам) и Образы / Костюмы (Outfits)
+import {imageSrc} from './studio.js';
 import { esc } from './utils.js';
 
 export const STATUS_PRESETS = [
@@ -102,12 +103,13 @@ export function renderOutfitsStripHtml(ent) {
     const chips=list.map((o,i)=>{
         if(!o)return '';
         const data=`data-oi="${i}" data-oid="${esc(o.id||'')}"`, name=esc(o.name||'Без названия');
+        const preview=imageSrc(o.img);
         return `<span class="hw-look-group${o.id&&ent.activeOutfit===o.id?' on':''}">
-            <button type="button" class="hw-out-chip" data-act="outfit-use" ${data} title="${legacyLook(o)?'Проверить старый образ':'Надеть'} · ${name}">${name}</button>
+            <button type="button" class="hw-out-chip" data-act="outfit-use" ${data} title="${legacyLook(o)?'Проверить старый образ':'Надеть'} · ${name}">${preview?`<img loading="lazy" decoding="async" referrerpolicy="no-referrer" alt="" src="${esc(preview)}">`:'<i class="fa-solid fa-shirt"></i>'}<span>${name}</span></button>
             <button type="button" data-act="outfit-edit" ${data} title="Изменить образ" aria-label="Изменить · ${name}"><i class="fa-solid fa-pen"></i></button>
             <button type="button" data-act="outfit-delete" ${data} title="Удалить образ" aria-label="Удалить · ${name}"><i class="fa-solid fa-trash-can"></i></button>
         </span>`;
     }).join('');
     return `<div class="hw-out-row"><div class="hw-look-top"><span>Образы</span>
-        <button type="button" data-act="outfit-photo" title="Создать образ по референсам"><i class="fa-solid fa-camera"></i> По фото</button></div>${chips}</div>`;
+        <button type="button" data-act="outfit-photo" title="Создать образ по референсам"><i class="fa-solid fa-camera"></i> Студия · По фото</button></div>${chips}</div>`;
 }
