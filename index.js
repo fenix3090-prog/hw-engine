@@ -1,3 +1,4 @@
+import {KINDS,imageKind,visualSource,imageSrc,requestPicture,tavernPicture} from './modules/studio.js';
 import {referenceController,referenceForm,addPhotoItem,describeReferences} from './modules/references.js';
 import {isAmbrosia,intakeInScene,guardAutomaticFx} from './modules/phase-events.js';
 import {cardPlan,protectedValue,trackerHeader,usageHtml,usageNumbers} from './modules/tracker-economy.js';
@@ -19,7 +20,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.12 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.0.13 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -12599,7 +12600,9 @@ async function setImg(name, url) {
     const c = C();
     c.chatMetadata.hw_img = c.chatMetadata.hw_img || {};
     c.chatMetadata.hw_img_hist = c.chatMetadata.hw_img_hist || {};
-    const prev = c.chatMetadata.hw_img[name] || '';
+    const original=c.chatMetadata.hw_img[name];
+    const oldHistory=c.chatMetadata.hw_img_hist[name];
+    const prev=original||findState().state.ents.find(x=>x.n===name)?.img||'';
     if (prev && prev !== url) {
         const hist = Array.isArray(c.chatMetadata.hw_img_hist[name]) ? c.chatMetadata.hw_img_hist[name] : [];
         c.chatMetadata.hw_img_hist[name] = [prev, ...hist.filter(u => u && u !== prev && u !== url)].slice(0, 6);
@@ -12616,7 +12619,14 @@ async function setImg(name, url) {
             if(!sameChat(c))return;
         }
     }
-    await scheduleSaveMetadata(C);
+    if(!await scheduleSaveMetadata(C)){
+        if((c.chatMetadata.hw_img[name]||'')===(url||'')){
+            if(original)c.chatMetadata.hw_img[name]=original;else delete c.chatMetadata.hw_img[name];
+            if(oldHistory)c.chatMetadata.hw_img_hist[name]=oldHistory;else delete c.chatMetadata.hw_img_hist[name];
+        }
+        throw Error('SillyTavern не подтвердил запись изображения. Проверь сохранение чата.');
+    }
+    if(!sameChat(c))return;
     document.querySelectorAll('#chat .custom-hw-say[data-hw]').forEach(el => { el.removeAttribute('data-hw'); const av = el.querySelector('.custom-hw-ava'); if (av) { av.classList.remove('hw-has-ava'); av.style.backgroundImage = ''; av.querySelector('img')?.remove(); } });
     refreshAll();
 }
@@ -12686,13 +12696,13 @@ async function redrawMsg(idx, m) {
         if (typeof c.updateMessageBlock === 'function') c.updateMessageBlock(idx, m);
         else { const el = document.querySelector(`#chat .mes[mesid='${idx}'] .mes_text`); if (el) el.innerHTML = c.messageFormatting(m.mes, m.name, false, false, idx); }
     } catch (e) { console.warn('[HW] не удалось перерисовать сообщение', e); }
-    await scheduleSaveChat(C);
-    decorateBubbles();
+    if(!await scheduleSaveChat(C))throw Error('Сервер не подтвердил сохранение сообщения с иллюстрацией.');
+    if(sameChat(c))decorateBubbles();
 }
 async function attachImage(idx, url, replaceIdx = null) {
     const m = C().chat[idx];
     if (!m) return;
-    const md = `![сцена](${safeUrl(url)})`;
+    const md = `![сцена](${safeUrl(url).replaceAll('(','%28').replaceAll(')','%29')})`;
     let replaced = false;
     if (replaceIdx !== null && replaceIdx >= 0) {
         let n = 0;
@@ -12924,8 +12934,8 @@ function renderLeft(st) {
         'codex': `<button draggable='true' data-hid='codex' data-act='codex' title='Межчатовый Кодекс: перенос NPC, артефактов и локаций между чатами'><i class='fa-solid fa-book-journal-whills'></i></button>`,
         'wi-export': `<button draggable='true' data-hid='wi-export' data-act='wi-export' title='Экспорт карточек мира в книгу World Info (Lorebook SillyTavern)'><i class='fa-solid fa-file-export'></i></button>`,
         'nometa': `<button draggable='true' data-hid='nometa' data-act='nometa' title='Перегенерировать ответ без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i></button>`,
-        'scene': `<button draggable='true' data-hid='scene' data-act='scene' title='Нарисовать текущую сцену с персонажами'><i class='fa-solid fa-image'></i></button>`,
-        'bg': `<button draggable='true' data-hid='bg' data-act='bg' title='Нарисовать фон чата: текущее место без персонажей'><i class='fa-solid fa-mountain-sun'></i></button>`,
+        'scene': `<button draggable='true' data-hid='scene' data-act='scene' title='Студия · текущая сцена. Shift + клик — быстрая генерация'><i class='fa-solid fa-image'></i></button>`,
+        'bg': `<button draggable='true' data-hid='bg' data-act='bg' title='Студия · фон текущего места. Shift + клик — быстрая генерация'><i class='fa-solid fa-mountain-sun'></i></button>`,
         'map': `<button draggable='true' data-hid='map' data-act='map' title='Схематическая карта мира, локаций и подвала (Alt+M)'><i class='fa-solid fa-map-location-dot'></i></button>`,
         'memory': `<button draggable='true' data-hid='memory' data-act='memory' title='Хроника — долгая память игры'><i class='fa-solid fa-book-open'></i></button>`,
         'music': `<button draggable='true' data-hid='music' data-act='music' title='Музыка по настроению сцены' class='${s.music ? 'on' : ''}'><i class='fa-solid fa-music'></i></button>`,
@@ -13918,7 +13928,7 @@ function renderItemTile(e, st) {
             ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${holders.chars.length ? 'У кого / на ком:' : 'Где лежит:'}</span>${whoHtml}${locPill}${holders.explicit ? `<span class='hw-pin-dot' title='Положение зафиксировано вручную / трекером'>📌</span>` : ''}</div>`
             : '';
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}<button type='button' data-act='to-grimoire' title='Перенести описание без применения эффекта'>В Гримуар</button><button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='rebuild' title='Пересобрать предмет по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}<button type='button' data-act='to-grimoire' title='Перенести описание без применения эффекта'>В Гримуар</button><button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='rebuild' title='Пересобрать предмет по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></div>`;
     }
     return h + `</div>`;
 }
@@ -14039,7 +14049,7 @@ function renderLocBody(e, attrs, cm, st) {
         : '';
     const roomImg = C().chatMetadata?.hw_img?.[`${e.n}::${a.name}`] || '';
     h += `<div class='hw-attr hw-loc-card${ch ? ' chg' : ''}' data-attr='${esc(a.name)}'>${ch ? `<span class='hw-badge'>Изменено за ход</span>` : ''}`
-        + `<div class='hw-attr-n'><span>${esc(displayTitle)}</span><em class='hw-ic'><i class='fa-solid fa-image' data-act='loc-img' title='Фото этой комнаты / зоны (загрузить с ПК или по ссылке)'></i><i class='fa-solid fa-pen' data-act='edit' title='Изменить описание'></i><i class='fa-solid fa-tag' data-act='attr-ren' title='Переименовать вкладку / подвкладку'></i><i class='fa-solid fa-trash-can' data-act='attr-del' title='Удалить этот раздел'></i></em></div>`
+        + `<div class='hw-attr-n'><span>${esc(displayTitle)}</span><em class='hw-ic'><i class='fa-solid fa-palette hw-open-studio' data-act='loc-studio' title='Студия · это помещение'></i><i class='fa-solid fa-image' data-act='loc-img' title='Фото этой комнаты / зоны (загрузить с ПК или по ссылке)'></i><i class='fa-solid fa-pen' data-act='edit' title='Изменить описание'></i><i class='fa-solid fa-tag' data-act='attr-ren' title='Переименовать вкладку / подвкладку'></i><i class='fa-solid fa-trash-can' data-act='attr-del' title='Удалить этот раздел'></i></em></div>`
         + (roomImg ? `<div class='hw-ent-img hw-loc-room-img'><img src='${esc(safeUrl(roomImg))}' referrerpolicy='no-referrer' alt=''></div>` : '')
         + occStrip
         + (cellM ? renderCellPanel(st, `К${cellM[1]}`, curOcc) : '')
@@ -14071,7 +14081,7 @@ function entRow(e, st) {
         const bodyFxHtml = renderActiveFxList(st, e.n);
         if(e.hwClockNote)grouped.html+=`<details><summary>Предыдущая текстовая пометка о времени</summary>${esc(e.hwClockNote)}</details>`;
         h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>${!/усадьб|сильвер/i.test(e.n) ? `<button data-act='move-to-manor' title='Перенести эту постройку на свободный участок двора Усадьбы Сильверов в 1 клик'><i class='fa-solid fa-house-chimney-medical'></i> На двор Усадьбы</button>` : ''}` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}${isSysCard ? '' : `<button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>${!/усадьб|сильвер/i.test(e.n) ? `<button data-act='move-to-manor' title='Перенести эту постройку на свободный участок двора Усадьбы Сильверов в 1 клик'><i class='fa-solid fa-house-chimney-medical'></i> На двор Усадьбы</button>` : ''}` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></div>`;
     }
     return h + '</div>';
 }
@@ -14112,7 +14122,7 @@ function renderRight(st) {
         const heroStHtml = renderStatusChipsHtml(p, st, { leftStr });
         const heroOutHtml = renderOutfitsStripHtml(p);
         body += `<div data-ent='${esc(p.n)}'>${heroStHtml}${heroOutHtml}${heroFx ? `<div class='hw-ent-fx'>${heroFx}</div>` : ''}${grouped.html}`
-            + `<div class='hw-ent-tools'>${hidBtn}<button data-act='gen'>Нарисовать портрет</button><button data-act='img-up' title='Загрузить портрет с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='rebuild' title='Пересобрать и дозаполнить все поля героя по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
+            + `<div class='hw-ent-tools'>${hidBtn}<button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>Нарисовать портрет</button><button data-act='img-up' title='Загрузить портрет с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='rebuild' title='Пересобрать и дозаполнить все поля героя по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></div>`;
     } else if (s.tab === 'chars') {
         const { now, recent, old } = classifyChars(st, chars);
         if (now.length) body += `<div class='hw-sec hw-sec-now'>В сцене сейчас <small>${now.length}</small></div>${now.map(e => entRow(e, st)).join('')}`;
@@ -14568,7 +14578,7 @@ function decorateMsgControls(onlyEl = null) {
             if (!aBar) {
                 aBar = document.createElement('div');
                 aBar.className = 'hw-ai-acts';
-                aBar.innerHTML = `<button type='button' data-aact='tts' title='Озвучить / остановить озвучку этого ответа (TTS)'><i class='fa-solid fa-volume-high'></i></button><button type='button' data-aact='nometa' title='Персонаж сказал то, чего не должен знать? Перегенерировать без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i><span>Анти-мета</span></button>`;
+                aBar.innerHTML = `<button type='button' data-aact='studio' title='Студия · иллюстрация этого ответа'><i class='fa-solid fa-palette'></i></button><button type='button' data-aact='tts' title='Озвучить / остановить озвучку этого ответа (TTS)'><i class='fa-solid fa-volume-high'></i></button><button type='button' data-aact='nometa' title='Персонаж сказал то, чего не должен знать? Перегенерировать без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i><span>Анти-мета</span></button>`;
                 block.appendChild(aBar);
             }
             let cBadge = aBar.querySelector(`[data-aact='canon-warn']`);
@@ -14609,6 +14619,7 @@ function decorateScenes(onlyEl = null) {
                 wrap.className = 'hw-scene-wrap';
                 wrap.innerHTML = `<div class='hw-scene-bar'><span class='hw-scene-title' data-sact='fold'><i class='fa-regular fa-image'></i> Сцена</span><span class='hw-scene-btns'>`
                     + `<button type='button' data-sact='fold' title='Свернуть / развернуть'><i class='fa-solid fa-chevron-up'></i></button>`
+                    + `<button type='button' data-sact='studio' title='Студия · заменить эту иллюстрацию'><i class='fa-solid fa-palette'></i></button>`
                     + `<button type='button' data-sact='regen' title='Перегенерировать картинку'><i class='fa-solid fa-rotate'></i></button>`
                     + `<button type='button' data-sact='del' title='Удалить картинку'><i class='fa-solid fa-trash-can'></i></button>`
                     + `</span></div><div class='hw-scene-pic'></div>`;
@@ -15536,7 +15547,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.12</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.13</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -17561,7 +17572,7 @@ async function deleteOutfit(entName,i,id){
 async function storeReferenceImage(url){
     const file=await uploadDataUrlToServer(url);
     if(!file||/^data:/i.test(file))throw Error('Сервер не сохранил фото. Повтори или сохрани без него.');
-    return file;
+    return safeUrl(file);
 }
 function makePhotoItem(st,draft){
     return addPhotoItem(st,draft,(world,n)=>{
@@ -17570,9 +17581,142 @@ function makePhotoItem(st,draft){
         return createEnt(world,n,tpl?.title||'Важный предмет','Предметы');
     });
 }
-async function openReferences(name='',i=-1,id=''){
+// Студия работает с указанным местом назначения, даже если на экране есть тёзки.
+function studioSources(st,kind,key){
+    const pics=[],seen=new Set();
+    function add(title,url,role){
+        const src=imageSrc(safeUrl(url));
+        if(!src||seen.has(src))return;
+        seen.add(src);pics.push({title,url:src,role});
+    }
+    if(key)imgHistOf(key).forEach((src,i)=>add('История · '+(i+1),src,kind==='portrait'?'face':'base'));
+    for(const e of st.ents){
+        const type=imageKind(e);
+        const role=type==='portrait'?(kind==='scene'?'subject':'face'):
+            type==='location'?'background':type==='creature'?'subject':kind==='outfit'?'clothes':'base';
+        add(e.n,imgOf(e),role);
+        for(const row of Array.isArray(e.outfits)?e.outfits:[])if(row?.img)add(e.n+' · '+row.name,row.img,'clothes');
+    }
+    const md=C().chatMetadata;
+    for(const [name,url] of Object.entries(md?.hw_img||{}))if(name.includes('::'))add(name.replace('::',' · '),url,'background');
+    for(const [loc,url] of Object.entries(md?.hw_bgs||{}))add('Фон · '+loc,url,'background');
+    return pics;
+}
+function studioTarget({name,room,scene,replace=null,background,draft},c=C(),st=findState().state){
+    if(draft){
+        const {e,valid,save}=draft;
+        return {kind:imageKind(e),title:e.n||'Новая карточка',current:e.img||'',subject:visualSource(e),valid,save};
+    }
+    if(scene!==undefined){
+        const idx=scene<0?lastNarrIdx():scene,msg=c.chat[idx];
+        if(!msg||msg.is_system||msg.is_user)throw Error('Для сцены выбери ответ рассказчика.');
+        const contents=String(msg.mes||''),sid=msg.swipe_id;
+        const imgs=[...contents.matchAll(/!\[сцена\]\(([^)\n]*)\)/g)];
+        if(replace!=null&&!imgs[replace])throw Error('Выбранная иллюстрация больше не найдена.');
+        const snap=findState(idx).state;
+        return {kind:'scene',title:'Сцена · сообщение '+(idx+1),current:imgs[replace]?.[1]||'',
+            subject:[snap.loc,stripNarr(contents.replace(/!\[сцена\]\([^)\n]*\)/g,'')).trim().slice(-900)].filter(Boolean).join('\n'),
+            valid:()=>c.chat[idx]===msg&&msg.mes===contents&&msg.swipe_id===sid,
+            save:async url=>{
+                if(replace!=null&&url===imgs[replace][1])return;
+                await attachImage(idx,url,replace);
+            }};
+    }
+    if(background){
+        const loc=String(st.loc||'').trim(),key=bgKey(loc);
+        if(!key)throw Error('Сначала выбери текущее место.');
+        const md=c.chatMetadata,old=md.hw_bg;
+        const card=st.ents.find(e=>e.g==='Локации'&&key.includes(e.n.toLowerCase()));
+        return {kind:'place',title:'Фон чата · '+loc,current:old||md.hw_bgs?.[key]||'',
+            subject:card?lookSource(card,'place',loc):loc,
+            valid:()=>bgKey(findState().state.loc)===key&&md.hw_bg===old,
+            save:async url=>{
+                const prior={hw_bg:md.hw_bg,hw_bg_loc:md.hw_bg_loc,hw_bgs:md.hw_bgs};
+                const bgs={...md.hw_bgs};delete bgs[key];bgs[key]=url;
+                md.hw_bgs=Object.fromEntries(Object.entries(bgs).slice(-40));md.hw_bg=url;md.hw_bg_loc=key;
+                try{
+                    if(!await scheduleSaveMetadata(C))throw Error('Сервер не подтвердил сохранение фона.');
+                }catch(e){if(md.hw_bg===url)Object.assign(md,prior);throw e;}
+                bgFailed.delete(key);
+                if(sameChat(c))applyBg();
+            }};
+    }
+    const e=st.ents.find(x=>x.n===name);
+    if(!e)throw Error('Карточка больше не найдена.');
+    if(room){
+        if(!Object.hasOwn(e.a||{},room))throw Error('Помещение больше не найдено.');
+        const key=name+'::'+room,cur=c.chatMetadata?.hw_img?.[key]||'';
+        return {key,kind:'room',title:name+' · '+room.replaceAll(' / ',' · '),current:cur,
+            subject:[name,room,e.a[room]].join('\n').slice(0,1050),
+            valid:()=>Object.hasOwn(e.a,room)&&(c.chatMetadata?.hw_img?.[key]||'')===cur,
+            save:url=>setImg(key,url)};
+    }
+    const cur=imgOf(e),look=e.activeOutfit&&e.outfits?.find(x=>x.id===e.activeOutfit),kind=imageKind(e);
+    return {key:name,kind,title:name,current:cur,subject:visualSource(e),active:kind==='portrait'&&look?look.name:'',
+        valid:()=>imgOf(e)===cur,
+        save:async (url,bind)=>{
+            if(bind&&look){
+                await mutate(next=>{
+                    const actor=outfitOwner(next,name),active=actor.outfits?.find(x=>x.id===look.id);
+                    if(!active||actor.activeOutfit!==look.id)throw Error('Образ изменился. Открой студию заново.');
+                    active.img=url;markTurnEdit(next,'looks',name);
+                });
+            }
+            if(sameChat(c)&&url!==cur)await setImg(name,url);
+        }};
+}
+async function runStudio(options){
+    const t=studioTarget(options);
+    return openReferences('',-1,'',t);
+}
+const showStudio=options=>runStudio(options).catch(e=>toast('warning',e.message));
+function studioConfig(st,target,actor,outfit,valid){
+    const prefs=cfg(),kind=target?.kind||(actor?'outfit':'thing');
+    const config=resolveImgTypeConfig(prefs,kind==='outfit'?'portrait':kind==='room'?'place':kind);
+    const key=String(prefs.nanoKey||'').trim();
+    return {kind,title:target?.title||(actor?actor.n+(outfit?' · '+outfit.name:' · Новый образ'):'Новый предмет'),
+        subject:target?.subject??(actor?visualSource(actor,'outfit'):''),
+        active:target?.active,style:[config.style,config.extra,config.wish].filter(Boolean).join(', ').slice(0,320),negative:config.neg.slice(0,220),
+        sources:studioSources(st,kind,target?.key||actor?.n),
+        direct:!!key,route:prefs.studioRoute||'nano',model:prefs.studioModel||(/chroma|hidream|juggernaut|pony-v6|illustrious/i.test(prefs.nanoModel)?'':prefs.nanoModel),
+        models:signal=>requestPicture({key,models:true,signal}),
+        async generate(req){
+            if(!valid()||req.signal.aborted)throw Error('Студия устарела. Открой её заново.');
+            const output=req.direct?await requestPicture({...req,key}):await tavernPicture(C(),req.prompt,config.size);
+            if(!valid()||req.signal.aborted)throw Error('Изображение не применено. Окно закрыто или ход изменился.');
+            if(req.direct)prefs.studioModel=req.model;
+            prefs.studioRoute=req.direct?'nano':'st';
+            saveCfg();
+            return output;
+        }};
+}
+async function studioPicker(){
     const c=C(),valid=watchWardrobe(c),st=findState().state;
-    if(!valid())throw Error('Дождись завершения текущего хода.');
+    const root=document.createElement('div'),choices=[];
+    const row=(label,params)=>`<option value="${choices.push(params)-1}">${esc(label)}</option>`;
+    const group=(title,body)=>body?`<optgroup label="${esc(title)}">${body}</optgroup>`:'';
+    const available=st.ents.filter(e=>!['Механики','Таймеры'].includes(e.g));
+    const groups=[...new Set(available.map(imageKind))];
+    root.className='hw-ref-editor';
+    root.innerHTML=`<h3>Студия изображений</h3><label>Что создать или изменить<select class="text_pole" data-destination>${
+        group('Игра',(lastNarrIdx()>=0?row('Сцена последнего ответа',{scene:-1}):'')+
+        (st.loc?row('Фон · '+st.loc,{background:true}):'')+row('Новый предмет',{create:true}))+
+        group('Новый образ',available.filter(e=>imageKind(e)==='portrait').map(e=>row(e.n,{actor:e.n})).join(''))+
+        groups.map(kind=>group(KINDS[kind],available.filter(e=>imageKind(e)===kind).map(e=>row(e.n,{name:e.n})).join(''))).join('')+
+        available.filter(e=>e.g==='Локации').map(e=>group(e.n,Object.keys(e.a||{}).map(room=>row(room,{name:e.n,room})).join(''))).join('')
+    }</select></label>`;
+    const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:'Открыть',cancelButton:'Отмена'});
+    if(ok!==true&&ok!==1)return;
+    const selected=choices[Number(root.querySelector('[data-destination]').value)];
+    if(!selected||!valid())return;
+    if(selected.create||selected.actor)return openReferences(selected.actor||'');
+    return runStudio(selected);
+}
+
+
+async function openReferences(name='',i=-1,id='',target=null){
+    const c=C(),unchanged=watchWardrobe(c),st=findState().state;
+    if(!unchanged())throw Error('Дождись завершения текущего хода.');
     const actor=name?outfitOwner(st,name):null;
     const outfit=i>=0?lookupOutfit(actor,i,id):null;
     if(i>=0&&!outfit)throw Error('Образ больше не найден.');
@@ -17582,7 +17726,11 @@ async function openReferences(name='',i=-1,id=''){
     const profile=[prefs.refProfile,prefs.imgProfileId,prefs.profileId,cm?.selectedProfile].map(x=>String(x||'')).find(pid=>profiles.some(p=>p.id===pid))||'';
     const root=document.createElement('div');
     root.className='hw-ref-editor';
-    const api={valid,actor,outfit,profiles,profile,currentImage:actor?imgOf(actor):'',categories:ITEM_CATS,
+    const currentImage=actor?imgOf(actor):target?.current||'';
+    const valid=()=>unchanged()&&(!target||target.valid())&&(!actor||imgOf(actor)===currentImage);
+    if(!valid())throw Error('Карточка изменилась. Открой студию заново.');
+    const studio=studioConfig(st,target,actor,outfit,valid);
+    const api={valid,actor,outfit,profiles,profile,currentImage,categories:ITEM_CATS,studio,generic:!!target,
         actors:st.ents.filter(e=>e.p||e.g==='Characters'),locations:st.ents.filter(e=>e.g==='Локации'),
         mode:actor?'outfit':prefs.itemCat==='equip'?'equip':'item',safeUrl,upload:storeReferenceImage,
         duplicate:n=>(actor?(actor.outfits||[]):st.ents).some(x=>x&&x!==outfit&&String(actor?x.name:x.n).trim().toLowerCase()===n.toLowerCase()),
@@ -17595,12 +17743,14 @@ async function openReferences(name='',i=-1,id=''){
                 return result;
             }finally{techControllers.delete(req.controller);}
         }};
+    root.classList.add('hw-photo-studio');
     root.innerHTML=referenceForm(api);
+    root.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.tagName==='INPUT')e.stopPropagation();});
     const controller=referenceController(root,api);
     let draft;
     try{
         while(valid()){
-            const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:outfit?'Сохранить':'Создать',cancelButton:'Отмена',wide:true,allowVerticalScrolling:true});
+            const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:target?'Применить':outfit?'Сохранить':'Создать',cancelButton:'Отмена',wide:true,large:true,allowVerticalScrolling:true});
             if(!(ok===true||ok===1))return;
             if(!valid())break;
             try{
@@ -17615,6 +17765,11 @@ async function openReferences(name='',i=-1,id=''){
         }
     }finally{controller.destroy();}
     if(!draft||!valid())throw Error('Чат или состояние изменились. Изменения не внесены.');
+    if(target){
+        await target.save(draft.img,draft.bind);
+        if(sameChat(c))toast('success','Изображение выбрано · '+target.title);
+        return draft.img;
+    }
     await mutate(next=>{
         if(!actor){makePhotoItem(next,draft);return;}
         const e=outfitOwner(next,name),existing=outfit?lookupOutfit(e,i,id):null;
@@ -19004,6 +19159,7 @@ async function editImage(imgKey, displayTitle = '') {
         + `<div class='hw-img-prev' data-im='prev'></div>`
         + `<div class='hw-img-drop-acts'>`
         + `<button type='button' class='menu_button hw-mb-primary' data-im='pick'><i class='fa-solid fa-upload'></i> Выбрать файл с ПК</button>`
+        + `<button type='button' class='menu_button hw-open-studio' data-im='studio'>Студия</button>`
         + `<button type='button' class='menu_button' data-im='clear'><i class='fa-solid fa-trash-can'></i> Убрать фото</button>`
         + `</div>`
         + `<div class='hw-ed-note' style='margin:4px 0 0'>Можно перетащить файл прямо сюда или вставить картинку из буфера (<b>Ctrl + V</b>). Файл сохранится в папку изображений SillyTavern.</div>`
@@ -19061,6 +19217,15 @@ async function editImage(imgKey, displayTitle = '') {
         const f = ev.dataTransfer?.files?.[0];
         if (f) await handleFile(f);
     });
+    root.querySelector('[data-im="studio"]')?.addEventListener('click',()=>{
+        const [name,...parts]=imgKey.split('::');
+        const t=studioTarget({name,room:parts.join('::')});
+        const oldUrl=urlInp.value.trim();
+        t.current=oldUrl;t.active='';
+        t.valid=()=>root.isConnected&&oldUrl===urlInp.value.trim();
+        t.save=async url=>{urlInp.value=url;urlInp.dispatchEvent(new Event('input'));};
+        openReferences('',-1,'',t).catch(e=>toast('warning',e.message));
+    });
     const onPaste = async (ev) => {
         const items = ev.clipboardData?.items;
         if (!items) return;
@@ -19104,6 +19269,7 @@ async function newEntity() {
         + `<div class='flex1'><label>Название / имя карточки</label><input class='text_pole' data-ne='name' placeholder='например: Элара — травница или Кольцо Тени'></div></div>`
         + `<div class='hw-ne-imgrow'><div class='flex1'><label>Картинка (необязательно — можно загрузить с ПК или указать ссылку)</label><input class='text_pole' data-ne='img' placeholder='оставьте пустым или загрузите файл с ПК'></div>`
         + `<button type='button' class='menu_button' data-ne='img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button>`
+        + `<button type='button' class='menu_button hw-open-studio' data-ne='studio'>Студия</button>`
         + `<div class='hw-ne-thumb' data-ne='img-prev'></div></div>`
         + `<div data-ne='fields'></div>`;
     renderFields();
@@ -19119,6 +19285,13 @@ async function newEntity() {
         if (neImgPrev) neImgPrev.innerHTML = u ? `<img src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : '';
     };
     neImgInp?.addEventListener('input', syncNeThumb);
+    root.querySelector('[data-ne="studio"]')?.addEventListener('click',()=>{
+        const tpl=curTpl;
+        const e={n:root.querySelector('[data-ne="name"]').value,g:tpl.target_group,img:neImgInp.value,
+            a:Object.fromEntries(tpl.attributes.map((attr,i)=>[attr.name,root.querySelector(`[data-nea='${i}']`)?.value||'']))};
+        showStudio({draft:{e,valid:()=>root.isConnected&&curTpl===tpl,
+            save:async url=>{neImgInp.value=url;syncNeThumb();}}});
+    });
     root.querySelector(`[data-ne='img-up']`)?.addEventListener('click', async (ev) => {
         const btn = ev.currentTarget;
         const f = await pickLocalImageFile();
@@ -20639,7 +20812,7 @@ async function editorDialog() {
                 h += inp('Имя карточки', 'name', it.name)
                     + inp('Группа (Characters = «Персонажи», Quests = «Задания»)', 'group', it.group)
                     + `<div class='hw-ne-imgrow'><div class='flex1'>` + inp('Картинка — ссылка или файл с ПК', 'image', it.image) + `</div>`
-                    + `<button type='button' class='menu_button' data-ed='ent-img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button></div>`
+                    + `<button type='button' class='menu_button' data-ed='ent-img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button><button type='button' class='menu_button hw-open-studio' data-ed='ent-studio'>Студия</button></div>`
                     + `<label class='checkbox_label'><input type='checkbox' data-f='is_player'${it.is_player ? ' checked' : ''}> Это герой игрока (его карточка — на вкладке «Игрок» и в HUD)</label>`;
             }
             const curGroup = T ? it.target_group : it.group;
@@ -20842,6 +21015,14 @@ async function editorDialog() {
                 list().push(cp);
                 sel = sel[0] + (list().length - 1);
                 break;
+            }
+            case 'ent-studio': {
+                if(!it||isT())return;
+                flushDom();
+                const e={n:it.name,g:it.group,p:!!it.is_player,img:it.image,a:Object.fromEntries((it.attributes||[]).map(a=>[a.name,a.value]))};
+                showStudio({draft:{e,valid:()=>root.isConnected&&item()===it,
+                    save:async url=>{it.image=url;draw();}}});
+                return;
             }
             case 'ent-img-up': {
                 if (!it || isT()) return;
@@ -22839,6 +23020,10 @@ function registerCommands() {
     const taken = new Set(S.slash_commands.map(x => x.name.toLowerCase()));
     const scene = async () => { if (guard()) await queueImg(() => sceneImage()); return ''; };
     const bgNow = async () => { if (guard()) await queueImg(() => placeImage(false, true)); return ''; };
+    add('hw-studio','Студия изображений · выбрать карточку, сцену или фон',async()=>{
+        if(guard())await studioPicker().catch(e=>toast('warning',e.message));
+        return '';
+    });
     add('hw-scene', 'HW Engine: нарисовать текущую сцену', scene);
     if (!taken.has('фото')) add('фото', 'Нарисовать текущую сцену с персонажами (картинка в ленту под текстом хода)', scene);
     add('hw-bg', 'HW Engine: нарисовать фон — текущее место без персонажей', bgNow);
@@ -23037,6 +23222,12 @@ function onClick(ev) {
         case 'edit': editAttr(entName, t.closest('[data-attr]')?.dataset.attr); break;
         case 'img': editImage(entName); break;
         case 'img-up': quickUploadEntImage(entName, entName); break;
+        case 'studio':return showStudio({name:entName});
+        case 'loc-studio': {
+            const room=t.closest('[data-attr]')?.dataset.attr;
+            if(entName&&room)return showStudio({name:entName,room});
+            break;
+        }
         case 'loc-img': {
             const attrName = t.closest('[data-attr]')?.dataset.attr;
             if (entName && attrName) editImage(`${entName}::${attrName}`, `${entName} · ${attrName.replace(/\s+\/\s+/g, ' · ')}`);
@@ -23161,8 +23352,8 @@ function onClick(ev) {
         case 'tok-stats': tokenStatsDialog(); break;
         case 'nometa': regenNoMeta(ev.shiftKey); break;
         case 'sync': queueUpdate(syncAllNow); break;
-        case 'scene': queueImg(() => sceneImage()); break;
-        case 'bg': queueImg(() => placeImage(false, true)); break;
+        case 'scene': if(!ev.shiftKey)return showStudio({scene:-1});queueImg(()=>sceneImage());break;
+        case 'bg': if(!ev.shiftKey)return showStudio({background:true});queueImg(()=>placeImage(false,true));break;
         case 'map': openMap = !openMap; if (openMap && narrow()) { openL = false; openR = false; openGrim = false; } renderMapModal(); applyLayout(); break;
         case 'memory': memoryDialog(); break;
         case 'settings': openSettings(); break;
@@ -23282,7 +23473,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.12</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.13</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -23302,7 +23493,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.12</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.13</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -23462,6 +23653,7 @@ function buildDom() {
               </div>
               <div class='hw-ed-scnbar'>
                 <button type='button' class='menu_button' id='hw_btn_portraits'>Портреты всем</button>
+                <button type='button' class='menu_button hw-open-studio' id='hw_btn_studio'><i class='fa-solid fa-palette'></i> Студия изображений</button>
                 <button type='button' class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</button>
                 <button type='button' class='menu_button' id='hw_btn_bg'>Убрать фон</button>
               </div>
@@ -23623,6 +23815,7 @@ function buildDom() {
     $('#hw_btn_mbfix').on('click', () => { closeStudioModal(); memoryBooksRepairDialog(); });
     $('#hw_btn_portraits').on('click', portraitsForAll);
     $('#hw_btn_bg').on('click', async () => { const c = C(); delete c.chatMetadata.hw_bg; c.chatMetadata.hw_bg_loc = bgKey(findState().state.loc); await scheduleSaveMetadata(C); applyBg(); });
+    $('#hw_btn_studio').on('click',()=>{if(isActive())studioPicker().catch(e=>toast('warning',e.message));else toast('info','Сначала открой игровой чат.');});
     $('#hw_btn_bgnew').on('click', () => { if (isActive()) queueImg(() => placeImage(false, true)); });
     $('#hw_btn_hud').on('click', () => { s.hudPos = null; s.tgPos = null; s.grimPos = null; s.hudMin = false; s.rightMin = false; saveCfg(); refreshAll(); });
     $('#hw_btn_hudcfg').on('click', () => { closeStudioModal(); hudButtonsConfigDialog(); });
@@ -24184,6 +24377,7 @@ function buildDom() {
             if (aBtn) {
                 ev.preventDefault();
                 ev.stopPropagation();
+                if(aBtn.dataset.aact==='studio')return showStudio({scene:Number(aBtn.closest('.hw-ai-acts').dataset.mes)});
                 if (aBtn.dataset.aact === 'nometa') regenNoMeta(ev.shiftKey);
                 else if (aBtn.dataset.aact === 'canon-warn') canonWarningsDialog();
                 else if (aBtn.dataset.aact === 'tts') {
@@ -24204,6 +24398,8 @@ function buildDom() {
                 if (folded) foldedImgs.add(key); else foldedImgs.delete(key);
                 const ic = wrap.querySelector(`button[data-sact='fold'] i`);
                 if (ic) ic.className = `fa-solid fa-chevron-${folded ? 'down' : 'up'}`;
+            } else if (btn.dataset.sact === 'studio') {
+                return showStudio({scene:mesIdx,replace:sIdx});
             } else if (btn.dataset.sact === 'regen') {
                 toast('info', 'Перегенерирую картинку сцены…');
                 queueImg(() => sceneImage(mesIdx, sIdx));
@@ -24391,6 +24587,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.12 готов:', S.title);
+        console.log('[HW] HW Engine v26.0.13 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
