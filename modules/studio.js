@@ -1,3 +1,4 @@
+import {isPerson,splitSections} from './character-memory.js';
 // Изолированный запрос студии. История чата и списки персонажей в транспорт не передаются.
 const API='https://api.nano-gpt.com/api/v1/images';
 export const MAX_REFS=6;
@@ -32,7 +33,8 @@ export function imageKind(actor){
         actor?.g==='Спутники и творения'?'creature':'thing';
 }
 export function visualSource(e,kind=imageKind(e)){
-    const entries=Object.entries(e?.a||{}).filter(([,v])=>typeof v==='string'&&v.trim());
+    const attrs=isPerson(e)?splitSections(e.a||{},['Экипировка','Одежда','Наряд']):e?.a;
+    const entries=Object.entries(attrs||{}).filter(([,v])=>typeof v==='string'&&v.trim());
     const pattern={
         portrait:/внешн|волос|глаз|телослож|описание и возраст|^одежда|^экипировка/i,
         outfit:/внешн|волос|глаз|телослож|описание и возраст/i,
@@ -70,13 +72,47 @@ export function imageSrc(s){
     return '';
 }
 export function catalogue(payload){
-    const items=Array.isArray(payload?.data)?payload.data:[];
-    return items.filter(m=>m?.id&&typeof m.id==='string'&&m.id.length<200).map(m=>{
-        const constraint=m.supported_parameters?.input_references;
-        const supports=!!constraint||m.architecture?.input_modalities?.includes('image')===true;
-        return {id:m.id,name:clean(m.name||m.id,110),
-            min:Number(constraint?.min)||0,max:supports?Math.min(MAX_REFS,Number(constraint?.max??m.input_reference_constraints?.max_items??MAX_REFS)):0};
+    const items=[payload?.data,payload?.models,payload?.data?.models,payload].find(Array.isArray)||[];
+    return items.filter(m=>typeof m?.id==='string'&&m.id.trim()&&m.id.length<200).map(m=>{
+        const params=m.supported_parameters,rule=params?.input_references;
+        const limits=m.input_reference_constraints||m.capabilities?.input_reference_constraints;
+        const supports=!!rule||!!limits||params?.includes?.('input_references')||m.architecture?.input_modalities?.includes?.('image')||
+            m.capabilities?.image_to_image===true||m.capabilities?.image_editing===true;
+        const num=(v,d)=>v!=null&&v!==''&&Number.isInteger(+v)&&+v>=0?+v:d;
+        const min=num(rule?.min??rule?.min_items??limits?.min_items??limits?.min,0);
+        const max=rule===false||!supports?0:Math.min(MAX_REFS,num(rule?.max??rule?.max_items??limits?.max_items??limits?.max,MAX_REFS));
+        return {id:m.id.trim(),name:clean(m.name||m.id,110),min,max};
     });
+}
+// В журнал выводим только известную причину. Сервер может вернуть ключ, ссылку или часть снимка.
+function providerReason(payload){
+    const e=payload?.error??payload;
+    const t=[e?.code,e?.type,e?.message,e?.param,e?.detail,payload?.code,payload?.message,typeof e==='string'?e:'']
+        .filter(x=>typeof x==='string').map(x=>x.slice(0,600)).join(' ');
+    const rows=[
+        [/conflicting_image_inputs/i,'Сервис получил два формата фото. Выбери «Файлы» и модель редактирования.'],
+        [/invalid_input_references|invalid (?:image|base64)|image.*(?:decode|format)|invalid_content_type/i,'Сервис отклонил формат фото. Выбери «Файлы» или загрузи JPG.'],
+        [/too (?:large|big)|megabyte|payload|image size|file size/i,'Фото превышают лимит размера модели. Уменьши их число.'],
+        [/aspect.ratio|resolution|dimensions|image.*(?:width|height)|pixel/i,'Модель не приняла пропорции или разрешение изображения.'],
+        [/prompt.*(?:long|character|length|limit)/i,'Слишком длинный запрос. Сократи описание и пожелания.'],
+        [/moderation|content.policy|safety|content_filter/i,'Сервис отклонил содержание запроса.'],
+        [/billing|insufficient|balance|credits/i,'Проверь баланс NanoGPT.'],
+        [/model.*(?:not found|unknown|invalid|unavailable)|missing_model|invalid_model|unknown model/i,'Модель не найдена. Обнови каталог и выбери ID из списка.'],
+        [/text.only|does not support|unsupported.*image|not support.*reference/i,'Модель не поддерживает фото в этом режиме. Выбери модель с референсами.'],
+        [/input_references|image.*(?:required|count)|too many.*image|maximum.*image|reference.*(?:limit|count)|at (?:least|most).*image/i,'Число снимков не подходит модели. Проверь диапазон в каталоге.']
+    ];
+    return rows.find(([re])=>re.test(t))?.[1]||'';
+}
+function uploadParts(body){
+    if(!body.input_references?.length)throw Error('Для редактирования нужен хотя бы один снимок.');
+    const form=new FormData();
+    form.set('model',body.model);form.set('prompt',body.prompt);
+    for(const [i,url] of body.input_references.entries()){
+        const bin=atob(url.split(',')[1]);
+        const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));
+        form.append(body.input_references.length>1?'image[]':'image',new Blob([bytes],{type:'image/jpeg'}),'ref-'+(i+1)+'.jpg');
+    }
+    return form;
 }
 export function imageBody(model,prompt,refs=[],known=[]){
     const id=String(model||'').trim();
@@ -92,12 +128,13 @@ export function imageBody(model,prompt,refs=[],known=[]){
     return body;
 }
 export function pictureResult(payload){
-    const row=Array.isArray(payload?.data)?payload.data[0]:payload?.images?.[0]||(Array.isArray(payload?.output)?payload.output[0]:payload?.output);
-    const raw=(typeof row==='string'?row:row?.b64_json||row?.url||row?.image_url?.url||row?.image||(typeof row?.image_url==='string'?row.image_url:''))||payload?.image||payload?.url||
-        (typeof payload?.data==='string'?payload.data:'');
+    const source=payload?.data??payload?.images??payload?.output??payload?.result??payload;
+    const row=Array.isArray(source)?source[0]:source;
+    const raw=typeof row==='string'?row:row?.b64_json||row?.base64||row?.imageDataUrl||row?.url||row?.image_url?.url||
+        row?.image?.url||row?.image||row?.image_url||row?.images?.[0]?.url||row?.images?.[0]?.b64_json||payload?.image||payload?.url;
     if(typeof raw==='string'&&raw.length<=42000000){
         if(/^https:\/\//i.test(raw)&&imageSrc(raw))return raw;
-        const b64=raw.replace(/^data:image\/(?:png|jpeg|webp);base64,/i,'');
+        const b64=raw.replace(/[\r\n\t ]/g,'').replace(/^data:image\/(?:png|jpeg|webp);base64,/i,'');
         if(/^[a-z0-9+/]+=*$/i.test(b64)){
             const mime=b64.startsWith('/9j/')?'jpeg':b64.startsWith('iVBOR')?'png':b64.startsWith('UklGR')?'webp':'';
             if(mime)return 'data:image/'+mime+';base64,'+b64;
@@ -105,24 +142,45 @@ export function pictureResult(payload){
     }
     throw Error('Нет готового изображения в ответе. Автоматического повтора не будет.');
 }
-export async function requestPicture({key,signal,models=false,model,prompt,refs,known},send=fetch){
+export async function requestPicture({key,signal,models=false,model,prompt,refs=[],known=[],files=false},send=fetch){
     if(signal?.aborted)throw Error('Запрос остановлен.');
     if(!String(key||'').trim())throw Error('Для прямого запроса укажи ключ NanoGPT в настройках изображений HW Engine.');
     const options={method:models?'GET':'POST',signal,credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
         headers:{'x-api-key':key.trim()}};
+    const edits=!models&&files;
     if(!models){
-        options.headers['Content-Type']='application/json';
-        options.body=JSON.stringify(imageBody(model,prompt,refs,known));
+        const body=imageBody(model,prompt,refs,known);
+        if(edits)options.body=uploadParts(body);
+        else{
+            options.headers['Content-Type']='application/json';
+            options.body=JSON.stringify(body);
+        }
     }
     let response;
-    try{response=await send(API+(models?'/models':''),options);}
+    try{response=await send(API+(models?'/models':edits?'/edits':''),options);}
     catch{throw Error(signal?.aborted?'Запрос остановлен.':'Нет связи с NanoGPT. Возможна блокировка браузером. Проверь журнал перед повтором.');}
     if(!response.ok){
         const hint=({400:'Проверь модель и допустимое число референсов.',401:'Проверь ключ.',403:'Нет доступа к модели.',
             402:'Проверь баланс.',404:'Проверь название модели.',413:'Уменьши число фото.',422:'Проверь настройки модели и референсы.',429:'Достигнут лимит запросов.'})[response.status];
-        throw Error('NanoGPT · HTTP '+response.status+'. '+(hint||'Сервис временно недоступен. Проверь журнал перед повтором.'));
+        const info=await response.json().catch(()=>null);
+        const detail=[400,422].includes(response.status)?providerReason(info):'';
+        const scope=models?'Каталог':(edits?'Файлы':'JSON')+' · '+refs.length+' фото';
+        throw Error('NanoGPT · HTTP '+response.status+' · '+scope+'. '+(detail||hint||'Сервис временно недоступен. Проверь журнал перед повтором.')+
+            (!detail&&refs.length&&response.status===400?' Попробуй '+(edits?'«JSON»':'«Файлы» с моделью редактирования')+'.':''));
+
+    }
+    if(signal?.aborted)throw Error('Запрос остановлен.');
+    if(!models&&/^image\/(?:jpeg|png|webp)\b/i.test(response.headers?.get?.('content-type'))){
+        const blob=await response.blob();
+        if(blob.size>30*1024*1024)throw Error('Результат больше 30 МБ.');
+        const bytes=new Uint8Array(await blob.arrayBuffer());
+        let binary='';
+        for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
+        return pictureResult({image:btoa(binary)});
     }
     const result=await response.json().catch(()=>null);
+    if(result?.error)throw Error('NanoGPT · '+(providerReason(result)||'Сервис не выдал результат. Проверь журнал перед повтором.'));
+
     if(models){
         const list=catalogue(result);
         if(!list.length)throw Error('Не удалось прочитать список. Можно указать модель вручную.');

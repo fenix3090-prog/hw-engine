@@ -13,11 +13,18 @@ const opt=(v,text,cur)=>`<option value="${esc(v)}"${selected(cur,v)}>${esc(text)
 export const materialCats=['other','equip','artifact','alchemy','keys','relic'];
 // Детали файлов и оригинальные метаданные не переходят в карточки.
 export async function makeReference(file){
-    if(!file?.size||!supported.test(file.type))throw Error('Подойдут JPG, PNG, WebP или AVIF.');
+    if(!file?.size||!(supported.test(file.type)||file.type==='image/jpg'||(!file.type&&/\.(?:jpe?g|png|webp|avif)$/i.test(file.name||''))))throw Error('Подойдут JPG, PNG, WebP или AVIF.');
     if(file.size>15*1024*1024)throw Error('Один файл может занимать до 15 МБ.');
     let image;
     try{
-        image=await createImageBitmap(file,{imageOrientation:'from-image'});
+        try{image=await createImageBitmap(file,{imageOrientation:'from-image'});}
+        catch{
+            const src=URL.createObjectURL(file);
+            try{
+                image=new Image();
+                await new Promise((ok,fail)=>{image.onload=ok;image.onerror=fail;image.src=src;});
+            }finally{URL.revokeObjectURL(src);}
+        }
         const scale=Math.min(1,896/Math.max(image.width,image.height));
         if(!image.width||!image.height||image.width*image.height>64000000)throw Error('size');
         const canvas=document.createElement('canvas');
@@ -148,6 +155,7 @@ export function referenceController(root,api){
     const say=(text,err=false)=>{
         $('status').textContent=text;
         $('status').classList.toggle('hw-ref-warn',err);
+        if(err&&root.isConnected)$('status').scrollIntoView?.({block:'nearest'});
     };
     async function job(label,work){
         if(!valid()||busy)return;
@@ -237,7 +245,7 @@ export function referenceController(root,api){
         try{
             const reply=await api.read({id,studio:!!studio,mode:mode(),refs:[...refs],wish:$('wish').value,valid,controller});
             if(!valid())return;
-            if($('name')&&(!api.outfit||!$('name').value.trim()))$('name').value=reply.name;
+            if($('name')&&!$('name').value.trim())$('name').value=reply.name;
             $('desc').value=reply.description;
             if($('cat'))$('cat').value=reply.category;
             if($('state'))$('state').value=reply.condition;
@@ -282,7 +290,7 @@ export function referenceController(root,api){
                 img=uploaded.path;
             }
             if(!valid())throw Error('Чат изменился, открой редактор заново.');
-            return {name,description,img,bind:!!$('bind')?.checked,apply:!!$('apply')?.checked,category:$('cat')?.value,condition:$('state')?.value,owner:$('owner')?.value};
+            return {name,description,img,...(studio?.frame()?{frame:studio.frame()}:{}),bind:!!$('bind')?.checked,apply:!!$('apply')?.checked,category:$('cat')?.value,condition:$('state')?.value,owner:$('owner')?.value};
         },
         warn(message){say(message,true);},
         destroy(){

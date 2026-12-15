@@ -12,6 +12,43 @@ function current(batch) {
 function requested(batch){
     return batch.guards.some(valid=>!valid||valid());
 }
+// ST может показать предупреждение и завершить saveChat без исключения.
+// Смотрим только HTTP-статус собственного сервера в интервале записи. Никакого перехвата fetch.
+export function saveStatus(entries,origin,from){
+    let code;
+    for(const entry of entries){
+        if(entry.startTime<from||!entry.responseStatus)continue;
+        try{
+            const u=new URL(entry.name);
+            if(u.origin===origin&&/\/api\/(?:chats\/save|chats\/group\/save|groups\/savechat)\/?$/.test(u.pathname))code=entry.responseStatus;
+        }catch{}
+    }
+    return code;
+}
+function watchStatus(){
+    let observer,code;
+    const origin=globalThis.location?.origin;
+    if(!origin||typeof PerformanceObserver==='undefined')return ()=>undefined;
+    const from=performance.now();
+    const read=items=>{code=saveStatus(items,origin,from)??code;};
+    try{
+        observer=new PerformanceObserver(list=>read(list.getEntries()));
+        observer.observe({entryTypes:['resource']});
+    }catch{return ()=>undefined;}
+    return ()=>{
+        read(observer.takeRecords());
+        observer.disconnect();
+        return code;
+    };
+}
+export function saveHint(status){
+    if(status===413)return 'HTTP 413. Запрос слишком большой. Скачай копию JSONL и упакуй снимки в «Докторе карточек».';
+    if([409,412].includes(status))return 'HTTP '+status+'. Возможен конфликт версий чата. Скачай копию до перезагрузки. Не перезаписывай чат принудительно.';
+    if([401,403].includes(status))return 'HTTP '+status+'. Проверь вход в облачный сервис. Сперва сохрани копию JSONL.';
+    return status?'HTTP '+status+'. Проверь сервер. Скачай копию до перезагрузки.':'';
+}
+const lastFailures=new WeakMap();
+export const lastWriteHint=c=>lastFailures.get(c?.chat)||'';
 async function flush(batch) {
     for (let attempt=0;attempt<2;attempt++) {
         const ctx=current(batch);
@@ -19,12 +56,19 @@ async function flush(batch) {
         const fn=batch.full ? ctx.saveChat : (ctx.saveMetadata || ctx.saveChat);
         try {
             if (typeof fn!=='function') throw new Error('В текущем контексте нет функции сохранения');
-            const reply=await fn.call(ctx);
-            if(reply===false||reply?.ok===false||reply?.success===false||reply?.error||Number(reply?.status)>=400)
-                throw new Error('SillyTavern отклонил сохранение');
+            const finish=watchStatus();
+            let reply,status;
+            try{reply=await fn.call(ctx);}finally{status=finish();}
+            status=Number(reply?.status)||status;
+            if(reply===false||reply?.ok===false||reply?.success===false||reply?.error||status>=400)
+                throw Object.assign(new Error('SillyTavern отклонил сохранение'),{status});
+            if(ctx.chat)lastFailures.delete(ctx.chat);
             return !!current(batch);
         } catch (e) {
             console.warn('[HW] Ошибка сохранения',e);
+            const status=Number(e?.status||e?.response?.status);
+            if(ctx.chat)lastFailures.set(ctx.chat,saveHint(status));
+            if(status>=400&&status<500)return false;
             if (!attempt) await sleep(700);
         }
     }
@@ -44,7 +88,7 @@ async function pump() {
             lastWrite=Date.now();
             for (const resolve of batch.resolvers) resolve(ok);
             if (!ok && current(batch) && requested(batch)) {
-                const message='HW Engine не подтвердил сохранение. Проверьте открытый чат и соединение.';
+                const message='HW Engine не подтвердил сохранение. '+(lastWriteHint(current(batch))||'Проверьте открытый чат и соединение.');
                 console.warn(message);
                 globalThis.toastr?.warning?.(message);
             }

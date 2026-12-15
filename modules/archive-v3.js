@@ -1,3 +1,4 @@
+import {unpackState} from './chat-storage.js';
 import {calendarDay,requestedDay,timeKey} from './chronology.js';
 // HW Engine v22.0 — Архив v3: гибридная семантическая память (Qwen3-Embedding-8B + BM25 + концепт-теги + живые цитаты + анти-метагейминг свидетелей)
 // Все плотные векторы хранятся локально в IndexedDB браузера (0 байт в .jsonl и 0 нагрузки на сервер SillyTavern).
@@ -817,7 +818,7 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
 
         const turnBlob = `${userTxt}\n${narrTxt}`;
         const signed=String(m.extra?.hw_src||'');
-        const snap=signed.startsWith('v2:')&&signed!=='v2:'+messageHash(m)?null:m.extra?.hw_state;
+        const snap=signed.startsWith('v2:')&&signed!=='v2:'+messageHash(m)?null:unpackState(m.extra?.hw_state);
         const stateLogs = Array.isArray(snap?.log) ? snap.log : [];
         const matchedLog = stateLogs.find(x=>x?.chatIdx===rawIdx && (!x.sourceHash || x.sourceHash===messageHash(m)))
             || (!m.is_system && stateLogs.find(x=>x && !Number.isInteger(x.chatIdx) && x.i===coreIdx && x.t===m.extra.hw_state.time));

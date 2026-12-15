@@ -31,7 +31,7 @@ function excerpt(v,n){
     const last=simple.slice(-b).replace(/^[^\[]*?\]/,'').replace(/^[\uDC00-\uDFFF]/,'');
     return first+marker+last;
 }
-export function cardPlan(requested,tight,scene){
+export function cardPlan(requested,tight,scene,smart=false){
     const cap=Math.min(tight?2900:Infinity, [3500,6500,11000].includes(+requested)?+requested:6500);
     const rules=new Map(), partial=new WeakMap(), rows=[], query=String(scene).toLowerCase();
     let reduced=0;
@@ -40,7 +40,17 @@ export function cardPlan(requested,tight,scene){
         field(ent,a,v){
             const priority=(important.test(a.name)?9:0)+(relevance(a.name,query)?6:0)+
                 (ent.p?2:0)+(v.length<280?3:0)+(/^[А-ЯЁ][а-яё]{2,}/.test(ent.n)&&query.includes(ent.n.split(' ')[0].toLowerCase())?3:0);
-            const row={ent,a,v,priority,cost:estimateTokens(v)};
+            const passive=smart&&(ent.g==='Characters'||ent.p)&&!relevance(a.name,query)&&
+                !/характер|цели|план|границы|обязательств|отношени|услови|запрет|зависи|установк|внушен|эффект|состояние|здоровье/i.test(a.name)&&
+                !/\[[^\]]+[:|]/.test(v)&&(
+                a.name==='Таланты и способности'&&hashArchiveText(String(v))==='1cyprb1_imf9hf'?
+                    !/маги|эфир|заклин|рун[ауеы]|чар[аы]|аспект|знан|талант|сверх|похищ|краж|матери|физиолог|способнос|исцеле|плот[иь]|тело|близост|измен/i.test(query):
+                /интимная физиология|сексуальный опыт|ориентация и фетиши/i.test(a.name)?
+                    !/близост|интим|физиолог|телес|обнаж|секс|влечен|поцел|страст|рожат|беремен|зачат|цикл|менстру/i.test(query):
+                /внешность и параметры|описание и возраст|описание и семья/i.test(a.name)?
+                    !/внешн|взгля|смотр|глаз|волос|рост|лицо|лет|семь|возраст|оде[жт]|облик|красив|измен|узна/i.test(query):
+                /личные наблюдения|со слов|подозрения|оставлено|привычки/i.test(a.name)&&v.length>410);
+            const row={ent,a,v,priority,cost:estimateTokens(v),passive};
             rows.push(row);
             return ()=>'- '+a.name+': '+row.v;
         },
@@ -55,12 +65,12 @@ export function cardPlan(requested,tight,scene){
             const base=estimateTokens(ruleText)+rows.reduce((n,x)=>n+estimateTokens(x.a.name)+2,0);
             let budget=cap-base;
             for(const r of rows){
-                r.floor=Math.min(r.cost,r.priority>=9?105:r.priority>=5?60:26);
+                r.floor=Math.min(r.cost,r.passive?22:r.priority>=9?105:r.priority>=5?60:26);
                 budget-=r.floor;
             }
             rows.sort((a,b)=>b.priority-a.priority||a.cost-b.cost);
             for(const r of rows){
-                const extra=Math.min(Math.max(0,budget),r.cost-r.floor,Math.max(0,(r.priority>=8?1300:690)-r.floor));
+                const extra=r.passive?0:Math.min(Math.max(0,budget),r.cost-r.floor,Math.max(0,(r.priority>=8?1300:690)-r.floor));
                 budget-=extra;
                 if(r.cost<=r.floor+extra||r.a.meta?.type==='number')continue;
                 r.v=excerpt(r.v,Math.max(8,Math.floor((r.floor+extra-3)*3.1)));
