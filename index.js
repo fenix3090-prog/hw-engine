@@ -6,6 +6,7 @@ import {migrationPlan as creationPlan,importRows as importCreation} from './modu
 import {renameLinks,calendarEvents} from './modules/person-ledger.js';
 import {ledgerHint,trackerLedger,applyLedger,liveText} from './modules/ledger-turn.js';
 import {cardLedger,sheetDialog,migrateDialog} from './modules/ledger-ui.js';
+import {aiDialog} from './modules/migrate-ai-ui.js';
 import {fieldPassage,topic} from './modules/scene-recall.js';
 import {rebuildGuide,personFields,memoryGroup,reconcileObjects,isPerson,fieldName,patchFacts,organize,splitSections,focusFacts,crowdFields,guideForScene} from './modules/character-memory.js';
 import {openState,compactHistory,statsMarkup,downloadChat} from './modules/chat-storage.js';
@@ -32,7 +33,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.2.1 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.2.2 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -11198,6 +11199,9 @@ async function callTech(system, user, maxTokens, temperature, profileOverride = 
         && (!options.valid || options.valid());
     const compact=options.compact?()=>{const p=options.compact();return messages(p.system,p.user);}:null;
     const fallback=options.fallback?()=>{const p=options.fallback();return messages(p.system,p.user);}:null;
+    const abortLocal=()=>controller.abort();
+    if(options.signal?.aborted)abortLocal();
+    else options.signal?.addEventListener('abort',abortLocal,{once:true});
     techControllers.add(controller);
     try {
         return await requestTech(c,{id,controller,valid,compact,fallback,
@@ -11209,7 +11213,7 @@ async function callTech(system, user, maxTokens, temperature, profileOverride = 
             measure:(input,a)=>measureTech(options.task||(options.probe?'Проверка':'Другое HW'),input,a),
             parse:options.parse,probe:!!options.probe,
             messages:messages(system,user),limit:Math.max(1,Math.floor(Number(maxTokens||s.maxTokens)||4800)),temperature:temperature??0.2});
-    } finally {techControllers.delete(controller);}
+    } finally {options.signal?.removeEventListener('abort',abortLocal);techControllers.delete(controller);}
 }
 async function testTechnicalProfile(){
     const target=cfg().profileId, c=C();
@@ -15828,7 +15832,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.2.1</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.2.2</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -19089,6 +19093,25 @@ function ledgerApi(){
             });
         }
     };
+}
+let reviewingCards=false;
+async function reviewWithAI(only=''){
+    if(reviewingCards){toast('info','Разбор уже идёт.');return;}
+    if(!isActive()||S.id!=='pravo-vladyki'){toast('info','Сначала открой текущий том «Права Владыки».');return;}
+    if(updating||generating){toast('info','Дождись завершения ответа и учёта.');return;}
+    reviewingCards=true;
+    try{
+        const profile=()=>{
+            const c=C(),s=cfg(),id=s.profileId;
+            const p=c.extensionSettings?.connectionManager?.profiles?.find(x=>String(x.id)===String(id));
+            if(!isActive()||!id||!p||typeof c.ConnectionManagerRequestService?.sendRequest!=='function')return null;
+            return {id,name:p.name||'Техническая модель',limits:Guard.techLimits(c,s,id,Math.min(3000,Number(s.maxTokens)||3000))};
+        };
+        await aiDialog({...ledgerApi(),profile,locked:lockedMemory,
+            ask:(job,signal,id,valid)=>callTech(job.system,job.user,job.estimate.output,0,id,
+                {signal,valid,probe:true,task:'Перенос с ИИ'})},only);
+    }catch(error){toast('warning',esc(error.message||'Не удалось выполнить перенос.'));}
+    finally{reviewingCards=false;}
 }
 async function openLedger(name='',tab='import'){
     try{
@@ -23775,6 +23798,7 @@ async function onClick(ev) {
         case 'sheet-power':return openLedger(entName,'power');
         case 'sheet-life':return openLedger(entName,'life');
         case 'sheet-import':return openLedger(entName);
+        case 'sheet-ai':return reviewWithAI(entName);
         case 'sort-facts': return memoryUpdateDialog(entName);
         case 'crop-avatar': return showStudio({name:entName,frameOpen:true});
         case 'reveal-ent': if (revealedEnts.has(entName)) revealedEnts.delete(entName); else revealedEnts.add(entName); renderRightOnly(); break;
@@ -24026,6 +24050,7 @@ function syncSettingsUi() {
     syncRoleUi();
     $('#hw_enabled_mini').prop('checked', !!s.enabled);
     $('#hw_btn_migrate').toggle(S?.id === 'pravo-vladyki');
+    $('#hw_ai_box').toggle(S?.id === 'pravo-vladyki');
     const forced = C().chatMetadata?.hw_force;
     $('#hw_force').val(forced === undefined || forced === null ? 'auto' : (forced ? 'on' : 'off'));
     renderStudioProfilesPane();
@@ -24044,7 +24069,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.2.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.2.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24064,7 +24089,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.2.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.2.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -24172,6 +24197,10 @@ function buildDom() {
                 <button type='button' class='menu_button hw-mb-primary' id='hw_btn_migrate'><i class='fa-solid fa-file-import'></i> Перенести характеристики</button>
                 <button type='button' class='menu_button' id='hw_btn_memory_review'><i class='fa-solid fa-user-check'></i> Память персонажей</button>
                 <button type='button' class='menu_button hw-mb-primary' id='hw_btn_tokinsp' title='Инспектор промпта и запас контекста'><i class='fa-solid fa-gauge-high'></i> Контекст API</button>
+              </div>
+              <div id="hw_ai_box" class="hw-ai-box">
+                <button type="button" class="menu_button" id="hw_btn_migrate_ai"><i class="fa-solid fa-wand-magic-sparkles"></i> Перенести с ИИ</button>
+                <small>Платный разбор по инструкции. Выбор карточек, оценка запросов и проверка цитат до записи.</small>
               </div>
               <div id='hw_tok_stat' class='hw-tok-stat' style='margin-bottom:10px'></div>
               <div class='hw-ed-scnbar'>
@@ -24439,6 +24468,7 @@ function buildDom() {
         await open();
     };
     $('#hw_btn_migrate').on('click', () => showChatTool(openLedger));
+    $('#hw_btn_migrate_ai').on('click', () => showChatTool(reviewWithAI));
     $('#hw_btn_memory_review').on('click', () => showChatTool(memoryUpdateDialog));
     $('#hw_btn_tokinsp').on('click', () => { closeStudioModal(); return tokenStatsDialog(); });
     $('#hw_btn_doctor').on('click', () => { closeStudioModal(); stateDoctorDialog(); });
@@ -25222,6 +25252,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.2.1 готов:', S.title);
+        console.log('[HW] HW Engine v26.2.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

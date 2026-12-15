@@ -5732,3 +5732,32 @@ body.hw-on #hw-left > * {
     #hw-studio .hw-studio-pane .hw-ed-scnbar > button.menu_button,
     #hw-studio .hw-studio-pane .flex-container > button.menu_button { flex: 1 1 100%; }
 }
+
+/* Платный разбор отделён от локальных действий. */
+#hw-studio .hw-ai-box {
+    border: 1px solid #bc984d78; border-radius: 10px; padding: 10px;
+    background: #e6b95c0d; margin: 12px 0;
+}
+#hw-studio .hw-ai-box button.menu_button { width:100%!important; gap:7px; color:#ffe4a3; min-height:42px; margin:0; }
+#hw-studio .hw-ai-box small { display:block; line-height:1.45; margin-top:7px; }
+.hw-migrate-ai { text-align:left; overflow-wrap:anywhere; }
+.hw-migrate-ai .hma-total {
+    position:sticky; top:0; z-index:1; padding:10px; background:#28251f; color:#ffe4a3;
+    font-variant-numeric:tabular-nums; line-height:1.35; border:1px solid #c1995166; border-radius:8px;
+}
+.hw-migrate-ai .hma-field {padding:4px 0;}
+.hw-migrate-ai .hma-field details {padding:0 10px 0 36px; font-size:.93em;}
+.hw-migrate-ai .hl-proposal span {min-width:0; white-space:pre-wrap; overflow-wrap:anywhere;}
+.hw-migrate-ai .hl-proposal small {display:block; line-height:1.4; margin:5px 0;}
+.hw-migrate-ai section {border-top:1px solid #ffffff20; margin-top:10px; padding-top:8px;}
+.hw-migrate-ai .hl-proposal b {font-weight:550;}
+.hw-migrate-ai textarea {width:100%; min-height:88px; box-sizing:border-box;}
+.hw-ma-progress {
+    position:fixed; z-index:100100; top:16px; top:calc(16px + env(safe-area-inset-top,0px));
+    left:50%; transform:translateX(-50%); display:flex; flex-wrap:wrap; gap:12px;
+    align-items:center; justify-content:center; width:max-content; max-width:94vw; padding:9px 14px;
+    background:#212326; border:1px solid #b99a66; border-radius:10px; color:#fff1d2;
+    box-sizing:border-box;box-shadow:0 5px 16px #0007;
+}
+.hw-ma-progress button {background:#532d30;border-radius:6px;border:1px solid #dd918c; min-height:36px;color:white;cursor:pointer;padding:7px 12px;}
+.hw-migrate-ai mark { background:#35655b; color:#f1fff8; border-radius:3px; }
