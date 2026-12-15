@@ -1,6 +1,6 @@
 // Разбор ответа учёта. Нельзя достраивать конец незавершённого хода или извлекать из него отдельное вложенное изменение.
 const object=v=>!!v && typeof v==='object' && !Array.isArray(v);
-const keys=new Set('time loc present mood set create delete timers fx cells map grimoire_add npc_knows log log_who log_imp log_tags log_pin insights weather eco factions quests rumors lore_add zone room floor simulation'.split(' '));
+const keys=new Set('time loc present mood ledger set create delete timers fx cells map grimoire_add npc_knows log log_who log_imp log_tags log_pin insights weather eco factions quests rumors lore_add zone room floor simulation'.split(' '));
 const wrapper=['patch','hw_patch','changes','update','updates','delta','payload','result','data','output','response','arguments','content','text','json'];
 const limit=384000;
 function invalid(reason) {

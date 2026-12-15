@@ -1,3 +1,4 @@
+import {fieldPassage,topic} from './scene-recall.js';
 import {estimateTokens,esc} from './utils.js';
 import {hashArchiveText} from './archive-v3.js';
 
@@ -23,9 +24,11 @@ const marker='⟪часть⟫';
 const important=/состояние|место|локация|адрес|таймер|срок|статус|положение|здоровье|деньги|время|прогресс/i;
 const relevance=(field,q)=>field.toLowerCase().split(/[^а-яёa-z]+/).some(w=>w.length>=5&&q.includes(w.slice(0,5)));
 const key=s=>String(s).trim().toLowerCase();
-function excerpt(v,n){
+function excerpt(v,n,words){
     const simple=v.replace(/\s*\|\|[^\]\n]+(?=\])/g,'');
     if(simple.length<=n)return marker+' '+simple;
+    const relevant=fieldPassage(simple,n,words);
+    if(relevant)return marker+' '+relevant;
     const a=Math.floor(n*.53),b=n-a;
     const first=simple.slice(0,a).replace(/\[[^\]]*$/,'').replace(/[\uD800-\uDBFF]$/,'');
     const last=simple.slice(-b).replace(/^[^\[]*?\]/,'').replace(/^[\uDC00-\uDFFF]/,'');
@@ -33,7 +36,7 @@ function excerpt(v,n){
 }
 export function cardPlan(requested,tight,scene,smart=false){
     const cap=Math.min(tight?2900:Infinity, [3500,6500,11000].includes(+requested)?+requested:6500);
-    const rules=new Map(), partial=new WeakMap(), rows=[], query=String(scene).toLowerCase();
+    const rules=new Map(), partial=new WeakMap(), rows=[], query=String(scene).toLowerCase(),words=topic(scene);
     let reduced=0;
     return {
         partial,
@@ -73,7 +76,7 @@ export function cardPlan(requested,tight,scene,smart=false){
                 const extra=r.passive?0:Math.min(Math.max(0,budget),r.cost-r.floor,Math.max(0,(r.priority>=8?1300:690)-r.floor));
                 budget-=extra;
                 if(r.cost<=r.floor+extra||r.a.meta?.type==='number')continue;
-                r.v=excerpt(r.v,Math.max(8,Math.floor((r.floor+extra-3)*3.1)));
+                r.v=excerpt(r.v,Math.max(8,Math.floor((r.floor+extra-3)*3.1)),r.ent.p||r.ent.g==='Characters'?words:null);
                 if(!partial.has(r.ent))partial.set(r.ent,new Set());
                 partial.get(r.ent).add(key(r.a.name));
                 reduced++;
@@ -86,7 +89,7 @@ export function cardPlan(requested,tight,scene,smart=false){
 }
 // Обрезанное представление живёт лишь до ответа модели. Правка применяется к оригиналу.
 export function protectedValue(partial,ent,field,value){
-    const limited=partial?.get(ent)?.has(key(field));
+    const limited=partial?.get(ent)?.has(key(field))||partial?.get(ent)?.has('*');
     if(!limited&&!Array.isArray(value?.replace))return value;
     const previous=String(ent.a[field]??'');
     if(!previous)return Array.isArray(value?.replace)?previous:value;

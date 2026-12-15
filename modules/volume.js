@@ -1,3 +1,4 @@
+import {verifySheets} from './person-ledger.js';
 import {bookMetaKey,mainBook} from './book-progress.js';
 import {capturePlaces,verifyPlaces,keepPlaceTags,mergePlaceCatalog} from './place-effects.js';
 import {calendarDay,sceneIndex,sceneTime} from './chronology.js';
@@ -35,6 +36,12 @@ export function detachArchiveForTransfer(entries, volTag = '') {
     });
 }
 
+function rosterDigest(st){
+    return hashArchiveText(JSON.stringify(st.ents.filter(e=>e.hwSheet).map(e=>[e.n,e.hwSheet])));
+}
+function compareRoster(st,expected){
+    if(expected&&expected!==rosterDigest(st))throw Error('При переносе изменились реестры персонажей. Том не загружен.');
+}
 export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsync, stripNarr, sub }) {
     const md = ctx?.chatMetadata || {};
     const arcRaw = await hydrateArchiveAsync(md);
@@ -48,6 +55,10 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     if (Array.isArray(cleanSt.anchors)) cleanSt.anchors=detachPersonal(cleanSt.anchors);
     for(const ent of cleanSt.ents||[]) if (Array.isArray(ent.mem)) ent.mem=detachPersonal(ent.mem);
     delete cleanSt.hwSkippedTurns;
+    delete cleanSt.hwSheetTurn;
+    delete cleanSt.hwSheetCheck;
+    delete cleanSt.hwTurnEdits;
+    verifySheets(cleanSt);
     cleanSt.log = detachArchiveForTransfer((cleanSt.log||[]).filter(x=>activeArchiveEntry(x,ctx.chat,st)));
     const vol=Number(md.hw_volume)||((ctx.chat||[]).slice(0,3).some(m=>/\[ТОМ 2/i.test(m?.mes))||arcRaw.some(x=>x.src==='prev_vol')?2:1);
     const view=viewStory(md,st,ctx.chat);
@@ -56,7 +67,10 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     const historyGz=await compressJsonObj(history);
     const places=capturePlaces(cleanSt,opts.grimoireSettings||ctx.extensionSettings?.['hw-engine']);
     const stGz = await compressJsonObj(cleanSt);
-    verifyPlaces(stGz?await decompressJsonObj(stGz):cleanSt,places);
+    const decoded=stGz?await decompressJsonObj(stGz):cleanSt;
+    const sheetsHash=rosterDigest(cleanSt);
+    compareRoster(decoded,sheetsHash);
+    verifyPlaces(decoded,places);
 
     const prologueCount = Math.max(0, Math.min(20, Number.isFinite(Number(opts.prologueCount)) ? Math.floor(Number(opts.prologueCount)) : 6));
     const index=sceneIndex(view);
@@ -103,7 +117,7 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
         loc: String(st?.loc || ''),
         hw: {
             hw_volume:vol+1,
-            placeEffects:places,
+            placeEffects:places,sheetsHash,
             hw_play:play,
             hw_story_gz:historyGz||undefined,hw_story:historyGz?undefined:history,
             gzState: stGz || undefined,
@@ -149,6 +163,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
 
     const places=pkg.hw.placeEffects;
     verifyPlaces(st,places);
+    verifySheets(st);compareRoster(st,pkg.hw.sheetsHash);
     const story = pkg.hw.hw_story_gz ? await decompressJsonObj(pkg.hw.hw_story_gz) : clone(pkg.hw.hw_story);
     if(pkg.hw.hw_story_gz&&!story)throw Error('Повреждена история тома');
     validateStory(story,st.hwHead);
@@ -169,6 +184,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
         const before=places||capturePlaces(st);
         opts.prepareWorld(st);
         keepPlaceTags(st,before);
+        compareRoster(st,pkg.hw.sheetsHash);
     }
     const md = ctx.chatMetadata = ctx.chatMetadata || {};
     md.hw_story=story||{version:1,nodes:{}};

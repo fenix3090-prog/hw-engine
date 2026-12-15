@@ -27,6 +27,7 @@ function referenced(st,rows,settings){
     const onSite=(st.fx||[]).filter(f=>f?.target&&(names.has(key(f.target))||key(f.target).split(/\s*[·/|]\s*/).some(x=>names.has(x))));
     const ids=new Set(onSite.map(f=>f.grimId).filter(Boolean));
     const effects=new Set(onSite.map(f=>key(f.name)));
+    for(const e of st.ents||[])for(const r of e.hwSheet?.rows||[])if(r.grim)effects.add(key(r.grim));
     const texts=rows.map(r=>r[2]);
     for(const l of Object.values(st.map?.levels||{}))for(const n of l?.nodes||[])if(n.desc)texts.push(n.desc);
     const body=key(texts.join('\n'));

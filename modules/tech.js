@@ -42,7 +42,7 @@ function contentOf(value,depth=0) {
     if(value.type==='reasoning'||value.type==='thinking'||value.thought===true)return '';
     if(Object.hasOwn(value,'set')||Object.hasOwn(value,'create')||Object.hasOwn(value,'patch')||Object.hasOwn(value,'hw_patch')||
         typeof value.log==='string'||typeof value.time==='string' && /^\d{1,4}-\d/.test(value.time)||
-        Array.isArray(value.present)||Array.isArray(value.insights)||Array.isArray(value.grimoire_add)||
+        Array.isArray(value.ledger)||Array.isArray(value.present)||Array.isArray(value.insights)||Array.isArray(value.grimoire_add)||
         ['timers','npc_knows','fx','cells','quests','log_who','log_tags'].some(k=>value[k]&&typeof value[k]==='object')||
         typeof value.loc==='string'||typeof value.log==='object'&&value.log?.text)return JSON.stringify(value);
     for(const v of [value.content,choice?.message,choice?.text,choice?.delta?.content,value.output_text,value.text?.value,value.text,value.message?.content,
@@ -74,7 +74,7 @@ function guarded(action,signal) {
             .then(resolve,reject).finally(()=>signal.removeEventListener('abort',onAbort));
     });
 }
-export async function requestTech(c,{id,messages,limit,temperature,controller,parse,valid,compact,fallback,measure,probe=false,timeoutMs=120000}) {
+export async function requestTech(c,{id,messages,limit,temperature,controller,parse,valid,compact,fallback,prepare,measure,probe=false,timeoutMs=120000}) {
     const {signal}=controller;
     const service=c.ConnectionManagerRequestService;
     const profiles=c.extensionSettings?.connectionManager?.profiles;
@@ -91,6 +91,11 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
             check();
             let note;
             try{
+                if(prepare){
+                    const fitted=prepare({messages,limit,attempt,alternate});
+                    messages=fitted.messages;limit=fitted.limit;
+                    if(fitted.route==='краткие строки'){alternate=true;extract=false;}
+                }
                 const input=messages.map(m=>({...m}));
                 const r=await guarded(()=>{check();note=measure?.(input,attempt);return id
                     ?service.sendRequest(id,input,limit,{stream:false,extractData:extract,includePreset:false,includeInstruct:false,signal},temperature==null?{}:{temperature})
@@ -123,7 +128,7 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                 const e=explain(err);
                 note?.(e.kind);
                 check();
-                if(attempt || probe)throw e;
+                if(attempt || probe || alternate && ['limit','json','truncated'].includes(e.kind))throw e;
                 if(e.kind==='limit'&&compact){
                     messages=compact();
                     limit=Math.min(limit,2048);

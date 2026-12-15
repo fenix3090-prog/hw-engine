@@ -3,7 +3,7 @@ import { esc, clone } from './utils.js';
 
 export const PROFILE_FIELDS = [
     'genericWorld', 'heroAct', 'autoUpdate', 'confirmAutoCreate', 'autoGrimoire', 'strictPowers', 'powerTriggers',
-    'asideTech', 'maxTokens', 'depth', 'pov', 'tense', 'len', 'style',
+    'asideTech', 'maxTokens', 'techContext', 'techOutputCap', 'depth', 'pov', 'tense', 'len', 'style',
     'antiSlop', 'antiParanoia', 'canonGuard', 'mindRead', 'mindReadBarrier',
     'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'customRules',
     'memory', 'autoRecap', 'keepMsgs', 'recall', 'recallMax', 'embEnabled', 'embUrl', 'embModel', 'embMinSim', 'embTopK', 'embAiTags', 'historyBudget', 'tokenBudget',
