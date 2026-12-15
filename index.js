@@ -1,4 +1,13 @@
-import {memoryGroup,reconcileObjects,isPerson,fieldName,patchFacts,organize,splitSections,focusFacts,crowdFields,memoryGuide} from './modules/character-memory.js';
+import * as Guard from './modules/context-guard.js';
+let budgetStory=null,budgetTech=null,budgetPacket=null;
+import * as EP from './modules/entity-profiles.js';
+import {developed} from './modules/person-ledger.js';
+import {migrationPlan as creationPlan,importRows as importCreation} from './modules/ledger-import.js';
+import {renameLinks,calendarEvents} from './modules/person-ledger.js';
+import {ledgerHint,trackerLedger,applyLedger,liveText} from './modules/ledger-turn.js';
+import {cardLedger,sheetDialog,migrateDialog} from './modules/ledger-ui.js';
+import {fieldPassage,topic} from './modules/scene-recall.js';
+import {rebuildGuide,personFields,memoryGroup,reconcileObjects,isPerson,fieldName,patchFacts,organize,splitSections,focusFacts,crowdFields,guideForScene} from './modules/character-memory.js';
 import {openState,compactHistory,statsMarkup,downloadChat} from './modules/chat-storage.js';
 import {frameStyle,readFrame,writeFrame} from './modules/avatar-frame.js';
 import {KINDS,imageKind,visualSource,imageSrc,requestPicture,tavernPicture} from './modules/studio.js';
@@ -23,7 +32,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.0.14 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.2.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -110,6 +119,7 @@ if (!globalThis._hwFetchPatched) {
     globalThis._hwFetchPatched = true;
     const fixApiBody = (raw) => {
         if (typeof raw !== 'string') return null;
+        try{const last=Guard.packet(raw);if(last)budgetPacket=last;}catch{}
         const hasKimi = /kimi-k3\.1-pro-abliterated/i.test(raw);
         const hasNoSchemaModel = raw.includes('deepseek-v4.1-flash-1017-abliterated');
         if (!hasKimi && !hasNoSchemaModel) return null;
@@ -281,7 +291,7 @@ const HUD_TOOL_DEFS = [
     { id: 'settings', label: 'Настройки движка', icon: 'fa-gear' },
 ];
 const DEFAULTS = {
-    enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, maxTokens: 4800, depth: 1, tab: 'player', optOpen: false, optAutoFold: true,
+    enabled: true, profileId: '', autoUpdate: true, asideTech: true, music: true, volume: 0.25, techContext:0,techOutputCap:0,maxTokens: 4800, depth: 1, tab: 'player', optOpen: false, optAutoFold: true,
     memory: true, historyBudget: 0, keepMsgs: 40, logMax: 36, logPack: 24, sumMax: 10, sumPack: 5,
     pov: '3', heroAct: 'director', tense: 'auto', len: 'm', style: '',
     confirmAutoCreate: true, autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
@@ -1092,7 +1102,8 @@ function applyScenario() {
             const label='Книги, записи и списки';
             t.title=src.creation_templates.some(x=>x.title===label)?label+' (старый шаблон)':label;
         }
-        if(isDocumentTemplate(t)||importantTemplate(t))t.target_group='Предметы';
+        if(src.id==='pravo-vladyki'&&(t.title===EP.petTemplate.title||t.attributes?.some(a=>a.name==='Вид, происхождение и облик')))t.target_group=EP.pets;
+        else if(isDocumentTemplate(t)||importantTemplate(t))t.target_group='Предметы';
         else t.target_group=normalizeGroupName(t.target_group);
     }
     if(!src.creation_templates.some(t=>t.target_group==='Предметы'&&!isDocumentTemplate(t))){
@@ -1166,6 +1177,18 @@ function applyScenario() {
             src.entities.push(clone(MANOR_ENTITY));
         }
     }
+    if(src.id==='pravo-vladyki'){
+        if(!src.creation_templates.some(t=>t.target_group===EP.pets)){
+            src.creation_templates.push(clone(BASE.creation_templates?.find(t=>t.target_group===EP.pets)||EP.petTemplate));
+        }
+        for(const t of src.creation_templates.filter(t=>t.target_group===EP.pets)){
+            if(!Array.isArray(t.attributes))t.attributes=[];
+            if(t.attributes.length<3)for(const a of EP.petTemplate.attributes)if(!t.attributes.some(b=>b.name===a.name))t.attributes.push({...a});
+        }
+        if(!src.creation_templates.some(t=>t.target_group===EP.items&&isDocumentTemplate(t))){
+            src.creation_templates.push(clone(EP.bookTemplate));
+        }
+    }
     S = deepRn(src, nmRules, false);
 }
 function ensureScenario() {
@@ -1207,6 +1230,18 @@ function namesNotice() {
 function retitle(st, a, b) {
     if (!st || !Array.isArray(st.ents)) return;
     for (const e of st.ents) if (e.n === a) e.n = b;
+    renameLinks(st,a,b);
+    for(const e of st.ents){
+        if(e.holder===a)e.holder=b;
+        for(const k of ['Хозяин','Создатель','Даритель','Связан с'])if(e.a?.[k]===a)e.a[k]=b;
+        for(const r of e.hwSheet?.rows||[])if(r.kind==='item'&&r.name===a)r.name=b;
+    }
+    if(st.hwTurnEdits?.itemPositions)st.hwTurnEdits.itemPositions=st.hwTurnEdits.itemPositions.map(n=>n===a?b:n);
+    if(st.hwTurnEdits?.profileTypes)st.hwTurnEdits.profileTypes=st.hwTurnEdits.profileTypes.map(n=>n===a?b:n);
+    if(st.hwTurnEdits?.profileFields)st.hwTurnEdits.profileFields=st.hwTurnEdits.profileFields.map(code=>{
+        try{const [n,k]=JSON.parse(code);return n===a?JSON.stringify([b,k]):code;}catch{return code;}
+    });
+    if(st.hwTurnEdits?.sheets)st.hwTurnEdits.sheets=st.hwTurnEdits.sheets.map(n=>n===a?b:n);
     if (st.chg && a in st.chg) { st.chg[b] = st.chg[a]; delete st.chg[a]; }
     if (Array.isArray(st.here)) st.here = st.here.map(x => (x === a ? b : x));
     if (st.seen && a in st.seen) { st.seen[b] = st.seen[a]; delete st.seen[a]; }
@@ -7945,7 +7980,7 @@ function mergeAttrMeta(ent, attrName, baseMeta) {
     const ov = (ent?.m && typeof ent.m === 'object') ? ent.m[attrName] : null;
     const m = { ...(tplMeta || {}), ...(baseMeta || {}), ...(ov && typeof ov === 'object' ? ov : {}) };
     if (!m.group) {
-        const dg = (isPerson(ent)&&memoryGroup(attrName))||defaultAttrGroup(ent, attrName);
+        const dg = (isPerson(ent)&&memoryGroup(attrName))||(S.id==='pravo-vladyki'&&EP.extraMeta(ent,attrName))||defaultAttrGroup(ent, attrName);
         if (dg) m.group = dg;
     }
     m.hidden = !!m.hidden;
@@ -10285,7 +10320,7 @@ function startGrimDrag(ev) {
     ev.preventDefault();
 }
 // ---------- тексты для моделей ----------
-function trimFieldPreservingTags(val, maxLen) {
+function trimFieldPreservingTags(val, maxLen, words) {
     const str = String(val ?? '');
     if (str.length <= maxLen) return str;
     const normalized=normalizeBareTags(str);
@@ -10293,16 +10328,16 @@ function trimFieldPreservingTags(val, maxLen) {
     for (const m of normalized.matchAll(/\[[^\[\]\n]+:[^\[\]\n]+\]/g)) if (!tags.includes(m[0])) tags.push(m[0]);
     const prose = str.replace(/\[[^\[\]\n]+:[^\[\]\n]+\]/g, ' ').replace(/\s+/g, ' ').trim();
     const tagsStr = tags.join(' ');
-    if (!tagsStr) return str.slice(0, Math.max(80, maxLen - 1)).replace(/\s+\S*$/, '') + '…';
+    if (!tagsStr) return fieldPassage(str,maxLen,words)??str.slice(0, Math.max(80, maxLen - 1)).replace(/\s+\S*$/, '') + '…';
     if (tagsStr.length >= maxLen - 60) {
         // Никогда не теряем персональную инструкцию из-за автоматического лимита поля.
         const shortTags = tagsStr;
         const rem = Math.max(60, maxLen - shortTags.length - 4);
-        const pCut = prose.length > rem ? (prose.slice(0, rem - 1).replace(/\s+\S*$/, '') + '…') : prose;
+        const pCut = fieldPassage(prose,rem,words)??(prose.length > rem ? (prose.slice(0, rem - 1).replace(/\s+\S*$/, '') + '…') : prose);
         return pCut ? `${pCut}\n${shortTags}` : shortTags;
     }
     const rem = Math.max(80, maxLen - tagsStr.length - 4);
-    const pCut = prose.length > rem ? (prose.slice(0, rem - 1).replace(/\s+\S*$/, '') + '…') : prose;
+    const pCut = fieldPassage(prose,rem,words)??(prose.length > rem ? (prose.slice(0, rem - 1).replace(/\s+\S*$/, '') + '…') : prose);
     return pCut ? `${pCut}\n${tagsStr}` : tagsStr;
 }
 
@@ -10315,8 +10350,9 @@ function personallyNamed(e,scene,st){
 }
 function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactLevel = 0, plan = null) {
     let allAttrs=attrList(e);
-    if(isPerson(e)&&!withRules&&!plan){
-        const copy=splitSections(e.a);
+    const words=isPerson(e)&&!withRules&&!plan?topic(sceneHint):null;
+    if(words){
+        const copy=personFields(e,undefined,lockedMemory(e));
         allAttrs=focusFacts(attrList({...e,a:copy}),sceneHint,eco?compactLevel>=2?230:440:900);
         if(eco&&S.id==='pravo-vladyki'&&compactLevel>=3&&!e.p&&st?.here?.length>5&&!personallyNamed(e,sceneHint,st)&&playOpts().smartBudget!==false){
             allAttrs=crowdFields(allAttrs,sceneHint);
@@ -10368,6 +10404,15 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
     const fixed=st&&!e.p&&actorGroup(e.g)?pinned(st,e):null;
     const lines = picked.map(a => {
         let val = stripLeakedRuleMeta(String(a.value ?? ''));
+        if(!withRules&&!plan&&developed(e))val=liveText(st,e,a.name,val);
+        if(S.id==='pravo-vladyki'&&[EP.pets,EP.items].includes(e.g)){
+            const projected=EP.currentText(e,a.name,val);
+            if(projected!==val&&plan){
+                if(!plan.partial.has(e))plan.partial.set(e,new Set());
+                plan.partial.get(e).add(a.name.trim().toLowerCase());
+            }
+            val=projected;
+        }
         if(fixed?.label&&['model','manual'].includes(fixed.source)&&/^(Состояние и место|Адрес|Местоположение|Локация)$/i.test(a.name)){
             // В подсказку идёт выбранная позиция. Оригинал блока состояния остаётся в сохранении.
             const split=val.search(/\s+\|\s+/);
@@ -10390,7 +10435,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
             }).join(' ');
         }
         if (fieldLimit > 0 && val.length > fieldLimit) {
-            val = trimFieldPreservingTags(val, fieldLimit);
+            val = trimFieldPreservingTags(val, fieldLimit, words);
         }
         if (withRules) {
             if (a.meta.rule) {
@@ -10403,6 +10448,14 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         }
         return plan?plan.field(e,a,val):`- ${a.name}: ${val}`;
     });
+    if(st&&S.id==='pravo-vladyki'&&(!plan||e.g===EP.items)){
+        const note=EP.profileHint(st,e,sceneHint,dayNo(st.time));
+        if(note)lines.unshift(note);
+    }
+    if(!withRules&&!plan&&st&&developed(e)){
+        const facts=ledgerHint(st,e,sceneHint,compactLevel>=2?175:320);
+        if(facts)lines.unshift(facts);
+    }
     if(omitted.length)lines.push(omitted.length>8?'Вне сцены ещё разделов · '+omitted.length:'Вне сцены · '+omitted.join(', '));
     if(plan)plan.rules(e,ruleHints);
     else if (ruleHints.length) lines.push(`(Правила полей этой карточки — НЕ копировать в текст значений: ${ruleHints.join(' | ')})`);
@@ -10597,14 +10650,14 @@ function detectStMaxContextTokens() {
             Number(c.chatCompletionSettings?.openai_max_context),
             Number(c.maxContext),
         ].filter(n => Number.isFinite(n) && n >= 2048);
-        return cand.length ? Math.max(...cand) : 0;
+        return cand.length ? Math.min(...cand) : 0;
     } catch (_) {
         return 0;
     }
 }
 
 // Безопасный лимит hw_state в кириллических оценках (~3.1 симв./токен; в GPT-токенизаторе кириллица ≈ в 1.65× тяжелее).
-// Гарантирует, что hw_state НИКОГДА не раздуется до 35–40k токенов и не выбьет историю чата (Chat History) в SillyTavern!
+// Бюджет на этапе сборки. Перед вставкой блоков учитываем также резерв ответа и историю.
 function effectiveHwStateTokenCap() {
     const userBudget = Math.max(0, Number(cfg().tokenBudget) || 0);
     const stMaxCtx = detectStMaxContextTokens();
@@ -10851,9 +10904,9 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     }
     if (compactLevel >= 2 && !breakdownOut && (Date.now() - _lastAutoCompactNoticeAt) > 120000) {
         _lastAutoCompactNoticeAt = Date.now();
-        console.info(`[HW] Автозащита контекста (уровень ${compactLevel}): hw_state сжат до ~${curEst} кирил. ток. (лимит ${safeCap}), чтобы не обрезать историю чата.`);
+        console.info(`[HW] Автозащита контекста (уровень ${compactLevel}): hw_state сжат до ~${curEst} кирил. ток. (лимит ${safeCap}), для сохранения места под историю чата.`);
     }
-    return finalOut;
+    return compactLevel>=3&&safeCap>=300&&curEst>safeCap?Guard.wholeLines(finalOut,Math.floor(safeCap*1.65),lastUserTextOf(list)):finalOut;
 }
 // сколько старых сообщений убрать из запроса (кратно «пачке», чтобы начало истории не менялось каждый ход)
 // Ориентир в оценке HW, не меняет лимит ST. Если нет опоры на память,
@@ -10947,7 +11000,9 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
 
     // Статичную часть (шаблоны + протокол JSON) выносим в system, чтобы техмодель (DeepSeek/Claude/OpenAI) кэшировала префикс!
     // Включаем правила полей и диапазоны шкал ВСЕГДА (даже в ecoMode), чтобы техмодель строго соблюдала инструкции заполнения!
-    const tpl = S.creation_templates.map(t => {
+    const turnTemplates=S.creation_templates.filter(t=>isImport||!eco||JSON.stringify(t)!==JSON.stringify(EP.bookTemplate)||
+        /книг|текст|дневник|прочита|запис[кьи]|свиток|страниц|документ|грамот|письм|спис[ко]/i.test(text));
+    const tpl = turnTemplates.map(t => {
         const fieldsSpec = (t.attributes || []).map(a => {
             const parts = [];
             if (a.type === 'number' && a.max != null) parts.push(`шкала ${a.min ?? 0}..${a.max}`);
@@ -10995,21 +11050,46 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         '{"time":"ГГГГ-ММ-ДД ЧЧ:ММ","loc":"место героя","present":["только NPC в сцене"],"mood":"calm|tense|action|sad|mystery|romantic|joyful|horror","set":{"точное имя карточки":{"точное поле":"новое полное значение"}},"create":[{"name":"имя","template":"шаблон","group":"группа","attributes":{}}],"timers":{"set":[{"name":"срок","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"описание"}],"remove":[]},"log":"итог 1–2 предложения","log_who":[],"log_imp":2,"log_tags":[],"npc_knows":[{"who":"NPC","fact":"узнанный факт"}]}',
         'Сдвинь время на длительность действия. Обнови сроки, убери исполненные. log_who очевидцы или []. npc_knows важные исправления, соглашения и открытия. log_imp 1–5, log_tags 3–6 тем без имён.',
         'Вещи — «Предметы». Установки, руны и печати — эффекты Гримуара. Не дублируй карточки. Создай новых названных NPC, локации, спутников, важные вещи и документы. Предмету holder = носитель или locKey = локация||здание / комната. Не дополняй неизвестные данные. Шаблоны и поля',
-        ...S.creation_templates.map(t=>t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')),
+        ...turnTemplates.map(t=>t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')),
         s.modSim!==false?'По факту изменений weather, eco, factions, rumors, quests:[{name,status:"active|done|failed",addStep,doneStep,due}].':'',
         s.modLore!==false?'Новый лор lore_add:[{title,text,keys}].':''
     ].join('\n');
     const prefs=playOpts(), lean=eco && prefs.leanContext!==false && S.id==='pravo-vladyki';
     const prefix=lean?trackerHeader(S,notes,routine,text+" "+(st.fx||[]).filter(f=>f.active!==false).map(f=>f.name).join(" ")):S.tracker_system + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА:\n' + notes.map(n=> '— '+n).join('\n');
-    const stockTpl=lean&&hashArchiveText(JSON.stringify(S.creation_templates))==='1368cdx_1jwi2x9';
-    const shortTpl=stockTpl?S.creation_templates.map(t=>'• '+t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')).join('\n')+
+    const stockTpl=lean&&hashArchiveText(JSON.stringify(S.creation_templates.filter(t=>JSON.stringify(t)!==JSON.stringify(EP.bookTemplate))))==='1368cdx_1jwi2x9';
+    const shortTpl=stockTpl?turnTemplates.map(t=>'• '+t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')).join('\n')+
         '\nКарточки именных значимых NPC, уникальных вещей, важных мест, питомцев и творений. Игнорируй массовку и расходники. Без явного необратимого события ничего не удаляй.':null;
-    const system = prefix + customRulesBlock + (S.id==='pravo-vladyki'?'\n'+memoryGuide:'') + (routine?'\n'+minimal:stockTpl?staticProtocol.replace(tpl,()=>shortTpl):staticProtocol);
-    const plan=lean?cardPlan(prefs.trackerBudget,tight,text,smart):null;
+    const system = prefix + customRulesBlock + (S.id==='pravo-vladyki'?'\n'+guideForScene(text)+EP.extraGuide(userText+' '+narr):'') + (routine?'\n'+minimal:stockTpl?staticProtocol.replace(tpl,()=>shortTpl):staticProtocol);
+    const plan=(lean||tight)?cardPlan(prefs.trackerBudget,tight,text,smart):null;
+    const excluded=[];
+    if(plan&&!isImport&&full.length>(tight?10:28)){
+        const explicit=(userText+' '+narr).toLowerCase(),freq=new Map();
+        for(const e of st.ents){
+            const k=e.g+'|'+firstWord(e.n).toLowerCase();
+            freq.set(k,(freq.get(k)||0)+1);
+        }
+        const named=e=>freq.get(e.g+'|'+firstWord(e.n).toLowerCase())>1?matchesWordExact(explicit,e.n.toLowerCase()):hasName(explicit,e.n);
+        const weight=e=>e.p?100:/^мир\s*\/\s*время/i.test(e.n)?95:forced?.has(e.n)?90:
+            named(e)?80:st.here?.includes(e.n)?50:0;
+        const scores=new Map(full.map(e=>[e,weight(e)]));
+        full.sort((a,b)=>scores.get(b)-scores.get(a));
+        excluded.push(...full.splice(tight?10:28));
+        brief.unshift(...excluded);
+        for(const e of excluded)plan.partial.set(e,new Set(['*']));
+    }
     const blocks=full.map(e=>entBlock(e,!tight,st,eco,text,tight?2:0,plan));
     const cards=plan?plan.render(blocks,lines):blocks.join('\n\n');
     let user = '=== 1. ТЕКУЩИЕ КАРТОЧКИ ===\n'+cards;
-    if (brief.length) user += `\n\nВНЕ СЦЕНЫ (скрыты; меняй только при явной необходимости): ${brief.map(e => e.n).join('; ')}`;
+    if(brief.length){
+        const cap=tight?430:1300,shown=[];
+        let size=0;
+        for(const e of brief){
+            if(size+e.n.length+2>cap)break;
+            shown.push(e.n);size+=e.n.length+2;
+        }
+        user+='\n\nВНЕ СЦЕНЫ (скрыты; меняй только при явной необходимости): '+shown.join('; ')+
+            (shown.length<brief.length?' · ещё '+(brief.length-shown.length)+' без подробностей':'');
+    }
 
     user += `\n\n=== 2. ЧАСЫ, ЛОКАЦИЯ, ТАЙМЕРЫ ===`
         + `\nТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)} с ${String(S.start_time).slice(0, 10)}, сквозной для всех томов)`
@@ -11022,8 +11102,9 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         user += `\n\nСРАБОТАВШИЕ СРОКИ К ЭТОМУ ХОДУ (обнови карточки, убери истёкшие [ВРЕМЕННО]/[ЭФФЕКТ]):\n`
             + prevPend.map(p => `• ${p.t}: ${p.d}`).join('\n');
     }
+    if(!lines&&!isImport&&S.id==='pravo-vladyki')user+=trackerLedger(st,full,userText+'\n'+narr);
     if(lines){
-        const prompt=retryPrompt({cards:user,templates:S.creation_templates,rules:customWorldRules,
+        const prompt=retryPrompt({cards:user,templates:turnTemplates,rules:customWorldRules,
             allowPowers:!s.strictPowers||hasPowerTrigger(userText),action:userText,narrative:narr});
         return {system:sub(prompt.system),user:sub(prompt.user),partial:plan?.partial};
     }
@@ -11120,6 +11201,11 @@ async function callTech(system, user, maxTokens, temperature, profileOverride = 
     techControllers.add(controller);
     try {
         return await requestTech(c,{id,controller,valid,compact,fallback,
+            prepare:({messages,limit,attempt,alternate})=>Guard.fitTech({
+                messages,limit,limits:n=>Guard.techLimits(c,s,id,n),compact:!attempt&&!alternate?compact:null,
+                fallback:!attempt&&!alternate?fallback:null,
+                track:info=>{budgetTech={...info,route:(options.task||'HW')+' · '+(attempt?'повтор · ':'')+info.route};}
+            }),
             measure:(input,a)=>measureTech(options.task||(options.probe?'Проверка':'Другое HW'),input,a),
             parse:options.parse,probe:!!options.probe,
             messages:messages(system,user),limit:Math.max(1,Math.floor(Number(maxTokens||s.maxTokens)||4800)),temperature:temperature??0.2});
@@ -11214,6 +11300,7 @@ function guardCumulativeOverwrite(fieldName, oldStr, newStr, guardOpt) {
 }
 function setAttr(ent, name, value, chg, guardOpt = null) {
     if (name === 'holder' || name === 'locKey') {
+        if(ent.posManual&&chg)return;
         const oldPos = `${ent.holder || ''}|${ent.locKey || ''}`;
         if (name === 'holder') {
             const h = String(value ?? '').trim();
@@ -11248,12 +11335,12 @@ function normalizeGroupName(rawGrp) {
     const g = String(rawGrp || '').trim().toLowerCase();
     if (!g) return '';
     if (/^(?:characters?|персонаж[а-яё]*|npc|нпс|геро[йи][а-яё]*|люди)$/i.test(g)) return 'Characters';
-    if (/(?:спутник|творени|существ|питом|фамильяр|голем|companion|creature)/i.test(g)) return 'Спутники и творения';
+    if (/(?:спутник|творени|существ|питом|фамильяр|голем|companion|creature|монстр|чудовищ|monster|^pets?$)/i.test(g)) return 'Спутники и творения';
     if (/^важны[ей] предмет[ы]?$/.test(g)||/^(?:книг[аи]?(?:[, /]+(?:запис[ьи]|записей|записк[аи]|записок|и|список|списк[иа]|списков))+|документы|свитки)$/.test(g))return 'Предметы';
     if (/^(?:предмет[а-яё]*|вещ[а-яё]*|артефакт[а-яё]*|items?)$/i.test(g)) return 'Предметы';
     if (/^(?:локац[а-яё]*|мест[а-яё]*|locations?)$/i.test(g)) return 'Локации';
     if (/^(?:установк[аи](?: сознания| и внушения)?|внушени[ея]|ментальные установки)$/i.test(g)) return mindGroup;
-    if (/^(?:инвентарь|экипировка|снаряжение|ценности|inventory|equipment|objects?)$/i.test(g)) return 'Предметы';
+    if (/^(?:инвентарь|экипировка|снаряжение|ценности|одежда|алхимия|реликвии|inventory|equipment|objects?)$/i.test(g)) return 'Предметы';
     if (/^(?:quests?|задан[а-яё]*|квест[а-яё]*)$/i.test(g)) return 'Quests';
     return String(rawGrp || '').trim();
 }
@@ -11265,6 +11352,8 @@ function templateKind(title) {
 }
 function patchGroup(raw) {
     const group=normalizeGroupName(raw.group), templateGroup=templateKind(raw.template);
+    const declaredCreature=templateGroup===EP.pets||Object.keys(raw.attributes||{}).some(k=>/^(?:Вид, происхождение и облик|Ранг, способности и свойства|Привязка и приказы|Целостность и здоровье)$/i.test(k));
+    if(declaredCreature&&(!group||group==='Characters'||group===EP.pets))return EP.pets;
     const inferred=classifyCard({...raw,group,templateGroup});
     const effect=identifyEffect({n:raw.name,g:inferred,tpl:raw.template,a:raw.attributes});
     if(!effect && group==='Предметы' && inferred===mindGroup)return group;
@@ -11284,6 +11373,14 @@ function repairRecord(e) {
     if(!e || e.p || e.groupLocked || !e.a)return;
     const group=normalizeGroupName(e.g);
     if(['Characters','Предметы',mindGroup].includes(group))e.g=group;
+    if(group===EP.pets){
+        e.g=group;
+        if(!e.templateLocked&&!templatesForGroup(group).some(t=>t.title===e.tpl)){
+            const tpl=findTemplateForGroup(group);
+            if(tpl)e.tpl=tpl.title;
+        }
+        return;
+    }
     if(e.g==='Предметы'){
         const bookFields=isBookSchema(Object.keys(e.a));
         if((!e.manual||bookFields)&&!e.templateLocked){
@@ -11325,8 +11422,9 @@ function findTemplateForGroup(targetGroup, targetTplTitle = '') {
     }
     return null;
 }
-function getCharacterAttrDefs(preferredTpl = null) {
-    if (preferredTpl && Array.isArray(preferredTpl.attributes) && preferredTpl.attributes.length >= 3) {
+function getCharacterAttrDefs(preferredTpl = null,group='Characters') {
+    if(group===EP.pets)return preferredTpl?.attributes?.length?preferredTpl.attributes:EP.petTemplate.attributes;
+    if (preferredTpl && Array.isArray(preferredTpl.attributes) && preferredTpl.attributes.length >= 1) {
         return preferredTpl.attributes;
     }
     const charTpl = findTemplateForGroup('Characters');
@@ -11345,8 +11443,9 @@ function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
     const tpl = normTarget==='Предметы' && !targetTplTitle
         ? selectItemTemplate(templatesForGroup(normTarget),ent.n,ent.a,'')
         : findTemplateForGroup(normTarget, targetTplTitle);
-    const attrDefs = isCharLike ? getCharacterAttrDefs(tpl) : (tpl?.attributes || []);
+    const attrDefs = isCharLike ? getCharacterAttrDefs(tpl,normTarget) : (tpl?.attributes || []);
     if (tpl?.title) ent.tpl = tpl.title;
+    else if(normTarget===EP.pets)ent.tpl=EP.petTemplate.title;
     else if (isCharLike) ent.tpl = findTemplateForGroup('Characters')?.title || 'Новый персонаж (NPC)';
 
     if (!tpl?.title && !isCharLike) ent.tpl = '';
@@ -11395,6 +11494,7 @@ function migrateEntityToGroup(ent, targetGroup, targetTplTitle = '') {
         ent.a = Object.fromEntries(Object.entries(ent.a||{}).filter(([,v])=>String(v??'').trim()));
         if(!Object.keys(ent.a).length)ent.a.Описание='';
     }
+    if(prevGroup!==normTarget)delete ent.hwProfile;
     if (normTarget !== 'Предметы' && normTarget !== mindGroup && normTarget !== notesGroup) {
         delete ent.holder;
         delete ent.locKey;
@@ -11409,9 +11509,9 @@ function createEnt(st, name, tplName, group) {
     const finalGroup = normGrp || group || normalizeGroupName(tpl?.target_group) || tpl?.target_group || notesGroup;
     const isCharLike = finalGroup === 'Characters' || finalGroup === 'Спутники и творения';
     const attrDefs = isCharLike
-        ? getCharacterAttrDefs(tpl)
+        ? getCharacterAttrDefs(tpl,finalGroup)
         : ((tpl?.attributes && tpl.attributes.length) ? tpl.attributes : [{name:'Описание',value:''}]);
-    const tplTitle = tpl?.title || (isCharLike ? (findTemplateForGroup('Characters')?.title || 'Новый персонаж (NPC)') : '');
+    const tplTitle = tpl?.title || (finalGroup===EP.pets?EP.petTemplate.title:isCharLike ? (findTemplateForGroup('Characters')?.title || 'Новый персонаж (NPC)') : '');
     const ent = { n: String(name).trim(), g: finalGroup, tpl: tplTitle, p: false, img: '', a: {} };
     for (const a of attrDefs) ent.a[a.name] = a.value ?? '';
     st.ents.push(ent);
@@ -11453,6 +11553,7 @@ function applyPatch(st, p, opt = {}) {
         const crGrp = patchGroup({...cr,attributes:{...p.set?.[cr.name],...cr.attributes}});
         const title=crGrp==='Предметы'?selectItemTemplate(templatesForGroup(crGrp),cr.name,cr.attributes,cr.template)?.title:cr.template;
         const ent = cardForPatch(st,cr.name,crGrp) || make(cr.name, title, crGrp);
+        if(fresh.has(ent)&&S.id==='pravo-vladyki')EP.explicitProfile(ent,cr.group,cr.template);
         if (!ent.p && !ent.manual && !ent.groupLocked && ent.g===notesGroup && crGrp!==notesGroup) migrateEntityToGroup(ent,crGrp,title);
         if (!fresh.has(ent) && !ent.p && !ent.manual && !ent.groupLocked && ent.g==='Characters' &&
             crGrp==='Предметы' && !S?.entities?.some(x=>x.name===ent.n) &&
@@ -11462,8 +11563,11 @@ function applyPatch(st, p, opt = {}) {
         const entKeys = Object.keys(ent.a || {});
         const fallbackField = entKeys.find(k => /^(?:описание|внешност|общее)/i.test(k)) || entKeys[0];
         for (const [rawK, v] of Object.entries(cr.attributes || {})) {
-            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (isPerson(ent)&&fieldName(rawK)) || rawK;
-            if (isPerson(ent)&&memoryGroup(exactK) || exactK in ent.a || !entKeys.length || ['Локации',mindGroup,notesGroup].includes(ent.g)) {
+            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (S.id==='pravo-vladyki'&&EP.extraField(ent,rawK)) || (isPerson(ent)&&fieldName(rawK)) || rawK;
+            if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK)){
+                (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
+            }
+            if (S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)||isPerson(ent)&&memoryGroup(exactK) || exactK in ent.a || !entKeys.length || ['Локации',mindGroup,notesGroup].includes(ent.g)) {
                 touch(ent,exactK);
                 setAttr(ent, exactK, protectedValue(opt.partial,ent,exactK,v), fresh.has(ent) ? null : chg);
             } else if (fallbackField && String(v ?? '').trim()) {
@@ -11480,7 +11584,10 @@ function applyPatch(st, p, opt = {}) {
         const entKeys = Object.keys(ent.a || {});
         const attrGuard = opt.guardCumulative ? { guardCumulative: true, turnText: turnTxtLow, hasExpired: !!opt.hasExpired } : null;
         for (const [rawK, v] of Object.entries(attrs)) {
-            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (isPerson(ent)&&fieldName(rawK)) || rawK;
+            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (S.id==='pravo-vladyki'&&EP.extraField(ent,rawK)) || (isPerson(ent)&&fieldName(rawK)) || rawK;
+            if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK)){
+                (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
+            }
             touch(ent,exactK);
             setAttr(ent, exactK, protectedValue(opt.partial,ent,exactK,v), fresh.has(ent)?null:chg,Array.isArray(v?.replace)?{...attrGuard,exactFact:true}:fresh.has(ent)?null:attrGuard);
         }
@@ -11491,7 +11598,7 @@ function applyPatch(st, p, opt = {}) {
             const keys=touched.get(entity);
             if(keys){
                 const prior={...entity.a};
-                organize(entity,keys,fresh.has(entity)?null:chg);
+                organize(entity,keys,fresh.has(entity)?null:chg,lockedMemory(entity));
                 for(const k of ['При себе','Оставлено'])if(prior[k]!==entity.a[k])keys.add(k);
                 if(!fresh.has(entity))reconcileObjects(entity,keys,chg);
             }
@@ -11647,6 +11754,10 @@ function applyPatch(st, p, opt = {}) {
     if(personalities){
         const blocked=guardPersona(st,personalities,playOpts().agency);
         if(blocked.length)info.issues=[...(info.issues||[]),...blocked];
+    }
+    if(S.id==='pravo-vladyki'){
+        const count=applyLedger(st,p,opt,_prevTimeForTick);
+        if(count)info.issues=[...(info.issues||[]),'Реестр · не подтверждено изменений '+count];
     }
     syncWorldClock(st);
     info.logEntry = ingestLogEntryV2(st, p, opt, { findEnt });
@@ -12062,6 +12173,30 @@ function restoreTurnEdits(st,base,edits){
             if(old.a?.[key]!==undefined)(e.a??={})[key]=old.a[key];
         }
     }
+    for(const name of edits.sheets||[]){
+        const old=base.ents.find(x=>x.n===name),e=st.ents.find(x=>x.n===name);
+        if(e&&old?.hwSheet)e.hwSheet=clone(old.hwSheet);
+    }
+    for(const key of edits.profileFields||[]){
+        try{
+            const [name,k]=JSON.parse(key),old=base.ents.find(x=>x.n===name),e=st.ents.find(x=>x.n===name);
+            if(e&&old&&EP.extraField(e,k)&&Object.hasOwn(old.a,k))e.a[k]=old.a[k];
+        }catch{}
+    }
+    for(const name of edits.itemPositions||[]){
+        const old=base.ents.find(x=>x.n===name),e=st.ents.find(x=>x.n===name);
+        if(e&&old&&e.g===EP.items)for(const k of ['holder','locKey','posManual']){
+            if(old[k]!==undefined)e[k]=old[k];else delete e[k];
+        }
+    }
+    for(const name of edits.profileTypes||[]){
+        const old=base.ents.find(x=>x.n===name),e=st.ents.find(x=>x.n===name);
+        if(e&&old?.hwProfile){e.hwProfile=old.hwProfile;if(old.cat)e.cat=old.cat;}
+    }
+    for(const name of edits.sortedFacts||[]){
+        const e=st.ents.find(x=>x.n===name);
+        if(e&&isPerson(e))organize(e,undefined,null,lockedMemory(e));
+    }
     st.hwTurnEdits=clone(edits);
 }
 async function doUpdate(idx) {
@@ -12131,6 +12266,7 @@ async function doUpdate(idx) {
         throw e;
     }
     if(tight)delete patch.delete;
+    else if(Array.isArray(patch.delete)&&partial)patch.delete=patch.delete.filter(n=>!partial.get(findEnt(st,n))?.has('*'));
     if (stale() || base!==msg.extra?.hw_state) return;
     const powerAllowed = !cfg().strictPowers || hasPowerTrigger(userText);
     let newlyAddedGrim = [];
@@ -12152,6 +12288,7 @@ async function doUpdate(idx) {
     }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
     const info = applyPatch(st, patch, {
+        powerAllowed,volume:c.chatMetadata.hw_volume||1,
         narrative:stripNarr(msg.mes),
         createAmbrosia:powerAllowed&&/амбрози|ambrosia/i.test(userText),
         removeAmbrosia:/амбрози|ambrosia/i.test(userText)&&/(?:снимаю|удаляю|отменяю|снять|развеять|убираю|развеиваю)/i.test(userText),
@@ -12406,7 +12543,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         }
         if (!sameChat(c) || !isActive()) return;
         const rulesTxt = staticNarratorRules();
-        const stateTxt = narratorText(st, list,0,null,view,intent);
+        let stateTxt = narratorText(st, list,0,null,view,intent);
         const styleTxt = type==='quiet'||type==='impersonate'?'':[
             narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
             agencyPrompt(st,view,play.agency,list,stripNarr),povText(list,type)
@@ -12421,9 +12558,34 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         const nowTxt=type==='quiet'?'':[calendarNow(st,c),
             play.auto?sub(continuity(st,view,c.chat,live,cfg().recall?getArchiveSync(c.chatMetadata):[])):''].filter(Boolean).join('\n');
         const sceneDates=sceneIndex(view);
-        const plan = planMemory(st,list,cut,stateTxt,[rulesTxt,nowTxt,styleTxt,nmTxt,dirTxt,oocBriefTxt,fateTxt,notesTxt,slopTxt,cmdTxt],
-            {context:_ctxSize,queryText:sceneQuery,queryVec,intent,sceneDates});
-        const memFull=plan.text;
+        const other=[rulesTxt,nowTxt,styleTxt,nmTxt,dirTxt,oocBriefTxt,fateTxt,notesTxt,slopTxt,cmdTxt];
+        const limits=Guard.storyLimits(c,_ctxSize);
+        const getPlan=start=>planMemory(st,list,start,stateTxt,other,
+            {context:limits.inputLimit,queryText:sceneQuery,queryVec,intent,sceneDates});
+        const trim=(start,plan)=>Guard.trimNarrative(limits,stateTxt,plan.text,other,list.slice(start),live);
+        let plan=getPlan(cut),fit=trim(cut,plan);
+        if(real&&f.idx>=0&&plan.chosen.length&&fit.memory&&cfg().memory&&+cfg().keepMsgs>0&&fit.stats.room<0){
+            const next=Guard.historyCut(list,cut,fit.stats);
+            if(next>cut&&next<=f.idx+1&&chat.indexOf(list[next])>0){
+                const updated=getPlan(next),candidate=trim(next,updated);
+                if(candidate.memory&&updated.chosen.some(x=>candidate.memory.includes(x.line)&&['days','log','sum'].includes(x.kind))){
+                    plan=updated;fit=candidate;cut=next;
+                }
+            }
+        }
+        stateTxt=fit.state;
+        const memFull=fit.memory;
+        if(type!=='quiet'){
+            budgetStory=fit.stats;
+            if(!memFull&&cut)for(const m of list.slice(0,cut)){
+                const n=Guard.cost(m.mes)+10;
+                budgetStory.history+=n;budgetStory.input+=n;budgetStory.room-=n;
+            }
+        }
+        if(plan.text!==memFull){
+            plan.text=memFull;plan.tokens=estimateTokens(memFull);
+            plan.chosen=plan.chosen.filter(x=>memFull.includes(x.line));
+        }
         if (!memFull) cut=0;
         const stDepth = clamp(Math.floor(Number(cfg().depth)||0),0,Math.max(0,list.length-cut-1));
         const memDepth = Math.min(Math.max(4,stDepth+3),Math.max(0,list.length-cut-1));
@@ -13098,7 +13260,7 @@ function renderEntityAttrs(e, attrs, cm) {
         html = visible.map(a => attrCard(a, cm?.[a.name], e.n)).join('');
     }
     if(isPerson(e)&&S.id==='pravo-vladyki'){
-        const projection=splitSections(e.a);
+        const projection=personFields(e,undefined,lockedMemory(e));
         const keys=Object.keys(projection).filter(k=>memoryGroup(k)&&projection[k]!==e.a[k]);
         if(keys.length)html+=`<details class="hw-fold"><summary>Разделить записи · ${keys.length}</summary>
             <small>Предпросмотр. Проверь, что подписи распознаны правильно. Старый текст изменится после подтверждения.</small>
@@ -13601,10 +13763,10 @@ function resolveLocByKey(st, rawKey) {
 }
 function getItemHolders(st, itemEnt) {
     if (!st || !itemEnt) return { chars: [], loc: null };
-    const chars = (st.ents || []).filter(e => e.g === 'Characters');
+    const chars = (st.ents || []).filter(developed);
     if (itemEnt.holder && String(itemEnt.holder).trim()) {
         const exact = findEnt(st, itemEnt.holder);
-        if (exact && exact.g === 'Characters') return { chars: [exact], loc: null, explicit: true };
+        if (exact && developed(exact)) return { chars: [exact], loc: null, explicit: true };
     }
     const ownerKeys = ['Владелец и место', 'Владелец', 'Носитель', 'Местоположение'];
     const ownerFields = ownerKeys.map(k => itemEnt.a?.[k]).filter(Boolean).join(' ').trim();
@@ -14008,7 +14170,7 @@ function renderItemTile(e, st) {
             : '';
         const catSel = `<label class='hw-item-catsel'><span>Категория:</span><select data-chg='item-cat'>${ITEM_CATS.filter(c => c.id !== 'all').map(c => `<option value='${c.id}'${c.id === catId ? ' selected' : ''}>${esc(c.title)}</option>`).join('')}</select></label>`;
         const curPosVal = e.holder ? `char:${e.holder}` : (e.locKey ? `loc:${e.locKey}` : 'auto');
-        const charOpts = (st.ents || []).filter(x => x.g === 'Characters').map(ch =>
+        const charOpts = (st.ents || []).filter(developed).map(ch =>
             `<option value='${esc(`char:${ch.n}`)}'${curPosVal === `char:${ch.n}` ? ' selected' : ''}>${esc(ch.n)}${ch.p ? ' (герой)' : ''}</option>`
         ).join('');
         const locOpts = (st.ents || []).filter(x => x.g === 'Локации').flatMap(lc =>
@@ -14027,7 +14189,7 @@ function renderItemTile(e, st) {
         const ownersStrip = (whoHtml || locPill)
             ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${holders.chars.length ? 'У кого / на ком:' : 'Где лежит:'}</span>${whoHtml}${locPill}${holders.explicit ? `<span class='hw-pin-dot' title='Положение зафиксировано вручную / трекером'>📌</span>` : ''}</div>`
             : '';
-        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${grouped.html}`
+        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${S.id==='pravo-vladyki'?EP.profilePanel(st,e,itemCategoryOf):''}${grouped.html}`
             + `${toolFold(e,u)}${hidBtn}<button type='button' data-act='to-grimoire' title='Перенести описание без применения эффекта'>В Гримуар</button><button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='rebuild' title='Пересобрать предмет по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></details></div>`;
     }
     return h + `</div>`;
@@ -14180,7 +14342,7 @@ function entRow(e, st) {
         const bodyCharPlace = isChar ? (renderPositionField(st,e) + custodyControls(st,e) + renderCharCellMini(st, e) + renderStatusChipsHtml(e, st, { leftStr }) + renderOutfitsStripHtml(e) + renderNpcMemStripHtml(e, { stamp, sub })) : (isQuest ? renderQuestControlsHtml(e, st, { sub, stamp, leftStr }) : '');
         const bodyFxHtml = renderActiveFxList(st, e.n);
         if(e.hwClockNote)grouped.html+=`<details><summary>Предыдущая текстовая пометка о времени</summary>${esc(e.hwClockNote)}</details>`;
-        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
+        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${S.id==='pravo-vladyki'?cardLedger(st,e)+EP.profilePanel(st,e,itemCategoryOf):''}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
             + `${toolFold(e,u)}${hidBtn}${isSysCard ? '' : `<button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>${!/усадьб|сильвер/i.test(e.n) ? `<button data-act='move-to-manor' title='Перенести эту постройку на свободный участок двора Усадьбы Сильверов в 1 клик'><i class='fa-solid fa-house-chimney-medical'></i> На двор Усадьбы</button>` : ''}` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></details></div>`;
     }
     return h + '</div>';
@@ -14221,7 +14383,7 @@ function renderRight(st) {
         const heroFx = renderActiveFxList(st, p.n);
         const heroStHtml = renderStatusChipsHtml(p, st, { leftStr });
         const heroOutHtml = renderOutfitsStripHtml(p);
-        body += `<div data-ent='${esc(p.n)}'>${heroStHtml}${heroOutHtml}${heroFx ? `<div class='hw-ent-fx'>${heroFx}</div>` : ''}${grouped.html}`
+        body += `<div data-ent='${esc(p.n)}'>${heroStHtml}${heroOutHtml}${S.id==='pravo-vladyki'?cardLedger(st,p)+EP.profilePanel(st,p,itemCategoryOf):''}${heroFx ? `<div class='hw-ent-fx'>${heroFx}</div>` : ''}${grouped.html}`
             + `${toolFold(p,u)}${hidBtn}<button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>Нарисовать портрет</button><button data-act='img-up' title='Загрузить портрет с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='rebuild' title='Пересобрать и дозаполнить все поля героя по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></details></div>`;
     } else if (s.tab === 'chars') {
         const { now, recent, old } = classifyChars(st, chars);
@@ -15167,6 +15329,7 @@ function latestUndoForCurrentChat() {
 }
 async function undoDiffDialog() {
     const c = C();
+    const valid=watchWardrobe(c);
     const st = findState().state;
     const chg = st.chg || {};
     const entries = Object.entries(chg);
@@ -15216,6 +15379,7 @@ async function undoDiffDialog() {
     }
     if (action.type === 'undo' && undoHit) {
         const { entry, index } = undoHit;
+        if(!valid()||undoHistory[index]!==entry){toast('warning','За время просмотра изменилась игра. Проверь последний ход.');return;}
         undoHistory.splice(index, 1);
         const targetIdx = entry.msgIdx;
         if (targetIdx >= 0 && c.chat?.[targetIdx]) {
@@ -15223,6 +15387,9 @@ async function undoDiffDialog() {
             c.chat[targetIdx].extra.hw_state = clone(entry.prevState);
             if (entry.prevSugs) c.chat[targetIdx].extra.hw_sugs = clone(entry.prevSugs);
             else delete c.chat[targetIdx].extra.hw_sugs;
+            const msg=c.chat[targetIdx],restored=msg.extra.hw_state;
+            await saveSwipeSnapshot(msg,restored,msg.extra.hw_src||hashOf(msg),msg.extra.hw_sugs);
+            if(!sameChat(c)||msg.extra?.hw_state!==restored)return;
             await scheduleSaveChat(C);
         } else {
             await writeState(clone(entry.prevState));
@@ -15264,8 +15431,9 @@ function tokenStatsDialog() {
     const root = document.createElement('div');
     root.className = 'hw-aside';
     root.innerHTML = `<h3><i class='fa-solid fa-gauge-high'></i> Расход токенов и Инспектор промпта</h3>`
+        + Guard.summary(budgetStory||Guard.storyLimits(c),budgetTech||Guard.techLimits(c,cfg(),cfg().profileId,cfg().maxTokens),budgetPacket)
         + usageHtml(techUsage)
-        + `<p>Ориентировочный объём блоков движка. <b>Автозащита контекста активна:</b> потолок <code>hw_state</code> — <b>~${safeCap}</b> кирил. ток. (~${Math.round(safeCap * 1.65)} в токенизаторе GPT${stMaxCtx ? `, при Max Context ST = ${stMaxCtx}` : ''}), чтобы SillyTavern никогда не обрезал историю чата.</p>`
+        + `<p>Ориентировочный объём блоков движка. <b>Автозащита контекста активна:</b> ориентир <code>hw_state</code> — <b>~${safeCap}</b> кирил. ток. (~${Math.round(safeCap * 1.65)} в токенизаторе GPT${stMaxCtx ? `, при Max Context ST = ${stMaxCtx}` : ''}), итог зависит от токенизатора, истории, пресета и других расширений.</p>`
         + `<table>`
         + `<tr><td><b>Стабильные правила</b> (<code>hw_rules</code>)</td><td>${stats.rules.chars} симв.</td><td><b>~${stats.rules.tokens}</b> ток. (${pct(stats.rules.tokens)}%)</td></tr>`
         + `<tr><td><b>Карточки, карта, погода, fx, таймеры</b> (<code>hw_state</code>)</td><td>${stats.state.chars} симв.</td><td><b>~${stats.state.tokens}</b> ток. (~${Math.round(stats.state.tokens * 1.65)} GPT)</td></tr>`
@@ -15660,7 +15828,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.0.14</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.2.0</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -16276,7 +16444,10 @@ function getEffectiveSchemaForEnt(ent) {
         for (const a of tpl.attributes) pushAttr(a);
     }
     if (isCharLike && out.length < 3) {
-        for (const a of DEFAULT_CHARACTER_ATTRIBUTES) pushAttr(a);
+        for (const a of (ent.g===EP.pets?EP.petTemplate.attributes:DEFAULT_CHARACTER_ATTRIBUTES)) pushAttr(a);
+    }
+    if(S.id==='pravo-vladyki'){
+        for(const a of EP.overlay(EP.profile(ent,itemCategoryOf)))if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
     }
     // Если есть поле с тем же именем в шаблоне и стартовой карточке, дополняем пустое правило из шаблона
     if (tpl && Array.isArray(tpl.attributes)) {
@@ -16338,15 +16509,13 @@ function gatherEntityRebuildHistory(st, ent) {
         }
     }
 
-    // 2. Главы Memory_Chat, где упоминается эта карточка + последняя глава
+    // 2. Только главы с упоминанием сущности, чтобы не приписать ей чужое событие.
     const book = mbDetectBookName();
     if (book && _mbPromptCache.book === book && _mbPromptCache.md===C().chatMetadata && _mbPromptCache.entries.length) {
         const matchedChaps = _mbPromptCache.entries.filter(en => mentionsEnt(en.body) || en.keys.some(k => mentionsEnt(k)));
         const pickedChaps = matchedChaps.slice(-4);
-        const lastChap = _mbPromptCache.entries[_mbPromptCache.entries.length - 1];
-        if (lastChap && !pickedChaps.includes(lastChap)) pickedChaps.push(lastChap);
         if (pickedChaps.length) {
-            parts.push(`ГЛАВЫ ИЗ MEMORY_CHAT («${book}»):\n` + pickedChaps.map(en => `• ${en.title}: ${en.body.slice(0, 680)}`).join('\n'));
+            parts.push(`ГЛАВЫ ИЗ MEMORY_CHAT («${book}»):\n` + pickedChaps.map(en => `• ${en.title}: ${fieldPassage(en.body,680,topic(ent.n))??en.body.slice(0, 680)}`).join('\n'));
         }
     }
 
@@ -16381,8 +16550,13 @@ function gatherEntityRebuildHistory(st, ent) {
     return parts.join('\n\n');
 }
 async function rebuildEntityByTemplateCore(entName, opt = {}) {
-    const c = C();
+    const c = C(),valid=watchWardrobe(c);
+    const requireCurrent=()=>{
+        if(!valid())throw Error('Карточка или чат изменились. Пересборка остановлена.');
+    };
+    requireCurrent();
     await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2000))]);
+    requireCurrent();
     const curF = findState();
     const st0 = curF.state;
     const ent = st0.ents.find(e => e.n === entName);
@@ -16414,6 +16588,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + '3) АКТУАЛИЗАЦИЯ ПО ИСТОРИИ: сверься с Memory_Chat, хроникой, активными эффектами fx и последними сообщениями чата — допиши пропущенные события, механики и изменения, которые уже произошли в игре. Если по какому-то полю событий ещё НЕ было (например, беременность не наступала), укажи честный текущий базовый статус по правилу поля (НЕ выдумывай несуществующих событий!).\n'
         + '4) ЯРЛЫКИ, АВТОКЛАССИФИКАЦИЯ И ГРИМУАР: все вложенные способности, функции големов, влияния, внушения, установки, закладки, руны, печати, чары, био-свойства, физ-свойства и свойства материи, которые раньше были записаны обычным текстом без ярлыка — ОБЯЗАТЕЛЬНО классифицируй по подходящему Аспекту и подвкладке из «СХЕМЫ АСПЕКТОВ», перенеси/оформи полными ярлыками [ТИП: Название — краткая суть || Подробности] в «Установки и внушения» (или «Описание и свойства» для предметов) и при отсутствии в Гримуаре добавь в "grimoire_add".\n'
         + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей.\n'
+        + (isPerson(ent)?rebuildGuide+'\n':'')
         + 'СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n' + grimoireClassificationGuide() + '\n'
         + 'Верни строго ОДИН валидный JSON-объект:\n'
         + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
@@ -16431,10 +16606,28 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
 
     const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
-    const raw = await callTech(sys, sub(usr), tokLim, 0.15);
+    const extras=S.id==='pravo-vladyki'?EP.overlay(EP.profile(ent,itemCategoryOf)).filter(a=>!ent.m?.[a.name]?.hidden&&!schema.some(b=>b.name===a.name)):[];
+    const optional=extras.length?'\nОтдельно допускаются поля только по явному подтверждению, пустые пропусти: '+extras.map(a=>a.name).join(', '):'';
+    const raw = await callTech(sys+optional, sub(usr), tokLim, 0.15);
+    requireCurrent();
     const p = parsePatch(raw);
     const attrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
-    if (!attrs) throw new Error('модель не вернула поле attributes');
+    if (!attrs||Array.isArray(attrs)||!Object.keys(attrs).length) throw new Error('модель не вернула поля карточки в attributes');
+    for(const a of extras){
+        if(!Object.hasOwn(attrs,a.name))continue;
+        const v=attrs[a.name];
+        if(!['number','string'].includes(typeof v)||!String(v).trim()||!EP.fieldOK(a.name,v)||/^(нет|нет данных|неизвестно|—|-)$/i.test(String(v).trim()))delete attrs[a.name];
+        else schema.push(a);
+    }
+    if(S.id==='pravo-vladyki')for(const [k,v] of Object.entries(attrs)){
+        if(EP.extraField(ent,k)&&(!EP.fieldOK(k,v,ent.a[k])||ent.m?.[k]?.hidden))delete attrs[k];
+    }
+    if(isPerson(ent)){
+        for(const [k,v] of Object.entries(attrs)){
+            if(!fieldName(k))continue;
+            if(typeof v!=='string'||/^(?:\s*|[-—–]|нет(?: данных)?|неизвестно|отсутствует|null|undefined|n\/a|не указано)[.!]?$/i.test(v.trim()))delete attrs[k];
+        }
+    }
 
     if (Array.isArray(p?.grimoire_add) && p.grimoire_add.length) {
         ingestGrimoireFromPatch(p.grimoire_add, { force: true });
@@ -16529,6 +16722,20 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
             }
         }
 
+        if(isPerson(e)){
+            for(const [k,v] of Object.entries(attrs)){
+                const target=fieldName(k);
+                if(!target)continue;
+                const actual=Object.keys(nextA).find(n=>fieldName(n)===target)||target;
+                const oldKey=Object.keys(oldA).find(n=>fieldName(n)===target);
+                if(e.m?.[actual]?.type==='number'||typeof oldA[oldKey]==='number')continue;
+                const clean=stripLeakedRuleMeta(v).trim();
+                if(!clean)continue;
+                if(!Object.hasOwn(nextA,actual)&&!oldKey)addedFields++;
+                nextA[actual]=patchFacts(target,oldKey?oldA[oldKey]:'',clean);
+            }
+        }
+
         // 3. Анти-обнуление: если общий объём текста карточки подозрительно просел (<60%), защищаем резко урезанные поля
         const newTotalProse = Object.values(nextA).reduce((acc, v) => acc + stripBracketTags(v).length, 0);
         if (oldTotalProse >= 220 && newTotalProse < Math.round(oldTotalProse * 0.6)) {
@@ -16577,13 +16784,16 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         if (Array.isArray(p.npc_knows) && !e.p) {
             for (const f of p.npc_knows) {
                 const txt = typeof f === 'string' ? f : (f?.fact || f?.text || '');
-                if (String(txt).trim()) addNpcFact(e, String(txt).trim());
+                const owner=f?.who||f?.npc||f?.target||f?.name;
+                if(owner&&!same(String(owner),e.n))continue;
+                if (typeof txt==='string'&&txt.trim()) addNpcFact(e, txt.trim());
             }
         }
         if (Array.isArray(p.fx)) {
             for (const fxc of p.fx) {
                 if (fxc && typeof fxc === 'object') {
-                    const cmd=guardAutomaticFx(st,{target:e.n,...fxc},findGrimForFx,grimNameSimilar,{});
+                    if(fxc.target&&!same(String(fxc.target),e.n))continue;
+                    const cmd=guardAutomaticFx(st,{...fxc,target:e.n},findGrimForFx,grimNameSimilar,{});
                     if(cmd)applyFxAction(st,cmd);
                 }
             }
@@ -16593,7 +16803,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     return { ok: true, fieldsUpdated, addedFields, restoredTags, guardedFields };
 }
 async function rebuildEntityDialog(entName) {
-    const c = C();
+    const c = C(),valid=watchWardrobe(c);
     const st0 = findState().state;
     const ent = st0.ents.find(e => e.n === entName);
     if (!ent) return;
@@ -16624,12 +16834,14 @@ async function rebuildEntityDialog(entName) {
     renderOne();
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Пересобрать', cancelButton: 'Отмена' });
     if (!ok) return;
+    if(!valid()){toast('warning','За время выбора изменилась игра. Открой карточку заново.');return;}
     const hint = String(root.querySelector(`[data-rb='hint']`)?.value || '').trim();
     if (chosenTpl && chosenTpl !== ent.tpl) {
         await mutate(st2 => { const e2 = st2.ents.find(x => x.n === entName); if (e2) { e2.tpl = chosenTpl; e2.templateLocked=true; } });
     }
     toast('info', `Пересобираю «${ent.n}» по шаблону…`);
     try {
+        if(!sameChat(c))return;
         const r = await rebuildEntityByTemplateCore(entName, { hint });
         const notes = [];
         if (r.addedFields) notes.push(`добавлено полей: ${r.addedFields}`);
@@ -16660,8 +16872,9 @@ async function rebuildCardsDialog(initFilter = 'all') {
     let rows = buildRows();
 
     let curFilter = initFilter || 'all';
-    const selected = new Set(rows.filter(r => r.needsFix).map(r => r.name));
-    if (!selected.size) rows.forEach(r => selected.add(r.name));
+    const selected = new Set();
+    const chatId=c.getCurrentChatId?.(),chat=c.chat,metadata=c.chatMetadata;
+    const validBatch=()=>chat===C().chat&&metadata===C().chatMetadata&&C().getCurrentChatId?.()===chatId&&!updating&&!generating;
 
     const root = document.createElement('div');
     root.className = 'hw-aside hw-ed';
@@ -16685,7 +16898,7 @@ async function rebuildCardsDialog(initFilter = 'all') {
             ['items', `Предметы (${rows.filter(r => r.group === 'Предметы').length})`],
         ];
         root.innerHTML = `<h3><i class='fa-solid fa-screwdriver-wrench'></i> Пересборка и обновление карточек по шаблонам</h3>`
-            + `<p class='hw-ed-note'>Дозаполняет недостающие/пустые поля и скрытые механики (беременность, статусы, информированность, ярлыки) строго по шаблону, законам мира, <b>Memory_Chat</b> и истории чата <b>без потери уже внесённых данных</b>. Перед пакетной пересборкой создаётся единый снимок Undo.</p>`
+            + `<p class='hw-ed-note'><b>Платная пересборка.</b> Отдельный запрос на карточку, возможны изменения текста. Выбор сохраняется при смене фильтра. Для разбора подписанных записей без вызова модели используй /hw-memory-update.</p>`
             + `<div class='hw-gr-chips' style='margin-bottom:6px'>${filters.map(([k, lbl]) => `<button type='button' class='hw-gr-chip${curFilter === k ? ' on' : ''}' data-rbflt='${k}'>${esc(lbl)}</button>`).join('')}</div>`
             + `<div class='hw-selbar'>`
             + `<button type='button' class='menu_button hw-selbtn' data-rbsel='all'><i class='fa-regular fa-square-check'></i> Выделить показанные</button>`
@@ -16736,6 +16949,7 @@ async function rebuildCardsDialog(initFilter = 'all') {
         }
         const tplSel = ev.target?.closest?.('select[data-rbtpl]');
         if (tplSel) {
+            if(!validBatch())return;
             const nm = tplSel.dataset.rbtpl;
             const newTpl = String(tplSel.value || '').trim();
             await mutate(st2 => { const e2 = st2.ents.find(x => x.n === nm); if (e2) { e2.tpl = newTpl; e2.templateLocked=true; } });
@@ -16774,7 +16988,11 @@ async function rebuildCardsDialog(initFilter = 'all') {
 
     draw();
     await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
-    if (!runAction || !runAction.names.length) return;
+    if (!runAction || !runAction.names.length||!validBatch()) return;
+    if(runAction.names.length>1){
+        const confirm=await c.callGenericPopup(`Пересобрать через ИИ карточек · ${runAction.names.length}? Модель получает отдельный запрос на каждую. Сохрани копию JSONL перед массовой правкой.`,c.POPUP_TYPE.CONFIRM,'',{okButton:'Запустить',cancelButton:'Отмена'});
+        if(!(confirm===true||confirm===1)||!validBatch())return;
+    }
 
     const curF = findState();
     pushUndoSnapshot(
@@ -16787,6 +17005,7 @@ async function rebuildCardsDialog(initFilter = 'all') {
 
     let okCnt = 0, updFieldsTotal = 0, addedTotal = 0, restoredTagsTotal = 0;
     for (let i = 0; i < runAction.names.length; i++) {
+        if(!validBatch())break;
         const nm = runAction.names[i];
         toast('info', `Пересборка ${i + 1}/${runAction.names.length}: «${nm}»…`);
         try {
@@ -16799,10 +17018,10 @@ async function rebuildCardsDialog(initFilter = 'all') {
             }
         } catch (e) {
             toast('error', `Ошибка пересборки «${nm}»: ` + (e?.message || e));
-            if (String(e?.message || e).includes('Отменено пользователем')) break;
+            if (e?.kind==='stop'||/Отменено пользователем|Пересборка остановлена/.test(String(e?.message || e))) break;
         }
     }
-    toast('success', `Пересборка завершена: ${okCnt}/${runAction.names.length} карт. (обновлено полей: ${updFieldsTotal}${addedTotal ? `, добавлено: ${addedTotal}` : ''}${restoredTagsTotal ? `, защищено ярлыков: ${restoredTagsTotal}` : ''}; можно откатить через Undo)`);
+    toast(okCnt===runAction.names.length?'success':'warning', `Пересборка завершена: ${okCnt}/${runAction.names.length} карт. (обновлено полей: ${updFieldsTotal}${addedTotal ? `, добавлено: ${addedTotal}` : ''}${restoredTagsTotal ? `, защищено ярлыков: ${restoredTagsTotal}` : ''}; можно откатить через Undo)`);
 }
 function stripBracketTags(str) {
     return String(str ?? '').replace(/\[[А-ЯЁA-Z][А-ЯЁA-Z0-9 _-]{1,24}:[^\]]*\]/gi, '').replace(/\s+/g, ' ').trim();
@@ -18813,6 +19032,119 @@ async function recapAndChaptersDialog() {
     }
 }
 
+// Изменение касается только полей текущей карточки. Старые снимки не переписываем.
+function lockedMemory(e){
+    const protectedNames=new Set(metaFor(e).filter(m=>m.hidden||m.type==='number').map(m=>m.name));
+    return k=>protectedNames.has(k);
+}
+function memoryPreview(st,onlyName){
+    const rows=[];
+    for(const [index,e] of (st.ents||[]).entries()){
+        if(!isPerson(e)||!e.a||onlyName&&e.n!==onlyName)continue;
+        const after=personFields(e,undefined,lockedMemory(e));
+        const diff=Object.keys(after).filter(k=>after[k]!==e.a[k]);
+        const long=Object.entries(e.a).filter(([k,v])=>typeof v==='string'&&v.length>950&&!e.m?.[k]?.hidden)
+            .sort((a,b)=>b[1].length-a[1].length).slice(0,3).map(([k,v])=>k+' · '+v.length);
+        if(diff.length||long.length)rows.push({index,name:e.n,before:e.a,after,diff,long});
+    }
+    return rows;
+}
+function ledgerApi(){
+    return {
+        context:()=>({c:C(),st:findState().state,valid:watchWardrobe(C())}),
+        grim:()=>Array.isArray(cfg().grimoire)?cfg().grimoire:GRIM_DEFAULTS,
+        openGrim:name=>{
+            const g=ensureGrimoire().find(item=>item.name===name);
+            if(!g){toast('warning','Запись Гримуара не найдена.');return;}
+            grimTab=g.aspect||'mind';
+            if(g.sub)grimSub[grimTab]=g.sub;
+            if(g.id)openGrimIds.add(g.id);
+            openGrim=true;grimPersistState();renderGrim();applyLayout();
+        },
+        done:n=>toast('success','Перенесено записей · '+n+'. Исходные поля сохранены.'),
+        commit:async(valid,label,change)=>{
+            if(!valid())throw Error('Игра изменилась во время просмотра. Проверь актуальную карточку.');
+            const f=findState(),c=C();
+            await mutate(st=>{
+                const names=change(st);
+                if(!names?.length)return false;
+                for(const name of new Set(names)){
+                    const before=f.state.ents.find(x=>x.n===name),after=st.ents.find(x=>x.n===name);
+                    if(!before||!after)continue;
+                    if(JSON.stringify(before.hwSheet)!==JSON.stringify(after.hwSheet))markTurnEdit(st,'sheets',name);
+                    for(const k of Object.keys(after.a||{}))if(after.a[k]!==before.a?.[k])markTurnEdit(st,'profileFields',JSON.stringify([name,k]));
+                    if(before.holder!==after.holder||before.locKey!==after.locKey||before.posManual!==after.posManual)markTurnEdit(st,'itemPositions',name);
+                    if(after.hwProfile!==before.hwProfile)markTurnEdit(st,'profileTypes',name);
+                }
+                pushUndoSnapshot(c.getCurrentChatId?.(),f.idx,f.state,c.chat[f.idx]?.extra?.hw_sugs,label);
+            });
+        }
+    };
+}
+async function openLedger(name='',tab='import'){
+    try{
+        if(S.id!=='pravo-vladyki'){toast('info','Эти механики предназначены для сценария «Право Владыки».');return;}
+        if(updating||generating){toast('info','Дождись завершения текущего хода.');return;}
+        if(tab==='import')await migrateDialog(ledgerApi(),name);
+        else await sheetDialog(ledgerApi(),name,tab);
+    }catch(error){
+        const interrupted=/изменил(?:ись|ась|ось)|Дождись завершения/.test(error.message||'');
+        toast(interrupted?'warning':'error',error.message||'Не удалось сохранить реестр.');
+    }
+}
+async function memoryUpdateDialog(onlyName){
+    const c=C(),valid=watchWardrobe(c),f=findState(),rows=memoryPreview(f.state,onlyName);
+    if(!valid()){toast('info','Дождись завершения хода и учёта.');return;}
+    const changes=rows.filter(r=>r.diff.length);
+    const root=document.createElement('div');
+    root.className='hw-aside hw-ed hw-mem-review';
+    const long=rows.filter(r=>r.long.length);
+    root.innerHTML=`<h3>Память персонажей</h3>
+        <p>Поиск в длинных полях уже работает. Здесь можно разнести подписанные записи в текущем состоянии игры. Запросов к ИИ нет. История и книги остаются на месте.</p>
+        <p>Сначала сохрани копию JSONL через /hw-doctor. Проверь изменения под именем. Сними отметку, если хочешь оставить карточку как есть.</p>
+        ${changes.length?`<div class="hw-selbar"><button type="button" class="menu_button" data-pick="yes">Выбрать все</button><button type="button" class="menu_button" data-pick="no">Снять все</button><span data-total aria-live="polite">Выбрано · ${changes.length}</span></div>`:'<p><b>Подписанных записей для переноса нет.</b> Ничего сохранять не нужно.</p>'}
+        ${changes.map(r=>`<div class="hw-diff-card"><label class="checkbox_label"><input type="checkbox" checked data-person="${r.index}"> <b>${esc(r.name)}</b></label>
+            <details><summary>Проверить поля · ${r.diff.length}</summary>${r.diff.map(k=>`<section><b>${esc(k)}</b>
+                <div><small>Было</small><p>${esc(r.before[k]||'—')}</p></div>
+                <div><small>Станет</small><p>${esc(r.after[k]||'—')}</p></div></section>`).join('')}</details></div>`).join('')}
+        ${long.length?`<details><summary>Длинные поля до переноса · ${long.length}</summary><small>До трёх полей на персонажа, в символах. Большой объём сам по себе не требует пересборки.</small>${long.map(r=>`<p><b>${esc(r.name)}</b><br>${esc(r.long.join(', '))}</p>`).join('')}</details>`:''}
+        <p>Для сверки с историей по отдельной карточке есть /hw-rebuild. Это платная операция, текст может измениться.</p>`;
+    const boxes=()=>Array.from(root.querySelectorAll('input[data-person]'));
+    const count=()=>{const t=root.querySelector('[data-total]');if(t)t.textContent='Выбрано · '+boxes().filter(b=>b.checked).length;};
+    root.addEventListener('change',count);
+    root.addEventListener('click',ev=>{
+        const pick=ev.target.closest('[data-pick]')?.dataset.pick;
+        if(!pick)return;
+        for(const box of boxes())box.checked=pick==='yes';
+        count();
+    });
+    const ok=await c.callGenericPopup(root,changes.length?c.POPUP_TYPE.CONFIRM:c.POPUP_TYPE.TEXT,'',{
+        wide:true,large:true,allowVerticalScrolling:true,okButton:changes.length?'Применить':'Закрыть',cancelButton:'Отмена'
+    });
+    if(!changes.length||!(ok===true||ok===1))return;
+    const ids=new Set(boxes().filter(b=>b.checked).map(b=>Number(b.dataset.person)));
+    const chosen=changes.filter(r=>ids.has(r.index));
+    if(!chosen.length)return;
+    const current=valid()?memoryPreview(findState().state,onlyName):[];
+    if(!valid()||chosen.some(r=>{
+        const match=current.find(m=>m.index===r.index&&m.name===r.name);
+        return !match||JSON.stringify([r.diff,r.after])!==JSON.stringify([match.diff,match.after]);
+    })){
+        toast('warning','За время просмотра изменилась игра. Открой /hw-memory-update ещё раз.');
+        return;
+    }
+    pushUndoSnapshot(c.getCurrentChatId?.(),f.idx,f.state,c.chat[f.idx]?.extra?.hw_sugs,'Память персонажей');
+    await mutate(st=>{
+        for(const r of chosen){
+            const e=st.ents[r.index];
+            for(const k of r.diff)e.a[k]=r.after[k];
+            markTurnEdit(st,'sortedFacts',e.n);
+        }
+    });
+    toast('success','Обновлено карточек · '+chosen.length+'. Вызовов ИИ нет.');
+}
+
+
 async function stateDoctorDialog() {
     const c = C();
     const st = findState().state;
@@ -18847,7 +19179,9 @@ async function stateDoctorDialog() {
     let html = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек и Оптимизатор</h3>`
         + `<h4>🛠 Пересборка и обновление карточек по шаблонам и инструкциям (без потерь)</h4>`
         + `<div class='hw-diff-card'><div class='hw-diff-hd'><span><b>Всего карточек: ${rebuildAllEnts.length}</b>${incompleteEnts.length ? ` · <span style='color:#f8de9a'>с пустыми/пропущенными полями: ${incompleteEnts.length}</span>` : ''}</span>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-docrebuild='1'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки…</button></div>`
+        + (S.id==='pravo-vladyki'?`<button type="button" class="menu_button hw-mb-primary" data-docsheet>Перенести характеристики · без ИИ</button>`:'')
+        + `<button type='button' class='menu_button hw-mb-primary' data-docmemory='1'>Память персонажей · без ИИ</button>`
+        + `<button type='button' class='menu_button' data-docrebuild='1'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки…</button></div>`
         + `<div class='hw-diff-row'><small>Дозаполняет недостающие поля и скрытые механики (беременность, статусы, информированность, ярлыки) строго по вашим шаблонам, законам мира и Memory_Chat — сохраняя 100% уже внесённых фактов и ярлыков с откатом Undo.</small></div></div>`;
 
     // Секция 1: Сжатие (кристаллизация) тяжёлых карточек + мгновенный вынос «|| Подробности» в Гримуар
@@ -18886,6 +19220,7 @@ async function stateDoctorDialog() {
                 + `<div class='hw-diff-row'><small>Поля: ${esc(b.fields.join(', '))}</small></div></div>`
             ).join('')
             + `</div>`
+            + `<p class="hw-ed-note">Сжатие карточек использует ИИ и может изменить детали. Для уменьшения файла чата используй упаковку снимков ниже.</p>`
             + `<div class='hw-mb-acts'><button type='button' class='menu_button hw-mb-primary' data-doccryst-batch='1'><i class='fa-solid fa-gem'></i> Сжать отмеченные</button></div>`;
     }
 
@@ -18941,6 +19276,8 @@ async function stateDoctorDialog() {
             root.closest('dialog')?.querySelector('.popup-button-ok')?.click();
             return;
         }
+        if (ev.target.closest('[data-docsheet]')) { action={type:'sheet'};root.closest('dialog')?.querySelector('.popup-button-ok')?.click();return; }
+        if (ev.target.closest('[data-docmemory]')) { action={type:'memory'};root.closest('dialog')?.querySelector('.popup-button-ok')?.click();return; }
         if (ev.target.closest('[data-docrebuild]')) { action = { type: 'rebuild' }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
         if(ev.target.closest('[data-hw-backup]')){downloadChat(c);return;}
         if(ev.target.closest('[data-hw-pack]')){action={type:'pack'};root.closest('dialog')?.querySelector('.popup-button-ok')?.click();return;}
@@ -18956,6 +19293,8 @@ async function stateDoctorDialog() {
     await c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
     if (!action) return;
 
+    if(action.type==='sheet'){if(sameChat(c))await openLedger();return;}
+    if(action.type==='memory'){if(sameChat(c))await memoryUpdateDialog();return;}
     if (action.type === 'rebuild') {
         await rebuildCardsDialog(incompleteEnts.length ? 'incomplete' : 'all');
         stateDoctorDialog();
@@ -19274,18 +19613,25 @@ async function mutate(fn) {
     refreshAll();
 }
 async function editAttr(entName, attrName) {
+    const valid=watchWardrobe(C());
     const cur = findState().state.ents.find(x => x.n === entName);
     if (!cur) return;
     const val = await ask(`<b>${esc(entName)}</b> — ${esc(attrName)}`, cur.a[attrName] ?? '', 8);
     if (val === null) return;
-    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; setAttr(e, attrName, val); });
+    if(!valid()){toast('warning','Карточка изменилась. Открой поле заново.');return;}
+    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; setAttr(e, attrName, val,null,{exactFact:true}); });
 }
 async function editTime() {
     const st0 = findState().state;
     const val = await ask('Игровое время в формате <b>ГГГГ-ММ-ДД ЧЧ:ММ</b><br><small>Расписание и таймеры будут перемотаны без срабатывания пропущенных.</small>', st0.time, 1);
     if (val === null) return;
     if (!parseT(val)) { toast('error', 'Не понял дату. Пример: 1566-09-02 19:41'); return; }
-    await mutate(st => { st.time = fmtT(parseT(val)); st.pend = []; processEvents(st, false); processTimers(st, false); });
+    await mutate(st => {
+        const previous=st.time;
+        st.time=fmtT(parseT(val));
+        st.pend=calendarEvents(st,previous);
+        processEvents(st,false);processTimers(st,false);
+    });
 }
 async function editImage(imgKey, displayTitle = '') {
     const c = C();
@@ -19391,16 +19737,21 @@ async function editImage(imgKey, displayTitle = '') {
 }
 async function newEntity() {
     const c = C();
-    const tpls = S.creation_templates.filter(t => t.target_group !== 'Механики');
+    const isCurrent=watchWardrobe(c);
+    const baseTpls = S.creation_templates.filter(t => t.target_group !== 'Механики');
+    const tpls=S.id==='pravo-vladyki'?EP.variants(baseTpls):baseTpls;
     let curTpl = tpls[0];
     const root = document.createElement('div');
     root.className = 'hw-ed';
     const renderFields = () => {
         const box = root.querySelector(`[data-ne='fields']`);
         if (!box || !curTpl) return;
-        box.innerHTML = curTpl.attributes.map((a, i) =>
+        const rows=curTpl.attributes.map((a, i) =>
             `<label>${esc(a.name)}</label><textarea class='text_pole' rows='2' data-nea='${i}' placeholder='${esc(a.rule || '')}'>${esc(a.value ?? '')}</textarea>`
-        ).join('');
+        );
+        box.innerHTML=rows.filter((_,i)=>!curTpl.attributes[i].hwOptional).join('');
+        const extra=rows.filter((_,i)=>curTpl.attributes[i].hwOptional);
+        if(extra.length)box.innerHTML+='<details class="hw-fold"><summary>Дополнительные характеристики · '+extra.length+'</summary><div class="hl-grid">'+extra.map(t=>t.replace('</label><textarea','<textarea')+'</label>').join('')+'</div></details>';
     };
     root.innerHTML = `<h3>Новая сущность</h3>`
         + `<div class='hw-gr-aibox'>`
@@ -19408,7 +19759,7 @@ async function newEntity() {
         + `<textarea class='text_pole' rows='2' data-ne='ai-wish' placeholder='Опишите, кого или что создать (например: «старый алхимик-торговец в деревне с зачарованным фонарём» или «кинжал с руной тишины»)...'></textarea>`
         + `<div class='hw-gr-aibar'><small>ИИ сам подберёт имя и заполнит все поля выбранного шаблона.</small>`
         + `<button type='button' class='menu_button hw-gr-aibtn' data-ne='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
-        + `<div class='flex-container'><div class='flex1'><label>Шаблон</label><select class='text_pole' data-ne='tpl'>${tpls.map((t, i) => `<option value='${i}'>${esc(t.title)} (${esc(t.target_group)})</option>`).join('')}</select></div>`
+        + `<div class='flex-container'><div class='flex1'><label>Шаблон</label><select class='text_pole' data-ne='tpl'>${tpls.map((t, i) => `<option value='${i}'>${esc(t.label||t.title)} (${esc(t.target_group)})</option>`).join('')}</select></div>`
         + `<div class='flex1'><label>Название / имя карточки</label><input class='text_pole' data-ne='name' placeholder='например: Элара — травница или Кольцо Тени'></div></div>`
         + `<div class='hw-ne-imgrow'><div class='flex1'><label>Картинка (необязательно — можно загрузить с ПК или указать ссылку)</label><input class='text_pole' data-ne='img' placeholder='оставьте пустым или загрузите файл с ПК'></div>`
         + `<button type='button' class='menu_button' data-ne='img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button>`
@@ -19462,16 +19813,18 @@ async function newEntity() {
         aiBtn.disabled = true;
         aiBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Заполняю…`;
         try {
+            const chosen=curTpl;
             const attrsSpec = curTpl.attributes.map(a => `"${a.name}": "${a.rule || 'значение'}"`).join(', ');
             const sys = 'Ты — помощник создания карточек для фэнтези RPG. Заполни карточку по пожеланию игрока и верни строго ОДИН JSON-объект: {"name":"Имя карточки","attributes":{...}}. Все чары, руны, свойства и артефакты оформляй в ярлыках [ТИП: Название — краткая суть]. Никакого текста кроме JSON.';
-            const usr = `Шаблон: ${curTpl.title} (группа: ${curTpl.target_group}).\nПоля: {${attrsSpec}}\nИмя (если уже указано): ${curName || '(придумай)'}\nПожелание игрока: ${wish || curName}`;
+            const usr = `Не выдумывай числа. Неизвестные и лишние поля пропусти. Шаблон: ${curTpl.label||curTpl.title} (группа: ${curTpl.target_group}).\nПоля: {${attrsSpec}}\nИмя (если уже указано): ${curName || '(придумай)'}\nПожелание игрока: ${wish || curName}`;
             const raw = await callTech(sys, usr, 1400, 0.4);
+            if(chosen!==curTpl||!root.isConnected)return;
             const p = parsePatch(raw);
             if (p.name) root.querySelector(`[data-ne='name']`).value = String(p.name).trim();
             const attrsObj = (p.attributes && typeof p.attributes === 'object') ? p.attributes : p;
             curTpl.attributes.forEach((a, i) => {
                 const ta = root.querySelector(`[data-nea='${i}']`);
-                if (ta && attrsObj[a.name] !== undefined) ta.value = String(attrsObj[a.name]);
+                if (ta && !ta.value.trim() && attrsObj[a.name] != null && (!a.hwOptional||EP.fieldOK(a.name,attrsObj[a.name]))) ta.value = String(attrsObj[a.name]);
             });
             toast('success', 'Карточка заполнена — проверьте и нажмите «Создать»');
         } catch (e) {
@@ -19485,17 +19838,29 @@ async function newEntity() {
     if (!ok) return;
     const nm = String(root.querySelector(`[data-ne='name']`)?.value || '').trim();
     if (!nm) { toast('warning', 'Название карточки не может быть пустым'); return; }
+    if(!isCurrent()){toast('warning','Игра изменилась во время создания. Открой форму в текущем чате.');return;}
     const vals = {};
     curTpl.attributes.forEach((a, i) => {
         const ta = root.querySelector(`[data-nea='${i}']`);
-        if (ta) vals[a.name] = ta.value;
+        if (ta&&(!a.hwOptional||ta.value.trim())) vals[a.name] = ta.value;
     });
+    for(const a of curTpl.attributes)if(a.hwOptional&&vals[a.name]&&!EP.fieldOK(a.name,vals[a.name])){
+        toast('warning',a.name+' · '+a.rule);return;
+    }
     let dup = false;
     await mutate(st => {
         if (findEnt(st, nm)) { dup = true; return false; }
         const ent = createEnt(st, nm, curTpl.title, curTpl.target_group);
         ent.manual = true;
+        if(curTpl.hwProfile&&curTpl.hwProfile!=='npc'){
+            ent.hwProfile=curTpl.hwProfile;
+            if(ent.g===EP.items){ent.cat=curTpl.hwProfile==='document'?'keys':curTpl.hwProfile;if(curTpl.hwProfile==='document')ent.templateLocked=true;}
+        }
         for (const [k, v] of Object.entries(vals)) setAttr(ent, k, v);
+        if(S.id==='pravo-vladyki'&&developed(ent)){
+            const plan=creationPlan(st,nm);
+            importCreation(st,plan,new Set(plan.out.filter(x=>!x.conflict&&['rank','skill','ability','talent'].includes(x.r?.kind)).map(x=>x.id)));
+        }
     });
     if (dup) { toast('warning', 'Сущность с таким именем уже есть'); return; }
     const initImgUrl = String(neImgInp?.value || '').trim();
@@ -21567,10 +21932,36 @@ function openSettings(tabId = '') {
     else switchStudioTab(studioTab);
     wrap.classList.add('open');
 }
+// Используем штатную команду ST. В HW не копируются ключи, настройки API и пресеты.
+let creatingNarrator=false;
+async function createNarratorProfile(raw){
+    const c=C(),name=String(raw||'').trim();
+    if(creatingNarrator||updating||generating)throw Error('Дождись завершения текущей операции.');
+    if(!/^[\p{L}\d][\p{L}\p{M}\d ._—–-]{0,59}$/u.test(name))
+        throw Error('Укажи новое имя до 60 символов. Подойдут буквы, цифры, пробелы, точка, дефис и подчёркивание.');
+    const profiles=()=>C().extensionSettings?.connectionManager?.profiles;
+    const find=()=>profiles()?.find(p=>String(p.name||'').trim().toLowerCase()===name.toLowerCase());
+    if(!Array.isArray(profiles())||typeof c.executeSlashCommandsWithOptions!=='function')
+        throw Error('Включи Connection Profiles в списке расширений SillyTavern и открой API Connections.');
+    if(find())throw Error('Такое имя уже занято. Профиль сохранён без изменений. Выбери другое имя.');
+    creatingNarrator=true;
+    try{
+        const result=await c.executeSlashCommandsWithOptions('/profile-create '+name);
+        const saved=find();
+        if(!saved?.id||result?.isError||result?.isAborted)
+            throw Error('SillyTavern не подтвердил создание профиля. Проверь список в API Connections → Connection Profiles.');
+        return saved;
+    }finally{creatingNarrator=false;}
+}
 async function switchProfile(id) {
     const p = (C().extensionSettings?.connectionManager?.profiles || []).find(x => x.id === id);
     if (!p) return;
-    try { await C().executeSlashCommandsWithOptions('/profile ' + String(p.name).replace(/[|{}]/g, ' ')); toast('success', 'Модель рассказчика: ' + p.name); }
+    try {
+        const result=await C().executeSlashCommandsWithOptions('/profile ' + String(p.name).replace(/[|{}\r\n]/g,' '));
+        if(result?.isError||result?.isAborted||C().extensionSettings?.connectionManager?.selectedProfile!==id)
+            toast('warning','SillyTavern не подтвердил переключение. Проверь профиль в API Connections.');
+        else toast('success','Модель рассказчика · '+p.name);
+    }
     catch (e) { toast('error', 'Не удалось переключить профиль: ' + (e?.message || e)); }
     refreshSoon();
 }
@@ -21607,7 +21998,7 @@ const OOC_SAFE_SETTINGS_KEYS = new Set([
     'customRules', 'mindRead', 'mindReadBarrier', 'strictPowers', 'powerTriggers',
     'antiParanoia', 'antiSlop', 'canonGuard', 'ruleSycophancy', 'ruleMagic', 'ruleRealism',
     'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'confirmAutoCreate', 'autoGrimoire',
-    'autoUpdate', 'memory', 'recall', 'keepMsgs', 'recallMax', 'historyBudget', 'tokenBudget', 'maxTokens',
+    'autoUpdate', 'memory', 'recall', 'keepMsgs', 'recallMax', 'historyBudget', 'tokenBudget', 'maxTokens', 'techContext', 'techOutputCap',
     'depth', 'pov', 'heroAct', 'tense', 'len', 'style', 'genericWorld', 'showHidden',
     'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore',
     'sugFold', 'sugHover', 'thoughtEm', 'optAutoFold', 'fallbackOpts',
@@ -23228,7 +23619,10 @@ function registerCommands() {
     add('hw-play','Игра и память',async()=>{if(guard())await openPlayHub();return '';});
     add('hw-zen', 'HW Engine: переключить режим чтения (Zen Mode)', async () => { if (guard()) toggleZenMode(); return ''; });
     add('hw-doctor', 'HW Engine: диагностика и авто-лечение карточек', async () => { if (guard()) await stateDoctorDialog(); return ''; });
-    add('hw-rebuild', 'HW Engine: пересобрать и обновить карточки по шаблонам без потери данных', async () => { if (guard()) await rebuildCardsDialog('all'); return ''; });
+    add('hw-context','HW Engine · запас контекста и размеры последних запросов',async()=>{if(guard())tokenStatsDialog();return '';});
+    add('hw-migrate','HW Engine · перенос характеристик в реестры без вызова ИИ',async()=>{if(guard())await openLedger();return '';});
+    add('hw-memory-update','HW Engine · проверка и разделение личной памяти без ИИ', async()=>{if(guard())await memoryUpdateDialog();return '';});
+    add('hw-rebuild', 'HW Engine · пересобрать выбранные карточки через техническую модель', async () => { if (guard()) await rebuildCardsDialog('all'); return ''; });
     if (!taken.has('пересобрать')) add('пересобрать', 'Пересобрать и обновить все или выбранные карточки по шаблонам (без потерь)', async () => { if (guard()) await rebuildCardsDialog('all'); return ''; });
     add('hw-state', 'HW Engine: показать/править состояние мира (JSON)', async () => { await stateJson(); return ''; });
 }
@@ -23333,7 +23727,7 @@ function openEntityCard(rawName, preferHero = false) {
     return true;
 }
 
-function onClick(ev) {
+async function onClick(ev) {
     const t = ev.target.closest('[data-act]');
     if (!t) return;
     const act = t.dataset.act;
@@ -23352,10 +23746,25 @@ function onClick(ev) {
         case 'attr-add': addAttr(entName); break;
         case 'attr-cfg': editAttrConfig(entName, t.closest('[data-attr]')?.dataset.attr); break;
         case 'attr-hide': toggleAttrHidden(entName, t.closest('[data-attr]')?.dataset.attr); break;
-        case 'sort-facts': return mutate(st=>{
-            const e=st.ents.find(v=>v.n===entName);
-            if(isPerson(e))organize(e,Object.keys(e.a));
-        });
+        case 'profile-wear':
+        case 'profile-edit':
+        case 'resource-step':{
+            const api=ledgerApi();
+            try{
+                if(act==='profile-wear')await EP.wearEditor(api,entName);
+                else if(act==='profile-edit')await EP.profileEditor(api,entName,itemCategoryOf);
+                else await api.commit(api.context().valid,'Запасы · '+entName,draft=>{
+                    const e=draft.ents.find(x=>x.n===entName);
+                    EP.counter(e,t.dataset.field,Number(t.dataset.step));
+                    return [entName];
+                });
+            }catch(err){toast('warning',err.message);}
+            return;
+        }
+        case 'sheet-power':return openLedger(entName,'power');
+        case 'sheet-life':return openLedger(entName,'life');
+        case 'sheet-import':return openLedger(entName);
+        case 'sort-facts': return memoryUpdateDialog(entName);
         case 'crop-avatar': return showStudio({name:entName,frameOpen:true});
         case 'reveal-ent': if (revealedEnts.has(entName)) revealedEnts.delete(entName); else revealedEnts.add(entName); renderRightOnly(); break;
         case 'attr-ren': renameAttr(entName, t.closest('[data-attr]')?.dataset.attr); break;
@@ -23539,6 +23948,7 @@ function onClick(ev) {
     }
 }
 const BINDS = [
+    ['#hw_tech_ctx','techContext','n'],['#hw_tech_out','techOutputCap','n'],
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_confirmauto', 'confirmAutoCreate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
     ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_history_budget', 'historyBudget', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_modmap', 'modMap', 'b'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_rcustom', 'customRules', 's'],
@@ -23622,7 +24032,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.0.14</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.2.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -23642,7 +24052,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.0.14</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.2.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -23673,6 +24083,16 @@ function buildDom() {
                 <div class='flex1'><label for='hw_img_profile'>Модель для промптов картинок (опционально)</label><select id='hw_img_profile' class='text_pole'></select></div>
               </div>
               <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_tech_test' title='Один короткий запрос без истории чата'>Проверить техмодель</button><small id='hw_tech_result' role='status' aria-live='polite'></small></div>
+              <details class="hw-fold"><summary>Добавить рассказчика из пресета</summary>
+                <p>В SillyTavern выбери Chat Completion и поставщика. В AI Response Configuration импортируй один JSON и выбери его. Проверь модель в API Connections.</p>
+                <div>
+                  <label for="hw_new_narr_name">Новое имя для текущего подключения SillyTavern</label>
+                  <input id="hw_new_narr_name" class="text_pole" type="text" maxlength="60" placeholder="Например, HW-DeepSeek" autocomplete="off">
+                  <button type="button" class="menu_button" id="hw_new_narr">Сохранить в списке рассказчиков</button>
+                  <small id="hw_new_narr_status" role="status" aria-live="polite"></small>
+                </div>
+                <p>Можно также создать профиль в API Connections → Connection Profiles → Create или командой <code>/profile-create HW-DeepSeek</code>. Затем обнови списки ниже. Слева в «МОДЕЛЬ» скрыт профиль, назначенный техническим.</p>
+              </details>
               <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_refresh_lists'><i class='fa-solid fa-rotate'></i> Обновить списки моделей и World Info</button></div>
               <h4>Учёт и контроль сил</h4>
               <label class='checkbox_label'><input type='checkbox' id='hw_auto'> Обновлять карточки и хронику после каждого хода</label>
@@ -23686,6 +24106,12 @@ function buildDom() {
                 <div class='flex1'><label for='hw_tokens'>Лимит токенов ответа техмодели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='16000' step='100'></div>
                 <div class='flex1'><label for='hw_depth'>Глубина вставки карточек (1 = перед последним)</label><input type='number' id='hw_depth' class='text_pole' min='0' max='20'></div>
               </div>
+              <details class="hw-fold"><summary>Лимиты API технической модели</summary>
+              <label for="hw_tech_ctx">Контекст вместе с ответом · 0 для авто</label>
+              <input id="hw_tech_ctx" type="number" min="0" max="10000000" step="1" class="text_pole">
+              <label for="hw_tech_out">Предел ответа провайдера · 0 для авто</label>
+              <input id="hw_tech_out" type="number" min="0" max="10000000" step="1" class="text_pole">
+              <small>Для отдельного профиля без данных об окне HW ориентируется на 32 768. Если у провайдера меньше, укажи его предел. Ограничения действуют для технических запросов HW. Диагностика · /hw-context</small></details>
               <h4>Повествование и стиль</h4>
               <label for='hw_heroact'>Отыгрыш героя рассказчиком</label>
               <select id='hw_heroact' class='text_pole'>
@@ -23898,7 +24324,9 @@ function buildDom() {
         $(sel).on(kind === 'b' ? 'change' : 'input change', function () {
             let v = kind === 'b' ? this.checked : (kind === 'n' ? Number(this.value) : String(this.value));
             if (kind === 'n' && !Number.isFinite(v)) return;
-            if (key === 'maxTokens') v = Math.max(500, v);
+            if (key === 'maxTokens') v = clamp(Math.floor(v),500,16000);
+            if(['techContext','techOutputCap'].includes(key))v=clamp(Math.round(v),0,10000000);
+            if(['techContext','techOutputCap','maxTokens','profileId'].includes(key))budgetTech=null;
             if (key === 'depth' || key === 'keepMsgs') v = Math.max(0, Math.round(v));
             s[key] = v;
             saveCfg();
@@ -23985,7 +24413,20 @@ function buildDom() {
     $('#hw_btn_doctor').on('click', () => { closeStudioModal(); stateDoctorDialog(); });
     $('#hw_btn_rebuild').on('click', () => { closeStudioModal(); rebuildCardsDialog('all'); });
     $('#hw_btn_mbfix_mem').on('click', () => { closeStudioModal(); memoryBooksRepairDialog(); });
-    $('#hw_refresh_lists').on('click', () => { fillProfiles(); toast('success', 'Списки профилей моделей и книг World Info обновлены'); });
+    $('#hw_new_narr').on('click', async function(){
+        const button=this,input=document.getElementById('hw_new_narr_name'),status=document.getElementById('hw_new_narr_status');
+        button.disabled=true;
+        status.textContent='Сохранение…';
+        try{
+            const saved=await createNarratorProfile(input.value);
+            input.value='';
+            fillProfiles();
+            if(isActive())renderLeftOnly();
+            status.textContent='Добавлен профиль «'+saved.name+'». Выбери его в поле «Основная модель рассказчика».';
+        }catch(e){status.textContent=e.message||'Проверь список профилей в SillyTavern.';}
+        finally{button.disabled=false;}
+    });
+    $('#hw_refresh_lists').on('click', () => { fillProfiles(); renderLeftOnly(); toast('success', 'Списки профилей моделей и книг World Info обновлены'); });
     $('#hw_narr_profile').on('change', function () { const id = String(this.value || ''); if (id) switchProfile(id); });
     $('#hw_chat_wi').on('change', function () { setChatWorldInfoBook(this.value); });
     $('#hw_apply_img_preset').on('click', () => {
@@ -24222,7 +24663,7 @@ function buildDom() {
             const entName = ev.target.closest('[data-ent]')?.dataset.ent;
             const val = ev.target.value;
             if (entName && val) {
-                mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; e.cat = val; });
+                mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; e.cat = val; if(e.hwProfile!=='document')delete e.hwProfile; });
             }
         } else if (ch === 'item-pos') {
             const entName = ev.target.closest('[data-ent]')?.dataset.ent;
@@ -24617,7 +25058,7 @@ function bindEvents() {
     const on = (name, fn) => { const key=eventTypes?.[name] ?? event_types?.[name]; if (key) eventSource.on(key, fn); };
     on('WORLDINFO_UPDATED',()=>{_mbPromptCache.at=0;});
     on('WORLDINFO_SETTINGS_UPDATED',()=>{_mbPromptCache.at=0;});
-    on('CHAT_CHANGED', () => { openedSections.clear(); techUsage.length=0; cancelVoiceInput(); cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
+    on('CHAT_CHANGED', () => { openedSections.clear(); techUsage.length=0; budgetStory=budgetTech=budgetPacket=null; cancelVoiceInput(); cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
         for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     on('CHAT_COMPLETION_SETTINGS_READY', data => {
@@ -24740,6 +25181,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.0.14 готов:', S.title);
+        console.log('[HW] HW Engine v26.2.0 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

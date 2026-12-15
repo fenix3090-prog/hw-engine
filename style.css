@@ -5610,3 +5610,55 @@ body.hw-on #hw-left > * {
         grid-template-columns:minmax(0,1.65fr) minmax(185px,1fr); grid-template-rows:minmax(155px,1fr);
     }
 }
+
+/* Сравнение полей с узким окном на телефоне */
+.hw-mem-review {text-align:left;overflow-wrap:anywhere;min-width:0}
+.hw-mem-review details {margin:8px 0}
+.hw-mem-review summary {cursor:pointer;padding:9px 0}
+.hw-mem-review section {border-top:1px solid var(--SmartThemeBorderColor, #8885);padding-block:10px}
+.hw-mem-review section>div {padding:8px;margin-top:6px;border-radius:6px;background:#8881}
+.hw-mem-review section>div:last-child {border-left:3px solid #6fbe95}
+.hw-mem-review section p {white-space:pre-wrap;max-height:14rem;overflow:auto;margin:4px 0}
+.hw-mem-review .hw-selbar {display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.hw-mem-review .checkbox_label {min-height:36px}
+
+/* Реестры персонажей */
+.hw-ledger,.hw-ledger-short {--hl-gold:var(--hw-gold,#edca85);--hl-rule:var(--hw-line,#ffffff24)}
+.hw-ledger {max-width:740px;margin:0 auto;text-align:left;overflow-wrap:anywhere;line-height:1.45;color:inherit}
+.hw-ledger *,.hw-ledger-short * {box-sizing:border-box}
+.hw-ledger header {display:flex;flex-direction:column;border-bottom:1px solid var(--hl-rule);padding:4px 0 12px;margin-bottom:12px}
+.hw-ledger header strong {color:var(--hl-gold);font-size:1.2em}
+.hw-ledger small,.hw-ledger-short small {display:block;opacity:.82;font-size:.86em;line-height:1.45}
+.hw-ledger :is(.hl-error,.hl-alert) {color:#ffb5a3}
+.hw-ledger label {display:block;margin:10px 0;font-weight:600;min-width:0}
+.hw-ledger label :is(input:not([type=checkbox]),textarea,select) {display:block;width:100%;min-width:0;max-width:100%;margin:5px 0 0;padding:9px;min-height:40px;font-size:16px;line-height:1.4;font-weight:400}
+.hw-ledger .hl-box {border:1px solid var(--hl-rule);border-radius:11px;background:rgba(127,122,110,.08);padding:11px 13px;margin:9px 0}
+.hw-ledger .hl-old {opacity:.78}
+.hw-ledger summary {cursor:pointer;padding:6px;min-height:35px;color:var(--hl-gold)}
+.hw-ledger .hl-box p {white-space:pre-wrap;margin:7px 0}
+.hw-ledger progress {display:block;width:100%;accent-color:var(--hl-gold);height:8px;margin:7px 0}
+:is(.hw-ledger,.hw-ledger-short) .hl-bar {display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin:10px 0}
+.hw-ledger-short .hl-bar {padding:0 10px}
+:is(.hw-ledger,.hw-ledger-short) .hl-btn {flex:0 1 auto;padding:9px 12px;border:1px solid var(--hl-rule);background:#8882;border-radius:9px;min-height:38px;white-space:normal;color:inherit;cursor:pointer;font:inherit;line-height:1.28}
+:is(.hw-ledger,.hw-ledger-short) .hl-btn:hover {border-color:var(--hl-gold)}
+.hw-ledger .hl-btn.hl-primary {background:#bb924833;color:var(--hl-gold);border-color:#bb924880}
+.hw-ledger .hl-btn.hl-danger {color:#ffad9f}
+.hw-ledger label.hl-proposal {display:flex;gap:10px;padding:8px;border-top:1px solid var(--hl-rule);margin:0;align-items:center;font-weight:400}
+.hw-ledger .hl-proposal input[type=checkbox] {flex:0 0 19px;height:19px;accent-color:var(--hl-gold)}
+@media(max-width:650px){
+    :is(.hw-ledger,.hw-ledger-short) .hl-btn {flex:1 1 124px;min-height:44px}
+    .hw-ledger .hl-box{padding:9px}
+    .hw-ledger label.hl-proposal{padding:10px 1px}
+}
+
+/* Профили сущностей и расчёт окна API */
+.hw-ctx{margin:10px 0;padding:10px;border:1px solid #aaa4;border-radius:10px;overflow-wrap:anywhere}
+.hw-ctx-row{margin:8px 0;padding:9px 10px;background:#8881;border-radius:8px;line-height:1.55}
+.hw-ctx summary,.hw-ed .hw-fold summary{cursor:pointer;padding:7px 0}
+.hw-ed .hw-fold{margin-top:12px}
+.hw-ledger .hl-grid,.hw-ed .hw-fold .hl-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:10px;margin:12px 0}
+.hw-ledger .hl-grid label,.hw-ed .hw-fold .hl-grid label{display:flex;flex-direction:column;align-items:stretch;min-width:0;gap:6px;overflow-wrap:anywhere}
+.hw-ledger-short p{padding:0 10px;overflow-wrap:anywhere}
+.hw-ledger-short .hl-bar b{flex:1 0 110px}
+.hw-ledger-short .hl-bar [data-step]{flex:0 0 46px;min-height:42px}
+.hw-ledger .hl-grid textarea,.hw-ed .hw-fold .hl-grid textarea{margin:0;width:100%;min-height:68px;resize:vertical}
