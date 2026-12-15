@@ -1,3 +1,4 @@
+import {labelled} from './legacy-parts.js';
 // Импорт только явно подписанных фактов. Снимки предыдущих ходов и e.a не трогаем.
 import {hashArchiveText} from './archive-v3.js';
 import {extraField,fieldOK,items,pets} from './entity-profiles.js';
@@ -21,29 +22,111 @@ function chunks(v){
     if(depth)return [];
     return [...out,v.slice(start)].map(clean).filter(Boolean);
 }
+// Номера пунктов внутри описания (например, «уровни 1–10») не являются
+// соседними способностями. Читаем каждое пояснение до парной скобки.
+function aspects(text,add,review){
+    const header=/^(?:7|семь)\s+аспектов(?:\s+Владыки)?\s*[:—-]\s*/i.exec(text);
+    if(!header){review('Проверь заголовок списка Аспектов');return;}
+    let rest=text.slice(header[0].length);
+    const entries=[],names=new Set();
+    for(let i=1;i<=7;i++){
+        const m=/^([1-7])[.)]\s*(?:Аспект\s+)?([А-ЯЁа-яё -]{2,55}?)\s*\(/i.exec(rest);
+        if(!m||Number(m[1])!==i||names.has(m[2].trim().toLowerCase()))break;
+        let pos=m[0].length,depth=1;
+        const start=pos;
+        for(;pos<rest.length&&depth;pos++){
+            if(rest[pos]==='(')depth++;
+            if(rest[pos]===')')depth--;
+        }
+        if(depth)break;
+        const note=rest.slice(start,pos-1).trim();
+        if(!note||note.length>500)break;
+        const name=m[2].trim();
+        names.add(name.toLowerCase());
+        entries.push({kind:'ability',name:'Аспект '+name,source:'Аспекты Владыки',note});
+        rest=rest.slice(pos).replace(/^[\s;.,]+/,'');
+    }
+    if(entries.length!==7||/^\d+[.)]/.test(rest)){
+        review('Проверь нумерацию и описания семи Аспектов. Список сохранён в исходном поле.');
+        return;
+    }
+    for(const entry of entries)add(entry);
+    if(rest&&!/^Скопированные\/украденные навыки:\s*нет\.?$/i.test(rest))
+        review('Текст после семи Аспектов оставлен в исходном поле. Он не добавляется к последней способности.');
+}
+
+// Сначала отделяем маскировку, затем различаем числовой ранг пути и статус.
+// Числа из пояснений в скобках не являются рангами.
+function readRank(part){
+    const split=/(?:^|[\s;.,]+)видимый(?:\s+ранг)?[^:|\n]{0,60}:\s*/i.exec(part);
+    const actual=clean(split?part.slice(0,split.index):part);
+    const visible=split?part.slice(split.index+split[0].length).trim():'';
+    const result={};
+    if(split){
+        const label=visible.split('(')[0].trim();
+        const match=/^(?:[^\d/]{1,60}?\s*\/\s*)?(?:ранг\s*[:—-]?\s*)?(\d{1,2}|абсолют|вне рангов)\s*[.;]?$/i.exec(label);
+        if(!match)return null;
+        result.visible=match[1];
+    }
+    if(!actual)return split?result:null;
+    const value=actual.replace(/^(?:реальный|настоящий)(?:\s+ранг)?\s*:\s*/i,'');
+    const invalid=/(?:^|\s)(?:не|был|будет|бывший|до|от)\s+(?:ранг|\d)|\d+\s*[-–—…]\s*\d|\d\s+(?:или|либо)\s+\d/i;
+    const flat=value.replace(/\([^()]*\)/g,'');
+    if(invalid.test(flat)||/(?:ранг\s*\d+|\d+\s*ранга).+(?:ранг\s*\d+|\d+\s*ранга)/i.test(flat))return null;
+    const high=/\s*\/\s*абсолют(?:\s*\(([^()]*)\))?\s*$/i.exec(value);
+    const main=clean(high?value.slice(0,high.index):value);
+    const ordinal=/^(?:([а-яё][а-яё -]{0,74}?)\s+)?(\d{1,2})\s*(?:[-‐‑–—]?\s*(?:го|ого))?\s+ранга(?:\s*\(([^()]*)\))?$/i.exec(main);
+    const m=ordinal||/^(?:(.{1,74}?),\s*)?(?:ранг\s*[:—-]?\s*)?(\d{1,2}|вне рангов|абсолют)(?=$|[.,\s(|/])/i.exec(main);
+    if(!m||/\d\s*\/\s*\d/.test(flat)||/ранг\s*\d/i.test(m[1]||''))return null;
+    result.real=m[2];
+    if(m[1])result.path=m[1].trim();
+    if(high&&/^\d+$/.test(m[2])){
+        result.standing='Абсолют';
+        const mask=visible.match(/\(([^()]*)\)\s*$/)?.[1];
+        const shownAs=visible.match(/^([^\d/]{1,60}?)\s*\//)?.[1]?.trim();
+        const qualifiers=ordinal?.[3]?.split(/,\s*/).filter(x=>!mask?.toLowerCase().includes(x.toLowerCase())).join(', ');
+        const note=[qualifiers,high[1],shownAs&&'Для окружающих — '+shownAs,mask].filter(Boolean).join(' · ');
+        if(note&&note.length<=500)result.note=note;
+    }
+    return result;
+}
 function power(k,v,add,review){
     if(/^(?:тип силы|путь|школа)$/i.test(k)){add({kind:'rank',[/школ/i.test(k)?'school':'path']:v});return;}
     const titles=/^Таланты и способности$/i.test(k);
-    if(titles&&/7\s+аспект/i.test(v)){
-        let count=0;
-        for(const m of v.matchAll(/(?:^|[\s:;])([1-7])\)\s*([А-ЯЁа-яё -]{2,55})\s*\(/g)){
-            add({kind:'ability',name:'Аспект '+m[2].trim(),source:'Аспекты Владыки'});count++;
-        }
-        if(count!==7)review('Проверь названия аспектов');
-        review('Подробности способностей остаются в старом тексте');return;
+    if(titles&&/^(?:7|семь)\s+аспект/i.test(v)){
+        aspects(v,add,review);return;
     }
-    const parts=v.split(/\s*\|(?!\|)\s*|\n/).map(clean);
+    const headings=/^(?:таланты?|навыки|освоенные навыки|способности|тип силы|путь|школа|свойства|сопротивления|уязвимости)\s*[:=—-]/i;
+    const parts=labelled(v,next=>headings.test(next)).map(clean);
     const rank={kind:'rank'};
+    let continuation='';
     for(let part of parts){
+        const bullet=/^(?:[•*-]|\d+[.)])\s+/;
+        if(continuation&&bullet.test(part)&&!headings.test(part.replace(bullet,'')))part=continuation+': '+part.replace(bullet,'');
+        else part=part.replace(bullet,'');
+        const listType=/^(навыки|освоенные навыки|способности|таланты)\s*[:=—-]\s*/i.exec(part);
+        continuation=listType?.[1]||'';
         if(!part||nil.test(part))continue;
-        if(uncertain.test(part)||/[\[\]]/.test(part)){review('Нужна проверка формулировки');continue;}
-        const abilities=/^(?:навыки|освоенные навыки|способности)\s*:\s*/i;
-        if(abilities.test(part)||/^(?:Освоенные навыки|Навыки|Способности)$/i.test(k)){
-            const kind=/^способности/i.test(part)||/^способности/i.test(k)?'ability':'skill';
-            const pieces=chunks(part.replace(abilities,''));
+        if(uncertain.test(part)||/[\[\]]/.test(part)){
+            if(/^ранг/i.test(k)&&/ранг|реальный|видимый/i.test(part))rank.skip=true;
+            review('Нужна проверка формулировки');continue;
+        }
+        const named=/^(тип силы|путь|школа)\s*[:=—-]\s*(.+)$/i.exec(part);
+        if(named){add({kind:'rank',[/школ/i.test(named[1])?'school':'path']:named[2]});continue;}
+        if(/^(?:свойства|уязвимости|сопротивления)\s*[:=—-]/i.test(part)){review('Дополнительные свойства проверь отдельно');continue;}
+        if(listType||/^(?:Освоенные навыки|Навыки|Способности)$/i.test(k)){
+            const kind=/^способности/i.test(continuation||k)?'ability':/^таланты/i.test(continuation)?'talent':'skill';
+            const pieces=chunks(listType?part.slice(listType[0].length):part);
             if(!pieces.length)review('Сложный список');
-            for(const item of pieces){
+            for(const raw of pieces){
+                const item=raw.replace(/^(?:[•*-]|\d+[.)])\s+/,'');
                 if(nil.test(item))continue;
+                if(kind==='talent'){
+                    const t=/^([^:()]{2,90}?)\s*(?:\(|[:—-])\s*([A-FS])\s*\)?$/i.exec(item);
+                    if(t)add({kind,name:t[1].trim(),grade:t[2]});
+                    else review('Не выделено название и класс таланта');
+                    continue;
+                }
                 const m=/^([^()[\]:\d|]{2,90}?)(?:\s*(?:[—-]\s*)?(?:ур\.?|уровень)\s*:?\s*(\d{1,2})(?:\s*\/\s*10)?(?:\s*\(?(\d{1,2})%\)?)?|\s*\((.{1,280})\))?$/i.exec(item);
                 if(!m||/^(?:нет |не |утрачен|потерян|забыт|бывш|передан)/i.test(item)){review('Проверь навык или способность');continue;}
                 add({kind,name:m[1].trim(),level:m[2],progress:m[3],note:m[4]});
@@ -52,18 +135,19 @@ function power(k,v,add,review){
         }
         const t=/талант\s*[:—-]?\s*([A-FS]|нет)(?=$|[\s,;.(|])(?:\s*\(([^)]+)\))?/i.exec(k==='Талант'?'талант '+part:part);
         if(t)add({kind:'talent',name:'Основной талант',grade:t[1],note:t[2]});
-        if(!/^ранг/i.test(k)){if(!t)review('Не указан точный тип');continue;}
-        if(/(?:^|\s)(?:не|был|будет|бывший|до|от)\s+ранг|ранг\s*\d+\s*[-–—]\s*\d/i.test(part)){review('Неоднозначный ранг');continue;}
-        const actual=part.split(/\s*[.;]\s*(?=видим)/i)[0];
-        const shown=part.match(/видим[^:|]{0,60}:\s*[^|.]*?(?:ранг\s*)?(\d{1,2})(?!\d)/i);
-        if(shown)rank.visible=shown[1];
-        const m=/^(?:(.{1,74}?),\s*)?(?:реальный\s*:\s*)?(?:ранг\s*[:—-]?\s*)?(\d{1,2}|вне рангов|абсолют)(?=$|[.,\s(|/])/i.exec(actual);
-        if(m){
-            if(/ранг\s*\d+.+ранг\s*\d+/i.test(actual)){review('Несколько рангов');rank.skip=true;continue;}
-            if(rank.real!=null&&!eq(rank.real,m[2])){review('Несколько рангов');rank.skip=true;}
-            rank.real=m[2];
-            if(m[1])rank.path=m[1];
-        }else if(!shown&&!t)review('Не удалось выделить ранг');
+        if(!/^ранг/i.test(k)&&!/^ранг\s*[:=—-]?\s*\d/i.test(part)){if(!t)review('Не указан точный тип');continue;}
+        const parsed=readRank(part);
+        if(!parsed){
+            if(!t||/ранг|реальный|видимый/i.test(part)){
+                review('Неоднозначный ранг. Проверь исходное поле целиком.');
+                rank.skip=true;
+            }
+            continue;
+        }
+        for(const [key,val] of Object.entries(parsed)){
+            if(rank[key]!=null&&!eq(rank[key],val)){review('Несколько рангов или путей');rank.skip=true;}
+            rank[key]=val;
+        }
     }
     if(!rank.skip&&Object.keys(rank).length>1)add(rank);
 }
@@ -89,7 +173,8 @@ function biology(k,v,add,review){
         return;
     }
     const input=/^Интимная физиология$/i.test(k)?v:k+': '+v;
-    for(const s of input.split(/(?<!\|)\|(?!\|)|\n/).map(clean)){
+    const head=/^(?:цикл|беременность|лактация|фертильность|игрушки|интимные предметы|био-свойства|изменения организма|особенности)\s*:/i;
+    for(const s of labelled(input,next=>head.test(next)).map(clean)){
         const m=/^(цикл|беременность|лактация|фертильность|игрушки|интимные предметы|био-свойства|изменения организма|особенности)\s*:\s*(.+)$/i.exec(s);
         if(!m){if(s)review('Свободное описание оставлено в карточке');continue;}
         const name=m[1].toLowerCase(),body=clean(m[2]);
@@ -114,7 +199,9 @@ function biology(k,v,add,review){
             }
             if(ok)add(item);else review('Проверь название, размещение и срок');
         }else if(/био-свойства|особенности|изменения организма/.test(name)){
-            add({kind:name==='изменения организма'?'change':'body',name:body});
+            for(const trait of labelled(body,()=>false,';')){
+                if(!nil.test(trait))add({kind:name==='изменения организма'?'change':'body',name:trait});
+            }
         }else review('Неоднозначный срок или состояние');
     }
 }
@@ -129,8 +216,9 @@ function planFields(st,e,out,ignored){
     const peers=new Map(),alias={'заряды':'Заряд','зарядов':'Заряд','прочитано':'Прочитано страниц','доз':'Дозы','приказ':'Текущий приказ','носит':'Ношение'};
     for(const [k,v] of Object.entries(e.a||{})){
         if(typeof v!=='string'||e.m?.[k]?.hidden||e.m?.[k]?.type==='number'||extraField(e,k))continue;
-        if(!/^(?:Описание и свойства|Описание|Состояние и статус|Владелец и место|Вид, происхождение и облик|Привязка и приказы|Целостность и здоровье|Состояние и место|Свойства|Параметры|Прогресс чтения|Статус)$/i.test(k))continue;
-        for(const part of v.replace(/\[[^\]]*\]/g,'?').split(/[\n;|]/)){
+        if(!/^(?:Описание и свойства|Описание|Состояние и статус|Владелец и место|Вид, происхождение и облик|Привязка и приказы|Целостность и здоровье|Состояние и место|Ранг, способности и свойства|Свойства|Параметры|Прогресс чтения|Статус)$/i.test(k))continue;
+        const header=next=>/^[а-яё ][а-яё -]{1,48}\s*[:=]/i.test(next);
+        for(const part of labelled(v.replace(/\[[^\]]*\]/g,'?'),header,'\n;|')){
             const m=/^\s*([а-яё ]{2,48})\s*[:=]\s*(.{1,260}?)\s*$/i.exec(part);
             if(!m)continue;
             const key=m[1].trim().toLowerCase(),field=extraField(e,alias[key]||key),value=clean(m[2]);
@@ -152,6 +240,20 @@ function planFields(st,e,out,ignored){
         }
     }
 }
+// До 26.2.2 импорт сохранял только маску составного ранга и названия Аспектов.
+// Проверяем старую отметку и саму неизменённую запись перед дополнением.
+function legacySignature(k,r){
+    if(r.kind==='ability'&&r.note&&r.source==='Аспекты Владыки')
+        return tag([k,{kind:r.kind,name:r.name,source:r.source}]);
+    if(r.kind==='rank'&&r.visible!=null&&r.real!=null)
+        return tag([k,{kind:r.kind,visible:r.visible}]);
+}
+function canSupplement(old,r){
+    if(old.end||old.until||old.updated||old.note)return false;
+    if(r.kind==='rank')return old.real==null&&old.visible===r.visible&&
+        (!old.path||old.path===r.path)&&!old.standing&&(!old.school||!r.school||r.school===old.school);
+    return r.kind==='ability'&&old.source===r.source&&old.name===r.name;
+}
 export function migrationPlan(st,only=''){
     const out=[],byKey=new Map(),ignored=[],names=new Set(),dups=new Set();
     for(const e of st.ents||[]){
@@ -170,7 +272,7 @@ export function migrationPlan(st,only=''){
             const v=clean(value);
             if(!fields.test(k)||!v||nil.test(v))continue;
             const review=reason=>{
-                if(!ignored.some(x=>x.who===e.n&&x.k===k))ignored.push({who:e.n,k,reason});
+                if(!ignored.some(x=>x.who===e.n&&x.k===k&&x.reason===reason))ignored.push({who:e.n,k,reason});
             };
             if(e.m?.[k]?.hidden||e.m?.[k]?.type==='number'){review('Поле скрыто или имеет числовую шкалу');continue;}
             if(isBioField(k)&&!adult(e)){review('Не подтверждён возраст 18+');continue;}
@@ -181,7 +283,22 @@ export function migrationPlan(st,only=''){
                 const mark=tag([k,value]);
                 if(e.hwSheet?.seen?.includes(mark))return;
                 const existing=findRow(st,e,r);
-                if(existing){
+                let supplement;
+                const previous=legacySignature(k,r);
+                if(previous&&e.hwSheet?.seen?.includes(previous)){
+                    if(!existing)return;
+                    const old=existing.r;
+                    if(old.import===k&&old.id&&existing.owner===e&&canSupplement(old,r)){
+                        supplement={...old};
+                    }
+                }
+                if(existing&&!supplement&&r.kind==='rank'&&existing.r.import&&existing.r.id&&
+                   (r.path||r.school)&&r.real==null&&r.visible==null&&
+                   (!r.school||!existing.r.school||r.school===existing.r.school)&&(!r.path||!existing.r.path||r.path===existing.r.path)&&
+                   (r.path&&!existing.r.path||r.school&&!existing.r.school)){
+                    supplement={...existing.r};
+                }
+                if(existing&&!supplement){
                     if(Object.entries(value).some(([a,v])=>v!==existing.r[a]))review('Есть действующая запись. Изменения не замещаются.');
                     return;
                 }
@@ -192,12 +309,16 @@ export function migrationPlan(st,only=''){
                     if(pair&&prior.r.count===r.count||!pair&&JSON.stringify(prior.r)===JSON.stringify(r)){
                         prior.marks.push([e.n,mark]);return;
                     }
-                    if(r.kind==='rank'&&Object.keys(r).every(a=>prior.r[a]==null||prior.r[a]===r[a])){
-                        Object.assign(prior.r,r);prior.marks.push([e.n,mark]);return;
+                    if(r.kind==='rank'&&Object.keys(r).every(a=>a==='at'||prior.r[a]==null||prior.r[a]===r[a])){
+                        Object.assign(prior.r,r,{at:prior.r.at});prior.marks.push([e.n,mark]);return;
                     }
                     prior.conflict=true;
                 }
                 const candidate={who:e.n,k,r,marks:[[e.n,mark]],key,conflict:!!prior};
+                if(supplement){
+                    candidate.before=supplement;
+                    candidate.r={...supplement,...r,at:supplement.at};
+                }
                 out.push(candidate);
                 if(!prior)byKey.set(key,candidate);
             };
@@ -232,7 +353,11 @@ export function importRows(st,plan,ids){
         }
         const e=person(st,x.who);
         if(!e||personal(x.r.kind)&&!adult(e))throw Error('Карточка изменилась.');
-        const added=saveRow(st,e,x.r,'','import');
+        if(x.before){
+            const current=findRow(st,e,x.r)?.r;
+            if(!current||JSON.stringify(current)!==JSON.stringify(x.before))throw Error('Запись изменилась. Открой перенос заново.');
+        }
+        const added=saveRow(st,e,x.r,x.before?.id||'','import');
         added.import=x.k;
         for(const [name,mark] of marks.get(x.key)){
             const owner=person(st,name);

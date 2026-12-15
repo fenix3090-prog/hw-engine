@@ -126,7 +126,7 @@ function fromLegacy(st,patch,narrative){
         const model={...e,a:{Возраст:e.a?.Возраст,'Описание и возраст':e.a?.['Описание и возраст'],'Описание и семья':e.a?.['Описание и семья'],...values}};
         const plan=migrationPlan({time:st.time,ents:[model,...st.ents.filter(x=>x!==e)]},e.n);
         for(const x of plan.out){
-            if(x.conflict||!x.r||!['skill','ability','preg','rank','talent'].includes(x.r.kind))continue;
+            if(x.conflict||x.before||!x.r||!['skill','ability','preg','rank','talent'].includes(x.r.kind))continue;
             for(const q of String(narrative).split(/(?<=[.!?])\s+|\n/).slice(-32)){
                 const cmd={...x.r,who:e.n,quote:q};
                 if(cmd.kind==='talent'&&!word(q).includes('талант '+word(cmd.grade)))continue;
@@ -184,7 +184,8 @@ export function ledgerHint(st,e,scene,cap=300){
         if(personal(r.kind)&&!adult(e))continue;
         const x=status(r,st.time);
         if(x.label==='До начала записи')continue;
-        const match=r.name&&hits(r.name,topics);
+        // «Аспект» есть во всех семи названиях. Само слово не выбирает их все.
+        const match=r.name&&hits(r.name.replace(/^Аспект\s+/i,''),topics);
         if(!x.active){
             if(candidates.some(o=>o!==r&&r.kind===o.kind&&eq(r.name,o.name)&&status(o,st.time).active))continue;
             if(match&&['skill','ability','talent','item','change'].includes(r.kind))
@@ -196,7 +197,8 @@ export function ledgerHint(st,e,scene,cap=300){
         if(!personal(r.kind)&&!match&&r.import&&r.kind!=='rank'&&r.level==null&&!r.until&&!r.limits)continue;
         if(personal(r.kind)&&!a&&!b&&r.kind!=='preg'&&!(r.kind==='item'&&r.effect)&&!match)continue;
         if(perPartner(r.kind)&&!a)continue;
-        const score=match?10:r.kind==='preg'?9:r.kind==='rank'?8:r.kind==='item'?6:4;
+        const checkRank=r.kind==='rank'&&/ранг|аур[ауые]|маскиров|кристалл/i.test(scene);
+        const score=checkRank?12:match?10:r.kind==='preg'?9:r.kind==='rank'?8:r.kind==='item'?6:4;
         const text=summaryLine(r,st.time,false)+(r.kind==='rank'&&r.visible!=null?' (окружающим только видимый ранг)':'')+
             (r.limits?' · '+r.limits:'')+(r.teacher?' · наставник '+r.teacher:'')+(r.note&&match?' · '+r.note:'');
         lines.push([score,text]);
@@ -235,9 +237,16 @@ export function liveText(st,e,k,value){
     if(/^ранг(?:, талант и навыки|, способности и свойства)?$/i.test(k)){
         const rank=last('rank'),talent=rows.find(r=>r.kind==='talent'&&r.name==='Основной талант'&&status(r,st.time).active);
         if(rank?.real!=null){
+            const split=value.search(/видимый[^:|\n]{0,60}:/i);
+            const mask=split>=0?value.slice(split):'';
+            if(split>=0)value=value.slice(0,split);
             if(/^ранг$/i.test(k)&&/^\d+$/.test(value.trim()))value=String(rank.real);
             value=value.replace(/(^|,\s*)(ранг\s*[:—-]?\s*)\d{1,2}(?!\d)/i,(_m,a,b)=>a+b+rank.real);
             value=value.replace(/(реальный\s*:\s*)(?:вне рангов\s*\/\s*абсолют|\d{1,2})(?!\d)/i,(_m,b)=>b+rank.real);
+            if(typeof rank.real==='number'){
+                value=value.replace(/(^|\s)(\d{1,2})(?=\s*(?:[-‐‑–—]?\s*(?:го|ого))?\s+ранга)/i,(_m,a)=>a+rank.real);
+            }
+            value+=mask;
         }
         if(rank?.visible!=null)value=value.replace(/(видим[^:|]{0,60}:\s*[^|.]*?ранг\s*)\d+/i,(_m,b)=>b+rank.visible);
         if(talent)value=value.replace(/(талант\s*[:—-]?\s*)(?:[A-FS]|нет)(?=[\s,.|()]|$)/i,(_m,a)=>a+talent.grade);

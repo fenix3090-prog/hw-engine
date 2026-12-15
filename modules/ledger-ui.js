@@ -32,7 +32,7 @@ export function ledgerEditor(st,e,kind,r={},grim=[],act='save'){
         if(['item','pair','body','change'].includes(k)||trainable(k))html+=input('name',labels[k]||'Название',r.name??(k==='talent'?'Основной талант':''));
         if(k==='rank'){
             const values=['',...Array.from({length:11},(_,i)=>i),'Абсолют'];
-            html+=options('real','Настоящий ранг',values,r.real)+options('visible','Видимый ранг',values,r.visible)+input('path','Путь или тип силы',r.path)+input('school','Школа',r.school);
+            html+=options('real','Настоящий ранг',values,r.real)+options('visible','Видимый ранг',values,r.visible)+options('standing','Особый статус сверх ранга',['','Абсолют'],r.standing)+input('path','Путь или тип силы',r.path)+input('school','Школа',r.school);
         }
         if(k==='talent')html+=options('grade','Класс таланта',['',...levels],r.grade);
         if(learnable(k))html+=number('level','Уровень · 0–10',r.level,0,10)+number('progress','Прогресс · 0–99',r.progress,0,99);
@@ -57,12 +57,13 @@ export function ledgerEditor(st,e,kind,r={},grim=[],act='save'){
 const buttonInCard=(act,label)=>'<button type="button" class="hl-btn" data-act="'+act+'">'+label+'</button>';
 export function cardLedger(st,e){
     if(!developed(e))return '';
-    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-import','Перенести из карточки'))+'</details>';
+    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details>';
     const n=rowsFor(st,e).filter(x=>status(x.r,st.time).active).length;
     return `<details class="hw-fold hw-ledger-short"><summary>Развитие и личная история${n?' · '+n:''}</summary>
         <div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-power">Силы и обучение</button>
         <button type="button" class="hl-btn" data-act="sheet-life">Личные данные</button>
-        <button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button></div>
+        <button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button>
+        <button type="button" class="hl-btn" data-act="sheet-ai">Перенести с ИИ · платно</button></div>
         <small>${n?'В реестре хранятся актуальные значения. Старые описания остаются в характеристиках.':'Добавь записи вручную или перенеси подписанные значения без вызова ИИ.'}</small></details>`;
 }
 function totalPairs(rows){
@@ -217,15 +218,17 @@ export function migrationMarkup(st,plan){
         grouped.get(x.who).push(x);
     }
     const conflicts=plan.out.filter(x=>x.conflict).length;
+    const supplements=plan.out.filter(x=>x.before).length;
     return title('Перенос характеристик','Игровое время · '+st.time+' · без запросов к ИИ')+
         bar(button('backup','Скачать копию чата JSONL'))+
-        '<p>Сохрани копию чата перед переносом. Исходные поля остаются. Дни и сроки считаются от указанного времени. Проверь их перед применением.</p>'+
+        '<p>Сохрани копию чата перед переносом. Исходные поля остаются. Для подробного разбора свободного текста открой «Память и токены» → «Перенести с ИИ». Дни и сроки считаются от указанного времени. Проверь их перед применением.</p>'+
+        (supplements?'<p>Дополнений к прежним записям · '+supplements+'. Сохранятся прежние даты и уже заполненные поля. Повторных карточек не будет.</p>':'')+
         (conflicts?'<p class="hl-alert">Спорные варианты выключены. Выбери только верный вариант или оставь все без отметок.</p>':'')+
         (plan.out.length?bar(button('all','Выбрать бесспорные')+button('none','Снять все')+'<b data-total aria-live="polite">Выбрано · '+(plan.out.length-conflicts)+'</b>'):'<p>Новых однозначных значений нет. Ничего сохранять не нужно.</p>')+
         Array.from(grouped,([name,items],idx)=>{
             const e=st.ents.find(x=>x.n===name);
             return `<details class="hl-box" ${idx===0?'open':''}><summary>${esc(name)} · ${items.length}</summary>${bar(button('one','Выбрать бесспорные')+button('clear','Снять в карточке'))}
-                ${items.map(x=>`<label class="hl-proposal"><input type="checkbox" data-row="${x.id}" ${x.conflict?'':'checked'}><span><small>${x.conflict?'Проверь · ':''}${esc(x.k)}</small>${esc(x.text)}</span></label>`).join('')}
+                ${items.map(x=>`<label class="hl-proposal"><input type="checkbox" data-row="${x.id}" ${x.conflict?'':'checked'}><span><small>${x.conflict?'Проверь · ':''}${x.before?'Дополнить запись · ':''}${esc(x.k)}</small>${esc(x.text)}</span></label>`).join('')}
                 <details><summary>Исходные значения</summary>${[...new Set(items.map(x=>x.k))].map(k=>`<p><b>${esc(k)}</b><br>${esc(e?.a?.[k])}</p>`).join('')}</details></details>`;
         }).join('')+
         (plan.ignored.length?`<details class="hl-box"><summary>Осталось в старых полях · ${plan.ignored.length}</summary>

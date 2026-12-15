@@ -107,8 +107,12 @@ export function validate(st,e,input){
     if(k==='rank'){
         if(present(input.real))r.real=keyRank(input.real);
         if(present(input.visible))r.visible=keyRank(input.visible);
+        if(present(input.standing)){
+            check(input.standing==='Абсолют','Проверь особый статус.');
+            if(r.real!=='Абсолют')r.standing=input.standing;
+        }
         for(const a of ['path','school'])if(present(input[a]))r[a]=text(input[a],90);
-        check(present(r.real)||present(r.visible)||r.path||r.school,'Укажи ранг или путь.');
+        check(present(r.real)||present(r.visible)||r.path||r.school||r.standing,'Укажи ранг или путь.');
     }
     if(k==='pair')r.count=num(input.count,0,999999,'Количество');
     if(k==='cycle'){
@@ -197,7 +201,7 @@ function history(e,time,msg){
     (s.log??=[]).push([time,msg]);
 }
 export function rowTitle(r){
-    if(r.kind==='rank')return [r.path,r.school,present(r.real)?'ранг '+r.real:'',present(r.visible)?'видимый '+r.visible:''].filter(Boolean).join(' · ');
+    if(r.kind==='rank')return [r.path,r.school,present(r.real)?'ранг '+r.real:'',r.standing&&'статус '+r.standing,present(r.visible)?'видимый '+r.visible:''].filter(Boolean).join(' · ');
     if(r.kind==='pair')return r.partner+' · '+r.name+' × '+r.count;
     if(r.kind==='relation')return r.partner+' · '+r.state;
     if(r.kind==='fertility')return r.value+'%';
@@ -241,7 +245,7 @@ export function saveRow(st,e,fields,id='',mode='manual'){
         else if(old.updated)r.updated=old.updated;
         if(old.import)r.import=old.import;
         r.id=id;
-        if(!eq(rowTitle(r),rowTitle(old))&&!personal(r.kind))
+        if(mode!=='import'&&!eq(rowTitle(r),rowTitle(old))&&!personal(r.kind))
             history(e,st.time,types[r.kind]+' · '+rowTitle(old)+' → '+rowTitle(r));
         s.rows[s.rows.indexOf(old)]=r;
     }else{

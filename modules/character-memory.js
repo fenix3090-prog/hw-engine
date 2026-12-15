@@ -1,3 +1,4 @@
+import {labelled} from './legacy-parts.js';
 import {hits,topic,fieldPassage} from './scene-recall.js';
 // Семантика дополнительных полей. Пустые блоки не заводятся.
 const sections={
@@ -94,7 +95,7 @@ export function splitSections(a,keys=Object.keys(a||{}),blocked=()=>false){
         let moved=false;
         for(const line of v.split('\n')){
             if(/[\[\]«»"“”]|\|\||\b\d\d:\d\d/.test(line)){keep.push(line);continue;}
-            const parts=line.split(/\s*(?:;|\s\|\s)\s*/);
+            const parts=labelled(line,next=>rules.some(([re])=>re.test(next)),';|');
             const remains=[];
             const targets=parts.map(piece=>{
                 const part=piece.trim();
