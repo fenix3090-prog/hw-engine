@@ -4673,6 +4673,7 @@ body.hw-on #hw-left > * {
 .hw-ml-btns .menu_button { margin: 0 !important; flex: 1 1 auto; justify-content: center; }
 
 .hw-studio-wrap {
+    left: 0; right: 0; top: 0; bottom: 0;
     display: none;
     position: fixed;
     inset: 0;
@@ -4688,6 +4689,7 @@ body.hw-on #hw-left > * {
 .hw-studio-wrap.open { display: flex; }
 .hw-studio {
     width: min(980px, 96vw);
+    height: min(760px, 90vh);
     height: min(760px, 90dvh);
     background: rgba(20, 18, 22, .98);
     border: 1px solid rgba(230, 185, 92, .45);
@@ -5662,3 +5664,71 @@ body.hw-on #hw-left > * {
 .hw-ledger-short .hl-bar b{flex:1 0 110px}
 .hw-ledger-short .hl-bar [data-step]{flex:0 0 46px;min-height:42px}
 .hw-ledger .hl-grid textarea,.hw-ed .hw-fold .hl-grid textarea{margin:0;width:100%;min-height:68px;resize:vertical}
+
+/* Keep text actions independent of SillyTavern's compact icon button width. */
+#hw-studio .hw-studio-pane button.menu_button,
+#hw_settings .hw-ml-btns button.menu_button,
+.hw-mem-review button.menu_button,
+.hw-doc-dlg button.menu_button {
+    box-sizing: border-box;
+    width: auto !important;
+    max-width: 100%;
+    height: auto !important;
+    max-height: none;
+    white-space: normal;
+    word-break: normal;
+    overflow-wrap: break-word;
+    line-height: 1.35;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+}
+#hw-studio .hw-narr-create {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 7px;
+}
+#hw-studio .hw-narr-create > * { min-width: 0; margin: 0; }
+#hw-studio .hw-narr-create > input { box-sizing: border-box; width: 100%; }
+#hw-studio #hw_new_narr {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    height: auto;
+    min-height: 42px;
+    padding: 9px 12px;
+    white-space: normal;
+    overflow-wrap: break-word;
+    word-break: normal;
+    text-align: center;
+    line-height: 1.35;
+    color: #ffe4a3;
+    background: #e6b95c1a;
+    border: 1px solid #e6b95c80;
+}
+#hw-studio #hw_new_narr:hover:not(:disabled) { background: #e6b95c33; }
+#hw-studio #hw_new_narr_status { display: block; overflow-wrap: anywhere; }
+#hw-studio #hw_new_narr_status:empty { display: none; }
+#hw-studio .hw-chat-tools {
+    display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,245px),1fr));
+    gap: 7px;
+    margin: 8px 0 12px;
+}
+#hw-studio .hw-chat-tools button.menu_button {
+    width: 100% !important;
+    margin: 0;
+    padding: 8px;
+    min-height: 42px;
+    gap: 7px;
+}
+#hw-studio .hw-studio-pane .flex-container { flex-wrap: wrap; }
+#hw-studio .hw-studio-pane .flex-container > button.menu_button { flex: 0 0 auto; }
+#hw-studio .hw-studio-pane .hw-ed-scnbar > button.menu_button { flex: 0 1 auto; }
+#hw-studio .hw-studio-title { min-width: 0; flex-wrap: wrap; }
+#hw-studio #hw_st_badge { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+#hw-studio .hw-studio-x { flex: 0 0 34px; }
+@media (max-width: 550px) {
+    #hw-studio .hw-studio-pane .hw-ed-scnbar > button.menu_button,
+    #hw-studio .hw-studio-pane .flex-container > button.menu_button { flex: 1 1 100%; }
+}

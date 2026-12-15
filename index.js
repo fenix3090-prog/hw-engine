@@ -32,7 +32,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.2.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.2.1 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -15463,7 +15463,7 @@ function tokenStatsDialog() {
             navigator.clipboard?.writeText(blocks[curKey] || '').then(() => toast('success', `Блок ${curKey} скопирован`));
         }
     });
-    c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
+    return c.callGenericPopup(root, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
 }
 
 async function worldSearchDialog() {
@@ -15828,7 +15828,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.2.0</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.2.1</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -19049,9 +19049,18 @@ function memoryPreview(st,onlyName){
     }
     return rows;
 }
+function backupOpenChat(c) {
+    if (!sameChat(c) || !c.chat?.length) {
+        toast('info', 'Открой нужный чат и повтори сохранение копии.');
+        return;
+    }
+    try { downloadChat(c); }
+    catch (e) { toast('error', 'Не удалось скачать копию чата. Проверь разрешение на скачивание и свободное место.'); }
+}
 function ledgerApi(){
     return {
         context:()=>({c:C(),st:findState().state,valid:watchWardrobe(C())}),
+        backup:backupOpenChat,
         grim:()=>Array.isArray(cfg().grimoire)?cfg().grimoire:GRIM_DEFAULTS,
         openGrim:name=>{
             const g=ensureGrimoire().find(item=>item.name===name);
@@ -19101,7 +19110,8 @@ async function memoryUpdateDialog(onlyName){
     const long=rows.filter(r=>r.long.length);
     root.innerHTML=`<h3>Память персонажей</h3>
         <p>Поиск в длинных полях уже работает. Здесь можно разнести подписанные записи в текущем состоянии игры. Запросов к ИИ нет. История и книги остаются на месте.</p>
-        <p>Сначала сохрани копию JSONL через /hw-doctor. Проверь изменения под именем. Сними отметку, если хочешь оставить карточку как есть.</p>
+        <button type="button" class="menu_button" data-hw-backup>Скачать копию чата JSONL</button>
+        <p>Перед применением сохрани копию чата. Проверь изменения под именем. Сними отметку, если хочешь оставить карточку как есть.</p>
         ${changes.length?`<div class="hw-selbar"><button type="button" class="menu_button" data-pick="yes">Выбрать все</button><button type="button" class="menu_button" data-pick="no">Снять все</button><span data-total aria-live="polite">Выбрано · ${changes.length}</span></div>`:'<p><b>Подписанных записей для переноса нет.</b> Ничего сохранять не нужно.</p>'}
         ${changes.map(r=>`<div class="hw-diff-card"><label class="checkbox_label"><input type="checkbox" checked data-person="${r.index}"> <b>${esc(r.name)}</b></label>
             <details><summary>Проверить поля · ${r.diff.length}</summary>${r.diff.map(k=>`<section><b>${esc(k)}</b>
@@ -19113,6 +19123,7 @@ async function memoryUpdateDialog(onlyName){
     const count=()=>{const t=root.querySelector('[data-total]');if(t)t.textContent='Выбрано · '+boxes().filter(b=>b.checked).length;};
     root.addEventListener('change',count);
     root.addEventListener('click',ev=>{
+        if(ev.target.closest('[data-hw-backup]')){backupOpenChat(c);return;}
         const pick=ev.target.closest('[data-pick]')?.dataset.pick;
         if(!pick)return;
         for(const box of boxes())box.checked=pick==='yes';
@@ -19130,7 +19141,7 @@ async function memoryUpdateDialog(onlyName){
         const match=current.find(m=>m.index===r.index&&m.name===r.name);
         return !match||JSON.stringify([r.diff,r.after])!==JSON.stringify([match.diff,match.after]);
     })){
-        toast('warning','За время просмотра изменилась игра. Открой /hw-memory-update ещё раз.');
+        toast('warning','За время просмотра изменилась игра. Открой «Память персонажей» ещё раз.');
         return;
     }
     pushUndoSnapshot(c.getCurrentChatId?.(),f.idx,f.state,c.chat[f.idx]?.extra?.hw_sugs,'Память персонажей');
@@ -23619,7 +23630,7 @@ function registerCommands() {
     add('hw-play','Игра и память',async()=>{if(guard())await openPlayHub();return '';});
     add('hw-zen', 'HW Engine: переключить режим чтения (Zen Mode)', async () => { if (guard()) toggleZenMode(); return ''; });
     add('hw-doctor', 'HW Engine: диагностика и авто-лечение карточек', async () => { if (guard()) await stateDoctorDialog(); return ''; });
-    add('hw-context','HW Engine · запас контекста и размеры последних запросов',async()=>{if(guard())tokenStatsDialog();return '';});
+    add('hw-context','HW Engine · запас контекста и размеры последних запросов',async()=>{if(guard())await tokenStatsDialog();return '';});
     add('hw-migrate','HW Engine · перенос характеристик в реестры без вызова ИИ',async()=>{if(guard())await openLedger();return '';});
     add('hw-memory-update','HW Engine · проверка и разделение личной памяти без ИИ', async()=>{if(guard())await memoryUpdateDialog();return '';});
     add('hw-rebuild', 'HW Engine · пересобрать выбранные карточки через техническую модель', async () => { if (guard()) await rebuildCardsDialog('all'); return ''; });
@@ -24014,6 +24025,7 @@ function syncSettingsUi() {
     for (const [sel, key, kind] of BINDS) { if (kind === 'b') $(sel).prop('checked', !!s[key]); else $(sel).val(s[key] ?? ''); }
     syncRoleUi();
     $('#hw_enabled_mini').prop('checked', !!s.enabled);
+    $('#hw_btn_migrate').toggle(S?.id === 'pravo-vladyki');
     const forced = C().chatMetadata?.hw_force;
     $('#hw_force').val(forced === undefined || forced === null ? 'auto' : (forced ? 'on' : 'off'));
     renderStudioProfilesPane();
@@ -24032,7 +24044,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.2.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.2.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24052,7 +24064,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.2.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.2.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -24085,10 +24097,10 @@ function buildDom() {
               <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_tech_test' title='Один короткий запрос без истории чата'>Проверить техмодель</button><small id='hw_tech_result' role='status' aria-live='polite'></small></div>
               <details class="hw-fold"><summary>Добавить рассказчика из пресета</summary>
                 <p>В SillyTavern выбери Chat Completion и поставщика. В AI Response Configuration импортируй один JSON и выбери его. Проверь модель в API Connections.</p>
-                <div>
+                <div class="hw-narr-create">
                   <label for="hw_new_narr_name">Новое имя для текущего подключения SillyTavern</label>
                   <input id="hw_new_narr_name" class="text_pole" type="text" maxlength="60" placeholder="Например, HW-DeepSeek" autocomplete="off">
-                  <button type="button" class="menu_button" id="hw_new_narr">Сохранить в списке рассказчиков</button>
+                  <button type="button" class="hw-narr-save" id="hw_new_narr">Сохранить в списке рассказчиков</button>
                   <small id="hw_new_narr_status" role="status" aria-live="polite"></small>
                 </div>
                 <p>Можно также создать профиль в API Connections → Connection Profiles → Create или командой <code>/profile-create HW-DeepSeek</code>. Затем обнови списки ниже. Слева в «МОДЕЛЬ» скрыт профиль, назначенный техническим.</p>
@@ -24154,9 +24166,15 @@ function buildDom() {
             </section>
 
             <section class='hw-studio-pane' data-stpane='memory'>
+              <h4>Текущий чат · без запросов к ИИ</h4>
+              <div class='hw-chat-tools'>
+                <button type='button' class='menu_button' id='hw_btn_backup_chat'><i class='fa-solid fa-download'></i> Скачать копию чата JSONL</button>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_migrate'><i class='fa-solid fa-file-import'></i> Перенести характеристики</button>
+                <button type='button' class='menu_button' id='hw_btn_memory_review'><i class='fa-solid fa-user-check'></i> Память персонажей</button>
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_tokinsp' title='Инспектор промпта и запас контекста'><i class='fa-solid fa-gauge-high'></i> Контекст API</button>
+              </div>
               <div id='hw_tok_stat' class='hw-tok-stat' style='margin-bottom:10px'></div>
               <div class='hw-ed-scnbar'>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_tokinsp'><i class='fa-solid fa-gauge-high'></i> Инспектор промпта</button>
                 <button type='button' class='menu_button' id='hw_btn_memory'><i class='fa-solid fa-book-open'></i> Хроника</button>
                 <button type='button' class='menu_button' id='hw_btn_volume'><i class='fa-solid fa-box-open'></i> том / Оптимизация чата</button>
               </div>
@@ -24409,7 +24427,20 @@ function buildDom() {
     $('#hw_btn_scnjson').on('click', () => { closeStudioModal(); scenarioJson(); });
     $('#hw_btn_scnpresets').on('click', () => { closeStudioModal(); scenarioPresetsDialog(); });
     $('#hw_btn_scnreset').on('click', resetScn);
-    $('#hw_btn_tokinsp').on('click', () => { closeStudioModal(); tokenStatsDialog(); });
+    // Direct UI paths deliberately do not execute slash commands or change the chat input.
+    $('#hw_btn_backup_chat').on('click', () => backupOpenChat(C()));
+    const showChatTool = async open => {
+        if (!isActive()) { toast('info', 'Сначала открой активную игру HW Engine.'); return; }
+        if (generating || updating) {
+            toast('info', generating ? 'Дождись ответа рассказчика.' : 'Идёт обновление карточек. Дождись его завершения.');
+            return;
+        }
+        closeStudioModal();
+        await open();
+    };
+    $('#hw_btn_migrate').on('click', () => showChatTool(openLedger));
+    $('#hw_btn_memory_review').on('click', () => showChatTool(memoryUpdateDialog));
+    $('#hw_btn_tokinsp').on('click', () => { closeStudioModal(); return tokenStatsDialog(); });
     $('#hw_btn_doctor').on('click', () => { closeStudioModal(); stateDoctorDialog(); });
     $('#hw_btn_rebuild').on('click', () => { closeStudioModal(); rebuildCardsDialog('all'); });
     $('#hw_btn_mbfix_mem').on('click', () => { closeStudioModal(); memoryBooksRepairDialog(); });
@@ -25058,7 +25089,8 @@ function bindEvents() {
     const on = (name, fn) => { const key=eventTypes?.[name] ?? event_types?.[name]; if (key) eventSource.on(key, fn); };
     on('WORLDINFO_UPDATED',()=>{_mbPromptCache.at=0;});
     on('WORLDINFO_SETTINGS_UPDATED',()=>{_mbPromptCache.at=0;});
-    on('CHAT_CHANGED', () => { openedSections.clear(); techUsage.length=0; budgetStory=budgetTech=budgetPacket=null; cancelVoiceInput(); cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
+    let storyStarted = false;
+    on('CHAT_CHANGED', () => { storyStarted = false; openedSections.clear(); techUsage.length=0; budgetStory=budgetTech=budgetPacket=null; cancelVoiceInput(); cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
         for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p && _s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     on('CHAT_COMPLETION_SETTINGS_READY', data => {
@@ -25118,34 +25150,43 @@ function bindEvents() {
     on('MESSAGE_UPDATED', afterEdit);
     on('MORE_MESSAGES_LOADED', refreshSoon);
     on('CONNECTION_PROFILE_LOADED', refreshSoon);
-    on('GENERATION_STARTED', (type, _opts, dryRun) => {
+    // SillyTavern emits STARTED even for /commands, before dispatching them.
+    // A handled command can return without any matching ENDED event.
+    const afterCommands = eventTypes?.GENERATION_AFTER_COMMANDS ?? event_types?.GENERATION_AFTER_COMMANDS;
+    on(afterCommands ? 'GENERATION_AFTER_COMMANDS' : 'GENERATION_STARTED', (type, _opts, dryRun) => {
         if (dryRun || type === 'quiet') return;
+        if (!afterCommands && type !== 'swipe' && type !== 'regenerate') {
+            const input = document.getElementById('send_textarea')?.value || '';
+            if (input.trimStart().startsWith('/')) return;
+        }
+        storyStarted = true;
         cancelVoiceInput();
         generating = true;
         renderLeftOnly();
         renderOptions();
     });
     const afterGenDone = () => {
-        const wasStoryGen = generating;
+        // CHARACTER_MESSAGE_RENDERED may already have turned off the HUD.
+        // An unrelated end event must not consume the next turn's instructions.
+        if (!storyStarted) return;
+        storyStarted = false;
         generating = false;
         hwPendingCut = null;
         pendingNoMeta = null;
-        if (wasStoryGen) {
-            if (!directorNote.pin && directorNote.text) {
-                directorNote.text = '';
-                try { C().setExtensionPrompt('hw_director', '', 1, 0); } catch (_) {}
-            }
-            const ob = C().chatMetadata?.hw_ooc_brief;
-            if (ob && ob.text && !ob.pin) {
-                ob.text = '';
-                ob.updatedAt = '';
-                scheduleSaveMetadata(C);
-                try { C().setExtensionPrompt('hw_ooc_brief', '', 1, 0); } catch (_) {}
-            }
-            if (pendingFateRoll) {
-                pendingFateRoll = null;
-                try { C().setExtensionPrompt('hw_fate', '', 1, 0); } catch (_) {}
-            }
+        if (!directorNote.pin && directorNote.text) {
+            directorNote.text = '';
+            try { C().setExtensionPrompt('hw_director', '', 1, 0); } catch (_) {}
+        }
+        const ob = C().chatMetadata?.hw_ooc_brief;
+        if (ob && ob.text && !ob.pin) {
+            ob.text = '';
+            ob.updatedAt = '';
+            scheduleSaveMetadata(C);
+            try { C().setExtensionPrompt('hw_ooc_brief', '', 1, 0); } catch (_) {}
+        }
+        if (pendingFateRoll) {
+            pendingFateRoll = null;
+            try { C().setExtensionPrompt('hw_fate', '', 1, 0); } catch (_) {}
         }
         try { C().setExtensionPrompt('hw_nometa', '', 1, 0); } catch (_) {}
         _promptStatsCache.st = null;
@@ -25181,6 +25222,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.2.0 готов:', S.title);
+        console.log('[HW] HW Engine v26.2.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
