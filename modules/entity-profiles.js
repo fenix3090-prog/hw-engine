@@ -154,7 +154,7 @@ export function profilePanel(st,e,category){
     const related=effectLinks(st,e).map(([it,actor,msg,priv])=>'<p>'+esc(e===it?actor.n:it.n)+' · '+esc(msg)+(priv?' · запись персонажа':'')+'</p>').join('');
     return '<details class="hw-fold hw-ledger-short"><summary>'+esc(id==='npc'?'Память и характеристики':'Свойства · '+profileTitle(id))+'</summary>'+buttons.join('')+carry+related+
         '<div class="hl-bar"><button type="button" class="hl-btn" data-act="profile-edit">Настроить поля</button><button type="button" class="hl-btn" data-act="profile-wear">Передать или надеть</button>'+
-        (e.g===items?'<button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button>':'')+'</div></details>';
+        (e.g===items?'<button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button><button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button>':'')+'</div></details>';
 }
 export async function profileEditor(api,name,category){
     const {c,st,valid}=api.context(),e=st.ents.find(x=>x.n===name);
@@ -168,7 +168,7 @@ export async function profileEditor(api,name,category){
     const sel=root.querySelector('select'),grid=root.querySelector('.hl-grid');
     function paint(){
         for(const el of grid.querySelectorAll('textarea'))cache.set(el.dataset.k,el.value);
-        grid.innerHTML=overlay(sel.value).filter(a=>!e.m?.[a.name]?.hidden&&e.m?.[a.name]?.type!=='number').map(({name:k,rule})=>
+        grid.innerHTML=overlay(sel.value).filter(a=>!api.blocked?.(e,a.name)&&!e.m?.[a.name]?.hidden&&e.m?.[a.name]?.type!=='number').map(({name:k,rule})=>
             '<label>'+esc(k)+'<textarea rows="2" class="text_pole" data-k="'+esc(k)+'" placeholder="'+esc(rule)+'">'+esc(cache.get(k)??e.a?.[k]??'')+'</textarea></label>').join('');
     }
     sel.addEventListener('change',paint);paint();

@@ -16,9 +16,9 @@ const bar=html=>`<div class="hl-bar">${html}</div>`;
 function persons(st,e,privateOnly){
     return st.ents.filter(x=>x.n!==e.n&&developed(x)&&(!privateOnly||adult(x))).map(x=>x.n);
 }
-export function ledgerEditor(st,e,kind,r={},grim=[],act='save'){
+export function ledgerEditor(st,e,kind,r={},grim=[],act='save',inline=false){
     const k=kind;
-    let html=title(types[k],e.n+' · '+st.time);
+    let html=inline?'':title(types[k],e.n+' · '+st.time);
     const transfer=['copy','give','take'].includes(act);
     if(transfer){
         html+=`<p>${esc(r.name)} · ${act==='copy'?'оригинал останется':'у источника запись перестанет действовать'}</p>`;
@@ -51,18 +51,20 @@ export function ledgerEditor(st,e,kind,r={},grim=[],act='save'){
         if(timed(k))html+=input('until','Окончание · оставь пустым для бессрочного',r.until,'placeholder="ГГГГ-ММ-ДД ЧЧ:ММ"');
         html+=input('source','Источник',r.source)+`<label>Заметка<textarea class="text_pole" rows="2" data-value="note">${esc(r.note)}</textarea></label>`;
     }
+    if(inline)return html;
     const ok=({train:'Начислить',finish:'Завершить',delete:'Удалить',take:'Изъять',copy:'Скопировать',give:'Передать'})[act]||'Сохранить';
     return html+bar(button('ok',ok,'',act==='delete'?'hl-danger':'hl-primary')+button('back','Назад без изменений'));
 }
 const buttonInCard=(act,label)=>'<button type="button" class="hl-btn" data-act="'+act+'">'+label+'</button>';
 export function cardLedger(st,e){
     if(!developed(e))return '';
-    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details>';
+    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-manual','Редактор характеристик')+buttonInCard('sheet-cleanup','Удалить старые поля')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details>';
     const n=rowsFor(st,e).filter(x=>status(x.r,st.time).active).length;
     return `<details class="hw-fold hw-ledger-short"><summary>Развитие и личная история${n?' · '+n:''}</summary>
         <div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-power">Силы и обучение</button>
         <button type="button" class="hl-btn" data-act="sheet-life">Личные данные</button>
         <button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button>
+        <button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button>
         <button type="button" class="hl-btn" data-act="sheet-ai">Перенести с ИИ · платно</button></div>
         <small>${n?'В реестре хранятся актуальные значения. Старые описания остаются в характеристиках.':'Добавь записи вручную или перенеси подписанные значения без вызова ИИ.'}</small></details>`;
 }

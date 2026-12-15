@@ -103,6 +103,8 @@ export function protectedValue(partial,ent,field,value){
         return before+to+previous.slice(pos+from.length);
     }
     if(typeof value==='string'&&value.startsWith(previous))return value.includes(marker)?previous:value;
+    // A clipped outfit is not enough context to replace it or append a new scene.
+    if(limited&&key(field)==='экипировка'&&typeof value==='string')return previous;
     const add=typeof value==='string'?value:value?.append;
     const parts=[add].flat().filter(t=>typeof t==='string'&&t.trim()&&!t.includes(marker)&&!previous.includes(t.trim()));
     return parts.length?{append:parts}:previous;

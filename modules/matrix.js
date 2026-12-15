@@ -21,7 +21,7 @@ export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf,
         const fwLow = firstWord(ch.n).toLowerCase();
         const loc = getCharLocationInfo(st, ch);
         const rel = pickAttr(ch, [/родств|отношен/i, /довери|симпат|лояльн/i, /характер|мировоззр/i]);
-        const know = pickAttr(ch, [/информирован/i, /знан|тайн/i, /сознан|план/i]);
+        const know = pickAttr(ch, [/информирован/i, /^личные наблюдения$/i, /^со слов$/i, /^подозрения$/i, /знан|тайн/i, /сознан|план/i]);
         const infl = pickAttr(ch, [/установк|внушен/i, /эффект|чар/i]);
         const charFx = activeFx
             .filter(fx => firstWord(fx.target).toLowerCase() === fwLow)

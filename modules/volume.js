@@ -9,7 +9,7 @@ import { esc, clone } from './utils.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 const SKIP_EXT_META_KEYS = new Set([
-    'hw_story','hw_play','hw_volume','main_chat','stmembooks','stmemorybooks','memory_books','chat_id', 'integrity', 'tainted', 'timedWorldInfo',
+    'hw_manual_archive','hw_retired_templates','hw_story','hw_play','hw_volume','main_chat','stmembooks','stmemorybooks','memory_books','chat_id', 'integrity', 'tainted', 'timedWorldInfo',
     'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache',
     'hw_bgs', 'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
     'note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role',
@@ -42,8 +42,18 @@ function rosterDigest(st){
 function compareRoster(st,expected){
     if(expected&&expected!==rosterDigest(st))throw Error('При переносе изменились реестры персонажей. Том не загружен.');
 }
+async function verifyTransferFields(md,st){
+    const archived=md.hw_manual_archive;
+    const rows=typeof archived==='string'?await decompressJsonObj(archived):archived;
+    const error=()=>{throw Error('Не удалось проверить архив удалённых характеристик. Проверь исходный том.');};
+    if(archived!=null&&(!Array.isArray(rows)||!rows.every(x=>x&&typeof x.who==='string'&&typeof x.k==='string'&&typeof x.value==='string')))error();
+    if(md.hw_retired_templates!=null&&(!Array.isArray(md.hw_retired_templates)||!md.hw_retired_templates.every(x=>x&&typeof x.key==='string'&&typeof x.k==='string')))error();
+    const removed=new Map((rows||[]).filter(x=>x.id).map(x=>[x.id,x.k]));
+    for(const e of st.ents||[])for(const field of e.hwRetired||[])if(removed.get(field.id)!==field.k)error();
+}
 export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsync, stripNarr, sub }) {
     const md = ctx?.chatMetadata || {};
+    await verifyTransferFields(md,st);
     const arcRaw = await hydrateArchiveAsync(md);
     const arc = detachArchiveForTransfer(arcRaw.filter(x=>activeArchiveEntry(x,ctx.chat,st)));
     const arcGz = arc.length ? await compressJsonObj(arc) : null;
@@ -117,6 +127,8 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
         loc: String(st?.loc || ''),
         hw: {
             hw_volume:vol+1,
+            hw_manual_archive:clone(md.hw_manual_archive),
+            hw_retired_templates:clone(md.hw_retired_templates),
             placeEffects:places,sheetsHash,
             hw_play:play,
             hw_story_gz:historyGz||undefined,hw_story:historyGz?undefined:history,
@@ -161,6 +173,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     const st = pkg.hw.gzState ? await decompressJsonObj(pkg.hw.gzState) : clone(pkg.hw.state);
     if (!st || !Array.isArray(st.ents)) throw new Error('В файле тома повреждено состояние мира');
 
+    await verifyTransferFields(pkg.hw,st);
     const places=pkg.hw.placeEffects;
     verifyPlaces(st,places);
     verifySheets(st);compareRoster(st,pkg.hw.sheetsHash);
@@ -189,6 +202,10 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     const md = ctx.chatMetadata = ctx.chatMetadata || {};
     md.hw_story=story||{version:1,nodes:{}};
     md.hw_volume=volume;
+    for(const k of ['hw_manual_archive','hw_retired_templates']){
+        if(pkg.hw[k]!==undefined)md[k]=clone(pkg.hw[k]);
+        else delete md[k];
+    }
     if(pkg.hw.hw_play)md.hw_play=clone(pkg.hw.hw_play);
     md.hw_init = st;
     if (pkg.hw.hw_img) md.hw_img = clone(pkg.hw.hw_img);

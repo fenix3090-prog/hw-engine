@@ -1,4 +1,5 @@
 import {sources,makeBatches,readLines,reviewFacts,applyFacts} from './migrate-ai.js';
+import {autoSources,incomplete} from './transfer-fields.js';
 import {esc} from './utils.js';
 
 const accepted=x=>x===true||x===1;
@@ -24,7 +25,9 @@ function byCard(records){
     return map;
 }
 export async function chooseSources(c,records,profile,limits,backup,only){
-    const root=main('Перенести с ИИ','Технический профиль · '+profile);
+    const empty=!!records[0]?.targets;
+    const root=main(empty?'Заполнить пустые поля с ИИ':'Перенести с ИИ','Технический профиль · '+profile);
+    if(empty)root.innerHTML+='<p>Только пустые поля памяти и профиля. Основание ищем по смыслу во всех выбранных описаниях той же карточки. Силы и личные реестры доступны в обычном переносе.</p>';
     root.innerHTML+='<p>Выбери карточки или отдельные поля. Разбор платный. Модели передаются имена, названия и выбранный текст, а также инструкция. История чата и книги не отправляются. Длинные тексты делятся на части.</p>'+
         '<div class="hl-bar">'+btn('backup','Скачать копию чата JSONL')+btn('all','Выбрать все обычные поля')+btn('clear','Снять всё')+'</div>'+
         '<details class="hl-box"><summary>Инструкция для ИИ и мои уточнения</summary><p>Разобрать каждый фрагмент до конца, выделить все самостоятельные факты, сверить каждое предложение с цитатой. Отделить знания от услышанного и подозрений, видимый ранг от настоящего. Запрещены домыслы и удаление данных.</p>'+
@@ -32,6 +35,7 @@ export async function chooseSources(c,records,profile,limits,backup,only){
         '<p>Сейчас видны текстовые поля. Служебные шкалы, скрытые разделы и ярлыки исключены. Личные поля с отметкой «18+» выбираются отдельно. Проверь текст перед отправкой.</p>'+
         '<div class="hma-total" data-total aria-live="polite"></div>'+
         [...byCard(records)].map(([name,items])=>'<details class="hl-box" '+(only?'open':'')+'><summary>'+esc(name)+' · '+items.length+'</summary>'+
+            (empty?'<small>Куда можно добавить · '+esc(items[0].targets.join(' · '))+'</small>':'')+
             '<div class="hl-bar">'+btn('one','Обычные поля карточки')+btn('none','Снять в карточке')+'</div>'+
             items.map(x=>'<div class="hma-field"><label class="hl-proposal"><input type="checkbox" data-src="'+x.id+'" '+(only&&!x.sensitive?'checked':'')+'><span>'+esc(x.k)+(x.sensitive?' · 18+':'')+'<small>'+x.text.length+' симв.</small></span></label>'+
                 '<details><summary>Посмотреть текст</summary><p>'+esc(x.text)+'</p></details></div>').join('')+'</details>').join('');
@@ -148,19 +152,20 @@ async function chooseChanges(c,plan,selected,result,total){
     count();
     if(accepted(await popup(c,root,plan.out.length?'Перенести выбранное':'Закрыть',!plan.out.length)))return picked(root,'fact');
 }
-export async function aiDialog(api,only=''){
+export async function aiDialog(api,only='',empty=false){
     const {st,c,valid}=api.context();
     const profile=api.profile();
     if(!profile?.id)throw Error('Выбери технический профиль в «Модели и отыгрыш». Рассказчик не вызван.');
     const check=()=>valid()&&api.profile()?.id===profile.id;
     if(!check())throw stopped();
-    const records=sources(st,only,api.locked);
-    if(!records.length)throw Error('В текущем выборе нет подходящих текстовых полей.');
+    const read=state=>empty?autoSources(state,api,only):sources(state,only,api.locked);
+    const records=read(st);
+    if(!records.length)throw Error(empty?'Нет доступных источников или пустых полей этого типа.':'В текущем выборе нет подходящих текстовых полей.');
     const selected=await chooseSources(c,records,profile.name,profile.limits,api.backup,only);
     if(!selected)return;
     const {jobs,selected:fields}=selected;
     const snapshot=JSON.stringify(records);
-    const current=()=>check()&&JSON.stringify(sources(api.context().st,only,api.locked))===snapshot;
+    const current=()=>check()&&JSON.stringify(read(api.context().st))===snapshot;
     if(!current())throw stopped();
     const stop=new AbortController(),box=document.createElement('div');
     box.className='hw-ma-progress';
@@ -173,7 +178,7 @@ export async function aiDialog(api,only=''){
             const text=box.querySelector('span');if(text)text.textContent='Разбор с ИИ · '+i+' из '+n;
         });
     }finally{box.remove();}
-    const plan=reviewFacts(st,fields,result.responses,api.locked);
+    const plan=reviewFacts(st,fields,result.responses,api.locked,incomplete);
     const selectedIds=await chooseChanges(c,plan,fields,result,jobs.length);
     if(!selectedIds?.size)return;
     if(!current())throw stopped();
