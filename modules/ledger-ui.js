@@ -218,7 +218,8 @@ export function migrationMarkup(st,plan){
     }
     const conflicts=plan.out.filter(x=>x.conflict).length;
     return title('Перенос характеристик','Игровое время · '+st.time+' · без запросов к ИИ')+
-        '<p>Сначала скачай копию JSONL через /hw-doctor. Исходные поля остаются. Дни и сроки считаются от указанного времени. Проверь их перед применением.</p>'+
+        bar(button('backup','Скачать копию чата JSONL'))+
+        '<p>Сохрани копию чата перед переносом. Исходные поля остаются. Дни и сроки считаются от указанного времени. Проверь их перед применением.</p>'+
         (conflicts?'<p class="hl-alert">Спорные варианты выключены. Выбери только верный вариант или оставь все без отметок.</p>':'')+
         (plan.out.length?bar(button('all','Выбрать бесспорные')+button('none','Снять все')+'<b data-total aria-live="polite">Выбрано · '+(plan.out.length-conflicts)+'</b>'):'<p>Новых однозначных значений нет. Ничего сохранять не нужно.</p>')+
         Array.from(grouped,([name,items],idx)=>{
@@ -251,6 +252,7 @@ export async function migrateDialog(api,only=''){
         const b=ev.target.closest('[data-led]');
         if(!b)return;
         const a=b.dataset.led,local=['one','clear'].includes(a);
+        if(a==='backup'){api.backup(c);return;}
         for(const box of boxes())if(!local||b.closest('details').contains(box))
             box.checked=['all','one'].includes(a)&&!plan.out[box.dataset.row].conflict;
         count();
