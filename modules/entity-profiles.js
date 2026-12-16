@@ -7,8 +7,8 @@ import {esc} from './utils.js';
 export const pets='Спутники и творения', items='Предметы';
 const split=s=>s.split('|');
 const power=split('Ранг|Тип силы|Школа|Талант|Навыки|Способности');
-const creature=split('Вид|Происхождение|Особые приметы|Характер|Связь с хозяином|Текущий приказ|Здоровье|Травмы|Запас сил');
-const thing=split('Материал|Происхождение|Количество|Износ|Ношение|Влияние на носителя');
+const creature=split('Особенности существа|Вид|Происхождение|Особые приметы|Характер|Связь с хозяином|Текущий приказ|Здоровье|Травмы|Запас сил');
+const thing=split('Состояние вещи|Материал|Происхождение|Количество|Износ|Ношение|Влияние на носителя');
 const profiles={
     npc:['Персонаж', [...power,...memoryFields]],
     pet:['Питомец',split('Хозяин|Привычки|Знает команды|Доверие|Потребности')],
@@ -59,7 +59,7 @@ export function profile(e,category){
 export const profileTitle=id=>profiles[id]?.[0]||'';
 export function overlay(id){
     if(!Object.hasOwn(profiles,id))return [];
-    const base=petIds.includes(id)?[...creature,...power]:id==='npc'?[]:id==='document'?['Происхождение','Количество']:thing;
+    const base=petIds.includes(id)?[...creature,...power]:id==='npc'?[]:id==='document'?['Происхождение','Количество','Состояние вещи']:thing;
     return [...new Set([...base,...profiles[id][1]])].map(name=>({name,value:'',type:'text',group:profiles[id][0],rule:hint(name),hwOptional:true}));
 }
 const byGroup=new Map();
@@ -154,7 +154,7 @@ export function profilePanel(st,e,category){
     const related=effectLinks(st,e).map(([it,actor,msg,priv])=>'<p>'+esc(e===it?actor.n:it.n)+' · '+esc(msg)+(priv?' · запись персонажа':'')+'</p>').join('');
     return '<details class="hw-fold hw-ledger-short"><summary>'+esc(id==='npc'?'Память и характеристики':'Свойства · '+profileTitle(id))+'</summary>'+buttons.join('')+carry+related+
         '<div class="hl-bar"><button type="button" class="hl-btn" data-act="profile-edit">Настроить поля</button><button type="button" class="hl-btn" data-act="profile-wear">Передать или надеть</button>'+
-        (e.g===items?'<button type="button" class="hl-btn" data-act="sheet-auto">Автопереход</button></div><details><summary>Проверка и восстановление</summary><div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button><button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button></div></details>':'</div>')+'</details>';
+        (e.g===items?'<button type="button" class="hl-btn" data-act="sheet-full">Полный переход с ИИ</button></div><details><summary>Проверка и восстановление</summary><div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button><button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button></div></details>':'</div>')+'</details>';
 }
 export async function profileEditor(api,name,category){
     const {c,st,valid}=api.context(),e=st.ents.find(x=>x.n===name);

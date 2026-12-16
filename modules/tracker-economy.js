@@ -1,3 +1,4 @@
+import {lifeField} from './personal-data.js';
 import {fieldPassage,topic} from './scene-recall.js';
 import {estimateTokens,esc} from './utils.js';
 import {hashArchiveText} from './archive-v3.js';
@@ -48,7 +49,7 @@ export function cardPlan(requested,tight,scene,smart=false){
                 !/\[[^\]]+[:|]/.test(v)&&(
                 a.name==='Таланты и способности'&&hashArchiveText(String(v))==='1cyprb1_imf9hf'?
                     !/маги|эфир|заклин|рун[ауеы]|чар[аы]|аспект|знан|талант|сверх|похищ|краж|матери|физиолог|способнос|исцеле|плот[иь]|тело|близост|измен/i.test(query):
-                /интимная физиология|сексуальный опыт|ориентация и фетиши/i.test(a.name)?
+                lifeField(a.name)||/интимная физиология|сексуальный опыт|ориентация и фетиши/i.test(a.name)?
                     !/близост|интим|физиолог|телес|обнаж|секс|влечен|поцел|страст|рожат|беремен|зачат|цикл|менстру/i.test(query):
                 /внешность и параметры|описание и возраст|описание и семья/i.test(a.name)?
                     !/внешн|взгля|смотр|глаз|волос|рост|лицо|лет|семь|возраст|оде[жт]|облик|красив|измен|узна/i.test(query):

@@ -1,9 +1,13 @@
+import {lifeSections,lifeOverlay,lifeField,formerLife} from './personal-data.js';
 import {memoryFields,memoryGroup,isPerson} from './character-memory.js';
 import {items,overlay,profile,fieldOK} from './entity-profiles.js';
 import {developed,adult,types,personal} from './person-ledger.js';
 import {sources} from './migrate-ai.js';
 
 const samples={
+    ...lifeSections,
+    'Знания и источники':'Что известно, откуда и с какой уверенностью · цену назвал приказчик.',
+    'Свойства и ограничения сил':'Условие и предел применения · свет действует только на воде.',
     'Изученная материя':'Изученные материалы и условия воспроизведения · глина, лён.',
     'Скопированные навыки':'Какие навыки получены, от кого и как · чтение карт у проводника.',
     'Мысли и мотивы':'Внутренние причины и сомнения · беспокоится за сестру и скрывает это.',
@@ -47,6 +51,7 @@ const samples={
     relation:'К кому относится запись, текущее состояние и источник.'
 };
 const examples={
+    'Состояние вещи':'Исправна, футляр поцарапан','Особенности существа':'Слышит зов только вблизи',
     'Ранг':'4','Тип силы':'Маг тела','Школа':'Школа воды','Талант':'B','Навыки':'Чтение карт ур. 2 (30%)','Способности':'Свет ур. 1',
     'Вид':'Лисица','Происхождение':'Из северного леса','Характер':'Осторожен с чужими','Связь с хозяином':'Узнаёт по голосу',
     'Текущий приказ':'Ждать во дворе до заката','Здоровье':'8/10','Запас сил':'3/5','Хозяин':'Роза','Знает команды':'Рядом, ждать',
@@ -77,11 +82,12 @@ export function fields(e,api){
     function add(x){
         const k=x.name;
         if(!safeKey(k))return;
-        if(x.type==='number'||x.hidden||block(k)||!adult(e)&&privateName.test(k)||e.a[k]!=null&&typeof e.a[k]!=='string')disabled.add(clean(k));
+        if(x.type==='number'||x.hidden||block(k)||!adult(e)&&(privateName.test(k)||lifeField(k)||formerLife.test(k))||e.a[k]!=null&&typeof e.a[k]!=='string')disabled.add(clean(k));
         const old=all.get(k);
         all.set(k,{...old,...x,rule:x.rule||old?.rule||''});
     }
     for(const x of overlay(profile(e,api.category)))add(x);
+    if(isHuman&&adult(e))for(const x of lifeOverlay())add(x);
     if(isHuman)for(const name of memoryFields)add({name,group:memoryGroup(name)});
     for(const x of api.schema(e))add(x);
     for(const name of new Set([...Object.keys(e.m||{}),...Object.keys(e.a)]))add({...e.m?.[name],name});

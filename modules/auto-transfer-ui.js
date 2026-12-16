@@ -1,3 +1,5 @@
+import {reviewFull} from './full-review.js';
+import {summaryLine} from './person-ledger.js';
 import {esc} from './utils.js';
 import {compressJsonObj} from './compression.js';
 import {readArchive,stale} from './transfer-draft.js';
@@ -9,7 +11,7 @@ function entries(title,lines,key){
     return '<details class="hl-box"><summary>'+title+' · '+lines.length+'</summary><div data-report="'+key+'">'+lines.slice(0,40).join('')+'</div>'+
         (lines.length>40?'<button class="hl-btn" type="button" data-more="'+key+'">Показать ещё</button>':'')+'</details>';
 }
-export function summary(plan,only){
+export function summary(plan,only,full=false,time=''){
     const list=plan.reports.map(x=>'<div class="hm-entry"><b>'+esc(x.who)+'</b> · '+esc(x.k)+'<small>'+
         esc(x.targets.join(', ')||'Пустая строка')+' · '+(x.removed?'исходник в архив':'исходник остаётся')+'</small></div>');
     const skipped=plan.skipped.map(x=>'<div class="hm-entry"><b>'+esc(x.who)+'</b> '+esc(x.k)+'<small>'+esc(x.why)+'</small></div>');
@@ -17,29 +19,36 @@ export function summary(plan,only){
         const [type,group,name]=JSON.parse(x.key);
         return '<div class="hm-entry">'+esc((type==='tpl'?'Шаблон · ':'Стартовая карточка · ')+(name||'Игрок'))+' · <b>'+esc(x.k)+'</b></div>';
     });
-    const text='<header><strong>Автопереход на новые характеристики</strong><small>'+esc(only||'Все карточки текущей игры')+' · без запросов к ИИ</small></header>'+
+    const alerts=(plan.warnings||[]).map(x=>'<div class="hm-entry"><b>'+esc(x.who)+'</b> '+esc(x.k)+'<small>'+esc(x.why)+'</small></div>');
+    const preview=(plan.details||[]).filter(d=>d.fields.length||d.rows.length).map(d=>'<details class="hm-entry"><summary>'+esc(d.who)+'</summary>'+d.fields.map(([k,v])=>'<b>'+esc(k)+'</b><p>'+esc(v)+'</p>').join('')+d.rows.map(([,r])=>'<p>'+esc(summaryLine(r,time,true))+'</p>').join('')+'</details>');
+    const text='<header><strong>'+(full?'Полный переход · проверка результата':'Автопереход на новые характеристики')+'</strong><small>'+esc(only||'Все карточки текущей игры')+(full?' · до сохранения':' · без запросов к ИИ')+'</small></header>'+
         '<div class="hm-totals">'+[[plan.checked,'Проверено карточек'],[plan.changed,'Изменится карточек'],[plan.writes,'Заполнится полей'],[plan.rows,'Записей в реестре'],[plan.removed,'Уйдёт в архив'],[plan.templates.length,'Строк в шаблонах']].map(([n,l])=>'<div><b>'+n+'</b>'+l+'</div>').join('')+'</div>'+
         (plan.hasChanges?'<p class="hm-hint">Уберём только пустые или полностью перенесённые старые поля. Их копии останутся в архиве. Существующие значения при конфликте сохранятся. Шаблоны изменятся только в этой игре.</p>':
         '<p class="hm-hint">Больше нет изменений, которые можно применить автоматически.</p>')+
         (skipped.length?'<p class="hm-empty">Останутся в карточках · '+skipped.length+'. Игра продолжит использовать эти данные. Разбирать их вручную для продолжения игры не требуется.</p>':'')+
+        (alerts.length?'<p class="hm-empty">Сохраняем исходные сведения. Расхождений в реестре · '+alerts.length+'.</p>':'')+
+        entries('Расхождения в реестре',alerts,'alerts')+entries('Содержимое новых полей и записей',preview,'preview')+
         entries('Изменения в карточках',list,'list')+entries('Шаблоны и стартовые карточки',templates,'templates')+entries('Что оставлено и почему',skipped,'skipped')+
         '<div class="hl-bar"><button type="button" class="hl-btn" data-more="backup">Скачать копию чата JSONL</button></div>';
-    return {text,lists:{list,skipped,templates}};
+    return {text,lists:{list,skipped,templates,alerts,preview}};
 }
-export async function autoDialog(api,only=''){
+export async function autoDialog(api,only='',full=false){
     const {st,c,valid}=api.context(),md=c.chatMetadata;
     const prev=md.hw_manual_archive,old=md.hw_retired_templates;
     const baseline=JSON.stringify([prev,old]);
-    const current=()=>valid()&&prev===md.hw_manual_archive&&old===md.hw_retired_templates&&JSON.stringify([prev,old])===baseline;
+    const fresh=()=>valid()&&prev===md.hw_manual_archive&&old===md.hw_retired_templates&&JSON.stringify([prev,old])===baseline;
     const archive=await readArchive(md);
-    if(!current())throw Error(stale);
+    if(!fresh())throw Error(stale);
     const rules=overrides(md);
     if(old!=null&&(!Array.isArray(old)||rules.length!==old.length))throw Error('Не удалось проверить сохранённые правила шаблонов. Изменения остановлены.');
-    const plan=buildPlan(st,api,archive,rules,only),view=summary(plan,only);
+    const review=full?await reviewFull(api,c,st,archive,rules,only,fresh):null;
+    if(full&&!review)return;
+    const current=review?.check||fresh;
+    const plan=review?.plan||buildPlan(st,api,archive,rules,only),view=summary(plan,only,full,st.time);
     const el=document.createElement('div');
     el.className='hw-ledger hw-manual hw-auto';
     el.innerHTML=view.text;
-    const shown={list:40,skipped:40,templates:40};
+    const shown={list:40,skipped:40,templates:40,alerts:40,preview:40};
     el.addEventListener('click',ev=>{
         const btn=ev.target.closest('[data-more]'),key=btn?.dataset.more;
         if(!key)return;
@@ -63,7 +72,7 @@ export async function autoDialog(api,only=''){
     if(!current()||!plan.valid(st))throw Error(stale);
     let started=false;
     try{
-        await api.commit(current,'Автопереход на новые характеристики',next=>{
+        await api.commit(current,full?'Полный переход с ИИ':'Автопереход на новые характеристики',next=>{
             const names=plan.apply(next);
             started=true;
             if(plan.removed)md.hw_manual_archive=packed;
@@ -80,5 +89,6 @@ export async function autoDialog(api,only=''){
         }
         throw error;
     }
+    review?.clear();
     api.done(plan);
 }

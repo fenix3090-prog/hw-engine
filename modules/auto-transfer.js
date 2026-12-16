@@ -1,3 +1,4 @@
+import {formerLife} from './personal-data.js';
 // Миграция строится на отдельной копии карточек. Сначала собираем все источники,
 // затем сверяем противоречия и лишь после повторного чтения результата убираем дубли.
 import {clone} from './utils.js';
@@ -15,7 +16,7 @@ const oldItem=/^(?:Состояние и статус|Свойства|Пара�
 const oldPet=/^(?:Привязка и приказы|Целостность и здоровье|Ранг, способности и свойства)$/i;
 const stock=/^(?:Сознание и планы|Родство и отношения|Здоровье и зависимости|Ранг, талант и навыки|Ранг, способности и свойства|Привязка и приказы|Целостность и здоровье|Состояние и статус)$/i;
 const retained=/^(?:Описание и свойства|Владелец и место|Вид, происхождение и облик|Состояние и место|Экипировка|Характер и мировоззрение|Внешность и параметры|Описание и семья|Описание и возраст)$/i;
-const legacy=(e,k)=>e.g===items?oldItem.test(k):e.g===pets?oldPet.test(k)||powers.test(k):isPerson(e)&&(mental.test(k)||powers.test(k)||privateFields.test(k));
+export const legacy=(e,k)=>e.g===items?oldItem.test(k):e.g===pets?oldPet.test(k)||powers.test(k):isPerson(e)&&(mental.test(k)||powers.test(k)||privateFields.test(k));
 const list=/^(?:Обязательства|Опасения|Личные цели|Личные наблюдения|Со слов|Подозрения|Значимые события|Особые приметы|Границы|Привычки|Причины доверия|Причины недоверия|Связи с другими|Опорные черты|Освоенные навыки|Изученная материя|Оставлено)$/;
 const aliases=new Map(Object.entries({
     план:'Личные цели',намерения:'Личные цели',обещания:'Обязательства',долги:'Обязательства',мысли:'Мысли и мотивы',
@@ -191,7 +192,7 @@ const rowNames=b=>b.rows?b.rows.map(r=>types[r.kind]+(r.name?' · '+r.name:'')):
 function templateAllowed(api,x){
     return stock.test(x.k)&&!hasData(x.value)&&(!api.standard||api.standard(x.refs[0].key,x.k));
 }
-export function buildPlan(st,api,archive=[],rules=[],only=''){
+export function buildPlan(st,api,archive=[],rules=[],only='',options={}){
     const before=signature(st),schema=api.stamp?.();
     verifySheets(st);
     const backups=new Map(archive.filter(x=>x.id).map(x=>[x.id,x.k]));
@@ -211,6 +212,7 @@ export function buildPlan(st,api,archive=[],rules=[],only=''){
             rawNames.add(clean(k));
         }
         for(const [k,v] of Object.entries(e.a)){
+            if(options.full&&isPerson(e)&&formerLife.test(k))continue;
             const old=legacy(e,k);
             if(!old&&!retained.test(k)&&k!=='Описание')continue;
             if(blocked(e,k,available)||duplicates.has(clean(k))){
@@ -218,6 +220,7 @@ export function buildPlan(st,api,archive=[],rules=[],only=''){
                 continue;
             }
             const blocks=readSource(work,e,k,v,allowed);
+            if(options.full&&old&&blocks.some(b=>b.keep)&&!powers.test(k))continue;
             if(!old&&!blocks.some(b=>b.field))continue;
             const src={i,k,who:e.n,old,blocks};
             sources.set(id(i,k),src);
@@ -253,7 +256,7 @@ export function buildPlan(st,api,archive=[],rules=[],only=''){
             const refs=row.refs.filter(r=>!templateRef(r)||shared.has(id(r.key,k)));
             remove.push({...row,refs});ready.add(key);
         }else if(old){
-            skipped.push({who,k,why:!row?protectedReason:blocks.some(x=>x.keep)?rejected:'Есть другое значение или ограничение'});
+            skipped.push({who,k,conflict:!!row&&!blocks.some(x=>x.keep),why:!row?protectedReason:blocks.some(x=>x.keep)?rejected:'Есть другое значение или ограничение'});
         }
         const added=blocks.filter(b=>!b.keep&&stored(work,e,b)&&!stored(st,prev,b)).flatMap(rowNames);
         if(added.length||ready.has(key))reports.push({who,k,targets:[...new Set(targets)],removed:ready.has(key),added:added.length});

@@ -1,3 +1,5 @@
+import {liveKey,lifeField} from './personal-data.js';
+import {partner as migratedPartner} from './full-records.js';
 import {migrationPlan} from './ledger-import.js';
 import {activeModifiers,adult,person,ownRows,status,types,personal,perPartner,learnable,rowsFor,summaryLine,saveRow,action,findRow,calendarEvents,eq,minute} from './person-ledger.js';
 import {hashArchiveText} from './archive-v3.js';
@@ -240,6 +242,8 @@ export function trackerLedger(st,full,scene){
 // Однозначные устаревшие числа заменяем только в представлении для рассказчика.
 // Неперенесённые части старых полей, ярлыки и оригиналы для редактирования остаются.
 export function liveText(st,e,k,value){
+    const personalKey=lifeField(k);
+    if(personalKey&&Object.hasOwn(liveKey,personalKey))k=liveKey[personalKey];
     if(!st?.time||!e||!value||!e.hwSheet&&!/^сексуальный опыт$/i.test(k))return value;
     const rows=ownRows(e);
     const last=kind=>rows.filter(r=>r.kind===kind&&minute(r.at)<=minute(st.time)).at(-1);
@@ -276,7 +280,7 @@ export function liveText(st,e,k,value){
     if(/^сексуальный опыт$/i.test(k)&&value.includes('[')){
         const pairs=rowsFor(st,e).map(x=>x.r).filter(r=>r.kind==='pair'&&status(r,st.time).active);
         return value.replace(/\[с\s+([^:\]\n]+):\s*([^\[\]]+)\]/gi,(all,who,rest)=>{
-            const other=person(st,who);
+            const other=person(st,who)||migratedPartner(st,e,who);
             if(!other)return all;
             return '[с '+who+': '+rest.replace(/(^|[,;]\s*)([^0-9—|:()]{1,70}?)(\s*[—–:×-]\s*)(\d+)(?=\s*(?:раз(?:а)?)?\s*(?:[,;]|$))/gi,(m,p,n,d)=>{
                 const r=pairs.find(x=>eq(x.partner,other.n)&&eq(x.name,n));
@@ -294,10 +298,26 @@ export function liveText(st,e,k,value){
         const r=last(kind);
         if(!r)return segment;
         const state=status(r,st.time);
+        if(personalKey&&kind==='item'){
+            // Сверяем каждую перенесённую строку со своим предметом.
+            // Прошедший эффект одного предмета нельзя приписать другому.
+            const active=rows.filter(x=>x.kind==='item'&&status(x,st.time).active);
+            const summary=x=>[x.name,x.where,x.effect].filter(Boolean).join(' · ');
+            return segment.split('\n').map(line=>{
+                const name=line.split(';')[0].replace(/^\s*(?:игрушки|интимные предметы)\s*[:—-]\s*/i,'').trim().replace(/\.$/,'');
+                if(/^(?:нет|—|-)$/i.test(name))return active.map(summary).join(', ')||'нет';
+                const related=rows.filter(x=>x.kind==='item'&&eq(x.name,name)&&minute(x.at)<=minute(st.time));
+                if(!related.length)return line;
+                const current=related.find(x=>status(x,st.time).active);
+                return current?summary(current):name+' · действие завершено';
+            }).join('\n');
+        }
         if(kind==='item'&&!/^(?:нет|—|-)\.?$/i.test(m[2])&&!rows.some(x=>x.kind==='item'&&eq(m[2].split(';')[0],x.name)))return segment;
         const val=kind==='item'?rows.filter(x=>x.kind==='item'&&status(x,st.time).active).map(x=>x.name).join(', ')||'нет':
             kind==='cycle'?state.label:kind==='preg'?[state.label,r.father&&'отец '+r.father].filter(Boolean).join(', '):
             kind==='milk'?state.active?r.state:'завершено':r.value+'%';
+        if(personalKey&&['cycle','preg','fertility','milk'].includes(kind)&&/\d{4}-\d\d-|вчера|прежде|раньше|до этого|в прошлом/i.test(segment))return segment;
+        if(personalKey&&kind==='cycle'&&r.note&&state.active)return val+' · '+r.note;
         return (one?'':' '+m[1]+': ')+val+' ';
     }).join('|').trim();
 }

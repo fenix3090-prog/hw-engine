@@ -1,3 +1,5 @@
+import {lifeField,formerLife} from './personal-data.js';
+import {adult} from './person-ledger.js';
 import {clone,esc} from './utils.js';
 import {ownRows,summaryLine,eq} from './person-ledger.js';
 import {memoryGroup} from './character-memory.js';
@@ -49,7 +51,7 @@ export function purgeRetired(st){
 }
 const essential=/^(?:характер и мировоззрение|ориентация и фетиши|характер|описание и возраст|описание и семья|возраст|имя|название|состояние и место|местоположение|владелец и место|экипировка|внешность и параметры|установки и внушения|деньги|вид, происхождение и облик|описание и свойства|здоровье)$/i;
 function canRemove(e,k){
-    if(!safeKey(k)||memoryGroup(k)||essential.test(k)||/\[|\]|\|\||\{\{/.test(e.a[k]))return false;
+    if(!safeKey(k)||lifeField(k)||memoryGroup(k)||essential.test(k)||/\[|\]|\|\||\{\{/.test(e.a[k]))return false;
     return !extraField(e,k)||e.g!==items&&/^(?:ранг|тип силы|школа|талант|навыки|способности)$/i.test(k);
 }
 export function cleanupList(st,api,archive,only='',compact=false){
@@ -60,7 +62,7 @@ export function cleanupList(st,api,archive,only='',compact=false){
             const key=templateKey(t),who='Только шаблон · '+t.title;
             for(const a of t.attributes||[]){
                 const k=a.name,value=String(a.value??'');
-                if(a.hidden||a.type==='number'||!canRemove({g:t.target_group,a:{[k]:value}},k))continue;
+                if(a.hidden||a.type==='number'||!canRemove({g:t.target_group,a:{[k]:value}},k)&&!t.removed?.includes(k))continue;
                 const restore=!!t.removed?.includes(k);
                 rows.push({templateOnly:true,i:-1,k,value,who,restore,refs:[{key,label:'Общий шаблон «'+t.title+'»'}],
                     evidence:['Изменится создание новых карточек. Существующие значения останутся у их владельцев.']});
@@ -90,6 +92,21 @@ export function cleanupList(st,api,archive,only='',compact=false){
     return rows;
 }
 const sig=st=>JSON.stringify([st.time,st.ents.map(e=>[e.n,e.g,e.p,e.tpl,e.a,e.m,e.hwSheet,e.hwRetired])]);
+// Единственный дополнительный путь очистки защищённых полей. Проверка
+// на уже заполненной копии карточки, независимо от ответа модели.
+function literalCoverage(e,x){
+    if(!Array.isArray(x.proof)||!safeKey(x.k)||lifeField(x.k)||memoryGroup(x.k)||e.m?.[x.k]?.hidden||e.m?.[x.k]?.type==='number'||e.m?.[x.k]?.rule)return false;
+    const priv=formerLife.test(x.k);
+    if(priv&&!adult(e)||!priv&&essential.test(x.k))return false;
+    if(!x.proof.length)return !x.value.trim();
+    if(x.proof.map(f=>f.raw).join('')!==x.value)return false;
+    return x.proof.every(({field,raw,text})=>{
+        if(!safeKey(field)||eq(field,x.k)||e.m?.[field]?.hidden||e.m?.[field]?.rule||retired(e,field))return false;
+        if(priv!==!!lifeField(field)||!raw.trim()||text!==raw.trim().replace(/(?<!\|)\|$/,'').trim())return false;
+        const value=String(e.a?.[field]??'');
+        return !!text&&(value===text||('\n'+value+'\n').includes('\n'+text+'\n'));
+    });
+}
 export function planCleanup(st,rows,archive,rules){
     const before=sig(st),nextArchive=[...archive],nextRules=clone(rules),changes=[];
     const restoring=rows.some(x=>x.restore),touched=new Set();
@@ -115,7 +132,7 @@ export function planCleanup(st,rows,archive,rules){
             }
             changes.push({...x,entry});
         }else{
-            if(!canRemove(e,x.k)||e.a[x.k]!==x.value||retired(e,x.k))throw Error(stale);
+            if((x.proof?!literalCoverage(e,x):!canRemove(e,x.k))||e.a[x.k]!==x.value||retired(e,x.k))throw Error(stale);
             const id=globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
             const entry={id,who:e.n,k:x.k,value:x.value,at:st.time,meta:clone(e.m?.[x.k]),refs:x.refs};
             nextArchive.push(entry);

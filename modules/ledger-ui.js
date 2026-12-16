@@ -1,3 +1,4 @@
+import {lifeNames} from './personal-data.js';
 import {esc,clone} from './utils.js';
 import {isPerson} from './character-memory.js';
 import {developed,activeModifiers,eq,adult,ageOf,person,personal,types,origins,levels,learnable,trainable,perPartner,timed,rowsFor,status,parentEvents,summaryLine,action,saveRow,sheet,rowTitle} from './person-ledger.js';
@@ -58,12 +59,12 @@ export function ledgerEditor(st,e,kind,r={},grim=[],act='save',inline=false){
 const buttonInCard=(act,label)=>'<button type="button" class="hl-btn" data-act="'+act+'">'+label+'</button>';
 export function cardLedger(st,e){
     if(!developed(e))return '';
-    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-auto','Автопереход'))+'<details><summary>Проверка и восстановление</summary>'+bar(buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-manual','Редактор характеристик')+buttonInCard('sheet-cleanup','Удалить старые поля')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details></details>';
+    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-full','Полный переход с ИИ'))+'<details><summary>Проверка и восстановление</summary>'+bar(buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-manual','Редактор характеристик')+buttonInCard('sheet-cleanup','Удалить старые поля')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details></details>';
     const n=rowsFor(st,e).filter(x=>status(x.r,st.time).active).length;
     return `<details class="hw-fold hw-ledger-short"><summary>Развитие и личная история${n?' · '+n:''}</summary>
         <div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-power">Силы и обучение</button>
         <button type="button" class="hl-btn" data-act="sheet-life">Личные данные</button>
-        <button type="button" class="hl-btn" data-act="sheet-auto">Автопереход</button></div>
+        <button type="button" class="hl-btn" data-act="sheet-full">Полный переход с ИИ</button></div>
         <details><summary>Проверка и восстановление</summary><div class="hl-bar">
         <button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button>
         <button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button>
@@ -98,13 +99,19 @@ export function sheetPage(st,e,tab,grim){
     if(priv&&!adult(e))return {html:html+'<p>Для личного раздела требуется возраст 18+. Укажи в описании карточки явное поле «Возраст».</p>'+(ageOf(e)==null?button('adult','Подтверждаю, что персонажу 18 лет или больше'):''),rows:[]};
     const rows=rowsFor(st,e).filter(x=>personal(x.r.kind)===priv).sort((a,b)=>Number(status(b.r,st.time).active)-Number(status(a.r,st.time).active));
     html+=bar(button('new','＋ Добавить','','hl-primary')+button('import','Перенести из карточки'));
+    let notes=0;
     if(priv){
+        for(const k of lifeNames){
+            if(e.m?.[k]?.hidden||!e.a?.[k]?.trim?.())continue;
+            notes++;
+            html+='<details class="hl-box"><summary>'+esc(k)+'</summary><p>'+esc(e.a[k])+'</p><small>Исходные сведения. Для текущих чисел смотри действующие записи реестра.</small></details>';
+        }
         const mods=activeModifiers(e,st.time);
         if(mods)html+=`<section class="hl-box"><small>Временное влияние предметов · пока действуют</small>${esc(mods)}</section>`;
         html+=totalPairs(rows);
         for(const evt of events)html+=`<section class="hl-box"><b>Роды · ${esc(evt.when)}</b>${esc(evt.mother)} · ${esc(evt.father)}</section>`;
     }
-    if(!rows.length)html+='<p>В этом разделе пока нет записей. Можно начать с переноса старых характеристик.</p>';
+    if(!rows.length&&!notes)html+='<p>В этом разделе пока нет записей. Можно начать с переноса старых характеристик.</p>';
     rows.forEach(({owner,r},i)=>{
         const cur=status(r,st.time);
         const g=r.grim&&grim.find(x=>eq(x.name,r.grim));
