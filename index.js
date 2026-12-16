@@ -42,7 +42,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.5.1 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.5.2 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -12376,7 +12376,7 @@ async function doUpdate(idx) {
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) {userIdx=i;userText = m.mes || '';} break; }
     const sourceUser=userIdx>=0?messageHash(c.chat[userIdx]):'';
     const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend, carriedNames);
-    let patch, tight=false, lineMode=false, partial=pr.partial, unresolved=[];
+    let patch, tight=false, lineMode=false, partial=pr.partial, unresolved=[], recovery=[], missingRetryLog=false;
     function smaller(lines){tight=true;lineMode=lines;const next=buildUpdatePrompt(st,userText,stripNarr(msg.mes),false,prevPend,carriedNames,true,lines);partial=next.partial;return next;}
     const issues=[];
     turnDiagnostics=null;
@@ -12387,6 +12387,7 @@ async function doUpdate(idx) {
             parse:raw=>{
                 try{
                     return lineMode?parseTurnRetry(raw,{st,templates:S.creation_templates,parseT,userName:c.name1,onUnresolved:rows=>{unresolved=rows;},
+                        narrative:stripNarr(msg.mes),onRecovery:(notes,meta)=>{recovery=notes;missingRetryLog=meta.missingLog;},
                         allowPowers:!cfg().strictPowers||hasPowerTrigger(userText)}):checkTurnTime(parseTurnResponse(raw),st,parseT);
                 }catch(err){
                     issues.push(issueSnapshot(raw,err,lineMode?'Повторная сверка':'Разбор JSON'));
@@ -12436,7 +12437,7 @@ async function doUpdate(idx) {
         hasExpired: prevPend.length > 0,
     });
     const missed=unresolved.map(x=>'Строка '+x.row+' · '+x.op+' · '+x.name+' · '+x.reason);
-    if(missed.length)info.issues=[...(info.issues||[]),...missed.slice(0,10)];
+    if(missed.length||recovery.length)info.issues=[...recovery,...(info.issues||[]),...missed.slice(0,10)];
     for(const id of edits?.effects||[])info.touchedFxIds.add(id);
     const autoFxHits = autoDetectActiveFxTriggers(st, patch, userText, stripNarr(msg.mes), info.touchedFxIds);
     if (autoFxHits.length) {
@@ -12473,8 +12474,8 @@ async function doUpdate(idx) {
         st.log = st.log.filter(x=>x!==info.logEntry);
     }
     if (stale() || base!==msg.extra?.hw_state) return;
-    if (cfg().recall) {
-        const liveQ = extractLiveQuoteFromTurn(userText, stripNarr(msg.mes), 260);
+    if (cfg().recall && (!recovery.length||patch.log)) {
+        const liveQ = missingRetryLog ? '' : extractLiveQuoteFromTurn(userText, stripNarr(msg.mes), 260);
         const turnEntry = info.logEntry
             ? { ...info.logEntry, id: `arc_c${idx}`, chatIdx: idx, q: liveQ }
             : {
@@ -12534,7 +12535,10 @@ async function doUpdate(idx) {
     }
     return rememberWrite(msg,valid,()=>scheduleSaveChat(C,true,valid),()=>{
         if(msg.extra.hw_state===st)publishCurrentEffects(st);
-        if(missed.length&&valid())toast('warning','Ход записан. Пропущено имён · '+missed.length+'. '+esc(missed.slice(0,2).join(' / ')));
+        if((missed.length||recovery.length)&&valid()){
+            const report=missed.length?'Пропущено имён · '+missed.length+'. '+missed.slice(0,2).join(' / '):'';
+            toast('warning',esc(['Ход записан.',...recovery,report].filter(Boolean).join(' ')));
+        }
         const s = cfg();
         for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
         if (!o.auto && (info.hoursSkipped || 0) >= 6) pendingWorldTickHours = Math.round(info.hoursSkipped);
@@ -24212,7 +24216,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.5.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.5.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24232,7 +24236,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.5.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.5.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -25426,6 +25430,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.5.1 готов:', S.title);
+        console.log('[HW] HW Engine v26.5.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
