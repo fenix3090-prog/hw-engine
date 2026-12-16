@@ -2,7 +2,7 @@ import * as Guard from './modules/context-guard.js';
 let budgetStory=null,budgetTech=null,budgetPacket=null;
 import * as EP from './modules/entity-profiles.js';
 import {developed,adult} from './modules/person-ledger.js';
-import {lifeField,lifeOverlay,lifeTopic,formerLife,lifeGuide} from './modules/personal-data.js';
+import {lifeField,lifeOverlay,lifeTopic,formerLife,lifeGuide,privateAttribute,emptyLegacy} from './modules/personal-data.js';
 import {migrationPlan as creationPlan,importRows as importCreation} from './modules/ledger-import.js';
 import {renameLinks,calendarEvents} from './modules/person-ledger.js';
 import {ledgerHint,trackerLedger,applyLedger,liveText} from './modules/ledger-turn.js';
@@ -38,7 +38,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.4.1 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.4.2 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -10398,7 +10398,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
                 allAttrs[i]={...a,value:'Семь аспектов Владыки — Сознание, Жизнь и Плоть, Эфир, Знания, Материя, Тень, Похищение. Заимствованных навыков нет.'};
         }
     }
-    if(isPerson(e)&&!adult(e))allAttrs=allAttrs.filter(a=>!lifeField(a.name));
+    if(isPerson(e)&&!adult(e))allAttrs=allAttrs.filter(a=>!privateAttribute(a.name));
     let picked = allAttrs;
     let omitted = [];
     // Для многокомнатных локаций (>4 разделов) в промпте рассказчика передаём ТОЛЬКО текущую комнату (по st.loc) + «Облик и устав»,
@@ -11340,7 +11340,7 @@ function guardCumulativeOverwrite(fieldName, oldStr, newStr, guardOpt) {
 }
 function setAttr(ent, name, value, chg, guardOpt = null) {
     if(fieldOff(ent,name))return;
-    if(lifeField(name)&&!adult(ent))return;
+    if(isPerson(ent)&&privateAttribute(name)&&!adult(ent))return;
     if(lifeField(name)&&name==='История близости'&&!guardOpt?.exactFact)value=patchFacts('Значимые события',ent.a[name],value);
     if (name === 'holder' || name === 'locKey') {
         if(ent.posManual&&chg)return;
@@ -11605,9 +11605,9 @@ function applyPatch(st, p, opt = {}) {
         if (cr.locKey !== undefined && ent.g === 'Предметы') setAttr(ent, 'locKey', cr.locKey, fresh.has(ent) ? null : chg);
         const entKeys = Object.keys(ent.a || {});
         const fallbackField = entKeys.find(k => /^(?:описание|внешност|общее)/i.test(k)) || entKeys[0];
-        for (const [rawK, v] of Object.entries(cr.attributes || {}).sort(([a],[b])=>Number(!!lifeField(a))-Number(!!lifeField(b)))) {
+        for (const [rawK, v] of Object.entries(cr.attributes || {}).sort(([a],[b])=>Number(privateAttribute(a))-Number(privateAttribute(b)))) {
             const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (S.id==='pravo-vladyki'&&EP.extraField(ent,rawK)) || (isPerson(ent)&&(lifeField(rawK)||fieldName(rawK))) || rawK;
-            if(fieldOff(ent,exactK))continue;
+            if(fieldOff(ent,exactK)||isPerson(ent)&&privateAttribute(exactK)&&!adult(ent))continue;
             if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK)){
                 (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
             }
@@ -11627,9 +11627,9 @@ function applyPatch(st, p, opt = {}) {
         else if(ent.g===notesGroup && kind!==notesGroup && !ent.manual && !ent.p && !ent.groupLocked)migrateEntityToGroup(ent,kind);
         const entKeys = Object.keys(ent.a || {});
         const attrGuard = opt.guardCumulative ? { guardCumulative: true, turnText: turnTxtLow, hasExpired: !!opt.hasExpired } : null;
-        for (const [rawK, v] of Object.entries(attrs).sort(([a],[b])=>Number(!!lifeField(a))-Number(!!lifeField(b)))) {
+        for (const [rawK, v] of Object.entries(attrs).sort(([a],[b])=>Number(privateAttribute(a))-Number(privateAttribute(b)))) {
             const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (S.id==='pravo-vladyki'&&EP.extraField(ent,rawK)) || (isPerson(ent)&&(lifeField(rawK)||fieldName(rawK))) || rawK;
-            if(fieldOff(ent,exactK))continue;
+            if(fieldOff(ent,exactK)||isPerson(ent)&&privateAttribute(exactK)&&!adult(ent))continue;
             if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK)){
                 (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
             }
@@ -15893,7 +15893,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.4.1</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.4.2</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -19204,7 +19204,7 @@ async function reviewManual(only='',cleanup=false,auto=false){
     reviewingCards=true;
     try{
         const api={...transferApi(),done:n=>toast('success','Сохранено изменений · '+n)};
-        if(auto)await autoDialog({...api,profile:()=>transferModel(true),ask:askTransfer,done:p=>toast('success','Карточек изменено · '+p.changed+'. Убрано полей · '+p.removed+'. Строк в шаблонах · '+p.templates.length+'.')},only,auto==='full');
+        if(auto)await autoDialog({...api,profile:()=>transferModel(true),ask:askTransfer,done:p=>toast('success','Карточек изменено · '+p.changed+'. Убрано полей · '+p.removed+'. Строк в шаблонах · '+p.templates.length+'.')},only,auto==='remainder'?'remainder':auto==='full');
         else if(cleanup)await Retired.cleanupDialog(api,only);
         else await manualDialog(api,only);
     }catch(error){toast('warning',esc(error.message||'Не удалось выполнить перенос.'));}
@@ -19986,8 +19986,12 @@ async function newEntity() {
         const ta = root.querySelector(`[data-nea='${i}']`);
         if (ta&&(!a.hwOptional||ta.value.trim())) vals[a.name] = ta.value;
     });
-    if(Object.keys(vals).some(k=>lifeField(k))&&!adult({g:curTpl.target_group,a:vals})){
-        toast('warning','Для личных данных нужен подтверждённый возраст взрослого персонажа.');return;
+    if(curTpl.target_group==='Characters'&&!adult({n:nm,g:curTpl.target_group,a:vals})){
+        const blocked=Object.keys(vals).filter(k=>privateAttribute(k)&&String(vals[k]).trim()&&!emptyLegacy(k,vals[k]));
+        if(blocked.length){
+            toast('warning','Обычные поля можно сохранить без возраста. Для личного раздела нужен подтверждённый возраст 18+. Проверь поля · '+blocked.map(esc).join(', '));
+            return;
+        }
     }
     for(const a of curTpl.attributes)if(a.hwOptional&&vals[a.name]&&!EP.fieldOK(a.name,vals[a.name])){
         toast('warning',a.name+' · '+a.rule);return;
@@ -24189,7 +24193,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.4.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.4.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24209,7 +24213,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.4.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.4.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -24318,7 +24322,9 @@ function buildDom() {
               </div>
               <div id="hw_full_box" class="hw-ai-box">
                 <button type="button" class="menu_button hw-mb-primary" id="hw_btn_full_transfer"><i class="fa-solid fa-wand-magic-sparkles"></i> Полный переход с ИИ</button>
-                <small>Все карточки, личные данные и шаблоны. Покажем объём платных запросов, затем результат до записи. Сложные записи разбирает технический профиль.</small>
+                <small>Все карточки и шаблоны. До платного разбора покажем объём запросов.</small>
+                <button type="button" class="menu_button" id="hw_btn_remainder"><i class="fa-solid fa-list-check"></i> Обработать остаток без ИИ</button>
+                <small>После сохранения переноса. Проверим незавершённые поля, пустые строки и расхождения с архивом.</small>
               </div>
               <details id="hw_advanced_transfer">
                 <summary>Другие способы и восстановление</summary>
@@ -24610,6 +24616,7 @@ function buildDom() {
         closeStudioModal();
         await open();
     };
+    $('#hw_btn_remainder').on('click', () => showChatTool(()=>reviewManual('',false,'remainder')));
     $('#hw_btn_full_transfer').on('click', () => showChatTool(()=>reviewManual('',false,'full')));
     $('#hw_btn_auto_transfer').on('click', () => showChatTool(()=>reviewManual('',false,true)));
     $('#hw_btn_migrate').on('click', () => showChatTool(openLedger));
@@ -25400,6 +25407,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.4.1 готов:', S.title);
+        console.log('[HW] HW Engine v26.4.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
