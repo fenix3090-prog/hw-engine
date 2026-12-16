@@ -1,4 +1,5 @@
 // HW Engine v20.7 — Матрица отношений, знаний, тайн и личной памяти NPC
+import {turnNames} from './turn-names.js';
 import { esc, firstWord } from './utils.js';
 
 function pickAttr(ent, patterns) {
@@ -10,27 +11,34 @@ function pickAttr(ent, patterns) {
     return { key: '', val: '' };
 }
 
-export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf, safeUrl, fxCurrentSummary }) {
+export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf, safeUrl, fxCurrentSummary, fields }) {
     const chars = (st.ents || []).filter(e => !e.p && e.g === 'Characters');
     const { now } = classifyChars(st, chars);
     const nowSet = new Set(now.map(e => e.n));
     const activeFx = Array.isArray(st.fx) ? st.fx.filter(x => x && x.active !== false) : [];
     const secrets = Array.isArray(st.secrets) ? st.secrets : [];
 
+    const index=turnNames(chars.map(e=>({name:e.n,group:e.g})));
     return chars.map(ch => {
-        const fwLow = firstWord(ch.n).toLowerCase();
+        const owns=name=>index.find(name,true).name===ch.n;
         const loc = getCharLocationInfo(st, ch);
-        const rel = pickAttr(ch, [/родств|отношен/i, /довери|симпат|лояльн/i, /характер|мировоззр/i]);
-        const know = pickAttr(ch, [/информирован/i, /^личные наблюдения$/i, /^со слов$/i, /^подозрения$/i, /знан|тайн/i, /сознан|план/i]);
-        const infl = pickAttr(ch, [/установк|внушен/i, /эффект|чар/i]);
+        const src=fields?{a:Object.fromEntries(fields(ch).map(a=>[a.name,a.value]))}:ch;
+        function group(keys,fallback){
+            const list=keys.filter(k=>String(src.a?.[k]??'').trim());
+            if(!list.length)return pickAttr(src,fallback);
+            return {key:list[0],val:list.map(k=>list.length===1?String(src.a[k]):k+' · '+src.a[k]).join('\n')};
+        }
+        const rel=group(['Отношение к герою','Связи с другими','Причины доверия','Причины недоверия'],[/^родство и отношения$/i,/^характер/i]);
+        const know=group(['Знания и источники','Личные наблюдения','Со слов','Подозрения'],[/^информированность$/i]);
+        const infl=pickAttr(src,[/установк|внушен/i,/эффект|чар/i]);
         const charFx = activeFx
-            .filter(fx => firstWord(fx.target).toLowerCase() === fwLow)
+            .filter(fx => owns(fx.target))
             .map(fx => {
                 const info = fxCurrentSummary(st, fx);
                 return `[${fx.tag}] ${fx.name} (${info.phaseStr})`;
             });
-        const knowsSecrets = secrets.filter(s => (s.knowers || []).some(k => firstWord(k).toLowerCase() === fwLow)).map(s => s.title);
-        const suspectsSecrets = secrets.filter(s => (s.suspects || []).some(k => firstWord(k).toLowerCase() === fwLow)).map(s => s.title);
+        const knowsSecrets = secrets.filter(s => (s.knowers || []).some(k => owns(k))).map(s => s.title);
+        const suspectsSecrets = secrets.filter(s => (s.suspects || []).some(k => owns(k))).map(s => s.title);
         const memCount = Array.isArray(ch.mem) ? ch.mem.length : 0;
 
         return {
@@ -43,7 +51,7 @@ export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf,
             locLabel: loc?.label || 'Неизвестно',
             relKey: rel.key,
             relVal: rel.val,
-            knowKey: know.key || 'Информированность',
+            knowKey: know.key || 'Знания и источники',
             knowVal: know.val,
             inflVal: [infl.val, ...charFx].filter(Boolean).join('\n'),
             knowsSecrets,

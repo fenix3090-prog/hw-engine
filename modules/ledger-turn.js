@@ -124,7 +124,8 @@ function fromLegacy(st,patch,narrative){
     for(const [who,attrs] of changes.slice(0,18)){
         const e=person(st,who);
         if(!e||!attrs||!Object.keys(attrs).some(k=>/навык|способности|беремен|физиолог|талант|ранг/i.test(k)))continue;
-        const values=Object.fromEntries(Object.entries(attrs).map(([k,v])=>[k,typeof v==='string'||typeof v==='number'?String(v):typeof v?.append==='string'?v.append:'']));
+        const removed=new Set((e.hwRetired||[]).map(r=>word(r.k)));
+        const values=Object.fromEntries(Object.entries(attrs).filter(([k])=>!removed.has(word(k))).map(([k,v])=>[k,typeof v==='string'||typeof v==='number'?String(v):typeof v?.append==='string'?v.append:'']));
         const model={...e,a:{Возраст:e.a?.Возраст,'Описание и возраст':e.a?.['Описание и возраст'],'Описание и семья':e.a?.['Описание и семья'],...values}};
         const plan=migrationPlan({time:st.time,ents:[model,...st.ents.filter(x=>x!==e)]},e.n);
         for(const x of plan.out){
@@ -140,12 +141,12 @@ function fromLegacy(st,patch,narrative){
     }
     return result.slice(0,24);
 }
-export function applyLedger(st,patch,opt,prev){
+export function applyLedger(st,patch,opt,prev,currentFormat=false){
     const alerts=calendarEvents(st,prev);
     if(alerts.length)(st.pend??=[]).push(...alerts);
     if(!opt.sourceHash||!opt.narrative)return 0;
     const ledger=Array.isArray(patch.ledger)?patch.ledger.slice(0,24):patch.ledger&&typeof patch.ledger==='object'?[patch.ledger]:[];
-    if(ledger.length<24){
+    if(!currentFormat&&ledger.length<24){
         try{
             const more=fromLegacy(st,patch,opt.narrative).filter(x=>!ledger.some(y=>eq(y?.who,x.who)&&
                 (x.kind===y?.kind||['train','give','copy','take'].includes(y?.kind))&&eq(y?.name,x.name)));
@@ -174,15 +175,17 @@ export function applyLedger(st,patch,opt,prev){
     return errors;
 }
 // Ссылки на действующие реестры выводим только в контексте подходящей сцены.
-export function ledgerHint(st,e,scene,cap=300){
+export function ledgerHint(st,e,scene,cap=300,read=null){
     if(!st?.time||!e)return '';
     const p=power.test(scene),b=bio.test(scene),a=intimacy.test(scene);
     if(!p&&!b&&!a&&!e.hwSheet)return '';
     const topics=topic(scene),lines=[],catalogue=[];
     const overview=/каки[ех]|перечисл|все (?:его |её |мои |свои )?(?:аспект|навык|способност|талант)|что умеет|список/i.test(scene);
-    const modifiers=activeModifiers(e,st.time);
+    const allowed=r=>!read||!r.import||!Object.hasOwn(e.a||{},r.import)||read(r.import);
+    const modifiers=(!read||!Object.hasOwn(e.a||{},'Состояние и место')||read('Состояние и место'))&&
+        ownRows(e).every(r=>r.kind!=='item'||allowed(r))&&activeModifiers(e,st.time);
     if(modifiers)lines.push([11,'Временный итог, не прибавляй повторно · '+modifiers]);
-    const candidates=a?rowsFor(st,e).map(x=>x.r):ownRows(e);
+    const candidates=(a?rowsFor(st,e).map(x=>x.r):ownRows(e)).filter(allowed);
     for(const r of candidates){
         if(personal(r.kind)&&!adult(e))continue;
         const x=status(r,st.time);
@@ -223,14 +226,14 @@ export function ledgerHint(st,e,scene,cap=300){
     }
     return out.length?'Реестр HW приоритетнее старого текста · '+out.join(' | '):'';
 }
-export function trackerLedger(st,full,scene){
+export function trackerLedger(st,full,scene,readCard=null){
     const guide=ledgerGuide(scene);
     if(!guide)return '';
     const parts=[];
     let left=850;
     for(const e of full){
         if(left<80)break;
-        const text=ledgerHint(st,e,scene,Math.min(210,left-60));
+        const text=ledgerHint(st,e,scene,Math.min(210,left-60),readCard?.(e));
         if(!text)continue;
         const line=e.n+' · '+text;
         if(line.length<=left){parts.push(line);left-=line.length+1;}
@@ -242,6 +245,9 @@ export function trackerLedger(st,full,scene){
 // Однозначные устаревшие числа заменяем только в представлении для рассказчика.
 // Неперенесённые части старых полей, ярлыки и оригиналы для редактирования остаются.
 export function liveText(st,e,k,value){
+    if(typeof value!=='string')return value;
+    const pos=value.search(/^\s*Старая запись «[^»]+» \(актуальность не подтверждена\)/im);
+    if(pos>=0)return liveText(st,e,k,value.slice(0,pos))+value.slice(pos);
     const personalKey=lifeField(k);
     if(personalKey&&Object.hasOwn(liveKey,personalKey))k=liveKey[personalKey];
     if(!st?.time||!e||!value||!e.hwSheet&&!/^сексуальный опыт$/i.test(k))return value;

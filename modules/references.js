@@ -75,7 +75,7 @@ export async function describeReferences(ctx,{id,refs,mode,wish,controller,valid
     }
 }
 
-export function addPhotoItem(st,draft,create){
+export function addPhotoItem(st,draft,create,modern=false){
     const name=label(draft.name),desc=String(draft.description||'').trim();
     if(!name||!desc)throw Error('Укажи название и описание предмета.');
     if(draft.img&&/^data:/i.test(draft.img))throw Error('Сначала сохрани фото на сервере.');
@@ -88,8 +88,13 @@ export function addPhotoItem(st,draft,create){
         const field=Object.keys(item.a).find(k=>re.test(k))||fallback;
         item.a[field]=v;
     };
-    set(/^описание и свойства$|^описание$|^свойства$/i,'Описание и свойства',desc);
-    set(/^состояние( и статус)?$|^статус$/i,'Состояние и статус',label(draft.condition));
+    if(modern){
+        set(/^описание и свойства$|^описание$/i,'Описание и свойства',desc);
+        if(label(draft.condition))item.a['Состояние вещи']=label(draft.condition);
+    }else{
+        set(/^описание и свойства$|^описание$|^свойства$/i,'Описание и свойства',desc);
+        set(/^состояние( и статус)?$|^статус$/i,'Состояние и статус',label(draft.condition));
+    }
     set(/^владелец и место$|^владелец$|^местоположение$/i,'Владелец и место',owner?.n||'');
     if(owner){
         if(owner.g==='Локации')item.locKey=owner.n;

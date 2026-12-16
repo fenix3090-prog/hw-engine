@@ -1,4 +1,5 @@
 // Независимость действующих лиц. Считаем только по выбранной ветке. Карточка важнее предположений.
+import {current} from './current-format.js';
 import {estimateTokens,hasName} from './utils.js';
 import {memoryKey} from './memory-context.js';
 const npcs=st=>(st.ents||[]).filter(e=>!e.p&&!e.dead&&['Characters','Спутники и творения'].includes(e.g));
@@ -40,7 +41,7 @@ export function guardPersona(st,stamps,mode){
                 (e.a??={})[k]=old;notes.push(e.n+' · сохранены черты характера');continue;
             }
             if(!v||typeof v!=='string')continue;
-            if(['Родство и отношения','Описание и возраст'].includes(k)){
+            if(['Родство и отношения','Связи с другими','Описание и возраст'].includes(k)){
                 const hero=st.ents.find(x=>x.p);
                 const abrupt=v.split(/(?<=[.!?])\s+/).some(t=>
                     (hasName(t,hero?.n)||/геро[йяю]|\{\{user\}\}/i.test(t))&&(flattery.test(t)||leap.test(t))&&
@@ -48,14 +49,14 @@ export function guardPersona(st,stamps,mode){
                 if(abrupt&&old){e.a[k]=old;notes.push(e.n+' · оставлено прежнее описание отношений');}
                 continue;
             }
-            if(!/^(?:Отношение к (?:герою|игроку|\{\{user\}\})|Сознание и планы)$/i.test(k))continue;
+            if(!/^(?:Отношение к (?:герою|игроку|\{\{user\}\})|Сознание и планы|Мысли и мотивы)$/i.test(k))continue;
             if(!leap.test(v)&&!flattery.test(v)||/\[(?:внушение|приказ|проклятие|установка|закладка|триггер)/i.test(v))continue;
             const parts=v.split(/(?<=[.!?])\s+|\s*\|\|\s*/);
             const hero=st.ents.find(x=>x.p);
             const kept=parts.filter(s=>{
                 if(!leap.test(s)&&!flattery.test(s)||String(old||'').includes(s))return true;
                 if(/не (?:полностью|безоговорочно|слепо)|(?:перестал[аи]?|отказал[а-я]*|не хочет) (?:доверять|верить)/i.test(s))return true;
-                if(k==='Сознание и планы'&&!flattery.test(s)&&!hasName(s,hero?.n)&&!/геро[йяю]|\{\{user\}\}|игрок|ему|тебе|единственн/i.test(s))return true;
+                if((k==='Сознание и планы'||k==='Мысли и мотивы')&&!flattery.test(s)&&!hasName(s,hero?.n)&&!/геро[йяю]|\{\{user\}\}|игрок|ему|тебе|единственн/i.test(s))return true;
                 return false;
             });
             if(kept.length===parts.length)continue;
@@ -65,8 +66,8 @@ export function guardPersona(st,stamps,mode){
     }
     return notes;
 }
-export function personaSnapshot(st){
-    return new Map(npcs(st).map(e=>[e.n,Object.fromEntries([core,'Характер','Родство и отношения','Описание и возраст','Сознание и планы','Отношение к герою','Отношение к игроку','Отношение к {{user}}'].map(k=>[k,e.a?.[k]]))]));
+export function personaSnapshot(st,modern=false){
+    return new Map(npcs(st).map(e=>[e.n,Object.fromEntries([core,'Характер','Связи с другими','Мысли и мотивы','Описание и возраст',...modern?[]:['Родство и отношения','Сознание и планы'],'Отношение к герою','Отношение к игроку','Отношение к {{user}}'].map(k=>[k,e.a?.[k]]))]));
 }
 export function checkBonds(node,st,view,answer,mode){
     if(!node||mode==='off')return;
@@ -100,15 +101,15 @@ export function checkBonds(node,st,view,answer,mode){
         used.add(tag);pending.set(r.who,(pending.get(r.who)||0)+delta);r.delta=delta;return true;
     });
 }
-export function motives(st,view){
+export function motives(st,view,modern=false){
     const present=new Set(st.here||[]);
     const rows=[...view.latest.values()];
     return npcs(st).filter(e=>present.has(e.n)).map(e=>{
         const mine=rows.filter(x=>x.who===e.n);
         const goal=mine.filter(x=>!x.closed&&['goal','promise'].includes(x.kind)).sort((a,b)=>(b.priority||3)-(a.priority||3))[0];
         const basic=traitText(e),attitude=traits.find(([re])=>re.test(basic))?.[1]||'принимает решения по собственным интересам';
-        const scope=e.a?.['Сознание и планы']||'';
-        const text=tidy(goal?.topic||e.a?.['Текущая задача']||e.a?.['Личные цели']||scope.split(/[.!?\n|]/).find(t=>/план|хочет|намерен|задач|собирается|ищет|долж[ен]/i.test(t)));
+        const scope=current(e.a?.['Мысли и мотивы'])||(!modern&&e.a?.['Сознание и планы'])||'';
+        const text=tidy(goal?.topic||current(e.a?.['Текущая задача'])||current(e.a?.['Личные цели'])||scope.split(/[.!?\n|]/).find(t=>/план|хочет|намерен|задач|собирается|ищет|долж[ен]/i.test(t)));
         const hero=st.ents.find(x=>x.p);
         const skeptical=mine.some(x=>x.target===hero?.n&&x.kind==='bond'&&(x.topic==='доверие'&&x.total<0||['подозрение','обида','страх'].includes(x.topic)&&x.total>0));
         const captive=(st.hwCustody?.active||[]).some(x=>x.name===e.n);
@@ -117,9 +118,9 @@ export function motives(st,view){
         return {name:e.n,line,task:flattery.test(text)||leap.test(text)?'':text.slice(0,84),basis:basic.slice(0,115)};
     });
 }
-export function agencyPrompt(st,view,mode,chat,clean){
+export function agencyPrompt(st,view,mode,chat,clean,modern=false){
     if(mode==='off')return '';
-    const here=motives(st,view);
+    const here=motives(st,view,modern);
     const h=habits(chat,clean);
     if(!here.length&&!h.praise&&!h.permission&&!/(?:персонаж|собеседник|говорю|спрашиваю|заш[её]л)/i.test(chat.at(-1)?.mes||''))return '';
     const out=['NPC действуют по своим целям. Слова героя — версия, важное проверяют. За помощь достаточно спасибо. В своей сфере NPC решает сам. Поведение героя задаёт режим отыгрыша.'];

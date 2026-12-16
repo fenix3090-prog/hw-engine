@@ -145,7 +145,7 @@ export function rollFateCheck(statName = 'Общая проверка', bonus = 
     };
 }
 
-export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer }) {
+export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer, reviewFields }) {
     const issues = [];
     const ents = Array.isArray(st?.ents) ? st.ents : [];
     const seenNames = new Map();
@@ -200,7 +200,7 @@ export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer })
 
     let brokenBrackets = 0;
     for (const e of ents) {
-        for (const v of Object.values(e.a || {})) {
+        for (const v of (reviewFields?reviewFields(e).map(x=>x.raw):Object.values(e.a||{}))) {
             const s = String(v ?? '');
             const op = (s.match(/\[/g) || []).length;
             const cl = (s.match(/\]/g) || []).length;
@@ -233,7 +233,7 @@ export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer })
     const bloatedEnts = [];
     for (const e of ents) {
         if (!e || e.g === 'Механики' || e.g === 'Таймеры') continue;
-        const fieldStats = Object.entries(e.a || {}).map(([k, v]) => {
+        const fieldStats = (reviewFields?reviewFields(e).map(x=>[x.k,x.raw]):Object.entries(e.a||{})).map(([k, v]) => {
             const raw = String(v ?? '');
             const proseLen = stripTagsForLen(raw).length;
             const tagLen = Math.max(0, raw.length - proseLen);
@@ -290,7 +290,7 @@ export function runStateDoctor(st, { parseT, getItemHolders, isFxMissingTimer })
     return issues;
 }
 
-export function applyDoctorFixes(st, { parseT, healFxTimers, allowedIds = null }) {
+export function applyDoctorFixes(st, { parseT, healFxTimers, allowedIds = null, reviewFields }) {
     const can = (id) => !allowedIds || allowedIds.has(id);
     let fixed = 0;
     const now = parseT(st.time);
@@ -306,7 +306,7 @@ export function applyDoctorFixes(st, { parseT, healFxTimers, allowedIds = null }
     }
     if (can('broken_brackets')) {
         for (const e of st.ents || []) {
-            for (const [k, v] of Object.entries(e.a || {})) {
+            for (const [k,v] of (reviewFields?reviewFields(e).map(x=>[x.k,x.raw]):Object.entries(e.a||{}))) {
                 const s = String(v ?? '');
                 const op = (s.match(/\[/g) || []).length;
                 const cl = (s.match(/\]/g) || []).length;

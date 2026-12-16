@@ -84,7 +84,11 @@ export async function autoDialog(api,only='',full=false){
             const names=plan.apply(next);
             started=true;
             if(plan.removed)md.hw_manual_archive=packed;
-            if(plan.templates.length){md.hw_retired_templates=plan.rules;api.reload();}
+            if(plan.templates.length||!only&&full&&!old){
+                // Явная метка режима в уже переносимой между томами схеме.
+                md.hw_retired_templates=!only&&full?plan.rules.map(r=>({...r,format:2})):plan.rules;
+                api.reload();
+            }
             return names;
         },!plan.changed);
     }catch(error){

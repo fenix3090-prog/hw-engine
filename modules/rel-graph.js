@@ -1,4 +1,5 @@
 // HW Engine v20.0 — Визуальный SVG-граф отношений и влияний NPC
+import {turnNames} from './turn-names.js';
 import { esc, firstWord, hasName } from './utils.js';
 
 const EDGE_STYLES = {
@@ -32,25 +33,24 @@ export function buildRelationGraphData(st) {
         nodes.push({ ent: e, name: e.n, short: firstWord(e.n), x: Math.round(cx + Math.cos(ang) * r), y: Math.round(cy + Math.sin(ang) * r), isHero: false });
     });
 
+    const index=turnNames(ents.map(e=>({name:e.n,group:e.g,hero:e.p})));
     const edges = [];
     for (const nd of nodes.slice(1)) {
         const blob = Object.entries(nd.ent.a || {})
-            .filter(([k]) => /отнош|родств|установ|внуш|характер|интим|статус/i.test(k))
+            .filter(([k]) => /отношение к герою|родство и отношения|причины (?:не)?доверия|установ|внуш|характер|опорные черты|статус/i.test(k))
             .map(([, v]) => String(v || '')).join(' ');
-        const hasFx = activeFx.some(fx => firstWord(fx.target).toLowerCase() === nd.short.toLowerCase());
+        const hasFx = activeFx.some(fx => index.find(fx.target,true).name===nd.name);
         const kind = classifyRelationType(blob, hasFx);
         edges.push({ from: nodes[0], to: nd, kind });
     }
-    for (let i = 1; i < nodes.length; i++) {
-        const relTxt = Object.entries(nodes[i].ent.a || {})
-            .filter(([k]) => /родств|отнош/i.test(k))
-            .map(([, v]) => String(v || '')).join(' ');
-        if (!relTxt) continue;
-        for (let j = i + 1; j < nodes.length; j++) {
-            if (hasName(relTxt, nodes[j].name)) {
-                edges.push({ from: nodes[i], to: nodes[j], kind: classifyRelationType(relTxt, false), npcLink: true });
-            }
-        }
+    const texts=nodes.map(n=>Object.entries(n.ent.a||{})
+        .filter(([k])=>/связи с другими|родство и отношения|отношения с/i.test(k))
+        .map(([,v])=>String(v||'')).join('\n'));
+    const mentions=(text,nd)=>text.toLowerCase().includes(nd.name.toLowerCase())||
+        index.find(nd.short,true).name===nd.name&&hasName(text,nd.name);
+    for(let i=1;i<nodes.length;i++)for(let j=i+1;j<nodes.length;j++){
+        const lines=[...texts[i].split('\n').filter(t=>mentions(t,nodes[j])),...texts[j].split('\n').filter(t=>mentions(t,nodes[i]))];
+        if(lines.length)edges.push({from:nodes[i],to:nodes[j],kind:classifyRelationType(lines.join(' '),false),npcLink:true});
     }
     return { nodes, edges };
 }
