@@ -35,7 +35,8 @@ function localField(u){
     const label=/^([а-яё][а-яё /–-]{1,59})\s*[:=—]\s*\S/i.exec(text);
     const key=label&&clean(label[1]);
     // Не вырываем условия и опровержения из контекста.
-    if(suspect({k:src.k,text:src.value},src.value))return fallback;
+    if(suspect({k:src.k,text:src.value},src.value))return src.backup?null:fallback;
+    if(src.backup&&/^Родство и отношения$/i.test(src.k)&&/^(?:мать|отец|сын|дочь|сестра|брат|друг|подруга|супруг[аи]?|жена|муж|родители|семья|родство)(?:\s|[:—-])/i.test(text))return restricted('Связи с другими');
     const byName=key&&(choices.find(s=>clean(s)===key)||headings.get(key)||localAlias(key));
     const direct=byName||localCue(text);
     if(direct&&restricted(direct))return direct;
@@ -52,6 +53,6 @@ export function finishRemainder(st,api,archive=[],rules=[],only='',archiveInacti
     }
     const plan=prep.finish(result);
     plan.remainder=true;
-    plan.history=auditHistory(st,archive,only,api);
+    plan.history=api.generalOnly?[]:auditHistory(st,archive,only,api);
     return plan;
 }

@@ -22,14 +22,14 @@ const unsafe=/\[|\]|\{\{|\}\}|<\/?[a-z][^>]*>|\|\||(?:https?:\/\/|data:image\/)/
 const uncertain=/(?:^|\s)(?:не|никогда|возможно|якобы|ранее|прежде|бывш\S*|планирует|если|хочет|раньше|утратил\S*|потерял\S*|вероятно|будет|подозревает)(?:\s|$)|[?]|по слухам|примерно|неизвестно|отменен|отменён/i;
 const unique=(st,e)=>st.ents.filter(x=>eq(x.n,e.n)).length===1;
 
-export function sources(st,only='',locked=()=>()=>false){
+export function sources(st,only='',locked=()=>()=>false,generalOnly=false){
     const records=[];
     for(const [index,e] of st.ents.entries()){
         if(!e.n||only&&e.n!==only||!e.a||(!developed(e)&&e.g!==items)||!unique(st,e))continue;
         const blocked=locked(e);
         for(const [k,v] of Object.entries(e.a)){
             if(typeof v!=='string'||!unlocked(e,k)||blocked(k)||!v.trim()||/^(?:Название|Имя|Возраст|Деньги|Картинка|Изображение|Портрет|URL|Пароль|Ключ API)$/i.test(k))continue;
-            if(privateAttribute(k)&&!adult(e))continue;
+            if(privateAttribute(k)&&(generalOnly||!adult(e)))continue;
             if(/^(?:нет|неизвестно|пусто|нет данных|[-—–]+|\d+(?:\/\d+)?)\.?$/i.test(v.trim())||/data:image\/|https?:\/\/|<img\b/i.test(v))continue;
             // Метки, инструкции и скрытые подробности не посылаем технической модели.
             const text=v.replace(/\[[^\]]*\]/g,' … ').replace(/\{\{[^}]*\}\}/g,' … ').trim();

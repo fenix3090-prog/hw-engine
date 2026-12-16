@@ -6,9 +6,11 @@ import {analyze,batchFull,pendingJob} from './full-analysis.js';
 
 const drafts=new WeakMap();
 export async function reviewFull(api,c,st,archive,rules,only,current){
-    const prep=prepareFull(st,api,archive,rules,only);
-    const profile=prep.units.length?api.profile():null;
-    if(prep.units.length&&!profile?.id)throw Error('Для сложных записей выбери технический профиль в «Модели и отыгрыш». Рассказчик не вызывался. Данные не изменены.');
+    const prep=prepareFull(st,{...api,keepNotes:true},archive,rules,only);
+    if(!current())throw Error(stale);
+    if(!prep.units.length)return {plan:prep.finish(new Map()),check:current,clear:()=>drafts.delete(st)};
+    const profile=api.profile();
+    if(!profile?.id)throw Error('Для сложных записей выбери технический профиль в «Модели и отыгрыш». Рассказчик не вызывался. Данные не изменены.');
     const check=()=>current()&&(!profile||api.profile()?.stamp===profile.stamp&&api.profile()?.id===profile.id);
     const valid=()=>check()&&prep.valid(st);
     if(!valid())throw Error(stale);
@@ -25,14 +27,16 @@ export async function reviewFull(api,c,st,archive,rules,only,current){
     const reused=prep.units.length-needed.reduce((n,j)=>n+j.rows.length,0);
     const total=k=>needed.reduce((n,j)=>n+j.estimate[k],0);
     if(needed.length){
+        const sent=new Set(needed.flatMap(j=>j.rows.map(u=>u.src)));
+        const personal=[...sent].filter(s=>s.priv).length;
         const el=document.createElement('div');
         el.className='hw-ledger hw-manual hw-auto';
         el.innerHTML='<header><strong>Полный переход с ИИ</strong><small>Платный разбор · '+esc(profile.name)+'</small></header>'+
-            '<p>Проверено карточек · '+prep.checked+'. Нужен разбор ИИ · '+prep.sources.length+' полей, '+prep.units.length+' фрагментов. Личные поля · '+prep.sources.filter(x=>x.priv).length+'.</p>'+
+            '<p>Проверено карточек · '+prep.checked+'. К отправке · '+sent.size+' полей. '+(personal?'Личные поля · '+personal+'.':'')+'</p>'+
             '<div class="hm-hint">Запросов · '+needed.length+' из '+jobs.length+'<br>Оценка входа · '+total('input').toLocaleString('ru-RU')+' токенов<br>Суммарный предел ответов · '+total('output').toLocaleString('ru-RU')+' токенов за один проход.</div>'+
             (reused?'<p>Уже проверено фрагментов · '+reused+'. Повторно их не отправляем.</p>':'')+
             '<p>'+(tab.available?'Результаты сохраняются в этой вкладке и доступны после обновления страницы при том же чате, профиле и исходных данных.':'Хранилище вкладки недоступно. Для продолжения оставь страницу открытой без перезагрузки.')+'</p>'+
-            '<p>Выбранная модель получит имена и тексты разбираемых полей, в том числе личные сведения взрослых персонажей. История чата и книги не отправляются. При ошибках возможен один платный повтор для непроверенных строк. Если результат не читается целиком, возможен повтор всего пакета. Нераспознанные характеристики останутся в карточке.</p>'+
+            '<p>Выбранная модель получит имена и тексты разбираемых полей. История чата и книги не отправляются. При ошибках возможен один платный повтор для непроверенных строк. Если результат не читается целиком, возможен повтор всего пакета. Неоднозначный текст останется в карточке или сохранится как справка.</p>'+
             '<p>Сначала появится сводка. Запись и очистка произойдут только после подтверждения. Отмена не возвращает оплату уже выполненных запросов.</p>'+
             '<div class="hl-bar"><button type="button" class="hl-btn" data-copy>Скачать копию чата JSONL</button></div>';
         el.addEventListener('click',ev=>{if(ev.target.closest('[data-copy]')&&valid())api.backup(c);});

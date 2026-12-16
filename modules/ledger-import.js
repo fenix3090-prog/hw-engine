@@ -254,7 +254,7 @@ function canSupplement(old,r){
         (!old.path||old.path===r.path)&&!old.standing&&(!old.school||!r.school||r.school===old.school);
     return r.kind==='ability'&&old.source===r.source&&old.name===r.name;
 }
-export function migrationPlan(st,only=''){
+export function migrationPlan(st,only='',generalOnly=false){
     const out=[],byKey=new Map(),ignored=[],names=new Set(),dups=new Set();
     for(const e of st.ents||[]){
         const id=String(e.n||'').toLowerCase().trim().replace(/ё/g,'е');
@@ -275,7 +275,7 @@ export function migrationPlan(st,only=''){
                 if(!ignored.some(x=>x.who===e.n&&x.k===k&&x.reason===reason))ignored.push({who:e.n,k,reason});
             };
             if(e.m?.[k]?.hidden||e.m?.[k]?.type==='number'){review('Поле скрыто или имеет числовую шкалу');continue;}
-            if(isBioField(k)&&!adult(e)){review('Не подтверждён возраст 18+');continue;}
+            if(isBioField(k)&&(generalOnly||!adult(e)))continue;
             const add=raw=>{
                 let r;
                 try{r=validate(st,e,raw);}catch(err){review(err.message);return;}

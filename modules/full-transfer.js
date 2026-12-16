@@ -1,8 +1,9 @@
+import {referenceFor,personalReference,referenceText,intactText} from './general-memory.js';
 import {clone} from './utils.js';
 import {isPerson,memoryFields} from './character-memory.js';
-import {adult,ageInfo,ownRows,types,verifySheets} from './person-ledger.js';
+import {ownRows,types,verifySheets} from './person-ledger.js';
 import {overlay,profile,items} from './entity-profiles.js';
-import {formerLife,personalChoices,emptyLegacy} from './personal-data.js';
+import {formerLife,personalChoices,emptyLegacy,privateAttribute} from './personal-data.js';
 import {clean,eligible,fields,safeKey} from './transfer-fields.js';
 import {stale} from './transfer-draft.js';
 import {buildPlan,legacy} from './auto-transfer.js';
@@ -35,7 +36,7 @@ function available(e,k,names){
         (e.a[k]==null||typeof e.a[k]==='string')&&!Object.keys(e.a).some(n=>n!==k&&clean(k)===clean(n));
 }
 function templateChanges(api,rules,only,unresolved){
-    if(only)return [];
+    if(only||api.generalOnly)return [];
     const rows=[];
     for(const t of api.templates?.()||[]){
         if(t.target_group!=='Characters')continue;
@@ -51,10 +52,6 @@ function templateChanges(api,rules,only,unresolved){
 }
 // Вначале мигрируем проверяемые числа и подписанные записи на черновике.
 // Личные поля целиком идут на разбор, включая текст вокруг старых ярлыков.
-const ageReason={
-    minor:'Указан возраст младше 18 лет',conflict:'Противоречат записи о возрасте',
-    ambiguous:'Возраст указан неоднозначно',unknown:'Возраст не указан или не распознан'
-};
 function unprotectedLegacy(e,k,value,api){
     if(typeof value!=='string'||!formerLife.test(k)||!isPerson(e)||opaque.test(value))return false;
     if(!available(e,k,new Set([k]))||api.locked(e)(k))return false;
@@ -77,39 +74,43 @@ export function prepareFull(st,api,archive=[],rules=[],only='',options={}){
         if(seen.get(clean(e.n))!==1){skip.push(why(e,'','Имена карточек совпадают'));continue;}
         const names=new Set(fields(e,api).map(x=>x.name));
         for(const [k,value] of Object.entries(e.a)){
+            // Не включать личный раздел ни в запрос, ни в очистку и отчёт.
+            if(api.generalOnly&&privateAttribute(k))continue;
             const priv=isPerson(e)&&formerLife.test(k);
             if(!priv&&!legacy(e,k))continue;
-            const conflict=conflicts.get(id(e.n,k));
-            if(conflict){skip.push(conflict);continue;}
-            // Пустая строка без содержимого не передаётся модели. Не считаем
-            // отсутствие возраста ошибкой для таких строк старых шаблонов.
+            // Используем только доступные для этой карточки поля. Исходная
+            // запись вне схемы не создаёт ошибку и не участвует в разборе.
             const blank=priv&&emptyLegacy(k,value)&&unprotectedLegacy(e,k,value,api);
-            if(priv&&!adult(e)&&!blank&&!emptyLegacy(k,value)){
-                const reason=ageInfo(e).reason;
-                const archivable=options.remainder===true&&unprotectedLegacy(e,k,value,api);
-                // Этот путь доступен только при локальной обработке остатка.
-                // Не разбираем текст и не создаём задания, цели или факты.
-                if(archivable&&options.archiveInactive===true){
+            if(priv&&!blank&&!names.has(k)){
+                if(options.remainder&&options.archiveInactive&&unprotectedLegacy(e,k,value,api)){
                     inactive.push({i,k,who:e.n,value,archiveOnly:true,refs:api.refs(e,k).filter(r=>!tempRef(r))});
-                }else skip.push({...why(e,k,ageReason[reason]||'Возраст не подтверждён'),kind:'age',reason,archivable});
+                }
                 continue;
             }
+            const conflict=conflicts.get(id(e.n,k));
+            const reference=(api.generalOnly||api.keepNotes)&&(priv?personalReference(k):referenceFor(e,k));
+            if(conflict&&!reference){skip.push(conflict);continue;}
             if(!blank&&(!available(e,k,names)||typeof value!=='string'||opaque.test(value))){
                 skip.push(why(e,k,'Поле скрыто, защищено, имеет своё правило или содержит служебные данные'));continue;
             }
             let pieces=!blank&&value.trim()?fragments(value):[];
-            if(!blank&&options.remainder&&value.trim()&&!pieces.length&&!priv)pieces=unsplit(value);
+            if(reference&&value.trim()&&!pieces.length)pieces=intactText(value);
+            else if(!blank&&options.remainder&&value.trim()&&!pieces.length&&!priv)pieces=unsplit(value);
             if(!blank&&(pieces.map(x=>x.raw).join('')!==value||pieces.some(x=>!x.text))){
                 if(value.trim()){skip.push({...why(e,k,'Незакрытые скобки или повреждённый ярлык'),kind:'syntax'});continue;}
             }
             const allowed=priv?[]:targets(e,k,api).filter(t=>t!==k&&available(e,t,names));
-            const src={who:e.n,group:e.g||'Игрок',i,k,value,priv,time:st.time,resources:allowed.filter(x=>resource.test(x)),units:[]};
+            const backup=reference&&(priv?available(e,reference,names):allowed.includes(reference))?reference:'';
+            if(conflict&&!backup){skip.push(conflict);continue;}
+            const src={who:e.n,group:e.g||'Игрок',i,k,value,priv,generalOnly:!!api.generalOnly,backup,time:st.time,resources:allowed.filter(x=>resource.test(x)),units:[]};
             for(const p of pieces){
-                const choices=(priv?personalChoices(k,p.text):allowed.filter(plain)).filter(t=>available(e,t,names));
-                src.units.push({...p,choices,src});
+                const choices=p.verbatim&&backup?[backup]:(priv?personalChoices(k,p.text):allowed.filter(plain)).filter(t=>available(e,t,names));
+                // Непарные скобки и кавычки не имеют надёжной границы фрагмента.
+                // Копируем такие заметки целиком без расхода контекста.
+                src.units.push({...p,choices,src,fixed:!!(p.verbatim&&backup)});
             }
             if(src.units.some(x=>!x.choices.length)){skip.push(why(e,k,'Нет доступного поля назначения'));continue;}
-            sources.push(src);units.push(...src.units);
+            sources.push(src);units.push(...src.units.filter(x=>!x.fixed));
         }
     }
     const valid=local.valid;
@@ -121,10 +122,11 @@ export function prepareFull(st,api,archive=[],rules=[],only='',options={}){
             const e=work.ents[src.i];
             const proof=[],issues=[];
             for(const u of src.units){
-                const move=results.get(u);
+                const move=u.fixed?{field:src.backup,facts:[]}:results.get(u);
                 if(!move||!Object.hasOwn(move,'field')||move.field!==null&&!u.choices.includes(move.field))throw Error('Проверка результата не пройдена. Источники сохранены.');
-                if(!move.field){if(move.issue)issues.push(move.issue);continue;}
-                proof.push({field:move.field,raw:u.raw,text:u.text,verbatim:u.verbatim});
+                const field=move.field||src.backup;
+                if(!field){if(move.issue)issues.push(move.issue);continue;}
+                proof.push({field,raw:u.raw,text:u.text,verbatim:u.verbatim,note:!move.field||u.fixed});
             }
             if(proof.length!==src.units.length){
                 const reason=issues.length?issues[0]+(issues.length>1?' · ещё '+(issues.length-1):''):'ИИ не подтвердил назначение каждого фрагмента';
@@ -137,18 +139,27 @@ export function prepareFull(st,api,archive=[],rules=[],only='',options={}){
             }
             candidates.push({src,e,proof});
         }
+        let notes=0;
         for(const {src,e,proof} of candidates){
             const {i,k,who,value}=src;
             // Заполненная скалярная характеристика не должна перезаписываться.
-            const conflict=proof.some(x=>singular.test(x.field)&&
+            const conflicts=proof.filter(x=>singular.test(x.field)&&
                 (claims.get(id(i,x.field)).size>1||e.a[x.field]?.trim()&&!contains(e.a[x.field],x.text)));
-            if(conflict){skipped.push(why(e,k,'Противоречие с текущим или другим значением'));continue;}
-            const dest=new Set();
+            if(conflicts.length&&!src.backup){skipped.push(why(e,k,'Противоречие с текущим или другим значением'));continue;}
+            // Старый приказ или неоднозначную задачу не выдаём за действующую.
+            // Сохраняем проблемные строки отдельно, остальные идут по назначению.
+            for(const x of conflicts){x.field=src.backup;x.note=true;}
+            const dest=new Set(),lastNote=new Set();
             for(const [j,x] of proof.entries()){
-                if(!contains(e.a[x.field],x.text))e.a[x.field]=[e.a[x.field],x.text].filter(Boolean).join('\n');
+                if(!contains(e.a[x.field],x.text)){
+                    const content=x.note&&!lastNote.has(x.field)?referenceText(src.k,x.text):x.text;
+                    e.a[x.field]=[e.a[x.field],content].filter(Boolean).join('\n');
+                    if(x.note){notes++;lastNote.add(x.field);}
+                    else lastNote.delete(x.field);
+                }
                 dest.add(x.field);
                 const u=src.units[j];
-                if(u.verbatim)continue;
+                if(u.verbatim||x.note)continue;
                 const facts=collectFacts(work,src,u,results.get(u));
                 packets.push({src,...facts});
             }
@@ -156,7 +167,7 @@ export function prepareFull(st,api,archive=[],rules=[],only='',options={}){
             remove.push({i,k,who,value,proof,refs:api.refs(e,k).filter(r=>!tempRef(r))});
         }
         installFacts(work,packets,warnings);
-        const unresolved=new Set(skipped.filter(x=>x.kind!=='age').map(x=>clean(x.k)));
+        const unresolved=new Set(skipped.map(x=>clean(x.k)));
         const templates=templateChanges(api,local.rules,only,unresolved);
         for(const x of remove){
             const e=work.ents[x.i];
@@ -183,7 +194,7 @@ export function prepareFull(st,api,archive=[],rules=[],only='',options={}){
         const empty=remove.filter(x=>x.proof?.length===0).length;
         const intact=remove.filter(x=>x.proof?.some(p=>p.verbatim)).length;
         const excluded=plan.rules.filter(r=>!omitted(rules,r.key,r.k));
-        return {empty,intact,inactive:inactive.map(({who,k})=>({who,k})),checked:local.checked,changed:changes.length,removed:remove.length+local.removed,templates:excluded,
+        return {empty,intact,notes,inactive:inactive.map(({who,k})=>({who,k})),checked:local.checked,changed:changes.length,removed:remove.length+local.removed,templates:excluded,
             writes,rows,skipped,warnings,reports,details,archive:plan.archive,rules:plan.rules,valid,hasChanges:!!(changes.length||excluded.length),
             apply(next){
                 if(!valid(next))throw Error(stale);

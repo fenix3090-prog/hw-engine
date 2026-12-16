@@ -1,4 +1,5 @@
-import {formerLife} from './personal-data.js';
+import {referenceFor} from './general-memory.js';
+import {formerLife,privateAttribute} from './personal-data.js';
 // Миграция строится на отдельной копии карточек. Сначала собираем все источники,
 // затем сверяем противоречия и лишь после повторного чтения результата убираем дубли.
 import {clone} from './utils.js';
@@ -212,6 +213,7 @@ export function buildPlan(st,api,archive=[],rules=[],only='',options={}){
             rawNames.add(clean(k));
         }
         for(const [k,v] of Object.entries(e.a)){
+            if(privateAttribute(k)&&(api.generalOnly||!available.has(k)))continue;
             if(options.full&&isPerson(e)&&formerLife.test(k))continue;
             const old=legacy(e,k);
             if(!old&&!retained.test(k)&&k!=='Описание')continue;
@@ -220,6 +222,13 @@ export function buildPlan(st,api,archive=[],rules=[],only='',options={}){
                 continue;
             }
             const blocks=readSource(work,e,k,v,allowed);
+            // Если несколько строк претендуют на единственную текущую задачу,
+            // не записываем часть источника до разбора всей группы во втором проходе.
+            if((api.generalOnly||api.keepNotes)&&options.full&&old&&referenceFor(e,k)){
+                const fieldsOnly=blocks.filter(b=>b.field);
+                if(fieldsOnly.some(b=>hasData(e.a[b.field])&&!stored(work,e,b)||
+                    !list.test(b.field)&&fieldsOnly.some(other=>other.field===b.field&&other.value!==b.value)))continue;
+            }
             // Не удалять сложное описание по первому совпадению в первом предложении.
             if(options.full&&mental.test(k)&&blocks.some(b=>b.field&&/[.!?]\s+[А-ЯЁA-Z]/.test(b.value)))continue;
             if(options.full&&old&&blocks.some(b=>b.keep)&&!powers.test(k))continue;

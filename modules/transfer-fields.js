@@ -81,12 +81,12 @@ export function fields(e,api){
     function add(x){
         const k=x.name;
         if(!safeKey(k))return;
-        if(x.type==='number'||x.hidden||block(k)||privateAttribute(k)&&!adult(e)||e.a[k]!=null&&typeof e.a[k]!=='string')disabled.add(clean(k));
+        if(x.type==='number'||x.hidden||block(k)||privateAttribute(k)&&(api.generalOnly||!adult(e))||e.a[k]!=null&&typeof e.a[k]!=='string')disabled.add(clean(k));
         const old=all.get(k);
         all.set(k,{...old,...x,rule:x.rule||old?.rule||''});
     }
     for(const x of overlay(profile(e,api.category)))add(x);
-    if(isHuman&&adult(e))for(const x of lifeOverlay())add(x);
+    if(isHuman&&!api.generalOnly&&adult(e))for(const x of lifeOverlay())add(x);
     if(isHuman)for(const name of memoryFields)add({name,group:memoryGroup(name)});
     for(const x of api.schema(e))add(x);
     for(const name of new Set([...Object.keys(e.m||{}),...Object.keys(e.a)]))add({...e.m?.[name],name});
@@ -145,7 +145,7 @@ export function incomplete(src,q){
 }
 export function autoSources(st,api,only=''){
     const cache=new Map();
-    return sources(st,only,api.locked).filter(x=>!x.sensitive).map(x=>{
+    return sources(st,only,api.locked,true).filter(x=>!x.sensitive).map(x=>{
         if(!cache.has(x.index))cache.set(x.index,newTargets(st.ents[x.index],api));
         return {...x,targets:cache.get(x.index)};
     }).filter(x=>x.targets.length);
