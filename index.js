@@ -42,7 +42,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.5.2 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.5.3 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -12376,7 +12376,7 @@ async function doUpdate(idx) {
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) {userIdx=i;userText = m.mes || '';} break; }
     const sourceUser=userIdx>=0?messageHash(c.chat[userIdx]):'';
     const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend, carriedNames);
-    let patch, tight=false, lineMode=false, partial=pr.partial, unresolved=[], recovery=[], missingRetryLog=false;
+    let patch, tight=false, lineMode=false, partial=pr.partial, unresolved=[], recovery=[], missingRetryLog=false, skippedRows=[];
     function smaller(lines){tight=true;lineMode=lines;const next=buildUpdatePrompt(st,userText,stripNarr(msg.mes),false,prevPend,carriedNames,true,lines);partial=next.partial;return next;}
     const issues=[];
     turnDiagnostics=null;
@@ -12387,6 +12387,12 @@ async function doUpdate(idx) {
             parse:raw=>{
                 try{
                     return lineMode?parseTurnRetry(raw,{st,templates:S.creation_templates,parseT,userName:c.name1,onUnresolved:rows=>{unresolved=rows;},
+                        onSkippedRows:rows=>{skippedRows=rows.map(({row,op,reason,offset})=>{
+                            const title='Строка '+row+(op?' · '+op:'');
+                            const end=raw.indexOf('\n',offset);
+                            const line=raw.slice(offset,end<0?undefined:end).trimEnd();
+                            return issueSnapshot(line,{turnIndex:0,turnIssue:reason},title);
+                        });},
                         narrative:stripNarr(msg.mes),onRecovery:(notes,meta)=>{recovery=notes;missingRetryLog=meta.missingLog;},
                         allowPowers:!cfg().strictPowers||hasPowerTrigger(userText)}):checkTurnTime(parseTurnResponse(raw),st,parseT);
                 }catch(err){
@@ -12437,7 +12443,9 @@ async function doUpdate(idx) {
         hasExpired: prevPend.length > 0,
     });
     const missed=unresolved.map(x=>'Строка '+x.row+' · '+x.op+' · '+x.name+' · '+x.reason);
-    if(missed.length||recovery.length)info.issues=[...recovery,...(info.issues||[]),...missed.slice(0,10)];
+    const skipped=skippedRows.map(x=>x.mode+' · '+x.reason);
+    if(missed.length||recovery.length||skipped.length)
+        info.issues=[...recovery,...(info.issues||[]),...[...skipped,...missed].slice(0,10)];
     for(const id of edits?.effects||[])info.touchedFxIds.add(id);
     const autoFxHits = autoDetectActiveFxTriggers(st, patch, userText, stripNarr(msg.mes), info.touchedFxIds);
     if (autoFxHits.length) {
@@ -12535,9 +12543,13 @@ async function doUpdate(idx) {
     }
     return rememberWrite(msg,valid,()=>scheduleSaveChat(C,true,valid),()=>{
         if(msg.extra.hw_state===st)publishCurrentEffects(st);
-        if((missed.length||recovery.length)&&valid()){
+        if((missed.length||recovery.length||skipped.length)&&valid()){
+            if(skipped.length){
+                turnDiagnostics={partial:true,issues:skippedRows,valid:()=>valid()&&!stale()&&idx===lastNarrIdx()};
+            }
+            const partialNote=skipped.length?'Пропущено строк · '+skipped.length+'. '+skipped[0]+'.':'';
             const report=missed.length?'Пропущено имён · '+missed.length+'. '+missed.slice(0,2).join(' / '):'';
-            toast('warning',esc(['Ход записан.',...recovery,report].filter(Boolean).join(' ')));
+            toast('warning',esc(['Ход записан.',partialNote,...recovery,report].filter(Boolean).join(' ')));
         }
         const s = cfg();
         for (const n of info.created) { const e = st.ents.find(x => x.n === n); if (e && (PORTRAIT_GROUPS.includes(e.g) ? s.autoPortrait : (s.autoThing && isSceneGroup(e.g)))) queueImg(() => genPortrait(n, false)); }
@@ -13307,10 +13319,12 @@ function renderLeft(st) {
         + `<button data-act='hud-min' title='${s.hudMin ? 'Развернуть' : 'Свернуть'}'><i class='fa-solid fa-chevron-${s.hudMin ? 'down' : 'up'}'></i></button></span>`;
     const busy = generating ? 'рассказчик пишет…' : (updating ? 'обновляю карточки…' : (imgBusy > 0 ? 'рисую картинку…' : ''));
     const stopBtn = (updating || techControllers.size) ? ` <button type='button' class='hw-stop-btn' data-act='abort-task' title='Остановить зависшую задачу'><i class='fa-solid fa-xmark'></i></button>` : '';
+    const partialReport=!lastError && turnDiagnostics?.partial && turnDiagnostics.valid()
+        ? `<button type="button" class="hw-retry-btn" data-act="turn-diagnostic">Что пропущено · ${turnDiagnostics.issues.length}</button>`:'';
     const details=lastError && turnDiagnostics?.valid()
         ? "<button type='button' class='hw-retry-btn' data-act='turn-diagnostic'>Где ошибка</button>":'';
     const retrySave=lastError&&pendingWrite(C().chat?.[lastNarrIdx()]);
-    const errHtml = retrySave ? `${esc(lastError)} <button type="button" class="hw-retry-btn" data-act="retry-save">Сохранить без ИИ</button> <button type="button" class="hw-retry-btn" data-act="backup-jsonl">Копия JSONL</button>` : lastError ? `${esc(lastError)} <button type='button' class='hw-retry-btn' data-act='retry-update' title='Повторить учёт карточек'><i class='fa-solid fa-rotate-right'></i> Повторить</button>${details}` : '';
+    const errHtml = retrySave ? `${esc(lastError)} <button type="button" class="hw-retry-btn" data-act="retry-save">Сохранить без ИИ</button> <button type="button" class="hw-retry-btn" data-act="backup-jsonl">Копия JSONL</button>` : lastError ? `${esc(lastError)} <button type='button' class='hw-retry-btn' data-act='retry-update' title='Повторить учёт карточек'><i class='fa-solid fa-rotate-right'></i> Повторить</button>${details}` : partialReport;
     const status = `<div class='hw-status${busy ? ' active' : ''}${lastError && !busy ? ' err' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}${stopBtn}` : errHtml}</div>`;
     const wObj = weatherObjOf(st);
     const wChip = `<span class='hw-w-chip' data-act='weather' title='Погода: ${esc(wObj.label)} (клик — изменить)'><i class='fa-solid ${wObj.icon}'></i> ${esc(wObj.label)}</span>`;
@@ -22019,12 +22033,13 @@ function diagnosticDialog(){
     const render=show=>{
         if(snapshot!==turnDiagnostics||!snapshot.valid()){root.textContent='Ход изменился.';return;}
         const fragments=snapshot.issues.some(x=>x.masked);
-        root.innerHTML='<h3>Проверка ответа учёта</h3>'+
+        root.innerHTML=(snapshot.partial?'<h3>Ход записан с пропусками</h3><p>Проверенные изменения сохранены. Ниже перечислены пропущенные строки резервного ответа. Отсчёт начинается с HW-TURN.</p>':'<h3>Проверка ответа учёта</h3>')+
             snapshot.issues.map(x=>`<p><b>${esc(x.mode)}</b> · ${x.length} симв.<br>${esc(x.reason)}</p>`+
                 (x.masked?`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;text-align:left">${esc(show?x.snippet:x.masked)}</pre>`:'')).join('')+
             (fragments?`<p>Стрелка стоит перед местом сбоя. ${show?'В отрывке может быть текст игры.':'Слова и числа скрыты.'}</p>
                 <button type="button" class="menu_button" data-fragment="1">${show?'Скрыть текст':'Показать фрагмент на этом устройстве'}</button>`:'')+
-            '<p>Из этого ответа ничего не записано. Закрой окно и нажми «Повторить», пока этот ход последний.</p>';
+            (snapshot.partial?'<p>Можно продолжить игру. «Пересчитать ход» заново запросит учёт всего последнего хода.</p>':
+                '<p>Из этого ответа ничего не записано. Закрой окно и нажми «Повторить», пока этот ход последний.</p>');
     };
     let shown=false;
     root.addEventListener('click',e=>{if(e.target.closest('[data-fragment]'))render(shown=!shown);});
@@ -24216,7 +24231,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.5.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.5.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24236,7 +24251,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.5.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.5.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -25430,6 +25445,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.5.2 готов:', S.title);
+        console.log('[HW] HW Engine v26.5.3 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
