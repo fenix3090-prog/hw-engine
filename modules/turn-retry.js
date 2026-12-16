@@ -1,4 +1,4 @@
-import {nameKey,turnNames} from './turn-names.js';
+import {parseTurnLines} from './turn-lines.js';
 // Независимый повтор учёта. Повреждённый ответ не пересылается модели и не сливается с повтором.
 import {parseTurnResponse} from './turn-response.js';
 
@@ -19,6 +19,7 @@ export function retryPrompt({cards,templates,rules,allowPowers,action,narrative,
         'WHO|имена очевидцев через ;',
         'TIMER|ГГГГ-ММ-ДД ЧЧ:ММ|название срока|описание',
         allowPowers?'GRIM|подтип|название нового магического эффекта|его описание':'Не добавляй силы и магические эффекты.',
+        'Одна команда занимает одну строку. Не переноси значения на следующую строку. Не повторяй одно поле карточки, объедини его изменения в одном SET. Пропусти команду, если нечего указать.',
         'Для новых карточек укажи NEW перед SET. Руны, установки и печати являются эффектами. В Предметы заноси только физические вещи. Сохрани характер персонажей, не повышай доверие за вежливость.',
         'Доступные группы и поля',
         ...templates.map(t=>t.target_group+' → '+(t.attributes||[]).map(a=>a.name).join(', ')),
@@ -91,7 +92,6 @@ function finishRetry(p,{st,parseT,narrative,onRecovery}){
 }
 
 export function parseTurnRetry(raw,options){
-    const {st,templates,parseT,allowPowers,userName,onUnresolved}=options;
     if(typeof raw!=='string')return finishRetry(parseTurnResponse(raw),options);
     if(raw.length>384000)fail('слишком длинный ответ');
     let body=raw.trim().replace(/^(?:<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*)+/i,'')
@@ -99,123 +99,20 @@ export function parseTurnRetry(raw,options){
     // Допускаем только целые, явно ограниченные строки, включая обёртки Markdown.
     if(/^```(?:plaintext|markdown|md|json|hw)?[ \t]*\r?\n\s*(?:\*\*)?HW[-‑–]TURN/i.test(body)&&body.endsWith('```'))
         body=body.slice(body.indexOf('\n')+1,-3).trim();
-    if(/^(?:\*\*)?HW[-‑–]TURN(?:\*\*)?\s*$/im.test(body)){
-        body=body.replace(/^[ \t]*(?:\*\*)?HW[-‑–]TURN(?:\*\*)?[ \t]*$/im,'HW-TURN')
-            .replace(/^[ \t]*(?:\*\*)?END(?:\*\*)?[ \t]*$/im,'END');
-    }
-    // Некоторые профили принудительно возвращают JSON и на второй запрос.
-    if(!/^HW-TURN\b/i.test(body)){
-        if(/^(?:HW-TURN|END)\s*$|^(?:TIME|LOG|SET|NEW|LOC|KNOW|HERE|GRIM|WHO|TIMER|LEDGER)\s*\|/im.test(body))
+    if(!/^(?:\*\*)?HW[-‑–]TURN(?:\*\*)?[ \t]*\r?\n/i.test(body)){
+        // Иногда на запрос строк профиль всё равно отвечает JSON.
+        if(/^(?:\*\*)?(?:HW[-‑–]TURN|END)\b|^(?:TIME|LOG|SET|NEW|LOC|KNOW|HERE|GRIM|WHO|TIMER|LEDGER)\s*[|｜]/im.test(body))
             fail('пропущен заголовок повторного ответа');
         return finishRetry(parseTurnResponse(raw),options);
     }
-    const lines=body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-    if(lines.length>512)fail('слишком много строк учёта');
-    if(lines.shift()!=='HW-TURN'||lines.pop()!=='END')fail('оборван повторный ответ');
-    const p={}, created=new Map(), fields=new Map(), seen=new Set(), timers=new Set();
-    const groups=new Set(templates.map(t=>t.target_group));
-    const key=nameKey;
-    const cards=st.ents.map(e=>({name:e.n,group:e.g,hero:e.p}));
-    const index=turnNames(cards,userName),warnings=[];
-    function resolve(name,op,row){
-        const result=index.find(name,!['SET','LEDGER'].includes(op));
-        if(result.name)return result.name;
-        if(!onUnresolved)fail('строка '+row+' · '+op+' · '+result.reason);
-        warnings.push({row,op,reason:result.reason,name:String(name).replace(/[<>\x00-\x1f]/g,'').slice(0,70)});
-        return null;
-    }
-    const list=(value,op,row)=>{
-        if(/^[-—–]$/.test(value))return [];
-        const names=value.split(/[;；]/).flatMap(index.split).map(x=>resolve(x.trim(),op,row));
-        if(op==='HERE'&&names.includes(null))return;
-        const valid=[...new Set(names.filter(Boolean))];
-        if(valid.length||op==='WHO')return valid;
-    };
-    function date(value){
-        value=value.replace(/^(\d{1,4}-\d\d-\d\d)T(\d\d:\d\d)(?::00)?$/,'$1 $2');
-        if(!/^\d{1,4}-\d\d-\d\d \d\d:\d\d$/.test(value)||!parseT(value))fail('неверная дата или время');
-        return value;
-    }
-    const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,LEDGER:2,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
-    const records=lines.map((row,i)=>{
-        const cleaned=row.replace(/^(\*{2})([A-Za-z]+)\1\s*(?=[|｜:：])/,'$2')
-            .replace(/^(TIME|LOG)\s*[:：]\s*/i,'$1|');
-        const parts=cleaned.split(/^[a-z]+\s*｜/i.test(cleaned)?'｜':'|');
-        const op=parts.shift().trim().toUpperCase(), size=sizes.get(op);
-        const bad=()=>fail('неверная запись в строке '+(i+2));
-        if(!size||parts.length<size)bad();
-        // В последнем текстовом поле могут быть ||, кавычки, JSON-подобные метки и запятые.
-        if(parts.length>size&&!['LOG','LOC','SET','KNOW','GRIM','TIMER','LEDGER'].includes(op))bad();
-        const args=[...parts.slice(0,size-1),parts.slice(size-1).join('|')].map(v=>v.trim());
-        if((args.some(v=>!v)&&op!=='TIME'&&op!=='LOG')||size===1&&seen.has(op))bad();
-        seen.add(op);
-        return {op,args,bad,row:i+2};
-    });
-    // В списке очевидцев может встретиться имя, объявленное ниже на том же ходе.
-    for(const {op,args:[a,b],bad} of records){
-        if(op!=='NEW')continue;
-        if(!groups.has(a)||!nameKey(b)||index.known(b)||Object.hasOwn(Object.prototype,b))bad();
-        const entry={name:b,group:a,attributes:{}};
-        index.add(entry);
-        created.set(b,entry);
-    }
-    for(const {op,args:[a,b,c],bad,row} of records){
-        switch(op){
-            case 'TIME': if(!missing(a))p.time=date(a);break;
-            case 'LOG': p.log=a;break;
-            case 'LOC': p.loc=a;break;
-            case 'HERE': case 'WHO':{
-                const names=list(a,op,row);
-                if(names)p[op==='HERE'?'present':'log_who']=names;
-                break;
-            }
-            case 'NEW': break;
-            case 'SET':{
-                const name=resolve(a,op,row);
-                if(!name)break;
-                if(Object.hasOwn(Object.prototype,b))bad();
-                if(!fields.has(name))fields.set(name,new Map());
-                const attrs=fields.get(name);
-                if([...attrs.keys()].some(x=>key(x)===key(b)))bad();
-                attrs.set(b,c);
-                break;
-            }
-            case 'LEDGER':{
-                let data;
-                try{data=JSON.parse(b);}catch{bad();}
-                if(!data||typeof data.kind!=='string'||typeof data.quote!=='string'||Object.hasOwn(data,'who')||
-                    Object.keys(data).some(k=>Object.hasOwn(Object.prototype,k))||(p.ledger?.length||0)>=24)bad();
-                const who=resolve(a,op,row);
-                if(who)(p.ledger??=[]).push({...data,who});
-                break;
-            }
-            case 'KNOW':{
-                const who=resolve(a,op,row);
-                if(who)(p.npc_knows??=[]).push({who,fact:b});
-                break;
-            }
-            case 'GRIM':
-                if(!allowPowers)bad();
-                (p.grimoire_add??=[]).push({sub:a,name:b,full:c});break;
-            case 'TIMER':
-                if(timers.has(key(b)))bad();
-                timers.add(key(b));
-                (p.timers??={set:[]}).set.push({until:date(a),name:b,note:c});break;
-        }
-    }
-    const changes=[];
-    for(const [name,attrs] of fields){
-        const values=Object.fromEntries(attrs);
-        if(created.has(name))created.get(name).attributes=values;
-        else changes.push([name,values]);
-    }
-    if(changes.length)p.set=Object.fromEntries(changes);
-    if(created.size)p.create=[...created.values()];
+    if(!/\n[ \t]*(?:\*\*)?END(?:\*\*)?$/i.test(body))fail('оборван повторный ответ');
+    const {p,warnings,skipped}=parseTurnLines(body,raw.lastIndexOf(body),options);
     const checked=finishRetry(parseTurnResponse(p),options);
-    if(warnings.length)onUnresolved(warnings);
+    // Временные сведения о пропусках выдаём только после общей проверки пакета.
+    if(warnings.length)options.onUnresolved(warnings);
+    if(skipped.length)options.onSkippedRows(skipped);
     return checked;
 }
-
 
 // Храним только окружение ошибки на текущем ходе. В логи и снимок игры фрагмент не входит.
 export function issueSnapshot(raw,error,mode){
