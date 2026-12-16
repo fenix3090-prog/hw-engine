@@ -1,7 +1,12 @@
 // HW Engine v20.0 — Экспорт карточек HW Engine в формат книги World Info / Lorebook SillyTavern
+import {reader,view,ledgerLines,reference} from './card-care.js';
+import {privateAttribute} from './personal-data.js';
+import {isPerson} from './character-memory.js';
+import {liveText} from './ledger-turn.js';
+import {currentText} from './entity-profiles.js';
 import { firstWord, stem } from './utils.js';
 
-export function buildWorldInfoBook(st, bookName, { sub }) {
+export function buildWorldInfoBook(st, bookName, { sub, readCard=reader }) {
     const entries = {};
     let uid = 0;
     const addEntry = (comment, keys, content, order = 100, constant = false) => {
@@ -49,9 +54,16 @@ export function buildWorldInfoBook(st, bookName, { sub }) {
         const lines = [`[${e.g}: ${e.n}]`];
         if (e.holder) lines.push(`Носитель: ${e.holder}`);
         if (e.locKey) lines.push(`Место: ${e.locKey}`);
-        for (const [k, v] of Object.entries(e.a || {})) {
-            if (String(v ?? '').trim()) lines.push(`${k}: ${String(v).trim()}`);
+        const read=readCard(e),safe=view(e,k=>read(k)&&!(isPerson(e)&&privateAttribute(k)));
+        for (const [k, v] of Object.entries(safe.a)) {
+            const raw=String(v??''),pos=raw.search(reference);
+            const current=pos<0?raw:raw.slice(0,pos);
+            if(!current.trim())continue;
+            const text=currentText(safe,k,liveText(st,safe,k,current));
+            if(text.trim())lines.push(k+': '+text.trim());
         }
+        const records=ledgerLines(st,safe,read,false,12000);
+        if(records.length)lines.push('Действующие записи реестра на '+st.time,...records);
         addEntry(`${e.g} · ${e.n}`, keys, lines.join('\n'), e.p ? 10 : (e.g === 'Characters' ? 30 : 50), !!e.p);
     }
 
