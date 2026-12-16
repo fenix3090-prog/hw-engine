@@ -5,7 +5,7 @@ import {parseTurnResponse} from './turn-response.js';
 export function retryPrompt({cards,templates,rules,allowPowers,action,narrative,ledger=false}){
     const system=[
         'Ты ведёшь учёт совершившихся событий. Ответь без JSON. Каждая запись на отдельной строке без нумерации. Не цитируй эти инструкции. Первая строка HW-TURN, последняя END.',
-        'Обязательны TIME|ГГГГ-ММ-ДД ЧЧ:ММ (новое время по длительности действия) и LOG|итог одним предложением.',
+        'Обязательны TIME|ГГГГ-ММ-ДД ЧЧ:ММ (время конца действия по часам мира. Если минута та же, повтори исходное время. Не переводи часы назад) и LOG|итог одним предложением.',
         'Между ними по необходимости используй следующие строки. Не подставляй заглушки и не удаляй данные. Имена и поля переписывай точно. Перепиши полное имя вместе с фамилией, номером и уточнением после тире. В HERE и WHO только NPC, разделитель точка с запятой. Не включай игрока. Неизвестного персонажа сначала опиши в NEW.',
         'LOC|новый адрес героя',
         'HERE|имена находящихся рядом NPC через ; (либо -, если герой один)',
@@ -29,8 +29,20 @@ function fail(reason){
     throw Object.assign(new Error(reason),{turnIssue:reason});
 }
 
+// Одна минута может включать несколько реплик. Сверяемся со снимком до хода.
+export function checkTurnTime(p,st,parseT){
+    if(p.time==null)return p;
+    const candidate=String(p.time).trim();
+    if(!/^\d{1,4}-\d{1,2}-\d{1,2}[ T]\d{1,2}:\d{2}(?::00)?$/.test(candidate)||!parseT(candidate))
+        fail('неверная дата или время хода');
+    const before=parseT(st.time);
+    if(before&&parseT(candidate)<before)
+        fail('модель вернула '+candidate+', раньше начала хода '+st.time+'. Часы не переведены назад');
+    return p;
+}
+
 export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onUnresolved}){
-    if(typeof raw!=='string')return parseTurnResponse(raw);
+    if(typeof raw!=='string')return checkTurnTime(parseTurnResponse(raw),st,parseT);
     if(raw.length>384000)fail('слишком длинный ответ');
     let body=raw.trim().replace(/^(?:<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*)+/i,'')
         .replace(/^```(?:txt|text)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i,'$1').trim();
@@ -45,7 +57,7 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
     if(!/^HW-TURN\b/i.test(body)){
         if(/^(?:HW-TURN|END)\s*$|^(?:TIME|LOG|SET|NEW|LOC|KNOW|HERE|GRIM|WHO|TIMER|LEDGER)\s*\|/im.test(body))
             fail('пропущен заголовок повторного ответа');
-        return parseTurnResponse(raw);
+        return checkTurnTime(parseTurnResponse(raw),st,parseT);
     }
     const lines=body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
     if(lines.length>512)fail('слишком много строк учёта');
@@ -141,7 +153,7 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
         }
     }
     if(!p.time||!p.log)fail('в повторе отсутствует время или итог хода');
-    if(parseT(st.time)&&parseT(p.time)<=parseT(st.time))fail('время в повторе не продвинулось');
+    checkTurnTime(p,st,parseT);
     if(p.timers?.set.some(t=>parseT(t.until)<=parseT(p.time)))fail('срок в повторе уже истёк');
     const changes=[];
     for(const [name,attrs] of fields){
