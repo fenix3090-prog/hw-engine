@@ -38,7 +38,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.4.2 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.4.4 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -11589,6 +11589,23 @@ function applyPatch(st, p, opt = {}) {
     }
     info.hoursSkipped = computeHoursBetween(_prevTimeForTick, st.time, parseT);
     const turnTxtLow = String(opt.turnText || recentText(6) || '').toLowerCase();
+    // Модель может передать описание в set, а остальные поля в create.
+    // Сначала применяем профиль целиком. Доступ проверяет setAttr при записи.
+    const personalUpdates=[];
+    function patchKey(ent,keys,raw){
+        const key=String(raw).trim().toLowerCase();
+        const profileKey=isPerson(ent)&&['Возраст','Описание и возраст','Описание и семья'].find(k=>k.toLowerCase()===key);
+        return keys.find(k=>k.toLowerCase()===key)||profileKey||
+            (S.id==='pravo-vladyki'&&EP.extraField(ent,raw))||(isPerson(ent)&&(lifeField(raw)||fieldName(raw)))||raw;
+    }
+    function writePatch(ent,k,v,guard){
+        const write=()=>{
+            touch(ent,k);
+            setAttr(ent,k,protectedValue(opt.partial,ent,k,v),fresh.has(ent)?null:chg,guard);
+        };
+        if(isPerson(ent)&&privateAttribute(k))personalUpdates.push(write);
+        else write();
+    }
     const fresh = new Set();
     const make = (name, tplName, group) => { const e = createEnt(st, name, tplName, group); fresh.add(e); info.created.push(e.n); chg[e.n] = { '*': '' }; return e; };
     for (const cr of Array.isArray(p.create) ? p.create : []) {
@@ -11605,15 +11622,14 @@ function applyPatch(st, p, opt = {}) {
         if (cr.locKey !== undefined && ent.g === 'Предметы') setAttr(ent, 'locKey', cr.locKey, fresh.has(ent) ? null : chg);
         const entKeys = Object.keys(ent.a || {});
         const fallbackField = entKeys.find(k => /^(?:описание|внешност|общее)/i.test(k)) || entKeys[0];
-        for (const [rawK, v] of Object.entries(cr.attributes || {}).sort(([a],[b])=>Number(privateAttribute(a))-Number(privateAttribute(b)))) {
-            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (S.id==='pravo-vladyki'&&EP.extraField(ent,rawK)) || (isPerson(ent)&&(lifeField(rawK)||fieldName(rawK))) || rawK;
-            if(fieldOff(ent,exactK)||isPerson(ent)&&privateAttribute(exactK)&&!adult(ent))continue;
+        for (const [rawK, v] of Object.entries(cr.attributes || {})) {
+            const exactK=patchKey(ent,entKeys,rawK);
+            if(fieldOff(ent,exactK))continue;
             if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK)){
                 (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
             }
-            if (S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)||isPerson(ent)&&(memoryGroup(exactK)||lifeField(exactK)) || exactK in ent.a || !entKeys.length || ['Локации',mindGroup,notesGroup].includes(ent.g)) {
-                touch(ent,exactK);
-                setAttr(ent, exactK, protectedValue(opt.partial,ent,exactK,v), fresh.has(ent) ? null : chg);
+            if (S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)||isPerson(ent)&&(memoryGroup(exactK)||privateAttribute(exactK)||['Возраст','Описание и возраст','Описание и семья'].includes(exactK)) || exactK in ent.a || !entKeys.length || ['Локации',mindGroup,notesGroup].includes(ent.g)) {
+                writePatch(ent,exactK,v);
             } else if (fallbackField && String(v ?? '').trim()) {
                 setAttr(ent, fallbackField, { append: `${rawK}: ${String(v).trim()}` }, fresh.has(ent) ? null : chg);
             }
@@ -11627,16 +11643,16 @@ function applyPatch(st, p, opt = {}) {
         else if(ent.g===notesGroup && kind!==notesGroup && !ent.manual && !ent.p && !ent.groupLocked)migrateEntityToGroup(ent,kind);
         const entKeys = Object.keys(ent.a || {});
         const attrGuard = opt.guardCumulative ? { guardCumulative: true, turnText: turnTxtLow, hasExpired: !!opt.hasExpired } : null;
-        for (const [rawK, v] of Object.entries(attrs).sort(([a],[b])=>Number(privateAttribute(a))-Number(privateAttribute(b)))) {
-            const exactK = entKeys.find(ek => ek.toLowerCase() === String(rawK).trim().toLowerCase()) || (S.id==='pravo-vladyki'&&EP.extraField(ent,rawK)) || (isPerson(ent)&&(lifeField(rawK)||fieldName(rawK))) || rawK;
-            if(fieldOff(ent,exactK)||isPerson(ent)&&privateAttribute(exactK)&&!adult(ent))continue;
+        for (const [rawK, v] of Object.entries(attrs)) {
+            const exactK=patchKey(ent,entKeys,rawK);
+            if(fieldOff(ent,exactK))continue;
             if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK)){
                 (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
             }
-            touch(ent,exactK);
-            setAttr(ent, exactK, protectedValue(opt.partial,ent,exactK,v), fresh.has(ent)?null:chg,Array.isArray(v?.replace)?{...attrGuard,exactFact:true}:fresh.has(ent)?null:attrGuard);
+            writePatch(ent,exactK,v,Array.isArray(v?.replace)?{...attrGuard,exactFact:true}:fresh.has(ent)?null:attrGuard);
         }
     }
+    for(const write of personalUpdates)write();
     for(const entity of st.ents) if(fresh.has(entity)||chg[entity.n]){
         repairRecord(entity);
         if(S.id==='pravo-vladyki'&&isPerson(entity)){
@@ -19986,13 +20002,7 @@ async function newEntity() {
         const ta = root.querySelector(`[data-nea='${i}']`);
         if (ta&&(!a.hwOptional||ta.value.trim())) vals[a.name] = ta.value;
     });
-    if(curTpl.target_group==='Characters'&&!adult({n:nm,g:curTpl.target_group,a:vals})){
-        const blocked=Object.keys(vals).filter(k=>privateAttribute(k)&&String(vals[k]).trim()&&!emptyLegacy(k,vals[k]));
-        if(blocked.length){
-            toast('warning','Обычные поля можно сохранить без возраста. Для личного раздела нужен подтверждённый возраст 18+. Проверь поля · '+blocked.map(esc).join(', '));
-            return;
-        }
-    }
+    const skippedPrivate=curTpl.target_group==='Characters'&&Object.keys(vals).some(k=>privateAttribute(k)&&String(vals[k]).trim()&&!emptyLegacy(k,vals[k]))&&!adult({n:nm,g:curTpl.target_group,a:vals});
     for(const a of curTpl.attributes)if(a.hwOptional&&vals[a.name]&&!EP.fieldOK(a.name,vals[a.name])){
         toast('warning',a.name+' · '+a.rule);return;
     }
@@ -20005,13 +20015,14 @@ async function newEntity() {
             ent.hwProfile=curTpl.hwProfile;
             if(ent.g===EP.items){ent.cat=curTpl.hwProfile==='document'?'keys':curTpl.hwProfile;if(curTpl.hwProfile==='document')ent.templateLocked=true;}
         }
-        for (const [k, v] of Object.entries(vals)) setAttr(ent, k, v);
+        for (const [k,v] of Object.entries(vals).sort(([a],[b])=>Number(privateAttribute(a))-Number(privateAttribute(b)))) setAttr(ent,k,v);
         if(S.id==='pravo-vladyki'&&developed(ent)){
             const plan=creationPlan(st,nm);
             importCreation(st,plan,new Set(plan.out.filter(x=>!x.conflict&&['rank','skill','ability','talent'].includes(x.r?.kind)).map(x=>x.id)));
         }
     });
     if (dup) { toast('warning', 'Сущность с таким именем уже есть'); return; }
+    if(skippedPrivate)toast('info','Карточка создана. Недоступные личные поля пропущены.');
     const initImgUrl = String(neImgInp?.value || '').trim();
     if (initImgUrl) await setImg(nm, initImgUrl);
     openEnts.add(nm);
@@ -24193,7 +24204,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.4.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.4.4</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24213,7 +24224,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.4.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.4.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -24321,10 +24332,10 @@ function buildDom() {
                 <button type='button' class='menu_button hw-mb-primary' id='hw_btn_tokinsp' title='Инспектор промпта и запас контекста'><i class='fa-solid fa-gauge-high'></i> Контекст API</button>
               </div>
               <div id="hw_full_box" class="hw-ai-box">
-                <button type="button" class="menu_button hw-mb-primary" id="hw_btn_full_transfer"><i class="fa-solid fa-wand-magic-sparkles"></i> Полный переход с ИИ</button>
-                <small>Все карточки и шаблоны. До платного разбора покажем объём запросов.</small>
-                <button type="button" class="menu_button" id="hw_btn_remainder"><i class="fa-solid fa-list-check"></i> Обработать остаток без ИИ</button>
-                <small>После сохранения переноса. Проверим незавершённые поля, пустые строки и расхождения с архивом.</small>
+                <button type="button" class="menu_button hw-mb-primary" id="hw_btn_remainder"><i class="fa-solid fa-list-check"></i> Обработать остаток без ИИ</button>
+                <small>Переносит оставшиеся записи, включая доступные личные поля. Повторный платный разбор не нужен.</small>
+                <button type="button" class="menu_button" id="hw_btn_full_transfer"><i class="fa-solid fa-wand-magic-sparkles"></i> Полный переход с ИИ</button>
+                <small>Для первого переноса. До отправки покажем число запросов и личных полей.</small>
               </div>
               <details id="hw_advanced_transfer">
                 <summary>Другие способы и восстановление</summary>
@@ -25407,6 +25418,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.4.2 готов:', S.title);
+        console.log('[HW] HW Engine v26.4.4 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
