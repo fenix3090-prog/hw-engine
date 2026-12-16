@@ -5,8 +5,11 @@ import {parseTurnResponse} from './turn-response.js';
 export function retryPrompt({cards,templates,rules,allowPowers,action,narrative,ledger=false}){
     const system=[
         'Ты ведёшь учёт совершившихся событий. Ответь без JSON. Каждая запись на отдельной строке без нумерации. Не цитируй эти инструкции. Первая строка HW-TURN, последняя END.',
-        'Обязательны TIME|ГГГГ-ММ-ДД ЧЧ:ММ (время конца действия по часам мира. Если минута та же, повтори исходное время. Не переводи часы назад) и LOG|итог одним предложением.',
-        'Между ними по необходимости используй следующие строки. Не подставляй заглушки и не удаляй данные. Имена и поля переписывай точно. Перепиши полное имя вместе с фамилией, номером и уточнением после тире. В HERE и WHO только NPC, разделитель точка с запятой. Не включай игрока. Неизвестного персонажа сначала опиши в NEW.',
+        'Сразу после HW-TURN запиши две отдельные строки. Вместо образцов подставь данные текущей сцены.',
+        'TIME|ГГГГ-ММ-ДД ЧЧ:ММ',
+        'LOG|Итог хода одним предложением',
+        'TIME — конец действия по часам мира. Если минута та же, повтори исходное время. Не переводи часы назад.',
+        'Далее до END используй нужные строки без заглушек. Не удаляй данные. Перепиши полные имена с фамилией, номером и уточнением после тире. В HERE и WHO только NPC, разделитель точка с запятой. Не включай игрока. Неизвестного персонажа сначала опиши в NEW.',
         'LOC|новый адрес героя',
         'HERE|имена находящихся рядом NPC через ; (либо -, если герой один)',
         'NEW|группа|имя новой карточки',
@@ -41,8 +44,55 @@ export function checkTurnTime(p,st,parseT){
     return p;
 }
 
-export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onUnresolved}){
-    if(typeof raw!=='string')return checkTurnTime(parseTurnResponse(raw),st,parseT);
+// При отсутствии итога доступен только дословный фрагмент текущего ответа.
+// Не включаем игровые команды, размышления модели или намерения игрока.
+function sceneExcerpt(text){
+    const visible=String(text||'')
+        .replace(/<(think|thinking|reasoning|options|script|style|details)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi,' ')
+        .replace(/\x60\x60\x60[\s\S]*?(?:\x60\x60\x60|$)|!\[[^\]\n]*\]\([^\n]*?\)|<[^>\n]*>/g,' ')
+        .replace(/\s+/gu,' ').trim();
+    if(!/[\p{L}\p{N}]/u.test(visible)||/^(?:[\[{]|HW-TURN\b|https?:\/\/)/i.test(visible))return '';
+    if(visible.length<=240)return visible;
+    const prefix=visible.slice(0,240);
+    const stop=prefix.match(/^.*[.!?…][»”"]?(?=\s)/u);
+    if(stop)return stop[0];
+    const word=prefix.replace(/\s+\S*$/u,'');
+    return word.length<240?word+'…':'';
+}
+const missing=v=>v==null||/^(?:[-–—]|null)?$/i.test(String(v).trim());
+
+function finishRetry(p,{st,parseT,narrative,onRecovery}){
+    const noTime=missing(p.time),noLog=missing(p.log);
+    if(noTime)delete p.time;
+    if(noLog)delete p.log;
+    // Без полезных данных не подтверждаем пустую оболочку как успешный ход.
+    const changed=Object.keys(p.set||{}).some(k=>Object.keys(p.set[k]).length)||
+        [p.create,p.ledger,p.npc_knows,p.grimoire_add,p.fx,p.insights,p.timers?.set,p.timers?.remove].some(x=>x?.length)||
+        p.loc?.trim()||Array.isArray(p.present)||p.cells&&Object.keys(p.cells).length||p.map?.add?.length;
+    if(noLog&&(!changed||narrative===undefined))fail('нет итога и недостаточно данных для сверки хода');
+    const notes=[];
+    if(noTime){
+        if(!parseT(st.time))fail('нет времени хода и не удалось прочитать часы мира');
+        p.time=st.time;
+        notes.push('Модель не указала время. Часы остались на '+st.time+'.');
+    }
+    checkTurnTime(p,st,parseT);
+    if(Array.isArray(p.timers?.set)&&p.timers.set.some(t=>parseT(t?.until)&&parseT(t.until)<=parseT(p.time)))
+        fail('срок в повторе уже истёк');
+    if(noLog){
+        const quote=sceneExcerpt(narrative);
+        // Очевидцы могли видеть только часть сцены. Запись остаётся в общей хронике.
+        p.log_who=[];p.log_imp=1;p.log_pin=false;p.log_tags=[];
+        if(quote)p.log='Фрагмент сцены · '+quote;
+        notes.push(quote?'Вместо пропущенного итога в хронике сохранён фрагмент сцены.':'Итог не получен. Запись в хронику пропущена.');
+    }
+    if(notes.length)onRecovery?.(notes,{missingLog:noLog});
+    return p;
+}
+
+export function parseTurnRetry(raw,options){
+    const {st,templates,parseT,allowPowers,userName,onUnresolved}=options;
+    if(typeof raw!=='string')return finishRetry(parseTurnResponse(raw),options);
     if(raw.length>384000)fail('слишком длинный ответ');
     let body=raw.trim().replace(/^(?:<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*)+/i,'')
         .replace(/^```(?:txt|text)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/i,'$1').trim();
@@ -57,7 +107,7 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
     if(!/^HW-TURN\b/i.test(body)){
         if(/^(?:HW-TURN|END)\s*$|^(?:TIME|LOG|SET|NEW|LOC|KNOW|HERE|GRIM|WHO|TIMER|LEDGER)\s*\|/im.test(body))
             fail('пропущен заголовок повторного ответа');
-        return checkTurnTime(parseTurnResponse(raw),st,parseT);
+        return finishRetry(parseTurnResponse(raw),options);
     }
     const lines=body.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
     if(lines.length>512)fail('слишком много строк учёта');
@@ -88,7 +138,8 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
     }
     const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,LEDGER:2,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
     const records=lines.map((row,i)=>{
-        const cleaned=row.replace(/^(\*{2})([A-Za-z]+)\1\s*(?=[|｜])/,'$2');
+        const cleaned=row.replace(/^(\*{2})([A-Za-z]+)\1\s*(?=[|｜:：])/,'$2')
+            .replace(/^(TIME|LOG)\s*[:：]\s*/i,'$1|');
         const parts=cleaned.split(/^[a-z]+\s*｜/i.test(cleaned)?'｜':'|');
         const op=parts.shift().trim().toUpperCase(), size=sizes.get(op);
         const bad=()=>fail('неверная запись в строке '+(i+2));
@@ -96,7 +147,7 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
         // В последнем текстовом поле могут быть ||, кавычки, JSON-подобные метки и запятые.
         if(parts.length>size&&!['LOG','LOC','SET','KNOW','GRIM','TIMER','LEDGER'].includes(op))bad();
         const args=[...parts.slice(0,size-1),parts.slice(size-1).join('|')].map(v=>v.trim());
-        if(args.some(v=>!v)||size===1&&seen.has(op))bad();
+        if((args.some(v=>!v)&&op!=='TIME'&&op!=='LOG')||size===1&&seen.has(op))bad();
         seen.add(op);
         return {op,args,bad,row:i+2};
     });
@@ -110,7 +161,7 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
     }
     for(const {op,args:[a,b,c],bad,row} of records){
         switch(op){
-            case 'TIME': p.time=date(a);break;
+            case 'TIME': if(!missing(a))p.time=date(a);break;
             case 'LOG': p.log=a;break;
             case 'LOC': p.loc=a;break;
             case 'HERE': case 'WHO':{
@@ -152,9 +203,6 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
                 (p.timers??={set:[]}).set.push({until:date(a),name:b,note:c});break;
         }
     }
-    if(!p.time||!p.log)fail('в повторе отсутствует время или итог хода');
-    checkTurnTime(p,st,parseT);
-    if(p.timers?.set.some(t=>parseT(t.until)<=parseT(p.time)))fail('срок в повторе уже истёк');
     const changes=[];
     for(const [name,attrs] of fields){
         const values=Object.fromEntries(attrs);
@@ -163,7 +211,7 @@ export function parseTurnRetry(raw,{st,templates,parseT,allowPowers,userName,onU
     }
     if(changes.length)p.set=Object.fromEntries(changes);
     if(created.size)p.create=[...created.values()];
-    const checked=parseTurnResponse(p);
+    const checked=finishRetry(parseTurnResponse(p),options);
     if(warnings.length)onUnresolved(warnings);
     return checked;
 }
