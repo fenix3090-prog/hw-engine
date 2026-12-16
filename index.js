@@ -28,8 +28,9 @@ import {mainBook,bookStatus,repairBook} from './modules/book-progress.js';
 import {positionChoices,floorEquals,pickFloor,roomRole,basementArea,addressText as currentAddress} from './modules/positions.js';
 import {recordLabel,requestedDay,timelineRule,calendarDay,markSceneDates,sceneTime,sceneIndex} from './modules/chronology.js';
 import {identifyEffect, effectIdentity, describeEffect, separateEffects, publishEffects} from './modules/record-effects.js';
-import {retryPrompt,parseTurnRetry,issueSnapshot} from './modules/turn-retry.js';
+import {retryPrompt,parseTurnRetry,issueSnapshot,checkTurnTime} from './modules/turn-retry.js';
 import {parseTurnResponse} from './modules/turn-response.js';
+import {syncReview,syncBatches,combineSync} from './modules/sync-review.js';
 import {requestTech} from './modules/tech.js';
 import {isBookSchema,isDocumentTemplate,isDocumentRecord,importantTemplate,selectItemTemplate,actorGroup, classifyCard, mindGroup, notesGroup, recoverCard} from './modules/records.js';
 import {confinement,syncCare,personCare,recordCare,custodyPrompt} from './modules/custody.js';
@@ -41,7 +42,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.5.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.5.1 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -1970,7 +1971,7 @@ function effectTargetMatches(st,target,other,includeRooms=false){
     if(a||b)return !!(a&&b&&(same(a.label,b.label)||includeRooms&&!b.tab&&same(a.locName,b.locName)));
     return firstWord(target).toLowerCase()===firstWord(other).toLowerCase();
 }
-function applyFxAction(st, raw) {
+function applyFxAction(st, raw, syncOnly=false) {
     if (!st || !raw || typeof raw !== 'object') return false;
     st.fx = Array.isArray(st.fx) ? st.fx : [];
     const act = String(raw.action || raw.act || 'apply').toLowerCase().trim();
@@ -2005,6 +2006,11 @@ function applyFxAction(st, raw) {
         st.fx = st.fx.filter(x => x !== fx);
         if (st.chg) st.chg['__tm__'] = { '*': '' };
         return remId;
+    }
+    // Повторная сверка не запускает этап заново и не переносит его срок.
+    if(syncOnly&&fx){
+        if(raw.note!==undefined)fx.note=String(raw.note).trim().slice(0,300);
+        return fx.id||true;
     }
     if (!fx) {
         if (!targetName) return false;
@@ -11080,7 +11086,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     const staticProtocol = `\n\n=== ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ И ПРАВИЛА ПОЛЕЙ ===\n${tpl}`
         + `\n\n=== ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
         + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{}}], "delete":[], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[]}, "fx":[], "cells":{}, "map":{}, "grimoire_add":[], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[], "log_imp":2, "log_tags":["тег1","тег2","тег3"]}. log_imp от 1 до 5. Пустые блоки пропускай.`
-        + `\n1) ВРЕМЯ ("time"): сдвигай вперёд на реальную длительность сцены (реплика +1–2м, беседа +3–5м, быт/дорога +10–30м).`
+        + `\n1) ВРЕМЯ ("time"): учти длительность сцены. Если минута не сменилась, оставь то же время. Часы назад не переводи.`
         + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (один = []).`
         + `\n3) ТАЙМЕРЫ ("timers"): ставь в "set" для [ВРЕМЕННО]/[ЭФФЕКТ], договорённостей, встреч и возвращений (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй этапы из "fx". На КАЖДОМ ходе проверяй АКТИВНЫЕ ТАЙМЕРЫ: если событие уже произошло раньше срока, отменено или перенесено — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Название"]}.`
         + `\n4) ГРУППЫ И УДАЛЕНИЕ: «Предметы» — ТОЛЬКО неодушевлённые вещи, артефакты, книги, записки, списки и памятные предметы; для надетых/носимых передавай "holder":"Имя носителя" и "locKey":"", а "locKey":"Дом / 2-й этаж" ТОЛЬКО если вещь лежит отдельно. ЛЮБОЙ голем, гуманоид, конструкт, фамильяр, прислужник или существо, созданное способностью/магией персонажа — это НЕ предмет: создавай его в «Characters» (если гуманоид/персонаж) или «Спутники и творения», НИКОГДА не в «Предметы»! Для длинных полей используй {"append":"...","remove":"..."}. «Локации» — разделы через « / ». В «Механики» карточки не создавай. В "delete" передавай карточку ТОЛЬКО если в ЭТОМ ХОДЕ предмет/персонаж был прямо уничтожен, выброшен или навсегда потерян — НИКОГДА не удаляй записки, списки, книги и предметы только потому, что о них не упоминали в последнем сообщении!`
@@ -11110,7 +11116,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     const minimal=[
         'Повседневный ход. Береги накопленные факты и ярлыки с ||. Без новых сил. Уход не удаляет карточку.',
         '{"time":"ГГГГ-ММ-ДД ЧЧ:ММ","loc":"место героя","present":["только NPC в сцене"],"mood":"calm|tense|action|sad|mystery|romantic|joyful|horror","set":{"точное имя карточки":{"точное поле":"новое полное значение"}},"create":[{"name":"имя","template":"шаблон","group":"группа","attributes":{}}],"timers":{"set":[{"name":"срок","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"описание"}],"remove":[]},"log":"итог 1–2 предложения","log_who":[],"log_imp":2,"log_tags":[],"npc_knows":[{"who":"NPC","fact":"узнанный факт"}]}',
-        'Сдвинь время на длительность действия. Обнови сроки, убери исполненные. log_who очевидцы или []. npc_knows важные исправления, соглашения и открытия. log_imp 1–5, log_tags 3–6 тем без имён.',
+        'Учитывай длительность действия. Если минута та же, оставь время. Не переводи часы назад. Обнови сроки, убери исполненные. log_who очевидцы или []. npc_knows важные исправления, соглашения и открытия. log_imp 1–5, log_tags 3–6 тем без имён.',
         'Вещи — «Предметы». Установки, руны и печати — эффекты Гримуара. Не дублируй карточки. Создай новых названных NPC, локации, спутников, важные вещи и документы. Предмету holder = носитель или locKey = локация||здание / комната. Не дополняй неизвестные данные. Шаблоны и поля',
         ...turnTemplates.map(t=>t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')),
         s.modSim!==false?'По факту изменений weather, eco, factions, rumors, quests:[{name,status:"active|done|failed",addStep,doneStep,due}].':'',
@@ -11625,7 +11631,7 @@ function applyPatch(st, p, opt = {}) {
         touched.get(e).add(k);
     }
     const nt = parseT(p.time), ot = parseT(st.time);
-    if (nt && (opt.allowBack || !ot || nt > ot)) st.time = fmtT(nt);
+    if (nt && (opt.allowBack || !ot || nt >= ot)) st.time = fmtT(nt);
     else if (ot && opt.logIdx !== undefined && !opt.allowBack) st.time = fmtT(new Date(ot.getTime() + 120000));
     if (MOODS.includes(p.mood)) st.mood = p.mood;
     const _prevTimeForTick = ot ? fmtT(ot) : st.time;
@@ -11692,11 +11698,15 @@ function applyPatch(st, p, opt = {}) {
         if(!ent)ent=make(name,'',kind);
         else if(ent.g===notesGroup && kind!==notesGroup && !ent.manual && !ent.p && !ent.groupLocked)migrateEntityToGroup(ent,kind);
         const entKeys = Object.keys(ent.a || {});
+        const readSync=opt.syncOnly?cardReader(ent):null;
         const attrGuard = opt.guardCumulative ? { guardCumulative: true, turnText: turnTxtLow, hasExpired: !!opt.hasExpired } : null;
         for (const [rawK, v] of Object.entries(attrs)) {
             const key=currentFormat?Format.incoming(ent,rawK,attrs):rawK;
             if(!key||Object.hasOwn(Object.prototype,key))continue;
             const exactK=patchKey(ent,entKeys,key);
+            if(readSync&&(!readSync(exactK)||ent.m?.[exactK]?.rule||metaFor(ent).some(a=>a.name===exactK&&a.type==='number')||
+                ent.m?.[exactK]?.type==='number'||typeof ent.a[exactK]==='number'||/^(?:Возраст|Текущее время|Заряд|Количество|Дозы|Целостность|Прочность|Запас сил|Страницы|Прочитано страниц|До какого дня)$/i.test(exactK)||
+                st.hwTurnEdits?.profileFields?.includes(JSON.stringify([ent.n,exactK]))))continue;
             if(inactiveField(ent,exactK))continue;
             if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK)){
                 (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
@@ -11802,7 +11812,7 @@ function applyPatch(st, p, opt = {}) {
                 narrative:opt.narrative,allowNew:!!opt.createAmbrosia,allowRemove:!!opt.removeAmbrosia
             });
             if(!cmd)continue;
-            const res=applyFxAction(st,cmd);
+            const res=applyFxAction(st,cmd,opt.syncOnly);
             if(res)acceptedFx.push(cmd);
             if (typeof res === 'string'&&!(cmd.action==='apply'&&isAmbrosia(cmd))) info.touchedFxIds.add(res);
         }
@@ -12377,7 +12387,7 @@ async function doUpdate(idx) {
             parse:raw=>{
                 try{
                     return lineMode?parseTurnRetry(raw,{st,templates:S.creation_templates,parseT,userName:c.name1,onUnresolved:rows=>{unresolved=rows;},
-                        allowPowers:!cfg().strictPowers||hasPowerTrigger(userText)}):parseTurnResponse(raw);
+                        allowPowers:!cfg().strictPowers||hasPowerTrigger(userText)}):checkTurnTime(parseTurnResponse(raw),st,parseT);
                 }catch(err){
                     issues.push(issueSnapshot(raw,err,lineMode?'Повторная сверка':'Разбор JSON'));
                     throw err;
@@ -12565,27 +12575,65 @@ async function smartImport(text) {
 async function syncAllNow() {
     const owner=C();
     const source=findState();
+    if(generating||pendingWrite(owner.chat[source.idx])){
+        toast('warning','Дождись завершения хода и сохрани чат перед сверкой.');return;
+    }
+    const last=owner.chat.at(-1),length=owner.chat.length,signature=messageHash(last);
+    const current=()=>sameChat(owner)&&!generating&&owner.chat.length===length&&owner.chat.at(-1)===last&&
+        messageHash(last)===signature&&findState().idx===source.idx&&(source.idx===-2||findState().state===source.state);
     const st = norm(clone(source.state));
-    const prevPend = clone(st.pend || []);
-    const chron = chronicleText(st, -1).slice(-5000);
-    const recent = recentText(14).slice(-5000);
-    const syncInstr = `СЛУЖЕБНАЯ СВЕРКА И СИНХРОНИЗАЦИЯ (НЕ сдвигай время "time" и НЕ добавляй новых событий в сюжет или "log").\n`
-        + `Задача: проверь ВСЕ карточки (персонажи, предметы, локации К1–К6), реестр ярлыков, активные эффекты "fx", условия подвала "cells", активные таймеры и текущее время (${st.time}) по хронике и последним сценам.\n`
-        + `1. Ярлыки всех способностей: оформи все влияния, руны, зачарования, печати, био-свойства, свойства материи, закладки и внушения на ПЕРСОНАЖАХ, ПРЕДМЕТАХ и ЛОКАЦИЯХ в формате [ТИП: Название эффекта — краткая суть || Полное описание]. Если стадия/счётчик/статус отстаёт от часов или трекера "fx" — синхронизируй в "set" и "fx".\n`
-        + `2. Истёкшие временные эффекты: если срок истёк относительно ${st.time} — убери [ВРЕМЕННО]/[ЭФФЕКТ] из карточки и его таймер из "timers.remove". Недостающие таймеры добавь в "timers.set".\n`
-        + `3. КРИТИЧНО — поле «Характер и мировоззрение» у ВСЕХ NPC (включая Розу, Лили, Альберта и новых персонажей): ОБЯЗАТЕЛЬНО проверь его и ПЕРЕПИШИ для каждого персонажа, чей характер, взгляды, подчинение или отношения уже изменились в игре! Стартовая заготовка 1-го дня может быть устаревшей — сверься с полями «Установки и внушения», «Сексуальный опыт», «Родство и отношения», «Сознание и планы», хроникой и последними сценами. Если на персонажа уже повлияли (например, Роза уже перешла в подчинение/особую привязанность, носит ошейник/игрушки или пережила сильные перемены) — чётко отрази и базовую натуру, и реальный новый сдвиг характера. У тех NPC, на кого не воздействовали (как Альберт), сохрани твёрдые природные границы.\n`
-        + `4. Локация «Усадьба Сильверов» (вкладка «Локации», разделы формата «Вкладка / Подвкладка»): разложи все реальные изменения дома и подвала (из «Облик и устав», «Подвал / Общее и коридор», хроники и последних сцен) по точным разделам ("Дом / 1-й этаж", "Дом / 2-й этаж", "Дом / Купальня", "Подвал / Погреб и вход", "Подвал / К1", "Подвал / К2", "Подвал / К3", "Подвал / К4", "Подвал / К5", "Подвал / К6", "Двор / Ограда и территория", "Мастерская", "Склад", "Баня", "Облик и устав") без потери деталей. Все руны, печати, зачарования и свойства в комнатах, локациях и предметах оформи строго в ярлыках [ТИП: Название — суть || Полное описание].\n`
-        + `5. Схематическая карта мира ("map"): если в хронике или последних сценах посещались новые города, деревни, аномальные зоны, подземелья, башни, лагеря, дороги или постройки, которых ещё нет на карте — добавь их в "map.add" с указанием "kind", "near" и "dir".\n`
-        + (chron ? `\nХРОНИКА ИГРЫ (для сверки уже произошедших перемен):\n${chron}\n` : '')
-        + (recent ? `\nПОСЛЕДНИЕ СЦЕНЫ (для сверки текущих перемен):\n${recent}\n` : '')
-        + `Оставь "time": "${st.time}" без изменений и верни только JSON-патч с исправлениями (если всё уже сходится — верни {}).`;
-    const pr = buildUpdatePrompt(st, '', currentFormat?Format.instructions(syncInstr):syncInstr, true, prevPend);
-    const raw = await callTech(pr.system, pr.user, Math.max(cfg().maxTokens, 5000), 0.15);
-    const patch = parsePatch(raw);
-    delete patch.time;
-    delete patch.log;
+    const settings=cfg(),profile=settings.profileId||'';
+    const limit=Math.max(Number(settings.maxTokens)||4800,5000);
+    const {inputLimit}=Guard.techLimits(owner,settings,profile,limit);
+    const recent=recentText(14).slice(-5000);
+    const chron=chronicleText(st,-1).slice(-5000);
+    const system=sub([
+        'Служебная сверка по сохранённой хронике и последним сценам. Только подтверждённые исправления. Это не новый ход.',
+        'Верни только JSON {"set":{"точное полное имя":{"точное поле":"полное значение"}}}. Если изменений нет, верни {}.',
+        'Проверяй только карточки и поля из этого пакета. Не создавай и не удаляй карточки. Не меняй время, реестр, числовые показатели и состав сцены. Не переноси факты между персонажами.',
+        'Сохрани все действующие факты, личные особенности, источники знаний, детали и ярлыки [ТИП: Имя — суть || Подробности]. Убирай временные метки только по истечении срока. Изменения отношений и местоположения требуют прямого подтверждения.',
+        currentFormat?Format.guide:'',
+        String(settings.customRules||'').trim()
+    ].filter(Boolean).join('\n'));
+    const context=sub(['Время мира '+st.time+' · '+stamp(st.time)+' · '+(st.loc||''),
+        'Хроника',Guard.wholeLines(chron,Math.floor(inputLimit*.12),recent),
+        'Последние сцены',Guard.wholeLines(recent,Math.floor(inputLimit*.16),recent)].join('\n'));
+    const world=sub(['В этом пакете также допустимы timers (set с name, until и note или remove по имени), fx (apply или remove без повторных срабатываний), cells и map.add. Не добавляй событий и не запускай этапы.',
+        'Таймеры',timersText(st)||'нет',activeFxPromptForTracker(st,false).split('Команды в поле "fx"')[0],
+        settings.modCells!==false?cellsPromptForTracker(st):'',settings.modMap!==false?mapPromptForTracker(st,''):''].join('\n'));
+    const cards=st.ents.map(e=>{
+        const read=cardReader(e),view=Care.view(e,read);
+        const facts=Care.ledgerLines(st,e,read,false,720);
+        const heading=sub('Карточка '+e.n+' · '+e.g+(e.holder?' · у '+e.holder:e.locKey?' · '+e.locKey:'')+
+            (facts.length?'\nРеестр для сверки · '+facts.join(' / '):''));
+        const fields=modelFields(e,read).map(({name,value,meta})=>{
+            let v=stripLeakedRuleMeta(String(value??''));
+            if(developed(e))v=liveText(st,e,name,v);
+            if([EP.pets,EP.items].includes(e.g))v=EP.currentText(view,name,v);
+            return [name,sub(JSON.stringify(name)+' '+JSON.stringify(v)+(meta.type==='number'?' (только чтение)':''))];
+        });
+        return {name:e.n,heading,fields};
+    });
+    const nr=nameRules(),cost=t=>Guard.cost(rnWith(nr,t));
+    const stages=syncBatches({system,context,world,cards,budget:inputLimit,cost});
+    if(stages.length>1){
+        const total=stages.reduce((n,x)=>n+cost(x.system)+cost(x.user)+28,0);
+        const ok=await owner.callGenericPopup('Сверка займёт несколько запросов к технической модели. Пакетов · '+stages.length+'. Всего на входе ≈ '+total+' токенов. Изменения запишутся после проверки всех ответов.',owner.POPUP_TYPE.CONFIRM,'',{okButton:'Сверить всё',cancelButton:'Отмена'});
+        if(ok!==true&&ok!==1)return;
+    }
+    const valid=()=>current()&&(cfg().profileId||'')===profile;
+    const parts=[];
+    for(const [i,job] of stages.entries()){
+        if(!valid())return;
+        if(stages.length>1)toast('info','Сверка карточек · '+(i+1)+' из '+stages.length);
+        const raw=await callTech(job.system,job.user,limit,0.15,'',{valid,task:'Сверка карточек'});
+        if(!valid())return;
+        try{parts.push(syncReview(raw,st,owner.name1));}
+        catch(err){throw Error('Сверка · пакет '+(i+1)+' из '+stages.length+'. '+(err.turnIssue||'Не удалось проверить ответ')+'. Изменения не записаны.');}
+    }
+    const {patch,ignored}=combineSync(parts,stages);
     st.chg = {};
-    applyPatch(st, patch, { allowBack: true });
+    applyPatch(st, patch, {syncOnly:true,guardCumulative:true,isImport:true});
     processTimers(st, true);
     st.lastSyncTurn = (C().chat || []).filter(m => m && !m.is_system).length;
     const curF = findState();
@@ -12593,6 +12641,7 @@ async function syncAllNow() {
     pushUndoSnapshot(C().getCurrentChatId?.(), curF.idx, curF.state, curF.idx >= 0 ? C().chat?.[curF.idx]?.extra?.hw_sugs : null, 'Синхронизация');
     await writeState(st);
     const nChg = Object.keys(st.chg || {}).length;
+    if(ignored.length){toast('warning','Сверка завершена. Обновлено блоков · '+nChg+'. Пропущено записей · '+ignored.length+' ('+ignored[0]+').');return;}
     toast('success', nChg ? `Синхронизация завершена: обновлено блоков — ${nChg}` : 'Сверка завершена: расхождений не найдено');
 }
 
@@ -24163,7 +24212,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.5.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.5.1</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24183,7 +24232,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.5.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.5.1</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -25377,6 +25426,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.5.0 готов:', S.title);
+        console.log('[HW] HW Engine v26.5.1 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
