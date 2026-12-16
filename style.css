@@ -4924,7 +4924,7 @@ body.hw-on #hw-left > * {
 
 .hw-cd-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
     margin-top: 6px;
 }
@@ -4941,6 +4941,12 @@ body.hw-on #hw-left > * {
     font-size: 11px;
     font-weight: 600;
     color: var(--hw-dim, #a7a095);
+}
+.hw-cd-was, .hw-cd-ta {
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
 }
 .hw-cd-was {
     background: rgba(180, 70, 70, .09);
@@ -5813,3 +5819,10 @@ dialog:has(.hw-manual) {width:min(1120px,96vw)!important;max-width:96vw!importan
 }
 #hw-studio #hw_full_box button.menu_button {white-space:normal!important;word-break:normal!important;overflow-wrap:normal!important;min-width:0!important;line-height:1.35;padding:10px;height:auto!important}
 .hw-auto [data-report="preview"] p,.hw-ledger .hl-box p {white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.4}
+
+/* Сравнение целых строк после кристаллизации, включая названия без пробелов. */
+.hw-cryst-diff .hw-diff-hd { flex-wrap: wrap; }
+.hw-cryst-diff .hw-diff-hd .checkbox_label { min-width: min(190px, 100%); }
+.hw-cryst-diff .checkbox_label b, .hw-cryst-diff h3,
+.hw-cryst-diff .hw-diff-card { overflow-wrap: anywhere; white-space: normal; }
+.hw-cryst-diff .hw-cd-ta { white-space: pre-wrap; resize: vertical; }
