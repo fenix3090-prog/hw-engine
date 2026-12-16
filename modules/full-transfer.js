@@ -92,14 +92,17 @@ export function prepareFull(st,api,archive=[],rules=[],only=''){
         const skipped=[...skip],warnings=[],reports=[...local.reports],packets=[],remove=[],candidates=[],claims=new Map();
         for(const src of sources){
             const e=work.ents[src.i];
-            const proof=[];
+            const proof=[],issues=[];
             for(const u of src.units){
                 const move=results.get(u);
                 if(!move||!Object.hasOwn(move,'field')||move.field!==null&&!u.choices.includes(move.field))throw Error('Проверка результата не пройдена. Источники сохранены.');
-                if(!move.field)continue;
+                if(!move.field){if(move.issue)issues.push(move.issue);continue;}
                 proof.push({field:move.field,raw:u.raw,text:u.text});
             }
-            if(proof.length!==src.units.length){skipped.push(why(e,src.k,'ИИ не подтвердил назначение каждого фрагмента'));continue;}
+            if(proof.length!==src.units.length){
+                const reason=issues.length?issues[0]+(issues.length>1?' · ещё '+(issues.length-1):''):'ИИ не подтвердил назначение каждого фрагмента';
+                skipped.push(why(e,src.k,reason+'. Поле сохранено целиком'));continue;
+            }
             for(const x of proof)if(singular.test(x.field)){
                 const key=id(src.i,x.field);
                 if(!claims.has(key))claims.set(key,new Set());

@@ -42,7 +42,7 @@ function contentOf(value,depth=0) {
     if(value.type==='reasoning'||value.type==='thinking'||value.thought===true)return '';
     if(Object.hasOwn(value,'set')||Object.hasOwn(value,'create')||Object.hasOwn(value,'patch')||Object.hasOwn(value,'hw_patch')||
         typeof value.log==='string'||typeof value.time==='string' && /^\d{1,4}-\d/.test(value.time)||
-        Array.isArray(value.ledger)||Array.isArray(value.present)||Array.isArray(value.insights)||Array.isArray(value.grimoire_add)||
+        Array.isArray(value.moves)||Array.isArray(value.ledger)||Array.isArray(value.present)||Array.isArray(value.insights)||Array.isArray(value.grimoire_add)||
         ['timers','npc_knows','fx','cells','quests','log_who','log_tags'].some(k=>value[k]&&typeof value[k]==='object')||
         typeof value.loc==='string'||typeof value.log==='object'&&value.log?.text)return JSON.stringify(value);
     for(const v of [value.content,choice?.message,choice?.text,choice?.delta?.content,value.output_text,value.text?.value,value.text,value.message?.content,
