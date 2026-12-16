@@ -76,7 +76,7 @@ export function createDraft(st,api,archive=[]){
         const {i,k}=src,from=get(i);
         const archived=src.arch!=null;
         const entry=archived?archive[src.arch]:null;
-        requireThat(!archived||entry?.who===from.n&&entry.k===k&&mode==='copy','Архив доступен только для копирования.');
+        requireThat(!archived||!entry?.inactive&&entry?.who===from.n&&entry.k===k&&mode==='copy','Архив доступен только для копирования.');
         requireThat(fields(from,api).some(x=>x.name===k),stale);
         const {selected,rest}=fragment(entry?.value??from.a[k],a,b);
         const send=mode==='move'||mode==='copy';

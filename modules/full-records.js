@@ -133,8 +133,13 @@ export function installFacts(st,packets,warnings){
             if(merged.kind==='cycle'&&s.day===merged.day&&old.period===merged.period)continue;
             if(merged.kind==='preg'&&s.day===merged.day&&(!merged.father||eq(merged.father,old.father)))continue;
         }
-        if(clash||!old&&entries.some(x=>x.e.hwSheet?.seen?.includes(legacyMark(x.src.k,x.r)))||
-           !represented(st,e,merged)&&!writeTyped(st,e,merged,src.k,legacyMark(src.k,merged)))warn(src,types[r.kind]);
+        const prior=!old&&entries.some(x=>x.e.hwSheet?.seen?.includes(legacyMark(x.src.k,x.r)));
+        if(clash||prior||!represented(st,e,merged)&&!writeTyped(st,e,merged,src.k,legacyMark(src.k,merged))){
+            if(r.kind!=='pair'){warn(src,types[r.kind]);continue;}
+            const reason=clash?'Исходники расходятся.':prior?'Запись уже учитывалась.':
+                old&&old.count!==r.count?'Текущий итог отличается.':'Запись защищена от замены.';
+            warnings.push({who:src.who,k:src.k,why:reason+' '+countNote(entries,old)+' Текст сохранён, счётчик не изменён.'});
+        }
     }
     const blocked=new Set();
     for(const list of assets.values()){
@@ -150,4 +155,40 @@ export function installFacts(st,packets,warnings){
         }
         e.a[name]=value;
     }
+}
+
+// Общий итог пары хранится у одного из участников. Не суммируем две версии.
+function countNote(entries,old){
+    const {e,r}=entries[0];
+    const totals=[...new Set(entries.map(x=>x.e.n+' · '+x.r.count))];
+    return e.n+' ↔ '+r.partner+' · '+r.name+'. '+totals.join(' / ')+'. В реестре '+(old?old.count:'нет записи')+'.';
+}
+// Только чтение. Включает перенос, который был подтверждён в предыдущей
+// версии. Более поздние изменения счётчика не считаем ошибками переноса.
+export function auditHistory(st,archive,only='',api){
+    const byId=new Map(archive.map(x=>[x.id,x])),pairs=new Map();
+    for(const e of st.ents){
+        if(!adult(e)||e.m?.['История близости']?.hidden||api?.locked(e)('История близости'))continue;
+        for(const ref of e.hwRetired||[]){
+            if(!/^(?:сексуальный|интимный) опыт$/i.test(ref.k))continue;
+            const a=byId.get(ref.id);
+            if(!a||a.inactive||a.k!==ref.k||a.who!==e.n||a.meta?.hidden||typeof a.value!=='string')continue;
+            for(const r of exactPairs(st,e,a.value)){
+                const key=JSON.stringify([a.at,fold(typedKey(e,r))]);
+                if(!pairs.has(key))pairs.set(key,[]);
+                pairs.get(key).push({e,r,a});
+            }
+        }
+    }
+    const result=[];
+    for(const entries of pairs.values()){
+        const {e,r,a}=entries[0];
+        if(only&&only!==e.n&&only!==r.partner)continue;
+        const old=findRow(st,e,r)?.r;
+        if(old&&[old.at,old.updated,old.steps?.at(-1)?.[0]].some(v=>typeof v==='string'&&v>a.at))continue;
+        const values=new Set(entries.map(x=>x.r.count));
+        if(values.size<2&&(!old||values.has(old.count)))continue;
+        result.push({who:e.n,k:a.k,why:countNote(entries,old)+' Архив от '+a.at+'. Текущие числа не меняются.'});
+    }
+    return result;
 }

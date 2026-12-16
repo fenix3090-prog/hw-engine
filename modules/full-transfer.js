@@ -1,8 +1,8 @@
 import {clone} from './utils.js';
 import {isPerson,memoryFields} from './character-memory.js';
-import {adult,ownRows,types,verifySheets} from './person-ledger.js';
+import {adult,ageInfo,ownRows,types,verifySheets} from './person-ledger.js';
 import {overlay,profile,items} from './entity-profiles.js';
-import {formerLife,personalChoices} from './personal-data.js';
+import {formerLife,personalChoices,emptyLegacy} from './personal-data.js';
 import {clean,eligible,fields,safeKey} from './transfer-fields.js';
 import {stale} from './transfer-draft.js';
 import {buildPlan,legacy} from './auto-transfer.js';
@@ -51,11 +51,25 @@ function templateChanges(api,rules,only,unresolved){
 }
 // Вначале мигрируем проверяемые числа и подписанные записи на черновике.
 // Личные поля целиком идут на разбор, включая текст вокруг старых ярлыков.
-export function prepareFull(st,api,archive=[],rules=[],only=''){
+const ageReason={
+    minor:'Указан возраст младше 18 лет',conflict:'Противоречат записи о возрасте',
+    ambiguous:'Возраст указан неоднозначно',unknown:'Возраст не указан или не распознан'
+};
+function unprotectedLegacy(e,k,value,api){
+    if(typeof value!=='string'||!formerLife.test(k)||!isPerson(e)||opaque.test(value))return false;
+    if(!available(e,k,new Set([k]))||api.locked(e)(k))return false;
+    return !api.schema(e).some(a=>clean(a.name)===clean(k)&&(a.type==='number'||a.hidden));
+}
+function unsplit(value){
+    const text=value.trim().replace(/(?<!\|)\|$/,'').trim();
+    if(!text||/[\[\]{}]|\|\|/.test(value))return [];
+    return [{raw:value,text,verbatim:true}];
+}
+export function prepareFull(st,api,archive=[],rules=[],only='',options={}){
     const local=buildPlan(st,api,archive,rules,only,{full:true});
     const draft={time:st.time,ents:st.ents.map(e=>({...e,a:clone(e.a),m:clone(e.m),hwSheet:clone(e.hwSheet),hwRetired:clone(e.hwRetired)}))};
     local.apply(draft);
-    const sources=[],units=[],skip=[],seen=new Map();
+    const sources=[],units=[],skip=[],inactive=[],seen=new Map();
     const conflicts=new Map(local.skipped.filter(r=>r.conflict).map(r=>[id(r.who,r.k),r]));
     for(const e of draft.ents)seen.set(clean(e.n),(seen.get(clean(e.n))||0)+1);
     for(const [i,e] of draft.ents.entries()){
@@ -67,13 +81,26 @@ export function prepareFull(st,api,archive=[],rules=[],only=''){
             if(!priv&&!legacy(e,k))continue;
             const conflict=conflicts.get(id(e.n,k));
             if(conflict){skip.push(conflict);continue;}
-            if(priv&&!adult(e)){skip.push(why(e,k,'Нет подтверждения совершеннолетия'));continue;}
-            if(!available(e,k,names)||typeof value!=='string'||opaque.test(value)){
+            // Пустая строка без содержимого не передаётся модели. Не считаем
+            // отсутствие возраста ошибкой для таких строк старых шаблонов.
+            const blank=priv&&emptyLegacy(k,value)&&unprotectedLegacy(e,k,value,api);
+            if(priv&&!adult(e)&&!blank&&!emptyLegacy(k,value)){
+                const reason=ageInfo(e).reason;
+                const archivable=options.remainder===true&&unprotectedLegacy(e,k,value,api);
+                // Этот путь доступен только при локальной обработке остатка.
+                // Не разбираем текст и не создаём задания, цели или факты.
+                if(archivable&&options.archiveInactive===true){
+                    inactive.push({i,k,who:e.n,value,archiveOnly:true,refs:api.refs(e,k).filter(r=>!tempRef(r))});
+                }else skip.push({...why(e,k,ageReason[reason]||'Возраст не подтверждён'),kind:'age',reason,archivable});
+                continue;
+            }
+            if(!blank&&(!available(e,k,names)||typeof value!=='string'||opaque.test(value))){
                 skip.push(why(e,k,'Поле скрыто, защищено, имеет своё правило или содержит служебные данные'));continue;
             }
-            const pieces=value.trim()?fragments(value):[];
-            if(pieces.map(x=>x.raw).join('')!==value||pieces.some(x=>!x.text)){
-                if(value.trim()){skip.push(why(e,k,'Незакрытые скобки или повреждённый ярлык'));continue;}
+            let pieces=!blank&&value.trim()?fragments(value):[];
+            if(!blank&&options.remainder&&value.trim()&&!pieces.length&&!priv)pieces=unsplit(value);
+            if(!blank&&(pieces.map(x=>x.raw).join('')!==value||pieces.some(x=>!x.text))){
+                if(value.trim()){skip.push({...why(e,k,'Незакрытые скобки или повреждённый ярлык'),kind:'syntax'});continue;}
             }
             const allowed=priv?[]:targets(e,k,api).filter(t=>t!==k&&available(e,t,names));
             const src={who:e.n,group:e.g||'Игрок',i,k,value,priv,time:st.time,resources:allowed.filter(x=>resource.test(x)),units:[]};
@@ -89,7 +116,7 @@ export function prepareFull(st,api,archive=[],rules=[],only=''){
     return {units,sources,checked:local.checked,valid,local,finish(results){
         if(!valid(st))throw Error(stale);
         const work={time:draft.time,ents:draft.ents.map(e=>({...e,a:clone(e.a),m:clone(e.m),hwSheet:clone(e.hwSheet),hwRetired:clone(e.hwRetired)}))};
-        const skipped=[...skip],warnings=[],reports=[...local.reports],packets=[],remove=[],candidates=[],claims=new Map();
+        const skipped=[...skip],warnings=[],reports=[...local.reports],packets=[],remove=[...inactive],candidates=[],claims=new Map();
         for(const src of sources){
             const e=work.ents[src.i];
             const proof=[],issues=[];
@@ -97,7 +124,7 @@ export function prepareFull(st,api,archive=[],rules=[],only=''){
                 const move=results.get(u);
                 if(!move||!Object.hasOwn(move,'field')||move.field!==null&&!u.choices.includes(move.field))throw Error('Проверка результата не пройдена. Источники сохранены.');
                 if(!move.field){if(move.issue)issues.push(move.issue);continue;}
-                proof.push({field:move.field,raw:u.raw,text:u.text});
+                proof.push({field:move.field,raw:u.raw,text:u.text,verbatim:u.verbatim});
             }
             if(proof.length!==src.units.length){
                 const reason=issues.length?issues[0]+(issues.length>1?' · ещё '+(issues.length-1):''):'ИИ не подтвердил назначение каждого фрагмента';
@@ -121,6 +148,7 @@ export function prepareFull(st,api,archive=[],rules=[],only=''){
                 if(!contains(e.a[x.field],x.text))e.a[x.field]=[e.a[x.field],x.text].filter(Boolean).join('\n');
                 dest.add(x.field);
                 const u=src.units[j];
+                if(u.verbatim)continue;
                 const facts=collectFacts(work,src,u,results.get(u));
                 packets.push({src,...facts});
             }
@@ -128,11 +156,11 @@ export function prepareFull(st,api,archive=[],rules=[],only=''){
             remove.push({i,k,who,value,proof,refs:api.refs(e,k).filter(r=>!tempRef(r))});
         }
         installFacts(work,packets,warnings);
-        const unresolved=new Set(skipped.filter(x=>x.why!=='Нет подтверждения совершеннолетия').map(x=>clean(x.k)));
+        const unresolved=new Set(skipped.filter(x=>x.kind!=='age').map(x=>clean(x.k)));
         const templates=templateChanges(api,local.rules,only,unresolved);
         for(const x of remove){
             const e=work.ents[x.i];
-            if(!only)for(const r of api.refs(e,x.k).filter(tempRef)){
+            if(!only&&!x.archiveOnly)for(const r of api.refs(e,x.k).filter(tempRef)){
                 if(templates.some(t=>t.refs[0].key===r.key&&t.k===x.k))x.refs.push(r);
             }
         }
@@ -152,8 +180,10 @@ export function prepareFull(st,api,archive=[],rules=[],only=''){
             changes.push(i);
             details.push({who:e.n,fields:add.map(k=>[k,e.a[k]]),rows:delta.map(r=>[types[r.kind],r])});
         }
+        const empty=remove.filter(x=>x.proof?.length===0).length;
+        const intact=remove.filter(x=>x.proof?.some(p=>p.verbatim)).length;
         const excluded=plan.rules.filter(r=>!omitted(rules,r.key,r.k));
-        return {checked:local.checked,changed:changes.length,removed:remove.length+local.removed,templates:excluded,
+        return {empty,intact,inactive:inactive.map(({who,k})=>({who,k})),checked:local.checked,changed:changes.length,removed:remove.length+local.removed,templates:excluded,
             writes,rows,skipped,warnings,reports,details,archive:plan.archive,rules:plan.rules,valid,hasChanges:!!(changes.length||excluded.length),
             apply(next){
                 if(!valid(next))throw Error(stale);

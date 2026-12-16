@@ -1,4 +1,4 @@
-import {lifeSections,lifeOverlay,lifeField,formerLife} from './personal-data.js';
+import {lifeSections,lifeOverlay,privateAttribute} from './personal-data.js';
 import {memoryFields,memoryGroup,isPerson} from './character-memory.js';
 import {items,overlay,profile,fieldOK} from './entity-profiles.js';
 import {developed,adult,types,personal} from './person-ledger.js';
@@ -74,7 +74,6 @@ export function sample(k,rule=''){
 }
 export const clean=s=>String(s??'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ').replace(/[.;]+$/,'');
 export const eligible=e=>!!e?.n&&!!e.a&&(developed(e)||e.g===items);
-const privateName=/интим|сексуал|беремен|лактац|цикл|фертильн|ориентац|игруш|возбужден|био-свойств/i;
 export const safeKey=k=>typeof k==='string'&&k.trim()&&!Object.hasOwn(Object.prototype,k)&&!/[\x00-\x1f<>|{}\[\]]/.test(k)&&!/^(?:URL|Пароль|Ключ API|Картинка|Изображение|Портрет)$/i.test(k);
 export function fields(e,api){
     const block=api.locked(e),isHuman=isPerson(e);
@@ -82,7 +81,7 @@ export function fields(e,api){
     function add(x){
         const k=x.name;
         if(!safeKey(k))return;
-        if(x.type==='number'||x.hidden||block(k)||!adult(e)&&(privateName.test(k)||lifeField(k)||formerLife.test(k))||e.a[k]!=null&&typeof e.a[k]!=='string')disabled.add(clean(k));
+        if(x.type==='number'||x.hidden||block(k)||privateAttribute(k)&&!adult(e)||e.a[k]!=null&&typeof e.a[k]!=='string')disabled.add(clean(k));
         const old=all.get(k);
         all.set(k,{...old,...x,rule:x.rule||old?.rule||''});
     }

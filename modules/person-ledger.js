@@ -25,24 +25,74 @@ export function minute(t){
 }
 export const asDate=m=>new Date(m*60000).toISOString().slice(0,16).replace('T',' ');
 const day=t=>calendarDay(t);
-export function ageOf(e){
-    const src=e?.a||{};
+// Читаем только явный возраст владельца карточки. Родство, работа,
+// внешний вид, чужие возрасты и длительность событий не доказывают возраст.
+const ageCache=new WeakMap();
+export function ageInfo(e){
+    if(!isPerson(e))return {age:null,adult:false,reason:'other'};
+    const a=e.a||{};
+    const manual=e.hwSheet?.adult===true;
+    const prev=ageCache.get(e);
+    if(prev&&prev.name===e.n&&prev.manual===manual&&prev.ageText===a.Возраст&&prev.desc===a['Описание и возраст']&&prev.family===a['Описание и семья'])return prev.info;
+    const self=fold(e.n).split(/\s+[—–-]\s+/)[0];
+    const numbers=new Set();
+    let ambiguous=false;
+    const read=(raw,labeled)=>{
+        let s=String(raw).trim().replace(/^\s*[:=—–-]?\s*/,'').replace(/^\(\s*/,'');
+        if(!s)return;
+        if(/^\d{1,4}\s*(?:[-–—/]|или)\s*\d{1,4}(?:\s*(?:лет|год[а]?))?(?:$|[\s,.;!|)\]])/i.test(s)){
+            ambiguous=true;
+            return;
+        }
+        if(/^(?:около|примерно|~|на вид|внешне|от\s|до\s|младше|меньше|старше|не более|не меньше|более|[<>])/i.test(s)){
+            if(labeled)ambiguous=true;
+            return;
+        }
+        const m=/^(\d{1,4})(?!\d)(?:\s*(лет|год[а]?|г\.)|[-‑]летн(?:ий|яя|ее))?(?=$|[\s,.;!|)\]])/i.exec(s);
+        if(!m){if(labeled&&/^\d/.test(s))ambiguous=true;return;}
+        const suffix=s.slice(m[0].length).trimStart();
+        if(m[0].includes('летн')&&suffix&&!/^[,.;!|)\]]/.test(suffix)&&!fold(suffix).startsWith(self+' '))return;
+        if(!labeled&&!m[2]&&!m[0].includes('летн')){
+            if(+m[1]<18&&/^\d+\s*[-–—/]\s*\d+\s*(?:лет|год)/i.test(s))ambiguous=true;
+            return;
+        }
+        if(/^(?:[-–—/]\s*\d|или\s*\d|назад|на вид|по виду|внешне|тому|с тех пор|стажа|уч[её]бы|службы|\?)/i.test(suffix)){
+            if(labeled)ambiguous=true;
+            return;
+        }
+        if(m[2]&&suffix&&!/^[,.;!|)\](—–-]/.test(suffix)&&!labeled){
+            if(+m[1]<18)ambiguous=true;
+            return;
+        }
+        if(!m[2]&&!m[0].includes('летн')&&suffix&&!/^[,.;!|)\]]/.test(suffix)){
+            if(labeled)ambiguous=true;
+            return;
+        }
+        if(/^[,.]\d/.test(suffix)){if(labeled)ambiguous=true;return;}
+        numbers.add(Number(m[1]));
+    };
     for(const k of ['Возраст','Описание и возраст','Описание и семья']){
-        const v=String(src[k]??'').trim();
-        const m=v.match(/(?:^|[\n|,;.])\s*возраст\s*[:—-]\s*(\d{1,4})(?!\d)(?!\s*[-–—]\s*\d)/i)
-            ||(k==='Возраст'&&/^(\d{1,4})(?:\s*(?:лет|год[а]?))?$/i.exec(v.trim()))
-            ||/^\s*(\d{1,4})\s*(?:лет|года?)(?:\s|[,.]|$)/i.exec(v);
-        if(m)return +m[1];
+        const v=String(a[k]??'').trim().replace(/[*\x60]/g,'');
+        if(!v)continue;
+        if(k==='Возраст'&&!/^возраст/i.test(v))read(v,true);
+        for(const m of v.matchAll(/(?:^|[\n|,;.(\[])\s*возраст(?=\s|[:=—–-])\s*/gi)){
+            const prefix=fold(v.slice(0,m.index).split(/[\n|;.]/).at(-1));
+            if(prefix&&prefix!==self&&/(?:^|\s)(?:доч[ьи]|сын[ау]?|брат[ау]?|сестр[аеы]|мать|матери|отец|отца|реб[её]н[ок]|супруг[аи]?|жена|муж)(?:\s|,|$)/i.test(prefix))continue;
+            read(v.slice(m.index+m[0].length),true);
+        }
+        if(k==='Возраст')continue;
+        read(v,false);
+        const first=/^([^,;|\n()[\]—–]{1,90}?)\s*(?:[,;|(—–]|\s-\s)\s*([\s\S]*)$/.exec(v);
+        if(first&&(self&&fold(first[1])===self||/^(?:мужчина|женщина|девушка|юноша|парень)$/i.test(first[1].trim())))read(first[2],false);
     }
-    return null;
+    const age=numbers.size===1?[...numbers][0]:null;
+    const reason=numbers.size>1?'conflict':age!==null&&age<18?'minor':ambiguous?'ambiguous':age!==null?'known':manual?'confirmed':'unknown';
+    const info=Object.freeze({age,reason,adult:reason==='known'||reason==='confirmed'});
+    ageCache.set(e,{name:e.n,manual,ageText:a.Возраст,desc:a['Описание и возраст'],family:a['Описание и семья'],info});
+    return info;
 }
-export function adult(e){
-    const a=ageOf(e);
-    if(!isPerson(e))return false;
-    const ages=['Возраст','Описание и возраст','Описание и семья'].map(k=>String(e?.a?.[k]||''));
-    if(ages.some(v=>/(?:^|[\n|,;.])\s*(?:возраст\s*[:—-]\s*)?(?:[0-9]|1[0-7])(?:\s*[-–—]\s*\d+)?\s*(?:лет|год[а]?)(?=$|[\s,.;])/i.test(v)))return false;
-    return a==null?e.hwSheet?.adult===true:a>=18;
-}
+export const ageOf=e=>ageInfo(e).age;
+export const adult=e=>ageInfo(e).adult;
 export const developed=e=>isPerson(e)||e?.g==='Спутники и творения';
 export function person(st,n){
     if(!n||typeof n!=='string')return null;

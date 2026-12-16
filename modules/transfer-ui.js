@@ -17,7 +17,7 @@ function sourceList(d,i,api){
     const list=visible.filter(k=>from.a[k]?.trim()).map(k=>({i,k,code:'t'+k,label:k,value:from.a[k]}));
     list.sort((a,b)=>Number(b.k==='Экипировка')-Number(a.k==='Экипировка'));
     d.archive.forEach((entry,arch)=>{
-        if(entry.who===from.n&&visible.includes(entry.k))list.push({i,k:entry.k,arch,code:'a'+arch,label:entry.k+' · '+entry.at,value:entry.value});
+        if(!entry.inactive&&entry.who===from.n&&visible.includes(entry.k))list.push({i,k:entry.k,arch,code:'a'+arch,label:entry.k+' · '+entry.at,value:entry.value});
     });
     return list;
 }

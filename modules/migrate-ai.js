@@ -1,5 +1,6 @@
 // По запросу игрока. Модель возвращает только кандидатов с дословным основанием.
 // Модель не выбирает карточку, не пишет JSON состояния и не определяет, что удалять.
+import {privateAttribute} from './personal-data.js';
 import {inspect} from './context-guard.js';
 import {isPerson,memoryFields} from './character-memory.js';
 import {items,pets,extraField,fieldOK,overlay,profileIds} from './entity-profiles.js';
@@ -8,7 +9,6 @@ import {migrationPlan,importRows} from './ledger-import.js';
 import {hashArchiveText} from './archive-v3.js';
 
 const unlocked=(e,k)=>!e.m?.[k]?.hidden&&e.m?.[k]?.type!=='number';
-const intimate=/интим|игруш|сексуал|беремен|цикл|лактац|фертильн|ориентац|био-свойств|изменения организма|фетиш/i;
 const power=['Настоящий ранг','Видимый ранг','Особый статус','Тип силы','Школа','Талант','Навык','Способность'];
 const life=['Особенность организма','Изменение организма','Предмет и влияние','Лактация','Фертильность','Цикл','Беременность','Счётчик по партнёру','Личное отношение'];
 const fieldsFor=g=>[...new Set(profileIds(g).flatMap(overlay).map(x=>x.name))].filter(x=>!['Ранг','Тип силы','Школа','Талант','Навыки','Способности'].includes(x));
@@ -29,12 +29,12 @@ export function sources(st,only='',locked=()=>()=>false){
         const blocked=locked(e);
         for(const [k,v] of Object.entries(e.a)){
             if(typeof v!=='string'||!unlocked(e,k)||blocked(k)||!v.trim()||/^(?:Название|Имя|Возраст|Деньги|Картинка|Изображение|Портрет|URL|Пароль|Ключ API)$/i.test(k))continue;
-            if(intimate.test(k)&&!adult(e))continue;
+            if(privateAttribute(k)&&!adult(e))continue;
             if(/^(?:нет|неизвестно|пусто|нет данных|[-—–]+|\d+(?:\/\d+)?)\.?$/i.test(v.trim())||/data:image\/|https?:\/\/|<img\b/i.test(v))continue;
             // Метки, инструкции и скрытые подробности не посылаем технической модели.
             const text=v.replace(/\[[^\]]*\]/g,' … ').replace(/\{\{[^}]*\}\}/g,' … ').trim();
             if(!/[\p{L}]/u.test(text)||/[\[\]]|\|\|/.test(text))continue;
-            records.push({id:records.length,index,who:e.n,k,text,g:group(e),sensitive:intimate.test(k)});
+            records.push({id:records.length,index,who:e.n,k,text,g:group(e),sensitive:privateAttribute(k)});
         }
     }
     return records;

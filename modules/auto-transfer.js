@@ -220,6 +220,8 @@ export function buildPlan(st,api,archive=[],rules=[],only='',options={}){
                 continue;
             }
             const blocks=readSource(work,e,k,v,allowed);
+            // Не удалять сложное описание по первому совпадению в первом предложении.
+            if(options.full&&mental.test(k)&&blocks.some(b=>b.field&&/[.!?]\s+[А-ЯЁA-Z]/.test(b.value)))continue;
             if(options.full&&old&&blocks.some(b=>b.keep)&&!powers.test(k))continue;
             if(!old&&!blocks.some(b=>b.field))continue;
             const src={i,k,who:e.n,old,blocks};

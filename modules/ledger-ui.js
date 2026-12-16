@@ -1,7 +1,7 @@
 import {lifeNames} from './personal-data.js';
 import {esc,clone} from './utils.js';
 import {isPerson} from './character-memory.js';
-import {developed,activeModifiers,eq,adult,ageOf,person,personal,types,origins,levels,learnable,trainable,perPartner,timed,rowsFor,status,parentEvents,summaryLine,action,saveRow,sheet,rowTitle} from './person-ledger.js';
+import {developed,activeModifiers,eq,adult,ageInfo,person,personal,types,origins,levels,learnable,trainable,perPartner,timed,rowsFor,status,parentEvents,summaryLine,action,saveRow,sheet,rowTitle} from './person-ledger.js';
 import {migrationPlan,importRows} from './ledger-import.js';
 
 const button=(act,title,i='',cls='')=>`<button type="button" class="hl-btn ${cls}" data-led="${act}" data-i="${esc(i)}">${esc(title)}</button>`;
@@ -96,7 +96,7 @@ export function sheetPage(st,e,tab,grim){
         for(const {r} of rowsFor(st,e).filter(x=>!status(x.r,st.time).active))html+=`<div class="hl-box">${esc(summaryLine(r,st.time,true))}</div>`;
         return {html,rows:[]};
     }
-    if(priv&&!adult(e))return {html:html+'<p>Для личного раздела требуется возраст 18+. Укажи в описании карточки явное поле «Возраст».</p>'+(ageOf(e)==null?button('adult','Подтверждаю, что персонажу 18 лет или больше'):''),rows:[]};
+    if(priv&&!adult(e))return {html:html+'<p>Для личного раздела требуется возраст 18+. Укажи в описании карточки явное поле «Возраст».</p>'+(ageInfo(e).reason==='unknown'?button('adult','Подтверждаю, что персонажу 18 лет или больше'):''),rows:[]};
     const rows=rowsFor(st,e).filter(x=>personal(x.r.kind)===priv).sort((a,b)=>Number(status(b.r,st.time).active)-Number(status(a.r,st.time).active));
     html+=bar(button('new','＋ Добавить','','hl-primary')+button('import','Перенести из карточки'));
     let notes=0;
@@ -177,7 +177,7 @@ export async function sheetDialog(api,name,firstTab='power'){
                 if(a==='kind'){edit(i,{});return;}
                 if(a==='import'){next={import:true};close(root);return;}
                 if(a==='grimoire'){next={grim:rows[+i].r.grim};close(root);return;}
-                if(a==='adult'&&ageOf(e)==null){next={confirmAge:true};close(root);return;}
+                if(a==='adult'&&ageInfo(e).reason==='unknown'){next={confirmAge:true};close(root);return;}
                 if(a!=='ok'){
                     selected=rows[+i];
                     edit(selected.r.kind,selected.r,a==='edit'?'save':a);
@@ -216,7 +216,7 @@ export async function sheetDialog(api,name,firstTab='power'){
         if(next.import){await migrateDialog(api,name);continue;}
         if(next.confirmAge)await api.commit(valid,'Подтверждение возраста',draft=>{
             const x=person(draft,name);
-            if(ageOf(x)!=null)throw Error('Проверь возраст в описании.');
+            if(ageInfo(x).reason!=='unknown')throw Error('Проверь возраст в описании.');
             sheet(x).adult=true;return [name];
         });
         else if(next.change)await api.commit(valid,'Реестр · '+name,next.change);

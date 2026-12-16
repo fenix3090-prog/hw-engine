@@ -1,8 +1,8 @@
-import {lifeField,formerLife} from './personal-data.js';
+import {lifeField,formerLife,emptyLegacy} from './personal-data.js';
 import {adult} from './person-ledger.js';
 import {clone,esc} from './utils.js';
 import {ownRows,summaryLine,eq} from './person-ledger.js';
-import {memoryGroup} from './character-memory.js';
+import {isPerson,memoryGroup} from './character-memory.js';
 import {extraField,items} from './entity-profiles.js';
 import {readArchive,stale} from './transfer-draft.js';
 import {compressJsonObj} from './compression.js';
@@ -86,19 +86,19 @@ export function cleanupList(st,api,archive,only='',compact=false){
         for(const ref of e.hwRetired||[]){
             const old=archive.find(a=>a.id===ref.id&&a.k===ref.k);
             if(!old||!safeKey(old.k))continue;
-            rows.push({i,who:e.n,k:old.k,value:old.value,refs:old.refs||[],restore:old});
+            rows.push({i,who:e.n,k:old.k,value:old.inactive?'Без разбора. Вернётся только исходное поле.':old.value,refs:old.refs||[],restore:old});
         }
     }
     return rows;
 }
 const sig=st=>JSON.stringify([st.time,st.ents.map(e=>[e.n,e.g,e.p,e.tpl,e.a,e.m,e.hwSheet,e.hwRetired])]);
-// Единственный дополнительный путь очистки защищённых полей. Проверка
-// на уже заполненной копии карточки, независимо от ответа модели.
+// Проверка на уже заполненной копии карточки, независимо от ответа модели.
 function literalCoverage(e,x){
     if(!Array.isArray(x.proof)||!safeKey(x.k)||lifeField(x.k)||memoryGroup(x.k)||e.m?.[x.k]?.hidden||e.m?.[x.k]?.type==='number'||e.m?.[x.k]?.rule)return false;
     const priv=formerLife.test(x.k);
-    if(priv&&!adult(e)||!priv&&essential.test(x.k))return false;
-    if(!x.proof.length)return !x.value.trim();
+    if(!priv&&essential.test(x.k))return false;
+    if(!x.proof.length)return !x.value.trim()||emptyLegacy(x.k,x.value);
+    if(priv&&!adult(e))return false;
     if(x.proof.map(f=>f.raw).join('')!==x.value)return false;
     return x.proof.every(({field,raw,text})=>{
         if(!safeKey(field)||eq(field,x.k)||e.m?.[field]?.hidden||e.m?.[field]?.rule||retired(e,field))return false;
@@ -106,6 +106,13 @@ function literalCoverage(e,x){
         const value=String(e.a?.[field]??'');
         return !!text&&(value===text||('\n'+value+'\n').includes('\n'+text+'\n'));
     });
+}
+// Отдельный тип записи. Не служит доказательством переноса в активные поля.
+function inactiveOnly(e,x){
+    const m=e.m?.[x.k];
+    return x.archiveOnly===true&&!x.proof&&isPerson(e)&&!adult(e)&&formerLife.test(x.k)&&
+        typeof x.value==='string'&&!emptyLegacy(x.k,x.value)&&!m?.hidden&&!m?.rule&&m?.type!=='number'&&
+        x.refs.every(r=>r.key.startsWith('["start",'));
 }
 export function planCleanup(st,rows,archive,rules){
     const before=sig(st),nextArchive=[...archive],nextRules=clone(rules),changes=[];
@@ -132,9 +139,11 @@ export function planCleanup(st,rows,archive,rules){
             }
             changes.push({...x,entry});
         }else{
-            if((x.proof?!literalCoverage(e,x):!canRemove(e,x.k))||e.a[x.k]!==x.value||retired(e,x.k))throw Error(stale);
+            const allowed=x.archiveOnly?inactiveOnly(e,x):x.proof?literalCoverage(e,x):canRemove(e,x.k);
+            if(!allowed||e.a[x.k]!==x.value||retired(e,x.k))throw Error(stale);
             const id=globalThis.crypto?.randomUUID?.()||Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
             const entry={id,who:e.n,k:x.k,value:x.value,at:st.time,meta:clone(e.m?.[x.k]),refs:x.refs};
+            if(x.archiveOnly)entry.inactive=true;
             nextArchive.push(entry);
             for(const ref of x.refs)if(!omitted(nextRules,ref.key,x.k))nextRules.push({key:ref.key,k:x.k});
             changes.push({...x,entry});
@@ -182,7 +191,7 @@ export function cleanupMarkup(rows,restoring){
         if(!restoring)html+='<details><summary>Сверить с новыми записями</summary><p>'+esc(list[0].evidence.join('\n')||'Записи памяти и реестра не найдены. Проверь другие поля вручную.')+'</p></details>';
         for(const x of list){
             html+='<label class="hl-proposal"><input type="checkbox" data-clean-id="'+x.id+'"'+(x.blocked?' disabled':'')+'><span><b>'+esc(x.k)+'</b><small>'+esc(scope(x))+(x.blocked?' · Перенесено не всё. Сначала выполни автопереход.':'')+'</small></span></label>'+
-                '<details><summary>Посмотреть текст · '+x.value.length+' симв.</summary><p>'+esc(x.value||'Пустое поле')+'</p></details>';
+                (x.restore?.inactive?'<small>'+esc(x.value)+'</small>':'<details><summary>Посмотреть текст · '+x.value.length+' симв.</summary><p>'+esc(x.value||'Пустое поле')+'</p></details>');
         }
         html+='</details>';
     }
