@@ -6,6 +6,8 @@ import {migrationPlan as creationPlan,importRows as importCreation} from './modu
 import {renameLinks,calendarEvents} from './modules/person-ledger.js';
 import {ledgerHint,trackerLedger,applyLedger,liveText} from './modules/ledger-turn.js';
 import {cardLedger,sheetDialog,migrateDialog} from './modules/ledger-ui.js';
+import {autoDialog} from './modules/auto-transfer-ui.js';
+import {auditRows} from './modules/auto-transfer.js';
 import * as Retired from './modules/retire-fields.js';
 import {manualDialog} from './modules/transfer-ui.js';
 import {aiDialog} from './modules/migrate-ai-ui.js';
@@ -35,7 +37,7 @@ import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
 import {NON_ROOM_META_RE} from './modules/floorplan.js';
-// HW Engine v26.2.3 — выбор контекста, устойчивое сохранение и диагностика памяти.
+// HW Engine v26.3.0 — выбор контекста, устойчивое сохранение и диагностика памяти.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -11090,7 +11092,8 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     const stockTpl=lean&&hashArchiveText(JSON.stringify(defaults.filter(t=>JSON.stringify(t)!==JSON.stringify(EP.bookTemplate))))==='1368cdx_1jwi2x9';
     const shortTpl=stockTpl?turnTemplates.map(t=>'• '+t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')).join('\n')+
         '\nКарточки именных значимых NPC, уникальных вещей, важных мест, питомцев и творений. Игнорируй массовку и расходники. Без явного необратимого события ничего не удаляй.':null;
-    const system = prefix + customRulesBlock + (S.id==='pravo-vladyki'?'\n'+guideForScene(text)+EP.extraGuide(userText+' '+narr):'') + (routine?'\n'+minimal:stockTpl?staticProtocol.replace(tpl,()=>shortTpl):staticProtocol);
+    const migratedGuide=retiredSchema.length?' При создании и изменениях по фактам используй Связи с другими, Мысли и мотивы, Самочувствие и лечение. Силы через ledger.':'';
+    const system = prefix + customRulesBlock + (S.id==='pravo-vladyki'?'\n'+guideForScene(text)+EP.extraGuide(userText+' '+narr)+migratedGuide:'') + (routine?'\n'+minimal:stockTpl?staticProtocol.replace(tpl,()=>shortTpl):staticProtocol);
     const plan=(lean||tight)?cardPlan(prefs.trackerBudget,tight,text,smart):null;
     const excluded=[];
     if(plan&&!isImport&&full.length>(tight?10:28)){
@@ -15885,7 +15888,7 @@ async function scanChatEntitiesDialog() {
 
         const root = document.createElement('div');
         root.className = 'hw-ed';
-        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.2.3</small></h3>`
+        root.innerHTML = `<h3><i class='fa-solid fa-radar'></i> Найденные в чате сущности (${items.length}) <small style='opacity:.65'>v26.3.0</small></h3>`
             + `<p class='hw-ed-note'>Отметьте нужные карточки и выберите шаблон / вкладку (поддерживаются ваши пользовательские шаблоны).</p>`
             + renderBulkSelectBar('scchk', items.length)
             + items.map((it, idx) =>
@@ -16663,7 +16666,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
 
     const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
-    const extras=S.id==='pravo-vladyki'?EP.overlay(EP.profile(ent,itemCategoryOf)).filter(a=>!ent.m?.[a.name]?.hidden&&!schema.some(b=>b.name===a.name)):[];
+    const extras=S.id==='pravo-vladyki'?EP.overlay(EP.profile(ent,itemCategoryOf)).filter(a=>!fieldOff(ent,a.name)&&!ent.m?.[a.name]?.hidden&&!schema.some(b=>b.name===a.name)):[];
     const optional=extras.length?'\nОтдельно допускаются поля только по явному подтверждению, пустые пропусти: '+extras.map(a=>a.name).join(', '):'';
     const raw = await callTech(sys+optional, sub(usr), tokLim, 0.15);
     requireCurrent();
@@ -19134,15 +19137,27 @@ function ledgerApi(){
             await mutate(st=>{
                 const names=change(st);
                 if(!names?.length&&!templateOnly)return false;
-                for(const name of new Set(names)){
-                    const before=f.state.ents.find(x=>x.n===name),after=st.ents.find(x=>x.n===name);
-                    if(!before||!after)continue;
-                    if(JSON.stringify(before.hwRetired)!==JSON.stringify(after.hwRetired))markTurnEdit(st,'retired',name);
-                    if(JSON.stringify(before.hwSheet)!==JSON.stringify(after.hwSheet))markTurnEdit(st,'sheets',name);
-                    for(const k of Object.keys(after.a||{}))if(after.a[k]!==before.a?.[k])markTurnEdit(st,'profileFields',JSON.stringify([name,k]));
-                    if(before.holder!==after.holder||before.locKey!==after.locKey||before.posManual!==after.posManual)markTurnEdit(st,'itemPositions',name);
-                    if(after.hwProfile!==before.hwProfile)markTurnEdit(st,'profileTypes',name);
+                // Один хеш сообщения и один проход по карточкам даже при массовом переносе.
+                const originalByName=new Map(f.state.ents.map(e=>[e.n,e]));
+                const draftByName=new Map(st.ents.map(e=>[e.n,e]));
+                const batchSource=f.idx<0?'':editSource(c.chat,f.idx);
+                const editSets=new Map();
+                function markBatch(key,value){
+                    if(!batchSource)return;
+                    if(st.hwTurnEdits?.source!==batchSource)st.hwTurnEdits={source:batchSource};
+                    if(!editSets.has(key))editSets.set(key,new Set(st.hwTurnEdits[key]||[]));
+                    editSets.get(key).add(value);
                 }
+                for(const name of new Set(names)){
+                    const before=originalByName.get(name),after=draftByName.get(name);
+                    if(!before||!after)continue;
+                    if(JSON.stringify(before.hwRetired)!==JSON.stringify(after.hwRetired))markBatch('retired',name);
+                    if(JSON.stringify(before.hwSheet)!==JSON.stringify(after.hwSheet))markBatch('sheets',name);
+                    for(const k of Object.keys(after.a||{}))if(after.a[k]!==before.a?.[k])markBatch('profileFields',JSON.stringify([name,k]));
+                    if(before.holder!==after.holder||before.locKey!==after.locKey||before.posManual!==after.posManual)markBatch('itemPositions',name);
+                    if(after.hwProfile!==before.hwProfile)markBatch('profileTypes',name);
+                }
+                for(const [key,values] of editSets)st.hwTurnEdits[key]=[...values];
                 const undoRules=oldRules!==c.chatMetadata?.hw_retired_templates?{before:clone(oldRules),after:clone(c.chatMetadata.hw_retired_templates)}:undefined;
                 pushUndoSnapshot(c.getCurrentChatId?.(),f.idx,f.state,c.chat[f.idx]?.extra?.hw_sugs,label,undoRules);
             });
@@ -19151,7 +19166,14 @@ function ledgerApi(){
 }
 function transferApi(){
     ensureScenario();
-    return {...ledgerApi(),locked:lockedMemory,category:itemCategoryOf,refs:cleanupTargets,reload:applyScenario,
+    return {...ledgerApi(),locked:lockedMemory,audit:auditRows,
+        stamp:()=>JSON.stringify([activeNames(),S.creation_templates,S.entities,cfg().scn]),
+        standard:(key,k)=>{
+            const find=list=>list?.find(t=>Retired.templateKey(t)===key)?.attributes?.find(a=>a.name===k);
+            const base=find(BASE.creation_templates),here=find(S.creation_templates);
+            return !!base&&!!here&&!here.hidden&&here.type!=='number'&&String(base.rule||'')===String(here.rule||'');
+        },
+        category:itemCategoryOf,refs:cleanupTargets,reload:applyScenario,
         templates:()=>S.creation_templates.map(t=>{
             const removed=removedDefs.filter(x=>x.key===Retired.templateKey(t)).map(x=>x.attr);
             return {...t,attributes:[...(t.attributes||[]),...removed],removed:removed.map(a=>a.name)};
@@ -19159,13 +19181,14 @@ function transferApi(){
         schema:e=>[...getEffectiveSchemaForEnt(e),...attrList(e).map(x=>({...x.meta,name:x.name}))]};
 }
 let reviewingCards=false;
-async function reviewManual(only='',cleanup=false){
+async function reviewManual(only='',cleanup=false,auto=false){
     if(reviewingCards||generating||updating){toast('info','Дождись завершения текущего действия.');return;}
     if(!isActive()||S.id!=='pravo-vladyki'){toast('info','Открой текущий том «Права Владыки».');return;}
     reviewingCards=true;
     try{
         const api={...transferApi(),done:n=>toast('success','Сохранено изменений · '+n)};
-        if(cleanup)await Retired.cleanupDialog(api,only);
+        if(auto)await autoDialog({...api,done:p=>toast('success','Карточек изменено · '+p.changed+'. Убрано полей · '+p.removed+'. Строк в шаблонах · '+p.templates.length+'.')},only);
+        else if(cleanup)await Retired.cleanupDialog(api,only);
         else await manualDialog(api,only);
     }catch(error){toast('warning',esc(error.message||'Не удалось выполнить перенос.'));}
     finally{reviewingCards=false;}
@@ -23874,6 +23897,7 @@ async function onClick(ev) {
         }
         case 'sheet-power':return openLedger(entName,'power');
         case 'sheet-life':return openLedger(entName,'life');
+        case 'sheet-auto':return reviewManual(entName,false,true);
         case 'sheet-import':return openLedger(entName);
         case 'sheet-cleanup':return reviewManual(entName,true);
         case 'sheet-manual':return reviewManual(entName);
@@ -24128,6 +24152,7 @@ function syncSettingsUi() {
     for (const [sel, key, kind] of BINDS) { if (kind === 'b') $(sel).prop('checked', !!s[key]); else $(sel).val(s[key] ?? ''); }
     syncRoleUi();
     $('#hw_enabled_mini').prop('checked', !!s.enabled);
+    $('#hw_auto_box').toggle(S?.id === 'pravo-vladyki');
     $('#hw_btn_migrate').toggle(S?.id === 'pravo-vladyki');
     $('#hw_cleanup_box').toggle(S?.id === 'pravo-vladyki');
     $('#hw_manual_box').toggle(S?.id === 'pravo-vladyki');
@@ -24150,7 +24175,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.2.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.3.0</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24170,7 +24195,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.2.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.3.0</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -24275,10 +24300,18 @@ function buildDom() {
               <h4>Текущий чат · без запросов к ИИ</h4>
               <div class='hw-chat-tools'>
                 <button type='button' class='menu_button' id='hw_btn_backup_chat'><i class='fa-solid fa-download'></i> Скачать копию чата JSONL</button>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_migrate'><i class='fa-solid fa-file-import'></i> Перенести характеристики</button>
-                <button type='button' class='menu_button' id='hw_btn_memory_review'><i class='fa-solid fa-user-check'></i> Память персонажей</button>
                 <button type='button' class='menu_button hw-mb-primary' id='hw_btn_tokinsp' title='Инспектор промпта и запас контекста'><i class='fa-solid fa-gauge-high'></i> Контекст API</button>
               </div>
+              <div id="hw_auto_box" class="hw-ai-box">
+                <button type="button" class="menu_button hw-mb-primary" id="hw_btn_auto_transfer"><i class="fa-solid fa-wand-magic-sparkles"></i> Автопереход на новые характеристики</button>
+                <small>Все персонажи, существа, предметы и шаблоны текущей игры. Сначала покажем итог. Одно сохранение без платных запросов.</small>
+              </div>
+              <details id="hw_advanced_transfer">
+                <summary>Ручная проверка и восстановление</summary>
+                <div class="hw-chat-tools">
+                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_migrate'><i class='fa-solid fa-file-import'></i> Перенос отдельных записей</button>
+                <button type='button' class='menu_button' id='hw_btn_memory_review'><i class='fa-solid fa-user-check'></i> Память персонажей</button>
+                </div>
               <div id="hw_manual_box" class="hw-ai-box">
                 <button type="button" class="menu_button" id="hw_btn_manual"><i class="fa-solid fa-table-columns"></i> Редактор характеристик</button>
                 <small>Два окна, образцы и бесплатный поиск по карточкам. Выбери «Заполнить пустые» для одной карточки или «Заполнить все карточки». Перед записью сравни изменения.</small>
@@ -24293,6 +24326,7 @@ function buildDom() {
                 <button type="button" class="menu_button" id="hw_btn_migrate_ai"><i class="fa-solid fa-wand-magic-sparkles"></i> Перенести с ИИ</button>
                 <small>Платный разбор по инструкции. Выбор карточек, оценка запросов и проверка цитат до записи.</small>
               </div>
+              </details>
               <div id='hw_tok_stat' class='hw-tok-stat' style='margin-bottom:10px'></div>
               <div class='hw-ed-scnbar'>
                 <button type='button' class='menu_button' id='hw_btn_memory'><i class='fa-solid fa-book-open'></i> Хроника</button>
@@ -24558,6 +24592,7 @@ function buildDom() {
         closeStudioModal();
         await open();
     };
+    $('#hw_btn_auto_transfer').on('click', () => showChatTool(()=>reviewManual('',false,true)));
     $('#hw_btn_migrate').on('click', () => showChatTool(openLedger));
     $('#hw_btn_cleanup').on('click', () => showChatTool(()=>reviewManual('',true)));
     $('#hw_btn_manual').on('click', () => showChatTool(reviewManual));
@@ -25346,6 +25381,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.2.3 готов:', S.title);
+        console.log('[HW] HW Engine v26.3.0 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

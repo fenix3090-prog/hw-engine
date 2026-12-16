@@ -5795,3 +5795,19 @@ dialog:has(.hw-manual) {width:min(1120px,96vw)!important;max-width:96vw!importan
     .hw-manual .hm-panes textarea.hm-text {height:155px}
     .hw-manual .hm-panes select,.hw-manual .hm-panes textarea,.hw-manual .hm-panes input {font-size:16px}
 }
+
+/* Сводка перехода адаптируется к ширине панели, включая узкие экраны. */
+#hw-studio #hw_advanced_transfer { margin:10px 0 16px; min-width:0 }
+#hw-studio #hw_advanced_transfer>summary { padding:10px 0; cursor:pointer; color:inherit; line-height:1.4 }
+#hw-studio #hw_auto_box button.menu_button { white-space:normal!important; word-break:normal!important; overflow-wrap:normal!important; min-width:0!important; line-height:1.35; padding:10px; height:auto!important }
+.hw-ledger.hw-auto .hm-totals {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:12px 0}
+.hw-ledger.hw-auto .hm-totals div {padding:10px 6px;border-radius:8px;text-align:center;background:#9485681c;font-size:.92em;line-height:1.32}
+.hw-ledger.hw-auto .hm-totals b {font-weight:600;display:block;font-size:1.62em;color:var(--hl-gold)}
+.hw-ledger.hw-auto .hm-entry {border-top:1px solid #94856840;padding:7px 0;line-height:1.38;overflow-wrap:anywhere}
+.hw-ledger.hw-auto .hm-entry small {display:block;margin-top:4px;line-height:1.42}
+.hw-ledger.hw-auto [data-report] {max-height:42vh;overflow:auto;overscroll-behavior:contain}
+.hw-ledger.hw-auto summary {padding:6px 0;cursor:pointer}
+@media (max-width:560px) {
+    .hw-ledger.hw-auto .hm-totals {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .hw-ledger.hw-auto .hm-totals div {font-size:.86em}
+}
