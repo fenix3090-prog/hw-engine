@@ -154,7 +154,7 @@ export function profilePanel(st,e,category){
     const related=effectLinks(st,e).map(([it,actor,msg,priv])=>'<p>'+esc(e===it?actor.n:it.n)+' · '+esc(msg)+(priv?' · запись персонажа':'')+'</p>').join('');
     return '<details class="hw-fold hw-ledger-short"><summary>'+esc(id==='npc'?'Память и характеристики':'Свойства · '+profileTitle(id))+'</summary>'+buttons.join('')+carry+related+
         '<div class="hl-bar"><button type="button" class="hl-btn" data-act="profile-edit">Настроить поля</button><button type="button" class="hl-btn" data-act="profile-wear">Передать или надеть</button>'+
-        (e.g===items?'<button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button><button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button>':'')+'</div></details>';
+        (e.g===items?'<button type="button" class="hl-btn" data-act="sheet-auto">Автопереход</button></div><details><summary>Проверка и восстановление</summary><div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button><button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button></div></details>':'</div>')+'</details>';
 }
 export async function profileEditor(api,name,category){
     const {c,st,valid}=api.context(),e=st.ents.find(x=>x.n===name);

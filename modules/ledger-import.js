@@ -242,7 +242,7 @@ function planFields(st,e,out,ignored){
 }
 // До 26.2.2 импорт сохранял только маску составного ранга и названия Аспектов.
 // Проверяем старую отметку и саму неизменённую запись перед дополнением.
-function legacySignature(k,r){
+export function legacySignature(k,r){
     if(r.kind==='ability'&&r.note&&r.source==='Аспекты Владыки')
         return tag([k,{kind:r.kind,name:r.name,source:r.source}]);
     if(r.kind==='rank'&&r.visible!=null&&r.real!=null)
@@ -369,3 +369,18 @@ export function importRows(st,plan,ids){
     return [...names];
 }
 
+
+// Разбор одного фрагмента без записи. Для автоматической очистки отказываемся
+// от всего фрагмента, если парсер не распознал хотя бы одну его часть.
+export function readLegacyRows(st,e,k,text){
+    let rejected=false;
+    const rows=[];
+    try{
+        (isBioField(k)?biology:power)(k,text,raw=>rows.push(validate(st,e,raw)),()=>{rejected=true;});
+    }catch{return;}
+    if(!rejected&&rows.length)return rows;
+}
+export function legacyMark(k,r){
+    const data={...r};delete data.at;
+    return tag([k,data]);
+}

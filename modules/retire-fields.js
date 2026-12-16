@@ -47,12 +47,12 @@ export function purgeRetired(st){
         }
     }
 }
-const essential=/^(?:описание и возраст|описание и семья|возраст|имя|название|состояние и место|местоположение|владелец и место|экипировка|внешность и параметры|установки и внушения|деньги|вид, происхождение и облик|описание и свойства|здоровье)$/i;
+const essential=/^(?:характер и мировоззрение|ориентация и фетиши|характер|описание и возраст|описание и семья|возраст|имя|название|состояние и место|местоположение|владелец и место|экипировка|внешность и параметры|установки и внушения|деньги|вид, происхождение и облик|описание и свойства|здоровье)$/i;
 function canRemove(e,k){
     if(!safeKey(k)||memoryGroup(k)||essential.test(k)||/\[|\]|\|\||\{\{/.test(e.a[k]))return false;
     return !extraField(e,k)||e.g!==items&&/^(?:ранг|тип силы|школа|талант|навыки|способности)$/i.test(k);
 }
-export function cleanupList(st,api,archive,only=''){
+export function cleanupList(st,api,archive,only='',compact=false){
     const rows=[];
     if(!only&&api.templates){
         for(const t of api.templates()){
@@ -67,17 +67,20 @@ export function cleanupList(st,api,archive,only=''){
             }
         }
     }
+    const counts=new Map();
+    for(const e of st.ents)counts.set(clean(e.n),(counts.get(clean(e.n))||0)+1);
     for(const [i,e] of st.ents.entries()){
-        if(!eligible(e)||only&&only!==e.n||st.ents.filter(x=>eq(x.n,e.n)).length!==1)continue;
+        if(!eligible(e)||only&&only!==e.n||counts.get(clean(e.n))!==1)continue;
         const visible=fields(e,api);
-        const facts=visible.filter(x=>memoryGroup(x.name)||extraField(e,x.name)).filter(x=>e.a[x.name]?.trim()).map(x=>x.name+' · '+e.a[x.name]);
-        const sheet=ownRows(e).map(x=>summaryLine(x,st.time,true));
+        const facts=compact?[]:visible.filter(x=>memoryGroup(x.name)||extraField(e,x.name)).filter(x=>e.a[x.name]?.trim()).map(x=>x.name+' · '+e.a[x.name]);
+        const sheet=compact?[]:ownRows(e).map(x=>summaryLine(x,st.time,true));
         const evidence=[...facts,...sheet];
         for(const {name:k} of visible){
             if(!Object.hasOwn(e.a,k)||typeof e.a[k]!=='string'||retired(e,k)||!canRemove(e,k))continue;
             const refs=api.refs(e,k);
             rows.push({i,who:e.n,k,value:e.a[k],refs,evidence});
         }
+        if(compact)continue;
         for(const ref of e.hwRetired||[]){
             const old=archive.find(a=>a.id===ref.id&&a.k===ref.k);
             if(!old||!safeKey(old.k))continue;
@@ -89,7 +92,7 @@ export function cleanupList(st,api,archive,only=''){
 const sig=st=>JSON.stringify([st.time,st.ents.map(e=>[e.n,e.g,e.p,e.tpl,e.a,e.m,e.hwSheet,e.hwRetired])]);
 export function planCleanup(st,rows,archive,rules){
     const before=sig(st),nextArchive=[...archive],nextRules=clone(rules),changes=[];
-    const restoring=rows.some(x=>x.restore);
+    const restoring=rows.some(x=>x.restore),touched=new Set();
     if(!rows.length||rows.some(x=>!!x.restore!==restoring))throw Error('Выбери одно действие за раз.');
     for(const x of rows){
         if(x.templateOnly){
@@ -101,7 +104,8 @@ export function planCleanup(st,rows,archive,rules){
             continue;
         }
         const e=st.ents[x.i];
-        if(!e||e.n!==x.who||!safeKey(x.k)||changes.some(a=>a.i===x.i&&a.k===x.k))throw Error(stale);
+        if(!e||e.n!==x.who||!safeKey(x.k)||touched.has(JSON.stringify([x.i,x.k])))throw Error(stale);
+        touched.add(JSON.stringify([x.i,x.k]));
         const entry=x.restore;
         if(entry){
             if(!e.hwRetired?.some(r=>r.id===entry.id&&r.k===x.k)||Object.keys(e.a).some(k=>eq(k,x.k)))throw Error(stale);
@@ -160,7 +164,7 @@ export function cleanupMarkup(rows,restoring){
         html+='<details class="hl-box"'+(groups.size===1?' open':'')+'><summary>'+esc(name)+' · '+list.length+'</summary>';
         if(!restoring)html+='<details><summary>Сверить с новыми записями</summary><p>'+esc(list[0].evidence.join('\n')||'Записи памяти и реестра не найдены. Проверь другие поля вручную.')+'</p></details>';
         for(const x of list){
-            html+='<label class="hl-proposal"><input type="checkbox" data-clean-id="'+x.id+'"><span><b>'+esc(x.k)+'</b><small>'+esc(scope(x))+'</small></span></label>'+
+            html+='<label class="hl-proposal"><input type="checkbox" data-clean-id="'+x.id+'"'+(x.blocked?' disabled':'')+'><span><b>'+esc(x.k)+'</b><small>'+esc(scope(x))+(x.blocked?' · Перенесено не всё. Сначала выполни автопереход.':'')+'</small></span></label>'+
                 '<details><summary>Посмотреть текст · '+x.value.length+' симв.</summary><p>'+esc(x.value||'Пустое поле')+'</p></details>';
         }
         html+='</details>';
@@ -171,10 +175,11 @@ export async function cleanupDialog(api,only=''){
     const {st,c,valid}=api.context(),md=c.chatMetadata;
     const oldArchive=md.hw_manual_archive,oldRules=md.hw_retired_templates;
     const archive=await readArchive(md),rows=cleanupList(st,api,archive,only);
+    api.audit?.(st,api,rows,archive,overrides(md),only);
     const current=()=>valid()&&oldArchive===md.hw_manual_archive&&oldRules===md.hw_retired_templates;
     const el=root();
     let restoring=false;
-    const picked=()=>Array.from(el.querySelectorAll('[data-clean-id]')).filter(n=>n.checked).map(n=>rows[+n.dataset.cleanId]);
+    const picked=()=>Array.from(el.querySelectorAll('[data-clean-id]')).filter(n=>n.checked).map(n=>rows[+n.dataset.cleanId]).filter(x=>x&&!x.blocked&&!!x.restore===restoring);
     const render=()=>{el.innerHTML=cleanupMarkup(rows,restoring);};
     el.addEventListener('change',()=>{el.querySelector('.hm-msg').textContent='Отмечено · '+picked().length;});
     el.addEventListener('click',ev=>{
@@ -192,7 +197,7 @@ export async function cleanupDialog(api,only=''){
         const verify=root();
         verify.innerHTML='<header><strong>'+(restoring?'Восстановление':'Удаление после переноса')+' · '+chosen.length+'</strong></header>'+
             '<p>Изменятся выбранные карточки и перечисленные шаблоны текущего тома. При экспорте настройки перейдут в следующий том. Остальные чаты и уже заполненные поля других карточек сохранятся.</p>'+
-            chosen.map(x=>'<article class="hl-box"><b>'+esc(x.who+' · '+x.k)+'</b><small>'+esc(scope(x))+'</small><p>'+esc(x.value||'Пусто')+'</p></article>').join('')+
+            chosen.map(x=>'<article class="hl-box"><b>'+esc(x.who+' · '+x.k)+'</b><small>'+esc(scope(x))+(x.blocked?' · Перенесено не всё. Сначала выполни автопереход.':'')+'</small><p>'+esc(x.value||'Пусто')+'</p></article>').join('')+
             (restoring?'':'<p>Проверь, что перенесены все нужные факты. Исходники сохранятся в «Вернуть из архива». Для возврата используй это окно.</p>');
         if(!accept(await show(c,verify,restoring?'Вернуть выбранное':'Сверил, удалить','Назад')))continue;
         const packed=restoring||plan.templateOnly?oldArchive:(await compressJsonObj(plan.archive)||plan.archive);

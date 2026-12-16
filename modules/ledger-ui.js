@@ -58,15 +58,17 @@ export function ledgerEditor(st,e,kind,r={},grim=[],act='save',inline=false){
 const buttonInCard=(act,label)=>'<button type="button" class="hl-btn" data-act="'+act+'">'+label+'</button>';
 export function cardLedger(st,e){
     if(!developed(e))return '';
-    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-manual','Редактор характеристик')+buttonInCard('sheet-cleanup','Удалить старые поля')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details>';
+    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-auto','Автопереход'))+'<details><summary>Проверка и восстановление</summary>'+bar(buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-manual','Редактор характеристик')+buttonInCard('sheet-cleanup','Удалить старые поля')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details></details>';
     const n=rowsFor(st,e).filter(x=>status(x.r,st.time).active).length;
     return `<details class="hw-fold hw-ledger-short"><summary>Развитие и личная история${n?' · '+n:''}</summary>
         <div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-power">Силы и обучение</button>
         <button type="button" class="hl-btn" data-act="sheet-life">Личные данные</button>
+        <button type="button" class="hl-btn" data-act="sheet-auto">Автопереход</button></div>
+        <details><summary>Проверка и восстановление</summary><div class="hl-bar">
         <button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button>
         <button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button>
-        <button type="button" class="hl-btn" data-act="sheet-ai">Перенести с ИИ · платно</button></div>
-        <small>${n?'В реестре хранятся актуальные значения. Старые описания остаются в характеристиках.':'Добавь записи вручную или перенеси подписанные значения без вызова ИИ.'}</small></details>`;
+        <button type="button" class="hl-btn" data-act="sheet-ai">Перенести с ИИ · платно</button></div></details>
+        <small>${n?'В реестре хранятся актуальные значения. Убранные поля доступны в архиве.':'Добавь записи вручную или перенеси подписанные значения без вызова ИИ.'}</small></details>`;
 }
 function totalPairs(rows){
     const pairs=rows.map(x=>x.r).filter(r=>r.kind==='pair');

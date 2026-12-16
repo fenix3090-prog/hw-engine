@@ -176,7 +176,8 @@ export function ledgerHint(st,e,scene,cap=300){
     if(!st?.time||!e)return '';
     const p=power.test(scene),b=bio.test(scene),a=intimacy.test(scene);
     if(!p&&!b&&!a&&!e.hwSheet)return '';
-    const topics=topic(scene),lines=[];
+    const topics=topic(scene),lines=[],catalogue=[];
+    const overview=/каки[ех]|перечисл|все (?:его |её |мои |свои )?(?:аспект|навык|способност|талант)|что умеет|список/i.test(scene);
     const modifiers=activeModifiers(e,st.time);
     if(modifiers)lines.push([11,'Временный итог, не прибавляй повторно · '+modifiers]);
     const candidates=a?rowsFor(st,e).map(x=>x.r):ownRows(e);
@@ -194,7 +195,13 @@ export function ledgerHint(st,e,scene,cap=300){
             continue;
         }
         if(!personal(r.kind)&&!p&&!match)continue;
-        if(!personal(r.kind)&&!match&&r.import&&r.kind!=='rank'&&r.level==null&&!r.until&&!r.limits)continue;
+        if(!personal(r.kind)&&!match&&r.import&&r.kind!=='rank'&&r.level==null&&!r.until&&!r.limits){
+            if(!e.a?.[r.import]){
+                if(r.kind==='talent'&&/талант|ранг/i.test(scene))lines.push([7,summaryLine(r,st.time,false)]);
+                else if(overview&&r.name)catalogue.push(r.name);
+            }
+            continue;
+        }
         if(personal(r.kind)&&!a&&!b&&r.kind!=='preg'&&!(r.kind==='item'&&r.effect)&&!match)continue;
         if(perPartner(r.kind)&&!a)continue;
         const checkRank=r.kind==='rank'&&/ранг|аур[ауые]|маскиров|кристалл/i.test(scene);
@@ -202,7 +209,9 @@ export function ledgerHint(st,e,scene,cap=300){
         const text=summaryLine(r,st.time,false)+(r.kind==='rank'&&r.visible!=null?' (окружающим только видимый ранг)':'')+
             (r.limits?' · '+r.limits:'')+(r.teacher?' · наставник '+r.teacher:'')+(r.note&&match?' · '+r.note:'');
         lines.push([score,text]);
+        if(checkRank&&r.note&&!e.a?.[r.import])lines.push([5,'Условия ранга · '+r.note]);
     }
+    if(catalogue.length)lines.push([6,'Умеет · '+catalogue.join(', ')]);
     let left=cap;
     const out=[];
     for(const [,s] of lines.sort((a,b)=>b[0]-a[0])){
