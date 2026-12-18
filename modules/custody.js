@@ -106,8 +106,9 @@ export function custodyPrompt(st,query=''){
     if(!rows.length)return '';
     const lines=['Несвобода не означает доверия. У каждого свои цели и право отказаться.'];
     for(const p of rows){
-        const room=st.cells[p.code];
-        lines.push([p.name,p.code,'с '+p.since,'еда '+(p.food.ever?p.food.lastAt:'нет записи'),'вода '+(p.water.ever?p.water.lastAt:'нет записи'),room?.temp?.current,'быт '+room?.comfort?.score+'/10'].join(' · '));
+        const room=st.cells?.[p.code];
+        const parts=[p.name,p.code,'с '+p.since,'еда '+(p.food?.ever?p.food.lastAt:'нет записи'),'вода '+(p.water?.ever?p.water.lastAt:'нет записи'),room?.temp?.current,room?.comfort?.score!=null?'быт '+room.comfort.score+'/10':''];
+        lines.push(parts.filter(Boolean).join(' · '));
     }
     return lines.join('\n').slice(0,560);
 }

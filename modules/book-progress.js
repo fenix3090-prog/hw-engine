@@ -33,7 +33,15 @@ export function bookStatus(ctx,book,data){
     if(!rows.length)return stop('Нет глав с известными границами. Прогресс не изменён.');
     rows.sort((a,b)=>a.from-b.from);
     for(let i=1;i<rows.length;i++){
-        if(rows[i].from!==rows[i-1].to+1)return stop('В диапазонах есть пропуск или пересечение. Сначала проверь главы.');
+        const prevEnd=rows[i-1].to,nextStart=rows[i].from;
+        if(nextStart<=prevEnd)return stop('В диапазонах есть пропуск или пересечение. Сначала проверь главы.');
+        if(nextStart>prevEnd+1){
+            let onlySystem=true;
+            for(let k=prevEnd+1;k<nextStart;k++){
+                if(chat[k]&&!chat[k].is_system){onlySystem=false;break;}
+            }
+            if(!onlySystem)return stop('В диапазонах есть пропуск или пересечение. Сначала проверь главы.');
+        }
     }
     const last=rows.at(-1).to,start=rows[0].from;
     const settings=ctx.extensionSettings?.STMemoryBooks?.moduleSettings;

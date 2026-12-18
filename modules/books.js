@@ -122,7 +122,7 @@ export function priorChapters(cache,query,mode='auto',already='',{now,start,snap
         const best=bits.map((s,i)=>({s,i,rank:score(s)})).sort((a,b)=>b.rank-a.rank || a.i-b.i)[0];
         let s=best.s;
         if(!best.rank && s.length<150 && bits[1])s+=' '+bits[1];
-        if(s.length>560)continue;
+        if(s.length>560)s=s.slice(0,557).replace(/\s+\S*$/u,'').trimEnd()+'…';
         if(already.includes(s)&&!t)continue;
         rows.push({src:'mb',t,id:'read_'+hashArchiveText(e.book+'|'+e.uid),s,who:[],imp:3,
             origin:(e.main?'Книга чата':'Прошлый том')+' · '+e.book.slice(0,55)+' · '+e.title.slice(0,70),
