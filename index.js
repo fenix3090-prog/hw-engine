@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.4 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.5 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -60,7 +60,7 @@ import { questMemoryText, QUEST_STATUSES, questStatusOf, toggleQuestStepInEnt, r
 import { buildMatrixRows, renderMatrixHtml } from './modules/matrix.js';
 import { WEATHER_TYPES, ensureWeather, weatherObjOf, weatherPromptForNarrator, weatherImgHint, advanceWeatherIfNewDay, applySimulationPatch, ensureEconomy, economySummaryLine, economyPromptForNarrator, ensureFactions, factionsPromptForNarrator, timeSlotOf, ensureSchedules, schedulesPromptForNarrator, rollFateCheck, runStateDoctor, applyDoctorFixes, exportStoryBook } from './modules/simulation.js';
 import { compressB64ToWebp } from './modules/media.js';
-import {findTurnConflict,inspectTurnHistory,previousUserHash,markTurnProof,HISTORY_ACK,addHistoryAcknowledgement} from './modules/turn-integrity.js';
+import {findTurnConflict,inspectTurnHistory,previousUserHash,markTurnProof,HISTORY_ACK,addHistoryAcknowledgement,advisoryWatermark} from './modules/turn-integrity.js';
 import { getSavesList, createSaveEntry, extractSaveState, checkpointProblem, compareSaveStates, renderSavesHtml } from './modules/saves.js';
 import { compressJsonObj, decompressJsonObj } from './modules/compression.js';
 import { DEFAULT_HUD_TABS, ensureHudTabs, getActiveHudTab, moveArrayItem, renderHudTabBar } from './modules/hud-presets.js';
@@ -7949,8 +7949,11 @@ function integrityText(fault){
 }
 function integrityMessage(c=C(),f=null,force=false){return integrityText(historyIntegrity(c,f,force).blocking);}
 function historyAdvisory(c=C()){
-    const n=historyIntegrity(c).advisory?.idx;
-    return n==null?'':'Не удалось сверить старую запись истории (сообщение № '+(n+1)+'). Можно играть дальше; карточки не изменены.';
+    const view=historyIntegrity(c);
+    const list=Array.isArray(view.advisories)&&view.advisories.length?view.advisories:(view.advisory?[view.advisory]:[]);
+    if(!list.length)return '';
+    if(list.length===1)return 'Не удалось сверить старую запись истории (сообщение № '+(list[0].idx+1)+'). Можно играть дальше; карточки не изменены.';
+    return 'Не удалось сверить старые записи истории ('+list.length+' шт.: № '+(list[0].idx+1)+'–'+(list.at(-1).idx+1)+'). Можно играть дальше; карточки не изменены.';
 }
 async function acknowledgeHistoryFault(){
     const c=C(),md=c.chatMetadata,id=c.getCurrentChatId?.();
@@ -8009,28 +8012,41 @@ async function persistHistoryAck(c,fp,id){
 async function dismissHistoryAdvisory(){
     const c=C(),md=c.chatMetadata,id=c.getCurrentChatId?.();
     if(generating||updating||pendingHistoryAcks.has(md))return;
-    const adv=historyIntegrity(c,null,true).advisory;
-    if(!adv?.fp)return;
-    const saved=await persistHistoryAck(c,adv.fp,id);
+    const view=historyIntegrity(c,null,true);
+    const list=Array.isArray(view.advisories)&&view.advisories.length?view.advisories:(view.advisory?[view.advisory]:[]);
+    if(!list.length)return;
+    const fp=list.length>1?advisoryWatermark(list.at(-1).idx):list[0].fp;
+    const saved=await persistHistoryAck(c,fp,id);
     if(!saved){toast('warning','SillyTavern не подтвердил запись. '+lastWriteHint(c));return;}
-    toast('success','Предупреждение по сообщению № '+(adv.idx+1)+' скрыто.');
+    toast('success',list.length>1
+        ?('Скрыты все старые предупреждения истории ('+list.length+' шт., № '+(list[0].idx+1)+'–'+(list.at(-1).idx+1)+').')
+        :('Предупреждение по сообщению № '+(list[0].idx+1)+' скрыто.'));
 }
 async function reconcileHistoryFault(){
     const c=C(),md=c.chatMetadata,id=c.getCurrentChatId?.();
     if(generating||updating||pendingHistoryAcks.has(md))return;
     const view=historyIntegrity(c,null,true);
-    const target=view.blocking||view.advisory;
+    const advList=Array.isArray(view.advisories)&&view.advisories.length?view.advisories:(view.advisory?[view.advisory]:[]);
+    const target=view.blocking||advList[0];
     if(!target)return toast('info','Расхождений истории с карточками не найдено.');
+    const multiAdv=!view.blocking&&advList.length>1;
+    const label=multiAdv
+        ?('сообщений № <b>'+(advList[0].idx+1)+'–'+(advList.at(-1).idx+1)+'</b> ('+advList.length+' старых записей)')
+        :('сообщения № <b>'+(target.idx+1)+'</b>');
     const ok=await c.callGenericPopup(
-        'Обновить карточки по актуальному тексту вокруг сообщения № <b>'+(target.idx+1)+'</b> и последним сценам?'
-        +'<br><small>Техническая модель проверит изменённый фрагмент, последние сообщения и хронику, обновит затронутые карточки (с откатом Undo) и снимет предупреждение.</small>',
+        'Обновить карточки по актуальному тексту вокруг '+label+' и последним сценам?'
+        +'<br><small>Техническая модель проверит спорные фрагменты, последние сообщения и хронику, обновит затронутые карточки (с откатом Undo) и снимет '+(multiAdv?'все старые предупреждения разом':'предупреждение')+'.</small>',
         c.POPUP_TYPE.CONFIRM,'',{okButton:'Обновить карточки',cancelButton:'Отмена'}
     );
     if(ok!==true&&ok!==1)return;
     if(!sameChat(c)||C().getCurrentChatId?.()!==id||generating||updating)return toast('warning','Чат изменился. Повтори действие.');
+    const focusIdxs=multiAdv
+        ?[...new Set([advList[0].idx,advList[Math.floor(advList.length/2)].idx,advList.at(-1).idx])]
+        :[target.idx];
     await queueUpdate(()=>syncAllNow({
         focusIdx:target.idx,
-        ackFp:target.fp,
+        focusIdxs,
+        ackFp:multiAdv?advisoryWatermark(advList.at(-1).idx):target.fp,
         allowConflictFp:view.blocking?.fp||''
     }));
 }
@@ -12949,14 +12965,20 @@ async function syncAllNow(opts = {}) {
     const recent=recentText(14).slice(-5000);
     const chron=chronicleText(st,-1).slice(-5000);
     let focusExcerpt='';
-    if(Number.isInteger(opts?.focusIdx)&&opts.focusIdx>=0&&opts.focusIdx<owner.chat.length){
-        const lo=Math.max(0,opts.focusIdx-2),hi=Math.min(owner.chat.length-1,opts.focusIdx+2);
+    const rawIdxs=Array.isArray(opts?.focusIdxs)&&opts.focusIdxs.length?opts.focusIdxs:(Number.isInteger(opts?.focusIdx)?[opts.focusIdx]:[]);
+    const validIdxs=[...new Set(rawIdxs.filter(x=>Number.isInteger(x)&&x>=0&&x<owner.chat.length))].sort((a,b)=>a-b).slice(0,3);
+    if(validIdxs.length){
+        const picked=new Set();
+        const pad=validIdxs.length>1?1:2;
+        for(const center of validIdxs){
+            for(let i=Math.max(0,center-pad);i<=Math.min(owner.chat.length-1,center+pad);i++)picked.add(i);
+        }
         const rows=[];
-        for(let i=lo;i<=hi;i++){
+        for(const i of [...picked].sort((a,b)=>a-b)){
             const m=owner.chat[i];
             if(!m)continue;
             const who=m.is_user?(owner.name1||'Игрок'):(m.name||'Рассказчик');
-            const body=stripNarr(m.mes||'').trim().slice(0,1200);
+            const body=stripNarr(m.mes||'').trim().slice(0,validIdxs.length>1?700:1200);
             if(body)rows.push(`#${i+1} [${who}${m.is_system?' · скрыто':''}]: ${body}`);
         }
         focusExcerpt=rows.join('\n').slice(0,4200);
@@ -12973,7 +12995,8 @@ async function syncAllNow(opts = {}) {
     ].filter(Boolean).join('\n'));
     const contextParts=['Время мира '+st.time+' · '+stamp(st.time)+' · '+(st.loc||'')];
     if(focusExcerpt){
-        contextParts.push('Актуальный спорный фрагмент истории (вокруг сообщения №'+(opts.focusIdx+1)+')',Guard.wholeLines(focusExcerpt,Math.floor(inputLimit*.14),focusExcerpt));
+        const spanLbl=validIdxs.length>1?('№'+(validIdxs[0]+1)+'–№'+(validIdxs.at(-1)+1)):('№'+(validIdxs[0]+1));
+        contextParts.push('Актуальные спорные фрагменты истории ('+spanLbl+')',Guard.wholeLines(focusExcerpt,Math.floor(inputLimit*.14),focusExcerpt));
     }
     contextParts.push('Хроника',Guard.wholeLines(chron,Math.floor(inputLimit*.12),recent),'Последние сцены',Guard.wholeLines(recent,Math.floor(inputLimit*.16),recent));
     const context=sub(contextParts.join('\n'));
@@ -24885,7 +24908,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.4</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24905,7 +24928,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.4</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26081,6 +26104,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.4 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.5 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
