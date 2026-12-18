@@ -1,8 +1,9 @@
 // HW Engine v21.5 — Детектор противоречий и «Проверка канона» последнего ответа рассказчика
 import { firstWord, hasName } from './utils.js';
 import {fieldValue,isModernSnapshot,replaced} from './current-format.js';
+import {truthSensorRe} from './agency.js';
 
-export function checkCanonContradictions(st, msgText, { getCharLocationInfo, getItemHolders, strictPowers, antiParanoia, hasPowerTrigger, lastUserText,readableCard=e=>e,modern=isModernSnapshot(st) }) {
+export function checkCanonContradictions(st, msgText, { getCharLocationInfo, getItemHolders, strictPowers, antiParanoia, ruleSycophancy = 'strict', hasPowerTrigger, lastUserText,readableCard=e=>e,modern=isModernSnapshot(st) }) {
     modern ||= isModernSnapshot(st);
     const warnings = [];
     const text = String(msgText || '');
@@ -114,6 +115,16 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
                 });
             }
         }
+    }
+
+    // 6. Проверка штампа «детектора лжи» / слепой веры словам героя без оснований
+    if (ruleSycophancy !== 'soft' && truthSensorRe.test(text)) {
+        const hit = text.match(truthSensorRe)?.[0] || '';
+        warnings.push({
+            kind: 'polygraph',
+            title: '«Детектор лжи» / слепая вера у NPC',
+            detail: `Персонаж чудесным образом определил правдивость слов героя («${hit.slice(0, 70)}»). У NPC нет телепатии — можно свайпнуть ответ или нажать «Анти-мета».`,
+        });
     }
 
     return warnings.slice(0, 6);
