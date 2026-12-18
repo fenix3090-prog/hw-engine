@@ -3,6 +3,7 @@ import {isDocumentTemplate,isDocumentRecord} from './records.js';
 import {ownRows,status,adult,eq} from './person-ledger.js';
 import {memoryFields} from './character-memory.js';
 import {esc} from './utils.js';
+import {current,fieldText,joinCurrent} from './runtime-field.js';
 
 export const pets='Спутники и творения', items='Предметы';
 const split=s=>s.split('|');
@@ -31,6 +32,7 @@ const petIds=['pet','monster','creation'];
 export const profileIds=g=>g===pets?petIds:g===items?Object.keys(profiles).slice(4):g==='Characters'?['npc']:[];
 const qty=new Set(split('Количество|Прочитано страниц|Страницы|До какого дня'));
 const scale=new Set(split('Прочность|Дозы|Заряд|Здоровье|Запас сил|Целостность'));
+export const counterField=k=>qty.has(k)||scale.has(k);
 export function amount(v,key){
     const m=/^(0|[1-9]\d{0,7})(?:\s*\/\s*([1-9]\d{0,7}))?$/.exec(String(v??'').trim());
     if(!m||m[2]&&(!scale.has(key)||+m[1]>+m[2]))return null;
@@ -98,14 +100,20 @@ export function fieldOK(k,v,old){
 }
 export function counter(e,k,step){
     if(![items,pets].includes(e.g)||!(qty.has(k)||scale.has(k))||!extraField(e,k)||![-1,1].includes(step)||e.m?.[k]?.hidden||e.m?.[k]?.type==='number')throw Error('Недоступный счётчик.');
-    const m=amount(e.a?.[k],k);
+    const m=amount(visible(e,k),k);
     if(!m)throw Error('Сначала укажи значение.');
     const [value,max]=m,after=value+step;
-    const pages=k==='Прочитано страниц'?amount(e.a.Страницы,'Страницы')?.[0]:null;
+    const pages=k==='Прочитано страниц'?amount(visible(e,'Страницы'),'Страницы')?.[0]:null;
     if(after<0||after>(max??pages??99999999))throw Error('Достигнут предел.');
-    e.a[k]=String(after)+(max?'/'+max:'');
+    setCurrent(e,k,String(after)+(max?'/'+max:''));
 }
-function visible(e,k){return !e.m?.[k]?.hidden?e.a?.[k]:null;}
+function visible(e,k){return fieldText(e,k,true);}
+function setCurrent(e,k,v){
+    const old=e.a[k],active=current(old);
+    // Поменялась действующая цифра, а не неподтверждённая отложенная запись.
+    const retained=old!==active?old.slice(active.length):'';
+    e.a[k]=joinCurrent(v,retained);
+}
 export function effectLinks(st,e){
     const out=[];
     const match=(name,g)=>{const a=st.ents.filter(x=>x.g===g&&eq(x.n,name));return a.length===1?a[0]:null;};
@@ -145,7 +153,8 @@ export function profilePanel(st,e,category){
     const id=profile(e,category);
     if(!id)return '';
     const buttons=[];
-    for(const [k,v] of Object.entries(e.a||{})){
+    for(const k of Object.keys(e.a||{})){
+        const v=visible(e,k);
         if(![items,pets].includes(e.g)||!extraField(e,k)||!amount(v,k)||!scale.has(k)&&!['Количество','Прочитано страниц'].includes(k)||e.m?.[k]?.hidden||e.m?.[k]?.type==='number')continue;
         buttons.push('<div class="hl-bar"><b>'+esc(k)+' · '+esc(v)+'</b>'+[-1,1].map(n=>'<button type="button" class="hl-btn" data-act="resource-step" data-field="'+esc(k)+'" data-step="'+n+'">'+(n<0?'−1':'+1')+'</button>').join('')+'</div>');
     }
@@ -153,8 +162,7 @@ export function profilePanel(st,e,category){
     const carry=bag.length?'<p>При себе · '+bag.map(x=>esc(x.n)).join(', ')+'</p>':'';
     const related=effectLinks(st,e).map(([it,actor,msg,priv])=>'<p>'+esc(e===it?actor.n:it.n)+' · '+esc(msg)+(priv?' · запись персонажа':'')+'</p>').join('');
     return '<details class="hw-fold hw-ledger-short"><summary>'+esc(id==='npc'?'Память и характеристики':'Свойства · '+profileTitle(id))+'</summary>'+buttons.join('')+carry+related+
-        '<div class="hl-bar"><button type="button" class="hl-btn" data-act="profile-edit">Настроить поля</button><button type="button" class="hl-btn" data-act="profile-wear">Передать или надеть</button>'+
-        (e.g===items?'<button type="button" class="hl-btn" data-act="sheet-full">Полный переход с ИИ</button></div><details><summary>Проверка и восстановление</summary><div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button><button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button></div></details>':'</div>')+'</details>';
+        '<div class="hl-bar"><button type="button" class="hl-btn" data-act="profile-edit">Настроить поля</button><button type="button" class="hl-btn" data-act="profile-wear">Передать или надеть</button></div></details>';
 }
 export async function profileEditor(api,name,category){
     const {c,st,valid}=api.context(),e=st.ents.find(x=>x.n===name);
@@ -212,18 +220,18 @@ const namesForCounter={
     'Прочность':/прочност/i,'Прочитано страниц':/страниц|прочита/i,'Страницы':/страниц/i,'До какого дня':/годен|годна|срок/i
 };
 export function checkChange(e,k,v,opt){
-    if(!fieldOK(k,v,e.a[k]))return false;
+    if(!fieldOK(k,v,visible(e,k)))return false;
     if(!Object.hasOwn(namesForCounter,k)||!opt?.sourceHash)return true;
     if(!opt.narrative)return false;
     if(e.n.trim().length<2)return false;
     const first=e.n.toLowerCase().split(/[\s—-]+/)[0],stem=first.length>=5?first.slice(0,-1):first;
     const m=amount(v,k);
-    if(k==='Прочитано страниц'&&m[0]>(amount(e.a.Страницы,'Страницы')?.[0]??Infinity))return false;
+    if(k==='Прочитано страниц'&&m[0]>(amount(visible(e,'Страницы'),'Страницы')?.[0]??Infinity))return false;
     return String(opt.narrative).toLowerCase().split(/(?<=[.!?])\s+|\n/).some(s=>{
         if(s.includes('?')||!s.includes(stem)||!namesForCounter[k].test(s)||/возможно|наверно|завтра|вчера|раньше|если |было |мог бы|собира|планиру|хочет|думает|не стал/.test(s))return false;
         const values=[...s.matchAll(/\d+(?:\s*\/\s*\d+)?/g)].map(t=>t[0].replace(/\s/g,''));
         if(values.length>1&&!values.includes(m.join('/')))return false;
-        return values.includes(m.join('/').replace(/\/$/,''))||m[1]===amount(e.a[k],k)?.[1]&&values.includes(String(m[0]));
+        return values.includes(m.join('/').replace(/\/$/,''))||m[1]===amount(visible(e,k),k)?.[1]&&values.includes(String(m[0]));
     });
 }
 export function currentText(e,k,v){
@@ -246,14 +254,15 @@ export function setWear(st,itemName,who,mode){
     const actors=st.ents.filter(x=>(x.p||x.g==='Characters'||x.g===pets)&&x.n===who);
     if(it.length!==1||actors.length!==1||!['Надето','При себе'].includes(mode))throw Error('Нужны однозначные имена вещи и носителя.');
     const e=it[0];
-    if(e.m?.Ношение?.hidden||e.m?.Ношение?.type==='number')throw Error('Проверь настройки поля «Ношение».');
-    if(String(e.a?.Количество??'1')==='0')throw Error('Предмет закончился.');
-    if(mode==='Надето'&&e.a?.Слот){
-        const busy=st.ents.some(x=>x!==e&&x.g===items&&x.holder===who&&x.a?.Ношение==='Надето'&&eq(x.a.Слот,e.a.Слот)&&eq(x.a.Слой,e.a.Слой));
+    if(e.m?.Ношение?.hidden||e.m?.Ношение?.type==='number'||e.hwRetired?.some(x=>eq(x.k,'Ношение')))throw Error('Проверь настройки поля «Ношение».');
+    if(amount(visible(e,'Количество'),'Количество')?.[0]===0)throw Error('Предмет закончился.');
+    const slot=visible(e,'Слот'),layer=visible(e,'Слой');
+    if(mode==='Надето'&&slot){
+        const busy=st.ents.some(x=>x!==e&&x.g===items&&x.holder===who&&visible(x,'Ношение')==='Надето'&&eq(visible(x,'Слот'),slot)&&eq(visible(x,'Слой'),layer));
         if(busy)throw Error('Слот этого слоя уже занят. Сначала сними прежнюю вещь.');
     }
     if(effectLinks(st,e).some(([,a,,priv])=>priv&&(mode!=='Надето'||a.n!==who)))throw Error('Сначала заверши действующее влияние в личных данных прежнего носителя.');
-    e.holder=who;delete e.locKey;delete e.posManual;e.a.Ношение=mode;
+    e.holder=who;delete e.locKey;delete e.posManual;setCurrent(e,'Ношение',mode);
     return [e.n];
 }
 export async function wearEditor(api,name){

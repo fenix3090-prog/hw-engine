@@ -1,17 +1,20 @@
 // HW Engine v20.7 — Матрица отношений, знаний, тайн и личной памяти NPC
 import {turnNames} from './turn-names.js';
 import { esc, firstWord } from './utils.js';
+import { foldField, fieldText } from './runtime-field.js';
 
+const text=(ent,k)=>{const v=fieldText(ent,k,true);return typeof v==='string'?v.trim():'';};
 function pickAttr(ent, patterns) {
     for (const pat of patterns) {
-        for (const [k, v] of Object.entries(ent?.a || {})) {
-            if (pat.test(k) && String(v ?? '').trim()) return { key: k, val: String(v).trim() };
+        for (const k of Object.keys(ent?.a || {})) {
+            const value=pat.test(k)&&text(ent,k);
+            if(value)return {key:k,val:value};
         }
     }
     return { key: '', val: '' };
 }
 
-export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf, safeUrl, fxCurrentSummary, fields }) {
+export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf, safeUrl, fxCurrentSummary, fields, modern=false }) {
     const chars = (st.ents || []).filter(e => !e.p && e.g === 'Characters');
     const { now } = classifyChars(st, chars);
     const nowSet = new Set(now.map(e => e.n));
@@ -23,14 +26,17 @@ export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf,
         const owns=name=>index.find(name,true).name===ch.n;
         const loc = getCharLocationInfo(st, ch);
         const src=fields?{a:Object.fromEntries(fields(ch).map(a=>[a.name,a.value]))}:ch;
+        const has=new Set([...Object.keys(ch.a||{}),...Object.keys(src.a||{})].map(foldField));
         function group(keys,fallback){
-            const list=keys.filter(k=>String(src.a?.[k]??'').trim());
-            if(!list.length)return pickAttr(src,fallback);
-            return {key:list[0],val:list.map(k=>list.length===1?String(src.a[k]):k+' · '+src.a[k]).join('\n')};
+            const list=keys.map(k=>[k,text(src,k)]).filter(([,v])=>v);
+            if(list.length)return {key:list[0][0],val:list.map(([k,v])=>list.length===1?v:k+' · '+v).join('\n')};
+            if(keys.some(k=>has.has(foldField(k))))return {key:'',val:''};
+            return pickAttr(src,fallback);
         }
-        const rel=group(['Отношение к герою','Связи с другими','Причины доверия','Причины недоверия'],[/^родство и отношения$/i,/^характер/i]);
-        const know=group(['Знания и источники','Личные наблюдения','Со слов','Подозрения'],[/^информированность$/i]);
-        const infl=pickAttr(src,[/установк|внушен/i,/эффект|чар/i]);
+        const rel=group(['Отношение к герою','Связи с другими','Причины доверия','Причины недоверия','Границы','Опорные черты','Манера речи'],
+            modern?[/^характер и мировоззрение$/i]:[/^родство и отношения$/i,/^характер/i]);
+        const know=group(['Знания и источники','Личные наблюдения','Со слов','Подозрения'],modern?[]:[/^информированность$/i,/^знания$/i]);
+        const infl=pickAttr(src,[/^установки и внушения$/i,/^активные эффекты$/i]);
         const charFx = activeFx
             .filter(fx => owns(fx.target))
             .map(fx => {
@@ -51,7 +57,7 @@ export function buildMatrixRows(st, { classifyChars, getCharLocationInfo, imgOf,
             locLabel: loc?.label || 'Неизвестно',
             relKey: rel.key,
             relVal: rel.val,
-            knowKey: know.key || 'Знания и источники',
+            knowKey: 'Знания и источники',
             knowVal: know.val,
             inflVal: [infl.val, ...charFx].filter(Boolean).join('\n'),
             knowsSecrets,

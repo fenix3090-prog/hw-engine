@@ -59,17 +59,14 @@ export function ledgerEditor(st,e,kind,r={},grim=[],act='save',inline=false){
 const buttonInCard=(act,label)=>'<button type="button" class="hl-btn" data-act="'+act+'">'+label+'</button>';
 export function cardLedger(st,e){
     if(!developed(e))return '';
-    if(!isPerson(e))return '<details class="hw-fold hw-ledger-short"><summary>Развитие существа · '+rowsFor(st,e).filter(x=>status(x.r,st.time).active).length+'</summary>'+bar(buttonInCard('sheet-power','Силы и обучение')+buttonInCard('sheet-full','Полный переход с ИИ'))+'<details><summary>Проверка и восстановление</summary>'+bar(buttonInCard('sheet-import','Перенести из карточки')+buttonInCard('sheet-manual','Редактор характеристик')+buttonInCard('sheet-cleanup','Удалить старые поля')+buttonInCard('sheet-ai','Перенести с ИИ · платно'))+'</details></details>';
     const n=rowsFor(st,e).filter(x=>status(x.r,st.time).active).length;
-    return `<details class="hw-fold hw-ledger-short"><summary>Развитие и личная история${n?' · '+n:''}</summary>
-        <div class="hl-bar"><button type="button" class="hl-btn" data-act="sheet-power">Силы и обучение</button>
-        <button type="button" class="hl-btn" data-act="sheet-life">Личные данные</button>
-        <button type="button" class="hl-btn" data-act="sheet-full">Полный переход с ИИ</button></div>
-        <details><summary>Проверка и восстановление</summary><div class="hl-bar">
-        <button type="button" class="hl-btn" data-act="sheet-import">Перенести из карточки</button>
-        <button type="button" class="hl-btn" data-act="sheet-manual">Редактор характеристик</button><button type="button" class="hl-btn" data-act="sheet-cleanup">Удалить старые поля</button>
-        <button type="button" class="hl-btn" data-act="sheet-ai">Перенести с ИИ · платно</button></div></details>
-        <small>${n?'В реестре хранятся актуальные значения. Убранные поля доступны в архиве.':'Добавь записи вручную или перенеси подписанные значения без вызова ИИ.'}</small></details>`;
+    const person=isPerson(e);
+    const heading=person?'Развитие и личная история':'Развитие существа';
+    const actions=buttonInCard('sheet-power','Силы и обучение')+
+        (person?buttonInCard('sheet-life','Личные данные'):'')+
+        (e.hwRetired?.length?buttonInCard('sheet-restore','Восстановить из архива'):'');
+    return '<details class="hw-fold hw-ledger-short"><summary>'+heading+(n?' · '+n:'')+'</summary>'+
+        bar(actions)+'<small>'+(n?'В реестре хранятся действующие записи и история изменений.':'Добавь запись через «Силы и обучение».')+'</small></details>';
 }
 function totalPairs(rows){
     const pairs=rows.map(x=>x.r).filter(r=>r.kind==='pair');
@@ -98,7 +95,7 @@ export function sheetPage(st,e,tab,grim){
     }
     if(priv&&!adult(e))return {html:html+'<p>Для личного раздела требуется возраст 18+. Укажи в описании карточки явное поле «Возраст».</p>'+(ageInfo(e).reason==='unknown'?button('adult','Подтверждаю, что персонажу 18 лет или больше'):''),rows:[]};
     const rows=rowsFor(st,e).filter(x=>personal(x.r.kind)===priv).sort((a,b)=>Number(status(b.r,st.time).active)-Number(status(a.r,st.time).active));
-    html+=bar(button('new','＋ Добавить','','hl-primary')+button('import','Перенести из карточки'));
+    html+=bar(button('new','＋ Добавить','','hl-primary'));
     let notes=0;
     if(priv){
         for(const k of lifeNames){
@@ -175,7 +172,6 @@ export async function sheetDialog(api,name,firstTab='power'){
                     return;
                 }
                 if(a==='kind'){edit(i,{});return;}
-                if(a==='import'){next={import:true};close(root);return;}
                 if(a==='grimoire'){next={grim:rows[+i].r.grim};close(root);return;}
                 if(a==='adult'&&ageInfo(e).reason==='unknown'){next={confirmAge:true};close(root);return;}
                 if(a!=='ok'){
@@ -213,7 +209,6 @@ export async function sheetDialog(api,name,firstTab='power'){
         if(!next)return;
         if(!valid())throw Error('Игра изменилась. Открой реестр заново.');
         if(next.grim){api.openGrim(next.grim);return;}
-        if(next.import){await migrateDialog(api,name);continue;}
         if(next.confirmAge)await api.commit(valid,'Подтверждение возраста',draft=>{
             const x=person(draft,name);
             if(ageInfo(x).reason!=='unknown')throw Error('Проверь возраст в описании.');

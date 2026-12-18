@@ -3,6 +3,14 @@ import {calendarDay,campaignDate,recordLabel,requestedDay,chapterDate} from './c
 import { estimateTokens, ruStem, clamp } from './utils.js';
 
 export const memoryKey = s => String(s ?? '').normalize('NFC').trim().replace(/\s+/g,' ').toLowerCase();
+const sourceKey=e=>e?.turnId&&e?.sourceHash ? JSON.stringify([e.turnId,e.sourceHash,e.userHash||''])
+    : Number.isInteger(e?.chatIdx)&&e.chatIdx>=0 ? JSON.stringify([e.chatIdx,e.sourceHash||'',e.userHash||'']) : '';
+export function memoryEventKey(e,{source=true}={}){
+    const witnesses=[...new Set((Array.isArray(e?.who)?e.who:[]).map(memoryKey).filter(Boolean))].sort();
+    const detached=e?.src==='mb'||e?.src==='prev_vol';
+    const order=source?(detached ? [e.src,e.origin||'',e.id||''] : sourceKey(e)):'';
+    return JSON.stringify([memoryKey(e?.t),memoryKey(e?.s),memoryKey(e?.loc),witnesses,order]);
+}
 const stop = new Set('или или как для мне нас вас уже тут был были было что кто когда где ещё его она они это этот есть только все про при чтобы потом после свои сейчас'.split(' '));
 export function terms(text) {
     return new Set((memoryKey(text).match(/[а-яёa-z0-9]{3,}/g) || []).filter(w => !stop.has(w)).map(ruStem));
@@ -47,14 +55,16 @@ export function selectMemory({ st, history, recall, query, limit, stamp, sub, st
         const day=calendarDay(date);
         if(day!=null&&today!=null&&day>today)return;
         // Повтор одной сцены в разные дни не является дублем.
-        if(stateText.includes(s)&&(day==null||presentLines.some(line=>line.includes(label.split(' · знания NPC')[0])&&line.includes(s))))return;
+        // Хронику событий считаем представленной только по полному совпадению
+        // идентичности, а не случайному тексту карточки или записи другого свидетеля.
+        if(kind!=='archive'&&!a.loc&&!a.who?.length&&presentLines.some(line=>line.startsWith('• ')&&line.endsWith(': '+s)&&line.includes(label.split(' · знания NPC')[0])))return;
         const witnesses = Array.isArray(a.who) && a.who.length ? ' · свидетели: ' + a.who.join(', ') : '';
         const where = a.loc ? ' · '+ a.loc : '';
         const prefix = sub('• [' + label + where + witnesses + '] ');
         const line = prefix + s;
         const quote = a.q && !s.includes(a.q) ? ' | Цитата: ' + sub(a.q) : '';
         const rank = priority + (day!=null&&day===target?28:0) + score(s + ' ' + (a.tags || []).join(' ')) * 2 + (a.pin ? 10 : 0) + (Number(a.imp)||0);
-        rows.push({kind, bookText:a.origin?s:'',date: String(date || ''), line, prefix, quote, rank, key:(day??'')+'|'+memoryKey(s), seq:rows.length, day});
+        rows.push({kind, bookText:a.origin?s:'',date: String(date || ''), line, prefix, quote, rank, key:memoryEventKey({...a,t:date,s}), seq:rows.length, day});
     }
     const days = history ? (st.days || []) : [];
     const periods = history ? (st.sum || []) : [];

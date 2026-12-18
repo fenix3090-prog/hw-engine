@@ -4,32 +4,61 @@ import {adult,rowsFor,personal,status,summaryLine} from './person-ledger.js';
 import {privateAttribute,lifeField} from './personal-data.js';
 import {isPerson} from './character-memory.js';
 import {safeKey} from './transfer-fields.js';
+import {current} from './runtime-field.js';
+export {reference} from './runtime-field.js';
 
 const key=k=>String(k).trim().toLowerCase().replace(/ё/g,'е');
 const technical=/^(?:портрет|изображение|картинка|url|ключ api|пароль|токен доступа|api[_ -]?key|secret|password)$/i;
 const unsafe=/data:[\w.+-]+\/|https?:\/\/|<\/?[a-z][^>]*>|[\x00-\x08\x0b\x0c\x0e-\x1f]/i;
-export const reference=/^\s*Старая запись «[^»]+» \(актуальность не подтверждена\)/im;
-export function reader(e,schema=[],off=()=>false){
-    const hidden=new Set(),counts=new Map();
+export function reader(e,schema=[],off=()=>false,{currentOnly=false,ledgerOff=off,forEntity}={}){
+    const hidden=new Set(),counts=new Map(),values=new Map();
     for(const a of schema)if(a?.hidden)hidden.add(key(a.name));
     for(const [k,v] of Object.entries(e.m||{}))if(v?.hidden)hidden.add(key(k));else if(v?.hidden===false)hidden.delete(key(k));
-    for(const r of e.hwRetired||[])hidden.add(key(r.k));
-    for(const k of Object.keys(e.a||{}))counts.set(key(k),(counts.get(key(k))||0)+1);
+    const retired=new Set((e.hwRetired||[]).map(r=>key(r.k)));
+    for(const [k,value] of Object.entries(e.a||{})){
+        const n=key(k);
+        counts.set(n,(counts.get(n)||0)+1);values.set(n,value);
+    }
     const limited=isPerson(e)&&!adult(e);
-    return k=>!!safeKey(k)&&!technical.test(k)&&!hidden.has(key(k))&&!(counts.get(key(k))>1)&&!off(k)&&
-        !(limited&&privateAttribute(k))&&!unsafe.test(String(e.a?.[k]??''));
+    const allowed=(k,value)=>!!safeKey(k)&&!technical.test(k)&&!hidden.has(key(k))&&!(counts.get(key(k))>1)&&
+        !(limited&&privateAttribute(k))&&!unsafe.test(String((currentOnly?onlyCurrent(value):value)??''));
+    const read=k=>allowed(k,e.a?.[k])&&!retired.has(key(k))&&!off(k);
+    // Import records have their own content. Allow only the provenance gate here:
+    // never select source prose, and distinguish a merely superseded label from a hidden field.
+    read.ledgerSource=k=>{
+        const n=key(k);
+        if(!allowed(k,values.get(n)))return false;
+        // A physically removed field is only provenance for a successfully migrated row.
+        // If a retired field still has a raw value, do not allow it to surface.
+        return retired.has(n)?!counts.has(n):!ledgerOff(k);
+    };
+    read.forEntity=forEntity;
+    return read;
 }
-export function view(e,read=reader(e)){
-    return {...e,a:Object.fromEntries(Object.entries(e.a||{}).filter(([k])=>read(k)))};
+export function ledgerReadable(owner,r,read,subject=owner){
+    if(!r.import)return true;
+    const source=owner===subject?read:read?.forEntity?.(owner);
+    if(source?.ledgerSource)return source.ledgerSource(r.import);
+    const allowed=reader(owner).ledgerSource(r.import);
+    return allowed&&(!source||!Object.hasOwn(owner.a||{},r.import)||source(r.import));
+}
+export const safeLedgerText=s=>!unsafe.test(s)&&current(s)===s;
+function onlyCurrent(value){
+    const active=current(value);
+    return active===value?value:active.trimEnd();
+}
+export function view(e,read=reader(e),{currentOnly=false}={}){
+    return {...e,a:Object.fromEntries(Object.entries(e.a||{}).filter(([k])=>read(k))
+        .map(([k,v])=>[k,currentOnly?onlyCurrent(v):v]))};
 }
 export function ledgerLines(st,e,read,personalAllowed=false,cap=1800){
     if(!st?.time||(!e.p&&e.g!=='Characters'&&e.g!=='Спутники и творения'))return [];
     const lines=[];
-    for(const {r} of rowsFor(st,e)){
-        if(personal(r.kind)&&!personalAllowed||r.import&&!read(r.import)&&Object.hasOwn(e.a||{},r.import))continue;
+    for(const {owner,r} of rowsFor(st,e)){
+        if(personal(r.kind)&&!personalAllowed||!ledgerReadable(owner,r,read,e))continue;
         if(!status(r,st.time).active)continue;
         const s=summaryLine(r,st.time,false)+(r.kind==='rank'&&r.visible!=null?' (окружающим только видимый ранг)':'');
-        if(!s||unsafe.test(s)||s.length>cap)continue;
+        if(!s||!safeLedgerText(s)||s.length>cap)continue;
         lines.push(s);cap-=s.length+1;
     }
     return lines;

@@ -1,10 +1,23 @@
+import {fieldText,isModernSnapshot} from './runtime-field.js';
+
 // Общая геометрия для чертежа, редактора, маршрутов и проверки свидетелей.
 export const ground = '1-й этаж';
 const norm = v=>String(v??'').trim().toLowerCase().replace(/ё/g,'е');
 export const same=(a,b)=>norm(a)===norm(b);
 export const layoutKey=(loc,b,f=ground)=>[loc,b].map(norm).join('::')+(same(f,ground)?'':'@@'+norm(f));
 export const labelOf=a=>[a.locName,a.tab,same(a.tab,a.floor)?'':a.floor,a.room].filter(Boolean).join(' · ');
-export const positionOf=e=>String(e?.a?.['Состояние и место']||e?.a?.['Местоположение']||e?.a?.['Локация']||e?.a?.['Адрес']||'');
+export const POSITION_FIELD='Состояние и место';
+const addressKeys=['Местоположение','Локация','Адрес','Здание','Этаж','Комната','Помещение'];
+const hasPosition=e=>Object.keys(e?.a||{}).some(k=>same(k,POSITION_FIELD));
+export function legacyPositionFields(e,modern=false){
+    if(modern||hasPosition(e))return {};
+    return Object.fromEntries(addressKeys.map(k=>[k,fieldText(e,k,true)]).filter(([,v])=>v!=null));
+}
+export function positionOf(e,modern=false){
+    if(hasPosition(e))return String(fieldText(e,POSITION_FIELD,true)??'');
+    const old=legacyPositionFields(e,modern);
+    return String(old.Местоположение||old.Локация||old.Адрес||'');
+}
 const num=(n,a,b)=>Math.max(a,Math.min(b,Math.round(Number(n)||0)));
 export const collision=(a,b)=>a.gx<b.gx+b.gw && b.gx<a.gx+a.gw && a.gy<b.gy+b.gh && b.gy<a.gy+a.gh;
 export function fit(cells,cell,seek=false){
@@ -99,11 +112,11 @@ export function senses(a,b,plan,proof=''){
         (src===dst||!!(door&&['open','arch'].includes(door.state)&&door.distance*(plan.scale||1)<=(src.light==='dim'?3:9))),
         hear:!!sound && sound.cost<=(quiet?0:loud?24:8)};
 }
-export function pin(st,e,addr){
+export function pin(st,e,addr,modern=isModernSnapshot(st)){
     st.map??={};st.map.pins??={};st.map.placements??={};
     const label=labelOf(addr);
     st.map.pins[e.n]=label;
-    st.map.placements[e.n]={...addr,label,base:positionOf(e)};
+    st.map.placements[e.n]={...addr,label,base:positionOf(e,modern)};
     if(e.p)st.loc=label;
 }
 export function unpin(st,name){
@@ -112,9 +125,10 @@ export function unpin(st,name){
 }
 // При правке состояния после разделителя адрес остаётся тем же.
 const placeHead=raw=>String(raw??'').split(/\s+\|\s+/)[0].trim();
-export function pinned(st,e){
+export function pinned(st,e,modern=isModernSnapshot(st)){
     const a=st.map?.placements?.[e.n];
-    if(!a||st.map.pins?.[e.n]!==a.label||(a.base!==positionOf(e)&&!(a.source==='manual'&&placeHead(a.base)===placeHead(positionOf(e))))||(e.p&&!same(a.label,st.loc)))return null;
+    const now=positionOf(e,modern);
+    if(!a||st.map.pins?.[e.n]!==a.label||(a.base!==now&&!(a.source==='manual'&&placeHead(a.base)===placeHead(now)))||(e.p&&!same(a.label,st.loc)))return null;
     return a;
 }
 export {resolveBuilding as addressMatch} from './positions.js';

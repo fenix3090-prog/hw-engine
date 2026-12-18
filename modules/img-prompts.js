@@ -3,7 +3,7 @@ import { esc } from './utils.js';
 
 export const IMG_TYPES = [
     { id: 'portrait', label: 'Портреты', icon: 'fa-user', isChar: true, hint: 'Карточки персонажей (Characters)' },
-    { id: 'scene', label: 'Сцены', icon: 'fa-image', isChar: true, hint: 'Иллюстрации текущего хода (/фото)' },
+    { id: 'scene', label: 'Сцены', icon: 'fa-image', isChar: false, hint: 'Иллюстрации текущего хода (/фото)' },
     { id: 'place', label: 'Фоны мест', icon: 'fa-mountain-sun', isChar: false, hint: 'Фон чата: текущая комната или место без людей (/фон)' },
     { id: 'location', label: 'Локации', icon: 'fa-landmark', isChar: false, hint: 'Карточки локаций (общий внешний вид усадьбы, деревни, замка)' },
     { id: 'thing', label: 'Предметы', icon: 'fa-gem', isChar: false, hint: 'Карточки предметов, снаряжения и артефактов' },
@@ -108,7 +108,7 @@ const NON_CHAR_STRIP_RE = [
     /\braw\s+intimate\s+realism\b/gi,
     /\buncensored\s+adult\s+artwork\b/gi,
     /\b(?:nsfw|explicit|erotic|sensual|seductive|nude|naked|nudity|intimate\s+realism|adult\s+artwork)\b/gi,
-    /\b(?:bust\s+portrait|upper\s+body|looking\s+at\s+viewer|1girl|1boy|solo\s+girl|solo\s+boy)\b/gi,
+    /\b(?:(?:bust|headshot|close[- ]?up)\s+portrait|portrait|headshot|detailed\s+face|upper\s+body|looking\s+at\s+viewer|1girl|1boy|solo\s+girl|solo\s+boy)\b/gi,
 ];
 
 export function stripCharTagsFromStyle(rawStyle) {
@@ -117,7 +117,7 @@ export function stripCharTagsFromStyle(rawStyle) {
     return s
         .split(',')
         .map(p => p.trim())
-        .filter(Boolean)
+        .filter(p=>p&&!/^(?:(?:крупный |поясной |погрудный )?портрет(?: персонажа| по плечи| по пояс| до груди| до плеч)?|анфас|по плечи|по пояс|смотрит в камеру|лицом к зрителю|детализированное лицо)$/i.test(p))
         .join(', ');
 }
 
@@ -160,11 +160,20 @@ export function resolveImgTypeConfig(s, kind) {
         style = (!meta.isChar && cleanNonChar) ? stripCharTagsFromStyle(globalS) : globalS;
     }
     const extra = String(tc.extra || '').trim();
-    const wish = String(tc.wish || '').trim() || (meta.isChar ? String(s.imgWish || '').trim() : '');
+    const storedWish = String(tc.wish || '').trim(), globalWish=String(s.imgWish || '').trim();
+    // Old releases copied the portrait wish to scenes automatically. Suppress only a
+    // matching portrait-specific copy; retain custom scene text and the stored value.
+    const copiedPortrait=id==='scene'&&storedWish===globalWish&&/(?:портрет|анфас|по грудь|по плечи|bust portrait|headshot|looking at viewer)/i.test(storedWish);
+    const wish = copiedPortrait?'':storedWish || (meta.isChar ? globalWish : '');
     const negParts = [String(tc.neg || '').trim(), String(s.imgNeg || '').trim()].filter(Boolean);
     const neg = [...new Set(negParts.join(', ').split(',').map(x => x.trim()).filter(Boolean))].join(', ');
     const size = String(tc.size || '').trim() || (id === 'scene' ? s.imgSizeS : (id === 'place' || id === 'location' ? s.imgSizeB : s.imgSizeP)) || '';
-    return { id, meta, style, extra, wish, neg, size };
+    // The old studio kept only its *last* model. Reuse it for portraits, never
+    // accidentally select it for an environment. nanoModel is the user's global default.
+    const globalModel = String(s.nanoModel || '').trim();
+    const studioModel = String(tc.studioModel || (id==='portrait'?s.studioModel:'') ||
+        (/chroma|hidream|juggernaut|pony-v6|illustrious/i.test(globalModel)?'':globalModel)).trim();
+    return { id, meta, style, extra, wish, neg, size, studioModel };
 }
 
 export function applyImgStylePreset(s, presetId) {

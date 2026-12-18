@@ -5,11 +5,31 @@ import {estimateTokens,clamp} from './utils.js';
 import {memoryKey} from './memory-context.js';
 import {timeSlotOf} from './simulation.js';
 import {same,path} from './atlas.js';
+import {fieldValue,isModernSnapshot} from './current-format.js';
 const hour=3600000,day=24*hour,round=n=>Math.round(n*100)/100;
 const clock=s=>Date.parse(String(s).replace(' ','T')+'Z');
-const actors=st=>st.ents.filter(e=>!e.p&&['Characters','Спутники и творения'].includes(e.g)&&!e.dead&&!/погиб|мертв|мёртв|умер(?:ла)?(?:\s|$)|заперт|в плену|без сознания/i.test(e.a?.['Состояние и место']||''));
+const incapacitated=value=>String(value||'').split(/[.;|\n]/).some(s=>!/(?:не |уже не |едва не |чуть не |больше не )(?:погиб|мертв|мёртв|умер|заперт|в плену|без сознания)/i.test(s)
+    && /погиб|мертв|мёртв|умер(?:ла)?(?:\s|$)|заперт|в плену|без сознания/i.test(s));
+const depleted=value=>/^0(?:\s*\/\s*[1-9]\d*)?$/.test(String(value??'').trim());
+export function worldActors(st,{modern=isModernSnapshot(st),readCard}={}){
+    modern ||= isModernSnapshot(st);
+    const captive=new Set((st.hwCustody?.active||[]).map(x=>memoryKey(x.name)));
+    return (st.ents||[]).filter(e=>{
+        if(e.p||!['Characters','Спутники и творения'].includes(e.g)||e.dead||captive.has(memoryKey(e.n)))return false;
+        const card=readCard?.(e)||e,read=k=>fieldValue(card,k,{modern});
+        const pose=read('Состояние и место'); // сохранённое рабочее поле, не источник миграции
+        if(incapacitated(pose))return false;
+        if(e.g==='Спутники и творения'){
+            const health=read('Здоровье'),integrity=read('Целостность');
+            return !depleted(health)&&!depleted(integrity)&&!incapacitated(health)&&!incapacitated(integrity)
+                &&(modern||!!(health||integrity)||!incapacitated(read('Целостность и здоровье')));
+        }
+        const health=read('Самочувствие и лечение');
+        return !incapacitated(health)&&(modern||!!health||!incapacitated(read('Здоровье и зависимости')));
+    });
+}
 const publicNews=r=>r.public===true && !r.closed && r.source!=='забыл'&&!/тайн|секрет|ш[её]пот|личн|никому|между нами|скрыт/i.test([r.text,r.topic,r.quote].join(' '));
-const key=r=>hashArchiveText(JSON.stringify([r.kind,r.who,r.topic,r.target]));
+const key=r=>hashArchiveText(JSON.stringify([r.kind,r.whoId||r.who,r.topic,r.targetId||r.target]));
 const cap=(n,limit=100)=>clamp(Math.round(n),-limit,limit);
 const protectedNews=(r,st)=>(st.secrets||[]).some(s=>s.status!=='revealed'&&[s.title,s.desc,...(s.clues||[])].some(x=>{
     const words=memoryKey(x).split(' ').filter(v=>v.length>3);
@@ -121,7 +141,8 @@ function news(w,old,rows,st,time,route,places,people){
             if(used.has(e.n)||present.has(e.n)||rows.some(x=>x.kind==='rumor'&&x.who===e.n&&same(x.topic,r.topic)))continue;
             const b=places.get(e.n);if(!b?.locName||b.isCaptive||a.isCaptive)continue;
             const h=route(a.locName,b.locName);
-            if(!h && a.tab&&b.tab&&(!same(a.tab,b.tab)||!same(a.floor,b.floor)||!same(a.room,b.room)))continue;
+            // Одна область карты ещё не означает разговор в одной комнате.
+            if(!h && (!same(a.locName,b.locName)||['tab','floor','room'].some(k=>(a[k]||b[k])&&!same(a[k],b[k]))))continue;
             const wait=(h+(!h&&a.room?3:12))*hour;
             if(time-last.at>=wait)options.push({who:e.n,h,wait});
         }
@@ -194,19 +215,23 @@ function decide(w,old,rows,st,time,people,places,api){
     for(const r of plans.slice(0,32)){
         const prior=old?.arcs.find(a=>a.key===key(r));
         const due=r.due&&clock(r.due)<=time;
-        const phase=r.closed?'закрыта':due?'срок прошёл':prior&&r.id!==prior.id?'изменена':
+        const phase=r.closed?'закрыта':due?'срок прошёл':
             w.contacts.find(c=>c.a===r.who&&same(c.topic,r.topic))?.result||(time-clock(r.t)>=2*day?'требует внимания':'активна');
         const last=prior?.last??-100;
-        w.arcs.push({key:key(r),id:r.id,phase,last,changed:prior?.phase!==phase?w.turn:prior.changed});
+        // ID строки меняется даже при повторной записи того же плана. Одна
+        // фаза с тем же сроком не должна напоминать о себе каждые N ходов.
+        const cueKey=JSON.stringify([phase,r.due||'',r.priority||3]);
+        const shown=prior?.shown??(last>=0&&prior?.phase===phase?cueKey:'');
+        w.arcs.push({key:key(r),id:r.id,phase,last,cueKey,shown,changed:prior?.phase!==phase?w.turn:prior.changed});
         if(prior&&prior.phase!==phase)w.journal.push(r.who+' · '+r.topic+' · '+phase);
     }
     const gap=api.director==='often'?5:13;
     if(api.director==='off'||api.calm||w.turn-(old?.directed??0)<gap)return;
-    const candidate=w.arcs.map(a=>[a,plans.find(r=>r.id===a.id)]).filter(([a,r])=>present.has(r.who)&&w.turn-a.last>=gap*2&&
-        (!r.closed||w.turn-a.changed<=2)&&time-clock(r.t)>=hour)
+    const candidate=w.arcs.map(a=>[a,plans.find(r=>r.id===a.id)]).filter(([a,r])=>present.has(r.who)&&people.some(e=>e.n===r.who)&&!r.closed&&a.shown!==a.cueKey&&w.turn-a.last>=gap*2&&
+        time-clock(r.t)>=hour)
         .sort(([a,x],[b,y])=>(y.priority||3)-(x.priority||3)+(a.last-b.last)*.1)[0];
     if(candidate){
-        candidate[0].last=w.turn;w.directed=w.turn;w.cue=candidate[0].id;
+        candidate[0].last=w.turn;candidate[0].shown=candidate[0].cueKey;w.directed=w.turn;w.cue=candidate[0].id;
     }
 }
 const signature=view=>hashArchiveText(JSON.stringify([view.invalid.map(x=>x.id),[...view.hidden]]));
@@ -216,11 +241,20 @@ export function advanceWorld(prev,st,view,o,api={}){
     if(!o.auto||o.life===false||!Number.isFinite(time+from)||time<from){delete st.hwLife;return;}
     const old=liveWorld(prev,view);
     const relevant=new Set(['trade','rumor','goal','promise','emotion','bond']);
-    const rows=[...view.latest.values()].filter(r=>relevant.has(r.kind));
+    const people=worldActors(st,api),byId=new Map(people.filter(e=>e.hwId).map(e=>[e.hwId,e.n]));
+    const allIds=new Map((st.ents||[]).filter(e=>e.hwId).map(e=>[e.hwId,e.n]));
+    const bind=r=>{
+        const actor=r.whoId?byId.get(r.whoId):r.who;
+        const target=r.targetId?allIds.get(r.targetId):r.target;
+        // Торговая точка может быть локацией, а не живым актором.
+        const who=actor||(r.kind==='trade'&&r.whoId?allIds.get(r.whoId):'');
+        return who?{...r,who,target}:null;
+    };
+    const rows=[...view.latest.values()].filter(r=>relevant.has(r.kind)).map(bind).filter(Boolean);
 
     const w={v:1,sig:signature(view),start:old?.start??from,turn:(old?.turn||0)+1,directed:old?.directed||0,
         actors:[],contacts:[],arcs:[],wallets:[],shops:[],news:[],traits:[],journal:[]};
-    const people=actors(st),route=roads(st);
+    const route=roads(st);
     const places=new Map();
     const need=rows.some(r=>['goal','promise','rumor'].includes(r.kind));
     if(need){
@@ -228,7 +262,7 @@ export function advanceWorld(prev,st,view,o,api={}){
         const spreading=o.news!==false&&rows.some(r=>r.kind==='rumor'&&publicNews(r));
         for(const e of people)if(participants.has(e.n)||spreading)places.set(e.n,api.place?.(e));
     }
-    w.traits=profiles(view,time,people);
+    w.traits=profiles({...view,rows:view.rows.map(bind).filter(Boolean)},time,people);
     if(o.economy!==false)economy(w,old,rows,time,from,route,people);
     if(o.news!==false)news(w,old,rows,st,time,route,places,people);
     decide(w,old,rows,st,time,people,places,{...api,director:o.director});
@@ -238,9 +272,14 @@ export function advanceWorld(prev,st,view,o,api={}){
 export function localGuide(st,view,o,query){
     const w=liveWorld(st,view),budget=clamp(Number(o.worldBudget??90)||0,0,180);
     if(!o.auto||!w||o.life===false||!budget)return '';
-    const here=new Set(st.here||[]),lines=[],rows=new Map([...view.latest.values()].map(r=>[r.id,r]));
+    const here=new Set(st.here||[]),lines=[];
+    const names=new Map((st.ents||[]).filter(e=>e.hwId).map(e=>[e.hwId,e.n]));
+    const rows=new Map([...view.latest.values()].map(r=>[r.id,{...r,who:r.whoId?names.get(r.whoId):r.who,target:r.targetId?names.get(r.targetId):r.target}]));
     const cue=rows.get(w.cue);
-    if(cue&&here.has(cue.who)&&o.director!=='off')lines.push('Если к месту, покажи последствия темы «'+cue.topic+'» для '+cue.who+' ('+w.arcs.find(a=>a.id===cue.id).phase+').');
+    if(cue&&!cue.closed&&here.has(cue.who)&&o.director!=='off'){
+        const arc=w.arcs.find(a=>a.id===cue.id);
+        if(arc)lines.push(cue.who+' может сделать один свой шаг по теме «'+cue.topic+'» ('+arc.phase+'). Не объявляй исход и не выбирай за героя.');
+    }
     for(const r of o.news===false?[]:w.news){
         const src=rows.get(r.id);if(!src||!publicNews(src)||protectedNews(src,st))continue;
         const recipient=r.chain.slice(1).find(x=>here.has(x.who));

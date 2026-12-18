@@ -1,10 +1,10 @@
 import {unpackState} from './chat-storage.js';
-import {calendarDay,requestedDay,timeKey} from './chronology.js';
+import {calendarDay,requestedDay} from './chronology.js';
 // HW Engine v22.0 — Архив v3: гибридная семантическая память (Qwen3-Embedding-8B + BM25 + концепт-теги + живые цитаты + анти-метагейминг свидетелей)
 // Все плотные векторы хранятся локально в IndexedDB браузера (0 байт в .jsonl и 0 нагрузки на сервер SillyTavern).
 import { firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, ruStem, clamp } from './utils.js';
 
-import { memoryKey } from './memory-context.js';
+import { memoryKey, memoryEventKey } from './memory-context.js';
 
 // Не включаем служебное меню и автоматически вставленную картинку в идентичность ответа.
 const sourceCache = new WeakMap();
@@ -18,15 +18,60 @@ export function messageHash(m) {
     return hash;
 }
 
-export function activeArchiveEntry(e, chat, st) {
-    if (!e?.s) return false;
-    if (e.src==='prev_vol' || e.src==='mb') return true;
-    if (!Number.isInteger(e.chatIdx)) return true;
-    const k=e.chatIdx;
-    if (st?.hwSkippedTurns?.some(([lo,hi])=> k>=lo && k<=hi)) return false;
-    if(e.userHash && (!chat?.[e.userIdx]?.is_user || messageHash(chat[e.userIdx])!==e.userHash))return false;
-    const m=chat?.[k];
-    return !!m && !m.is_user && (!e.sourceHash || messageHash(m)===e.sourceHash);
+const skipped=(st,i)=>st?.hwSkippedTurns?.some(([lo,hi])=>i>=lo&&i<=hi);
+const narrSource=m=>!!m&&!m.is_user&&isStoryMessageForArchive(m);
+const turnIdOf=m=>String(m?.extra?.hw_turn_id||'');
+
+// Один резолвер на синхронный проход: индекс строится лениво. Не правит архив и не
+// выбирает ближайшее совпадение при неоднозначной привязке старой ветки.
+export function createArchiveSourceResolver(chat,st) {
+    const rows=Array.isArray(chat)?chat:[];
+    let byHash;
+    const findHashes=()=>{
+        if(byHash)return byHash;
+        byHash=new Map();
+        for(let i=0;i<rows.length;i++){
+            if(!narrSource(rows[i]))continue;
+            const key=messageHash(rows[i]);
+            if(!byHash.has(key))byHash.set(key,[]);
+            byHash.get(key).push(i);
+        }
+        return byHash;
+    };
+    return entry=>{
+        const i=entry?.chatIdx, hash=entry?.sourceHash, user=entry?.userHash, id=entry?.turnId;
+        if(!Number.isInteger(i)||i<0||skipped(st,i))return null;
+        const matches=k=>{
+            const msg=rows[k];
+            if(skipped(st,k)||!narrSource(msg)||(hash&&messageHash(msg)!==hash)||(id&&turnIdOf(msg)!==id))return false;
+            if(!user)return true;
+            // Именно связанный ход игрока, не совпавшая фраза из другого места.
+            for(let u=k-1;u>=0;u--){
+                const m=rows[u];
+                if(!m)continue;
+                // /hide может скрыть исходную реплику игрока или добавить между
+                // нею и ответом служебную строку. Ищем подпись, а не только флаг.
+                if(m.is_system){
+                    if(m.is_user&&messageHash(m)===user&&!skipped(st,u))return true;
+                    continue;
+                }
+                return !!m.is_user&&messageHash(m)===user&&!skipped(st,u);
+            }
+            return false;
+        };
+        if(id&&hash&&matches(i))return i;
+        if(!hash)return null;
+        if(!user&&!id)return matches(i)&&(findHashes().get(hash)||[]).length===1?i:null; // без подписи пары перенос запрещён
+        const options=(findHashes().get(hash)||[]).filter(matches);
+        return options.length===1?options[0]:null;
+    };
+}
+
+export function activeArchiveEntry(e,chat,st,resolve) {
+    if(!e?.s)return false;
+    if(e.src==='prev_vol'||e.src==='mb')return true;
+    if(!Number.isInteger(e.chatIdx))return !e.sourceHash&&!e.userHash&&!e.turnId;
+    return (resolve||createArchiveSourceResolver(chat,st))(e)!==null;
 }
 
 export const DEFAULT_EMB_URL = 'https://api.nano-gpt.com/api/v1/embeddings';
@@ -636,17 +681,18 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     const cands = [];
     const target=focusDate===undefined?requestedDay(isManualSearch?qStr:core.at(-1)?.mes||queryText,st?.time):focusDate;
     const today=calendarDay(st?.time);
+    const resolve=createArchiveSourceResolver(fc,st);
     for (let i = 0; i < arc.length; i++) {
         const y = arc[i];
         if (!y || !y.s) continue;
-        if (!isManualSearch && !activeArchiveEntry(y,fc,st)) continue;
+        if (!isManualSearch && !activeArchiveEntry(y,fc,st,resolve)) continue;
         const date=calendarDay(y.t);
         if(!isManualSearch&&today!=null&&date!=null&&date>today)continue;
         const dateMatch=target!=null&&date===target;
         if (!isManualSearch && y.src !== 'prev_vol' && y.src !== 'mb') {
             if (Number.isFinite(y.chatIdx)) {
-                if (fullLen > 0 && y.chatIdx >= fullLen) continue;
-                if (!dateMatch && lastVisibleChatIdxs.has(y.chatIdx)) continue;
+                const pos=resolve(y);
+                if (pos===null||(!dateMatch&&lastVisibleChatIdxs.has(pos)))continue;
             } else if (Number.isFinite(y.i)) {
                 if (fullLen > 0 && y.i >= fullLen) continue;
                 if (!dateMatch && y.i < core.length && y.i >= recentCutoff) continue;
@@ -719,7 +765,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     let used = 0;
 
     for (const c of cands) {
-        const sig = timeKey(c.y)+'|'+memoryKey(c.y.s);
+        const sig = memoryEventKey(c.y);
         if (seenSig.has(sig)) continue;
         const estLen = (c.y.s?.length || 0) + (c.y.q?.length || 0) + 52;
         if (!deferBudget && !isManualSearch && out.length > 0 && (used + estLen) > maxChars) continue;
@@ -755,8 +801,6 @@ export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
 
         if (presentWitnesses.length > 0) {
             sharedLines.push(`• [${dateStr}${locPart} | Помнят: ${presentWitnesses.join(', ')}]${pinMark} ${x.s}${quotePart}`);
-        } else if (!hereList.length) {
-            sharedLines.push(`• [${dateStr}${locPart}]${pinMark} ${x.s}${quotePart}`);
         } else {
             const origWho = whoArr.length ? ` (свидетели тогда: ${[...new Set(whoArr.map(shortEntityLabel))].join(', ')})` : '';
             heroOnlyLines.push(`• [${dateStr}${locPart}]${pinMark} ${x.s}${quotePart}${origWho}`);
@@ -782,18 +826,17 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
 
     const existingChatIdxs = new Set();
     const existingIds = new Set();
-    const existingSigs = new Set();
     let coreIdx = -1;
+    const resolve=createArchiveSourceResolver(rawChat,st);
     for (const a of existingArc || []) {
-        if (!activeArchiveEntry(a,rawChat,st)) continue;
-        if (Number.isFinite(a?.chatIdx)) existingChatIdxs.add(a.chatIdx);
-        if (a?.id) existingIds.add(String(a.id));
-        if (a?.s && !Number.isInteger(a.chatIdx)) existingSigs.add(timeKey(a)+'|'+memoryKey(a.s));
+        if (!activeArchiveEntry(a,rawChat,st,resolve)) continue;
+        if (Number.isFinite(a?.chatIdx)&&a.src!=='prev_vol'&&a.src!=='mb')existingChatIdxs.add(resolve(a));
+        if (a?.id&&!Number.isInteger(a.chatIdx))existingIds.add(String(a.id));
     }
 
     const out = [];
     let lastKnownLoc = '';
-    let lastUserTxt = '';
+    let lastUser=null;
 
     for (let rawIdx = 0; rawIdx < rawChat.length; rawIdx++) {
         const m = rawChat[rawIdx];
@@ -803,12 +846,13 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
         if (m.extra?.hw_state?.loc) lastKnownLoc = m.extra.hw_state.loc;
 
         if (m.is_user) {
-            lastUserTxt = sub(stripNarr(m.mes || '')).trim();
+            lastUser={txt:sub(stripNarr(m.mes||'')).trim(),hash:messageHash(m),idx:rawIdx};
             continue;
         }
 
-        const userTxt = lastUserTxt;
-        lastUserTxt = '';
+        const user=lastUser;
+        const userTxt=user?.txt||'';
+        lastUser=null;
 
         const id = `arc_c${rawIdx}`;
         if (existingChatIdxs.has(rawIdx) || existingIds.has(id)) continue;
@@ -820,8 +864,8 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
         const signed=String(m.extra?.hw_src||'');
         const snap=signed.startsWith('v2:')&&signed!=='v2:'+messageHash(m)?null:unpackState(m.extra?.hw_state);
         const stateLogs = Array.isArray(snap?.log) ? snap.log : [];
-        const matchedLog = stateLogs.find(x=>x?.chatIdx===rawIdx && (!x.sourceHash || x.sourceHash===messageHash(m)))
-            || (!m.is_system && stateLogs.find(x=>x && !Number.isInteger(x.chatIdx) && x.i===coreIdx && x.t===m.extra.hw_state.time));
+        const matchedLog=stateLogs.find(x=>x&&Number.isInteger(x.chatIdx)&&resolve(x)===rawIdx)
+            || (!m.is_system&&stateLogs.find(x=>x&&!Number.isInteger(x.chatIdx)&&x.i===coreIdx&&x.t===snap?.time));
         // Одно упоминание имени в тексте не подтверждает личного участия.
         const who = Array.isArray(matchedLog?.who) ? matchedLog.who.slice() : [];
         const summary = (matchedLog && matchedLog.s)
@@ -831,21 +875,23 @@ export function buildEntriesFromChatHistory(chat, st, existingArc, { stripNarr, 
         const liveQ = extractLiveQuoteFromTurn(userTxt, narrTxt, 260);
         // Отсутствие снимка не даёт оснований присваивать дате события дату предыдущего ответа.
         const t=matchedLog?.t||snap?.time||'';
-        if (existingSigs.has(timeKey({t})+'|'+memoryKey(summary))) continue;
+        const loc=matchedLog?.loc||snap?.loc||lastKnownLoc||'';
         const isHidden = !!m.is_system;
         out.push({
             id,
             t,
             i: null,
             chatIdx: rawIdx,
-            sourceHash: messageHash(m),
-            s: summary,
+            sourceHash:messageHash(m),
+            ...(turnIdOf(m)?{turnId:turnIdOf(m)}:{}),
+            ...(user?.hash?{userHash:user.hash,userIdx:user.idx}:{}),
+            s:summary,
             q: liveQ,
             who,
             tags: sanitizeArchiveTags(matchedLog?.tags, { who, matcher: nameMatcher }),
             imp: clamp(Number(matchedLog?.imp) || 2, 1, 5),
             pin: !!matchedLog?.pin,
-            loc: m.extra?.hw_state?.loc || lastKnownLoc || '',
+            loc,
             src: isHidden ? 'chat_hid' : 'chat',
             // Временное полное содержимое хода для качественной обработки техмоделью (не сохраняется в .jsonl)
             _rawTurn: `${userTxt ? `ИГРОК: ${userTxt.slice(0, 350)}\n` : ''}СЦЕНА: ${excerpt(narrTxt,1050)}`,
@@ -958,7 +1004,8 @@ export function upgradeLegacyArchiveEntries(arc, chat, st, { stripNarr, sub, has
 
     const richEntries = arc.filter(isRichV3);
     const richMeta = new Map();
-    const eventSig=e=>JSON.stringify([e.t||'',memoryKey(e.s)]);
+    const eventSig=e=>memoryEventKey(e,{source:false});
+    const resolve=createArchiveSourceResolver(rawChat,st);
     for (const e of richEntries) {
         const key=eventSig(e);
         if (!richMeta.has(key)) richMeta.set(key,[]);
@@ -974,8 +1021,13 @@ export function upgradeLegacyArchiveEntries(arc, chat, st, { stripNarr, sub, has
         let dupOf = null;
         for (const rm of richMeta.get(eventSig(entry))||[]) {
             if (entry.src==='mb' || entry.src==='prev_vol' || rm.e.src==='prev_vol' || rm.e.src==='mb') continue;
+            if (!(entry.turnId&&entry.turnId===rm.e.turnId) && !(Number.isInteger(entry.chatIdx)&&entry.chatIdx===rm.e.chatIdx) && !(entry.id&&entry.id===rm.e.id))continue;
             if (Number.isInteger(entry.chatIdx) && Number.isInteger(rm.e.chatIdx) && entry.chatIdx!==rm.e.chatIdx) continue;
             if (entry.sourceHash && rm.e.sourceHash && entry.sourceHash!==rm.e.sourceHash) continue;
+            if (entry.userHash && rm.e.userHash && entry.userHash!==rm.e.userHash) continue;
+            if (entry.turnId && rm.e.turnId && entry.turnId!==rm.e.turnId) continue;
+            if (entry.sourceHash&&!activeArchiveEntry(entry,rawChat,st,resolve))continue;
+            if (rm.e.sourceHash&&!activeArchiveEntry(rm.e,rawChat,st,resolve))continue;
             dupOf = rm.e;
             break;
         }
@@ -1009,8 +1061,8 @@ export function upgradeLegacyArchiveEntries(arc, chat, st, { stripNarr, sub, has
         }
 
         const needsQuote = !String(entry.q || '').trim();
-        if (needsQuote && Number.isInteger(entry.chatIdx) && activeArchiveEntry(entry,rawChat,st)) {
-            const turn = chatTurns.get(entry.chatIdx);
+        if (needsQuote && Number.isInteger(entry.chatIdx) && activeArchiveEntry(entry,rawChat,st,resolve)) {
+            const turn = chatTurns.get(resolve(entry));
             if (turn) {
                 const quote = extractLiveQuoteFromTurn(turn.uTxt,turn.narr,260);
                 if (quote) { entry.q=quote; changed=true; }

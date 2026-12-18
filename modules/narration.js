@@ -1,7 +1,23 @@
+import {fieldText,foldField} from './runtime-field.js';
+
 // Право озвучивать героя и темп сцены задаются независимо.
 export const roleNames = Object.freeze({
     director:'По указаниям', free:'Свободный', hiwaifu:'HiWaifu', strict:'Строго по игроку'
 });
+
+const behaviorNames=['Границы','Опорные черты','Манера речи','Отношение к герою'];
+export function behaviorFields(attrs,_modern=false,source=attrs){
+    const labels={'Границы':'границы','Опорные черты':'черты','Манера речи':'речь','Отношение к герою':'отношение к герою'};
+    const entity={a:attrs};
+    const text=k=>{const v=fieldText(entity,k,true);return typeof v==='string'?v.trim():'';};
+    const keys=new Set([...Object.keys(attrs||{}),...Object.keys(source||{})].map(foldField));
+    const modernBehavior=behaviorNames.filter(k=>keys.has(foldField(k)));
+    if(modernBehavior.length)return modernBehavior.map(k=>({label:labels[k],value:text(k)})).filter(row=>row.value);
+    // «Характер и мировоззрение» — ещё действующее основное поле исходной кампании.
+    // Дополнительные поля, если они уже существуют, точнее этого общего абзаца.
+    const value=text('Характер и мировоззрение')||text('Характер');
+    return value?[{label:'характер',value}]:[];
+}
 
 export function heroMode(settings,play) {
     if(play?.strict === true)return 'strict';

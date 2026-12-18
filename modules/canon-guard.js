@@ -1,7 +1,9 @@
 // HW Engine v21.5 — Детектор противоречий и «Проверка канона» последнего ответа рассказчика
 import { firstWord, hasName } from './utils.js';
+import {fieldValue,isModernSnapshot,replaced} from './current-format.js';
 
-export function checkCanonContradictions(st, msgText, { getCharLocationInfo, getItemHolders, strictPowers, antiParanoia, hasPowerTrigger, lastUserText, readableCard=e=>e }) {
+export function checkCanonContradictions(st, msgText, { getCharLocationInfo, getItemHolders, strictPowers, antiParanoia, hasPowerTrigger, lastUserText,readableCard=e=>e,modern=isModernSnapshot(st) }) {
+    modern ||= isModernSnapshot(st);
     const warnings = [];
     const text = String(msgText || '');
     if (!text || text.length < 30 || !st?.ents) return warnings;
@@ -22,7 +24,7 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
         if (hereSet.has(e.n)) continue;
         const fw = firstWord(e.n);
         if (fw.length < 3) continue;
-        const locInfo = getCharLocationInfo(st, e);
+        const locInfo = getCharLocationInfo?.(st, e);
         if (locInfo?.isCaptive && !inBasement && speechReFor(fw).test(text)) {
             warnings.push({
                 kind: 'captive',
@@ -31,7 +33,9 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
             });
             continue;
         }
-        const placeLow = String(e.a?.['Состояние и место'] || e.a?.['Местоположение'] || '').toLowerCase();
+        const card=readableCard(e);
+        const placeLow=String(fieldValue(card,'Адрес',{modern})||fieldValue(card,'Локация',{modern})
+            ||fieldValue(card,'Состояние и место',{modern})||(!modern&&fieldValue(card,'Местоположение',{modern}))||'').toLowerCase();
         if (/(?:уехал|ушёл\s+в|ушла\s+в|в\s+другом\s+городе|в\s+столиц|далеко|отсутствует|погиб|мёртв)/i.test(placeLow) && speechReFor(fw).test(text)) {
             warnings.push({
                 kind: 'absent',
@@ -66,7 +70,8 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
     // 4. Проверка нарушения активного [ЗАПРЕТ] на разглашение тайн
     for (const e of st.ents) {
         if (e.p || e.g !== 'Characters' || !hereSet.has(e.n)) continue;
-        const blob = Object.values(readableCard(e).a || {}).join(' ');
+        const card=readableCard(e);
+        const blob=Object.keys(card.a||{}).filter(k=>!modern||!replaced(card,k)).map(k=>fieldValue(card,k,{modern})).filter(Boolean).join(' ');
         if (!/\[ЗАПРЕТ\s*:[^\]]*(?:молчан|тайн|разглаш|рассказ|секрет)/i.test(blob)) continue;
         const fw = firstWord(e.n);
         if (fw.length < 3 || !speechReFor(fw).test(text)) continue;

@@ -47,10 +47,19 @@ export function inspect(messages,limits){
     const input=messages.reduce((n,m)=>n+cost(m.content)+10,8);
     return {...limits,input,room:limits.inputLimit-input,bytes:new TextEncoder().encode(JSON.stringify(messages)).length};
 }
-export function fitTech({messages,limit,limits,compact,fallback,track}){
+export function fitTech({messages,limit,limits,compact,fallback,track,minOutput}){
     let route='обычный';
     const analyze=()=>{
-        const stats=inspect(messages,limits(limit));
+        let stats=inspect(messages,limits(limit));
+        // Только для явно разрешённых задач. Сначала пробуем сохранить весь
+        // ввод вместе с запасом контекста и достаточно большим полным ответом.
+        const floor=int(minOutput), requested=stats.output, available=requested+stats.room;
+        if(stats.room<0&&floor&&available>=Math.max(1024,floor)){
+            const smaller=inspect(messages,limits(available));
+            if(smaller.room>=0&&smaller.output>=Math.max(1024,floor)&&smaller.output<requested){
+                stats={...smaller,wanted:stats.wanted??requested,reserveBefore:requested};
+            }
+        }
         track?.({...stats,route});return stats;
     };
     let stats=analyze();
@@ -130,7 +139,7 @@ export function packet(raw){
 }
 export function summary(story,tech,latest){
     const item=(name,x)=>'<section class="hw-ctx-row"><b>'+name+' · '+x.context+'</b> ('+esc(x.source)+')'+
-        '<br>Ответ '+x.output+(x.wanted>x.output?' из '+x.wanted:'')+' · запас '+x.safety+(x.external?' · другие вставки '+x.external:'')+
+        '<br>Ответ '+x.output+(x.wanted>x.output?' из '+x.wanted:'')+(x.reserveBefore?' (резерв уменьшен для сохранения входа)':'')+' · запас '+x.safety+(x.external?' · другие вставки '+x.external:'')+
         (x.input!=null?'<br>Вход ≈ '+x.input+' · '+(x.room<0?'<b>не хватает ≈ '+(-x.room)+'</b>':'свободно ≈ '+x.room)+
         (x.route?' · '+esc(x.route):'')+(x.reduced?' · HW сократил вставки':'')+(x.bytes?' · сообщения '+Math.ceil(x.bytes/1024)+' КиБ':''):'<br>Оценка входа появится при запросе')+'</section>';
     return '<details class="hw-ctx" open><summary>Контекст API · оценка перед отправкой</summary>'+

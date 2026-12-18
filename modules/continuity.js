@@ -3,7 +3,8 @@ import {locateSite,localNodes} from './geography.js';
 // Сведения о завершённых разговорах. Ничего не отправляем от лица игрока.
 import {firstWord,hasName,estimateTokens} from './utils.js';
 import {memoryKey,sceneScorer} from './memory-context.js';
-import {activeArchiveEntry} from './archive-v3.js';
+import {activeArchiveEntry,createArchiveSourceResolver} from './archive-v3.js';
+import {isModernSnapshot,replaced} from './current-format.js';
 
 const dialogue=/познаком|представил(?:ся|ась|ись)|договорил|согласил|обсудил|разговаривал|беседовал|поприветствовал|поздоровал|подтвердил|обещал|ответил|признал|рассказал|объяснил|поправил|узнал[аи]? (?:от|что)/i;
 const correction=/уже зна|уже знаком|уже говор|поправил|уточнил|напомнил|подтвердил|исправил|передумал|оказывается|на самом деле/i;
@@ -13,13 +14,15 @@ function exchange(text){
 export function continuity(st,view,chat,query,archive,active=activeArchiveEntry){
     const score=sceneScorer(query);
     const when=(r,body=r?.s)=>' ['+shortWhen(st.time,r?.t,body)+']';
-    const here=new Set(st.here||[]);
+    const here=new Set(st.here||[]),modern=isModernSnapshot(st);
     const relevant=st.ents.filter(e=>!e.p && (e.g==='Characters'||e.g==='Спутники и творения') &&
-        (here.has(e.n)||hasName(query,e.n))).sort((a,b)=>Number(here.has(b.n))-Number(here.has(a.n))).slice(0,7);
+        (here.has(e.n)||!modern&&hasName(query,e.n))).sort((a,b)=>Number(here.has(b.n))-Number(here.has(a.n))).slice(0,7);
     const revisit=/вернул|возвращ|снова|опять|помни|в прошлый раз|забрать заказ|забираю заказ|за долгом|как договаривались/i.test(query)&&locateSite(st,st.loc);
     if(!relevant.length&&!revisit)return '';
     const lines=[],seen=new Set();
-    const known=r=>r?.s&&active(r,chat,st);
+    const locate=createArchiveSourceResolver(chat,st);
+    const known=r=>r?.s&&active(r,chat,st,locate);
+    const witness=(r,e)=>Array.isArray(r.witnessIds)&&r.witnessIds.length?r.witnessIds.includes(e.hwId):r.who?.includes(e.n);
     const evidence=(st.log||[]).filter(known);
     const present=relevant.map(e=>e.n);
     const ambiguous=new Set(present.filter(n=>st.ents.some(e=>e.n!==n && firstWord(e.n)===firstWord(n))));
@@ -33,17 +36,17 @@ export function continuity(st,view,chat,query,archive,active=activeArchiveEntry)
     for(const e of relevant){
         const name=ambiguous.has(e.n)?e.n:firstWord(e.n);
         const facts=(e.knows||[]).filter(x=>view.accepted(e,x));
-        const pool=[...(e.mem||[]).filter(known),...evidence.filter(x=>x.who?.includes(e.n))];
+        const pool=[...(e.mem||[]).filter(known),...evidence.filter(x=>witness(x,e))];
         for(const row of view.valid.slice(0,50)){
-            if(row.n.who?.includes(e.n) && row.n.s)pool.push(row.n);
+            if(witness(row.n,e)&&row.n.s)pool.push(row.n);
         }
         let meetings=pool.filter(x=>exchange(x.s));
         if(!meetings.length){
-            const last=archive.findLast(x=>x.who?.includes(e.n)&&exchange(x.s)&&known(x));
+            const last=(archive||[]).findLast(x=>witness(x,e)&&exchange(x.s)&&known(x));
             if(last)meetings=[last];
         }
         const accepted=facts.filter(x=>correction.test(x)).sort((a,b)=>score(b)-score(a))[0];
-        const retold=view.rows.find(r=>r.kind==='belief' && !r.historic && !r.closed && r.who===e.n && correction.test(r.text));
+        const retold=view.rows.find(r=>r.kind==='belief' && !r.historic && !r.closed && (r.whoId?r.whoId===e.hwId:r.who===e.n)&&(!modern||!replaced(e,r.topic))&&correction.test(r.text));
         if(retold)add(name+' уже слышал(а)'+when(retold,retold.text)+' · '+retold.text.slice(0,200),e.n+retold.text);
         if(accepted){
             const t=view.learnedAt?.(e,accepted);
@@ -84,6 +87,7 @@ export function rememberClarification(node,st,user,narr){
     const sentence=String(user).split(/(?<=[.!?…])\s+/u).find(s=>correction.test(s));
     if(!sentence || sentence.length>210 || /\?|если бы|возможно|наверное|может быть|не уверен|кажется/i.test(sentence))return;
     if(node.rows.some(r=>r.who===name && ['known','belief'].includes(r.kind)))return;
-    node.rows.push({kind:'belief',topic:'Уточнение · '+memoryKey(sentence).slice(0,55),source:'слышал',confidence:80,
+    const whoId=st.ents?.find(e=>e.n===name)?.hwId;
+    node.rows.push({kind:'belief',...(whoId?{whoId}:{}),topic:'Уточнение · '+memoryKey(sentence).slice(0,55),source:'слышал',confidence:80,
         who:name,text:'Игрок сообщил «'+sentence+'»',quote:sentence});
 }

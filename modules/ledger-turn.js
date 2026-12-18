@@ -4,6 +4,8 @@ import {migrationPlan} from './ledger-import.js';
 import {activeModifiers,adult,person,ownRows,status,types,personal,perPartner,learnable,rowsFor,summaryLine,saveRow,action,findRow,calendarEvents,eq,minute} from './person-ledger.js';
 import {hashArchiveText} from './archive-v3.js';
 import {topic,hits} from './scene-recall.js';
+import {current,isModernSnapshot,replaced} from './current-format.js';
+import {ledgerReadable,safeLedgerText,reference} from './card-care.js';
 
 const power=/ранг|аур[ауые]|талант|школ[ауые]|навык|обуч|заняти|учени|тренир|осво|изучи|выуч|науч|способност|магич|копир|переда|похит|аспект|владени|мастерств|заклинан|при[её]м[ауоы ]/i;
 const bio=/беремен|зачат|родил|рожает|роды|восстановлени|цикл|лактац|фертильн|био-свойств|физиолог|телесн|организм/i;
@@ -141,7 +143,7 @@ function fromLegacy(st,patch,narrative){
     }
     return result.slice(0,24);
 }
-export function applyLedger(st,patch,opt,prev,currentFormat=false){
+export function applyLedger(st,patch,opt,prev,currentFormat=isModernSnapshot(st)){
     const alerts=calendarEvents(st,prev);
     if(alerts.length)(st.pend??=[]).push(...alerts);
     if(!opt.sourceHash||!opt.narrative)return 0;
@@ -181,11 +183,13 @@ export function ledgerHint(st,e,scene,cap=300,read=null){
     if(!p&&!b&&!a&&!e.hwSheet)return '';
     const topics=topic(scene),lines=[],catalogue=[];
     const overview=/каки[ех]|перечисл|все (?:его |её |мои |свои )?(?:аспект|навык|способност|талант)|что умеет|список/i.test(scene);
-    const allowed=r=>!read||!r.import||!Object.hasOwn(e.a||{},r.import)||read(r.import);
+    const allowed=(owner,r)=>ledgerReadable(owner,r,read,e);
+    const sourceInPrompt=r=>r.import&&String(current(e.a?.[r.import])??'').trim()&&
+        (read?read(r.import):!isModernSnapshot(st)||!replaced(e,r.import));
     const modifiers=(!read||!Object.hasOwn(e.a||{},'Состояние и место')||read('Состояние и место'))&&
-        ownRows(e).every(r=>r.kind!=='item'||allowed(r))&&activeModifiers(e,st.time);
+        ownRows(e).every(r=>r.kind!=='item'||allowed(e,r))&&activeModifiers(e,st.time);
     if(modifiers)lines.push([11,'Временный итог, не прибавляй повторно · '+modifiers]);
-    const candidates=(a?rowsFor(st,e).map(x=>x.r):ownRows(e)).filter(allowed);
+    const candidates=(a?rowsFor(st,e):ownRows(e).map(r=>({owner:e,r}))).filter(({owner,r})=>allowed(owner,r)).map(({r})=>r);
     for(const r of candidates){
         if(personal(r.kind)&&!adult(e))continue;
         const x=status(r,st.time);
@@ -201,9 +205,9 @@ export function ledgerHint(st,e,scene,cap=300,read=null){
         }
         if(!personal(r.kind)&&!p&&!match)continue;
         if(!personal(r.kind)&&!match&&r.import&&r.kind!=='rank'&&r.level==null&&!r.until&&!r.limits){
-            if(!e.a?.[r.import]){
+            if(!sourceInPrompt(r)){
                 if(r.kind==='talent'&&/талант|ранг/i.test(scene))lines.push([7,summaryLine(r,st.time,false)]);
-                else if(overview&&r.name)catalogue.push(r.name);
+                else if(overview&&r.name&&safeLedgerText(r.name))catalogue.push(r.name);
             }
             continue;
         }
@@ -214,12 +218,13 @@ export function ledgerHint(st,e,scene,cap=300,read=null){
         const text=summaryLine(r,st.time,false)+(r.kind==='rank'&&r.visible!=null?' (окружающим только видимый ранг)':'')+
             (r.limits?' · '+r.limits:'')+(r.teacher?' · наставник '+r.teacher:'')+(r.note&&match?' · '+r.note:'');
         lines.push([score,text]);
-        if(checkRank&&r.note&&!e.a?.[r.import])lines.push([5,'Условия ранга · '+r.note]);
+        if(checkRank&&r.note&&!sourceInPrompt(r))lines.push([5,'Условия ранга · '+r.note]);
     }
     if(catalogue.length)lines.push([6,'Умеет · '+catalogue.join(', ')]);
     let left=cap;
     const out=[];
     for(const [,s] of lines.sort((a,b)=>b[0]-a[0])){
+        if(!safeLedgerText(s))continue;
         if(left<22)break;
         const t=s.length<=left?s:s.slice(0,left-1).replace(/\s+\S*$/,'')+'…';
         out.push(t);left-=t.length+3;
@@ -245,8 +250,12 @@ export function trackerLedger(st,full,scene,readCard=null){
 // Однозначные устаревшие числа заменяем только в представлении для рассказчика.
 // Неперенесённые части старых полей, ярлыки и оригиналы для редактирования остаются.
 export function liveText(st,e,k,value){
+    if(isModernSnapshot(st)){
+        if(e&&replaced(e,k))return '';
+        value=current(value);
+    }
     if(typeof value!=='string')return value;
-    const pos=value.search(/^\s*Старая запись «[^»]+» \(актуальность не подтверждена\)/im);
+    const pos=value.search(reference);
     if(pos>=0)return liveText(st,e,k,value.slice(0,pos))+value.slice(pos);
     const personalKey=lifeField(k);
     if(personalKey&&Object.hasOwn(liveKey,personalKey))k=liveKey[personalKey];

@@ -2,9 +2,12 @@
 // Выбор рабочих полей одинаков для обоих форматов ответа и шаблонов.
 import {legacy} from './auto-transfer.js';
 import {lifeField,formerLife} from './personal-data.js';
-import {isPerson,memoryGroup} from './character-memory.js';
-import {items,pets} from './entity-profiles.js';
-import {reference} from './card-care.js';
+import {fieldName,isPerson,memoryGroup} from './character-memory.js';
+import {extraField,items,pets,overlay} from './entity-profiles.js';
+import {fieldText,foldField as fold} from './runtime-field.js';
+export {current,isModernSnapshot,joinCurrent} from './runtime-field.js';
+import {retired} from './retire-fields.js';
+import {safeKey} from './transfer-fields.js';
 
 export function replaced(e,name){
     const k=String(name??'').trim().replace(/\s+/g,' ');
@@ -20,29 +23,63 @@ export function migrated(rules){
         }catch{return false;}
     });
 }
-export function current(value){
-    if(typeof value!=='string')return value;
-    const pos=value.search(reference);
-    return pos===-1?value:value.slice(0,pos);
-}
+
+// Это проекция рабочих шаблонов; сохранённое определение для переноса не меняем.
+const core={
+    Characters:['Знания и источники','Мысли и мотивы','Текущая задача','Личные цели','Связи с другими','Самочувствие и лечение','При себе','Оставлено'],
+    'Спутники и творения':['Вид','Связь с хозяином','Текущий приказ','Здоровье','Целостность'],
+    'Предметы':['Состояние вещи','Количество','Ношение']
+};
 export function activeTemplate(t){
-    if(!['Characters',pets,items].includes(t.target_group))return t;
-    const e={g:t.target_group};
-    return {...t,attributes:(t.attributes||[]).filter(a=>!replaced(e,a.name)&&!a.hidden)};
+    const e={g:t.target_group},attributes=(t.attributes||[]).filter(a=>a&&safeKey(a.name)&&!a.hidden&&!replaced(e,a.name));
+    if(!Object.hasOwn(core,e.g))return {...t,attributes};
+    const defaults=overlay(e.g==='Characters'?'npc':e.g===pets?'creation':'other');
+    // Не переоткрываем поле, скрытое в исходном шаблоне.
+    const declared=new Set((t.attributes||[]).filter(Boolean).map(a=>fold(a.name)));
+    const extras=new Map(defaults.filter(a=>!declared.has(fold(a.name))).map(a=>[a.name,a]));
+    return {...t,attributes:[...attributes,...core[e.g].map(k=>extras.get(k)).filter(Boolean)]};
+}
+export function writable(e,k,schema=[]){
+    if(!e||!safeKey(k)||replaced(e,k)||retired(e,k))return false;
+    const keyed=fold(k);
+    if(Object.entries(e.m||{}).some(([n,m])=>fold(n)===keyed&&m?.hidden)||
+        schema.some(a=>fold(a?.name)===keyed&&a.hidden))return false;
+    const keys=Object.keys(e.a||{}).filter(n=>fold(n)===keyed);
+    if(keys.length>1)return false;
+    if(/^(?:holder|lockey)$/i.test(k))return e.g===items;
+    return !!(keys.length||schema.some(a=>fold(a?.name)===keyed)||extraField(e,k)||
+        isPerson(e)&&(lifeField(k)||fieldName(k)||keyed==='возраст')||
+        (['Локации','Установки','Записи'].includes(e.g)&&keyed==='описание'));
+}
+// Сохраняем одну рабочую подпись при разных вариантах е/ё и регистра.
+export function canonicalField(e,k,schema=[]){
+    if(!writable(e,k,schema))return '';
+    const n=fold(k);
+    if(n==='holder'||n==='lockey')return n==='holder'?'holder':'locKey';
+    return Object.keys(e.a||{}).find(key=>fold(key)===n)||
+        schema.find(a=>fold(a?.name)===n)?.name||extraField(e,k)||fieldName(k)||lifeField(k)||
+        (n==='возраст'?'Возраст':n==='описание'?'Описание':k.trim());
+}
+// Используется расчётами, а не для экспорта. Старые источники не меняются.
+export function fieldValue(e,k,{modern=false}={}){
+    if(!e||!safeKey(k)||retired(e,k)||modern&&replaced(e,k))return undefined;
+    return fieldText(e,k,modern);
 }
 // Однозначные текстовые названия старых пресетов. Итоги, шкалы и составные
 // записи угадывать нельзя. Явное текущее поле из этого ответа всегда главнее.
 const aliases=new Map(Object.entries({
     'информированность':'Знания и источники','знания':'Знания и источники',
-    'мысли':'Мысли и мотивы','планы':'Личные цели','родство и отношения':'Связи с другими'
+    'мысли':'Мысли и мотивы','планы':'Личные цели'
 }));
 export function incoming(e,key,all){
     if(!replaced(e,key))return key;
-    const target=isPerson(e)&&aliases.get(key.trim().toLowerCase());
-    return target&&!Object.keys(all).some(k=>k.trim().toLowerCase()===target.toLowerCase())?target:'';
+    const target=isPerson(e)&&aliases.get(fold(key));
+    if(!target)return '';
+    const keys=Object.keys(all||{});
+    return !keys.some(k=>fold(k)===fold(target))&&keys.filter(k=>aliases.get(fold(k))===target).length<=1?target:'';
 }
 const terms=[
-    [/Сознание и планы/gi,'Мысли и мотивы'],[/Информированность/gi,'Знания и источники'],
+    [/Сознание и планы/gi,'Мысли и мотивы; Личные цели'],[/Информированность/gi,'Знания и источники'],
     [/Родство и отношения/gi,'Связи с другими'],[/Здоровье и зависимости/gi,'Самочувствие и лечение'],
     [/Инвентарь и изученная материя/gi,'При себе, Оставлено, Изученная материя'],
     [/Ранг, талант и навыки|Ранг, способности и свойства|Таланты и способности/gi,'реестр развития ledger'],

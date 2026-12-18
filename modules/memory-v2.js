@@ -1,9 +1,10 @@
-import {recordLabel,timeKey,calendarDay,requestedDay,shortWhen} from './chronology.js';
+import {recordLabel,calendarDay,requestedDay,shortWhen} from './chronology.js';
 // HW Engine v20.5 — Многослойная память для длинных кампаний (1000+ ходов):
 // личная память NPC со свидетелями, несгораемые якоря, дневные дайджесты без двойного сжатия, Канон мира, Recall v2 и gzip-архив.
-import { esc, firstWord, shortEntityLabel, stem, clamp } from './utils.js';
-import { memoryKey, relevantRows, sceneScorer } from './memory-context.js';
+import { esc, firstWord, shortEntityLabel, stem, clamp, estimateTokens } from './utils.js';
+import { memoryKey, memoryEventKey, relevantRows, sceneScorer } from './memory-context.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
+import { sceneMemoryQuery, sameSceneLocation } from './entity-memory.js';
 
 export function ensureMemoryV2(st) {
     if (!st || typeof st !== 'object') return st;
@@ -27,30 +28,29 @@ export function addNpcFact(ent, factText) {
     return true;
 }
 
+const sourceProps=e=>Number.isInteger(e?.chatIdx)&&e.chatIdx>=0 ? {
+    chatIdx:e.chatIdx,
+    ...(e.sourceHash?{sourceHash:String(e.sourceHash)}:{}),
+    ...(e.userHash?{userHash:String(e.userHash)}:{}),
+    ...(e.userHash&&Number.isInteger(e.userIdx)&&e.userIdx>=0?{userIdx:e.userIdx}:{}),
+    ...(e.turnId?{turnId:String(e.turnId)}:{})
+} : {};
+const audience=e=>Array.isArray(e?.who)?[...new Set(e.who.filter(n=>typeof n==='string'&&n.trim()))]:[];
 export function addNpcMemory(ent, entry) {
     if (!ent || !entry?.s) return;
     ent.mem = Array.isArray(ent.mem) ? ent.mem : [];
     const txt = String(entry.s).trim();
     if (!txt) return;
-    const key = memoryKey(txt);
-    const same = ent.mem.find(m => timeKey(m)===timeKey(entry) && memoryKey(m?.s) === key);
-    if (same) {
-        if (entry.pin) same.pin = true;
-        if (entry.sourceHash && same.sourceHash) {
-            same.chatIdx=entry.chatIdx;
-            same.sourceHash=entry.sourceHash;
-            same.userHash=entry.userHash; same.userIdx=entry.userIdx;
-        }
-        same.imp = clamp(Math.max(Number(same.imp)||1, Number(entry.imp)||1), 1, 5);
+    const row={...sourceProps(entry),t:String(entry.t||''),s:txt,loc:String(entry.loc||''),who:audience(entry),
+        imp:clamp(Number(entry.imp)||3,1,5),pin:!!entry.pin};
+    const key=memoryEventKey(row),same=ent.mem.find(m=>memoryEventKey(m)===key);
+    if(same){
+        same.pin ||= row.pin;
+        same.imp=Math.max(Number(same.imp)||1,row.imp);
+        Object.assign(same,sourceProps(row));
         return;
     }
-    ent.mem.push({
-        t: String(entry.t || ''),
-        s: txt,
-        imp: clamp(Number(entry.imp) || 3, 1, 5),
-        pin: !!entry.pin,
-        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash,...(entry.userHash?{userHash:entry.userHash,userIdx:entry.userIdx}:{})} : {}),
-    });
+    ent.mem.push(row);
     if (ent.mem.length > 80) {
         const pinned = ent.mem.filter(m => m.pin || m.imp >= 5);
         const rest = ent.mem.filter(m => !m.pin && m.imp < 5).sort((a, b) => (b.imp - a.imp) || (a.t < b.t ? 1 : -1)).slice(0, Math.max(12, 80 - pinned.length));
@@ -62,21 +62,11 @@ export function addAnchor(st, entry) {
     ensureMemoryV2(st);
     const txt = String(entry?.s || '').trim();
     if (!txt) return;
-    const key = memoryKey(txt);
-    const day=timeKey({t:entry.t||st.time});
-    const same = st.anchors.find(a=>timeKey(a)===day && memoryKey(a?.s)===key);
-    if (same) {
-        if (entry.sourceHash && same.sourceHash) Object.assign(same,{sourceId:entry.id,chatIdx:entry.chatIdx,sourceHash:entry.sourceHash,...(entry.userHash?{userHash:entry.userHash,userIdx:entry.userIdx}:{})});
-        return;
-    }
-    st.anchors.push({
-        t: String(entry.t || st.time || ''),
-        s: txt,
-        who: Array.isArray(entry.who) ? entry.who.slice() : [],
-        ...(entry.id ? {sourceId:entry.id} : {}),
-        ...(entry.sourceHash ? {chatIdx:entry.chatIdx,sourceHash:entry.sourceHash,...(entry.userHash?{userHash:entry.userHash,userIdx:entry.userIdx}:{})} : {}),
-    });
-
+    const row={...sourceProps(entry),t:String(entry.t||st.time||''),s:txt,who:audience(entry),loc:String(entry.loc||''),
+        ...(entry.id?{sourceId:entry.id}:{})};
+    const key=memoryEventKey(row),same=st.anchors.find(a=>memoryEventKey(a)===key);
+    if(same){Object.assign(same,sourceProps(row));return;}
+    st.anchors.push(row);
 }
 
 export function addLoreFact(st, factObj) {
@@ -120,6 +110,8 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     if (p?.log_pin) pin = true;
 
     const witnesses = [];
+    const live=!!opt?.sourceHash&&Number.isInteger(opt?.chatIdx)&&opt.chatIdx>=0;
+    const present=new Set([...(Array.isArray(st.here)?st.here:[]),...(Array.isArray(opt?.previousHere)?opt.previousHere:[])].map(memoryKey));
     // Пустой список означает, что подтверждённых свидетелей нет.
     const npc = e => e && !e.p && ['Characters', 'Спутники и творения'].includes(e.g);
     const resolve = name => {
@@ -133,7 +125,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     };
     for (const rawNm of whoRaw) {
         const e = resolve(rawNm);
-        if (e && !witnesses.includes(e.n)) witnesses.push(e.n);
+        if(e&&(!live||present.has(memoryKey(e.n)))&&!witnesses.includes(e.n))witnesses.push(e.n);
     }
 
     const rawTags = Array.isArray(p?.log_tags) ? p.log_tags : (Array.isArray(p?.log?.tags) ? p.log.tags : []);
@@ -143,8 +135,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
         const entry = {
             id: Number.isInteger(opt.chatIdx) ? `arc_c${opt.chatIdx}` : `arc_m${opt.logIdx}`,
             chatIdx: Number.isInteger(opt.chatIdx) ? opt.chatIdx : null,
-            sourceHash: opt.sourceHash || '',
-            ...(opt.userHash?{userHash:opt.userHash,userIdx:opt.userIdx}:{}),
+            ...sourceProps(opt),
 
             t: st.time,
             s: lgText,
@@ -173,7 +164,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
             const fact = String(item?.fact || item?.text || '').trim();
             if (!who || !fact) continue;
             const ent = resolve(who);
-            if (ent && !ent.p) addNpcFact(ent, fact);
+            if(ent&&!ent.p&&(!live||witnesses.includes(ent.n)))addNpcFact(ent,fact);
         }
     }
     if (Array.isArray(p?.lore_add)) {
@@ -182,26 +173,45 @@ export function ingestLogEntryV2(st, p, opt, { findEnt }) {
     return createdEntry;
 }
 
-export function npcMemoryPromptForNarrator(st, fullEnts, { stamp, sub, query = '', level = 0, recent = [], active = ()=>true, acceptFact = ()=>true, learnedAt, focusDate }) {
-    const score = sceneScorer(query);
-
-    const blocks = [];
-    const key=x=>timeKey(x)+'|'+memoryKey(x.s);
+export function npcMemoryPromptForNarrator(st,fullEnts,{stamp,sub,query='',level=0,recent=[],active=()=>true,acceptFact=()=>true,learnedAt,focusDate}) {
+    const score=sceneScorer(query),localScore=sceneScorer(sceneMemoryQuery(st,query));
+    const blocks=[],present=new Set((Array.isArray(st?.here)?st.here:[]).map(memoryKey));
     const target=focusDate===undefined?requestedDay(query,st.time):focusDate;
-    for (const e of fullEnts || []) {
-        if (e.p || !['Characters','Спутники и творения'].includes(e.g)) continue;
-        const represented = new Set(recent.filter(a=>a.who?.includes(e.n)).map(key));
-        const facts = relevantRows((Array.isArray(e.knows)?e.knows:[]).filter(x=>x && acceptFact(e,x)), [8,6,4,3][level], score, 2);
-        const pool = (Array.isArray(e.mem)?e.mem:[]).filter(m => m?.s && active(m) && !represented.has(key(m)));
-        const picked = relevantRows(pool, [6,5,4,3][level], m =>
-            (target!=null&&calendarDay(m.t)===target?20:0)+(m.pin ? 10 : 0) + (Number(m.imp)||2) + score(m.s)*2, 1);
-        const lines = [...facts.map(f=>{
+    const today=calendarDay(st.time);
+    for(const e of fullEnts||[]){
+        const actor=memoryKey(e.n);
+        if(e.p||!['Characters','Спутники и творения'].includes(e.g)||!present.has(actor))continue;
+        const represented=new Set(recent.filter(a=>a.who?.some(n=>memoryKey(n)===actor)).map(a=>memoryEventKey(a)));
+        const pool=(Array.isArray(e.mem)?e.mem:[]).filter(m=>m?.s&&active(m)
+            &&(today==null||calendarDay(m.t)==null||calendarDay(m.t)<=today)
+            &&(!m.who?.length||m.who.some(n=>memoryKey(n)===actor))&&!represented.has(memoryEventKey(m)));
+        const known=(Array.isArray(e.knows)?e.knows:[]).filter(x=>x&&acceptFact(e,x));
+        const factLimit=[8,6,4,3][level]??3,memLimit=[6,5,4,3][level]??3;
+        const weight=(m,rank)=>((target!=null&&calendarDay(m.t)===target)?20:0)+(m.pin?10:0)+(Number(m.imp)||2)
+            +rank(m.s+' '+(m.loc||''))*2;
+        const renderFact=f=>{
             const t=learnedAt?.(e,f);
             return '✓ '+(calendarDay(t)!=null?'[узнал(а) '+shortWhen(st.time,t,f)+'] ':'')+f;
-        }),...picked.map(m=>'['+recordLabel(st.time,m.t,stamp,m.s)+'] '+m.s)];
-        if (lines.length) blocks.push('• ' + e.n + ' — ' + lines.join(' | '));
+        };
+        const renderMem=m=>'['+recordLabel(st.time,m.t,stamp,m.s)+'] '+m.s;
+        const old=[...relevantRows(known,factLimit,score,2).map(renderFact),
+            ...relevantRows(pool,memLimit,m=>weight(m,score),1).map(renderMem)];
+        const next=[...relevantRows(known,factLimit,localScore,2).map(renderFact),
+            ...relevantRows(pool,memLimit,m=>weight(m,localScore)+(sameSceneLocation(m.loc,st.loc)?8:0),1).map(renderMem)];
+        // Не увеличиваем бюджет личной памяти даже если подходящие строки длиннее.
+        const cap=estimateTokens(sub(old.join(' | ')));
+        let lines=next;
+        if(estimateTokens(sub(next.join(' | ')))>cap){
+            const chosen=[];
+            for(const line of [...next.filter(x=>!old.includes(x)),...next,...old]){
+                if(chosen.includes(line)||estimateTokens(sub([...chosen,line].join(' | ')))>cap)continue;
+                chosen.push(line);
+            }
+            lines=[...new Set([...next,...old])].filter(x=>chosen.includes(x));
+        }
+        if(lines.length)blocks.push('• '+e.n+' — '+lines.join(' | '));
     }
-    return blocks.length ? sub('[ЛИЧНАЯ ПАМЯТЬ NPC. Каждый помнит свои эпизоды и подтверждённые факты ✓. Не разыгрывай их заново и не передавай другим.]\n'+blocks.join('\n')) : '';
+    return blocks.length?sub('[ЛИЧНАЯ ПАМЯТЬ NPC. Каждый помнит свои эпизоды и подтверждённые факты ✓. Не разыгрывай их заново и не передавай другим.]\n'+blocks.join('\n')):'';
 }
 
 export function lorePromptForNarrator(st, sceneText, { sub, limit = 12 }) {
@@ -303,57 +313,52 @@ export async function archiveAddV2(md, entries, opt = {}) {
                 arc = arc.filter(y => !Number.isFinite(y.i) || y.i < lo);
             }
         }
-        const byId = new Map(), byIndex = new Map(), byEvent = new Map();
-        const eventKey = e => JSON.stringify([e.t||'',memoryKey(e.s)]);
-        function index(e,i) {
-            if (e.id) byId.set(e.id,i);
-            if (Number.isFinite(e.chatIdx)) byIndex.set(e.chatIdx,i);
-            byEvent.set(eventKey(e),i);
+        const byId=new Map(),bySource=new Map(),byIndex=new Map(),byEvent=new Map();
+        const keyOf=e=>JSON.stringify([e.turnId||e.chatIdx,e.sourceHash||'',e.userHash||'']);
+        const indexKey=e=>JSON.stringify([e.chatIdx,e.sourceHash||'',e.userHash||'']);
+        function index(e,i){
+            if(e.id)byId.set(e.id,i);
+            if(Number.isInteger(e.chatIdx)){bySource.set(keyOf(e),i);byIndex.set(indexKey(e),i);}
+            else byEvent.set(memoryEventKey(e),i);
         }
         arc.forEach(index);
-        const added = [];
-        for (const x of list) {
-            const raw = Number.isInteger(x.chatIdx) && x.chatIdx>=0 ? x.chatIdx : null;
-            const rec = {
-                id: String(x.id || (raw!==null ? 'arc_c'+raw : 'arc_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10))),
-                t:String(x.t||''), i:Number.isFinite(x.i)?x.i:null, chatIdx:raw, s:String(x.s).trim(),
-                q:String(x.q||'').trim(), who:Array.isArray(x.who)?[...new Set(x.who.filter(n=>typeof n==='string' && n.trim()))]:[],
-                tags:Array.isArray(x.tags)?[...new Set(x.tags.map(memoryKey).filter(Boolean))].slice(0,8):[],
-                imp:clamp(Number(x.imp)||2,1,5), pin:!!x.pin, loc:String(x.loc||''), src:String(x.src||'turn'),
+        const added=[];
+        for(const x of list){
+            const raw=Number.isInteger(x.chatIdx)&&x.chatIdx>=0?x.chatIdx:null;
+            const rec={
+                id:String(x.id||(raw!==null?'arc_c'+raw:'arc_'+Date.now().toString(36)+'_'+Math.random().toString(36).slice(2,10))),
+                t:String(x.t||''),i:Number.isFinite(x.i)?x.i:null,chatIdx:raw,s:String(x.s).trim(),
+                q:String(x.q||'').trim(),who:audience(x),tags:Array.isArray(x.tags)?[...new Set(x.tags.map(memoryKey).filter(Boolean))].slice(0,8):[],
+                imp:clamp(Number(x.imp)||2,1,5),pin:!!x.pin,loc:String(x.loc||''),src:String(x.src||'turn'),
+                ...(x.origin?{origin:String(x.origin)}:{}),...sourceProps(x),
             };
-            if (x.sourceHash && raw!==null) rec.sourceHash = String(x.sourceHash);
-            let at = raw!==null ? byIndex.get(raw) : undefined;
-            const sameId = byId.get(rec.id);
-            if (at===undefined && sameId!==undefined) {
-                const other = arc[sameId];
-                if ((raw===other.chatIdx && raw!==null) || (eventKey(other)===eventKey(rec) && (raw===null || !Number.isInteger(other.chatIdx)))) at=sameId;
+            const sameId=byId.get(rec.id);
+            let at=raw===null?byEvent.get(memoryEventKey(rec)):bySource.get(keyOf(rec));
+            if(at===undefined&&raw!==null&&rec.sourceHash){
+                const candidate=byIndex.get(indexKey(rec));
+                if(candidate!==undefined&&(!rec.turnId||!arc[candidate].turnId))at=candidate;
             }
-            if (at===undefined) {
-                const same = byEvent.get(eventKey(rec));
-                const other = arc[same];
-                if (other && (raw===null || !Number.isFinite(other.chatIdx)) &&
-                    (rec.src===other.src || (rec.src==='turn' && Number.isFinite(other.chatIdx)))) at=same;
-            }
-            if (at===undefined) {
-                if (byId.has(rec.id)) rec.id+='_'+Math.random().toString(36).slice(2,10);
+            // Если запись пришла из старого формата только с индексом, не даём ей
+            // затереть новую подтверждённую запись или добавить знания другой ветки.
+            if(at!==undefined&&raw!==null&&!rec.sourceHash&&memoryEventKey(arc[at])!==memoryEventKey(rec))at=undefined;
+            if(at===undefined&&sameId!==undefined&&memoryEventKey(arc[sameId])===memoryEventKey(rec))at=sameId;
+            if(at===undefined){
+                const base=rec.id;
+                for(let n=1;byId.has(rec.id);n++)rec.id=base+'_'+n.toString(36);
                 at=arc.length;
                 arc.push(rec);
-            } else {
+            }else{
                 const prev=arc[at];
-                // Не переносим закрепление, теги и цитату с отвергнутого варианта ответа.
-                const changed = (prev.sourceHash && rec.sourceHash && prev.sourceHash!==rec.sourceHash)
-                    || (raw!==null && !prev.sourceHash && eventKey(prev)!==eventKey(rec) && rec.src==='turn');
-                if (opt.consolidating && Number.isFinite(prev.chatIdx)) continue;
-                if (changed) arc[at]=rec;
-                else arc[at]={
-                    ...prev,...rec, id:raw===null ? prev.id||rec.id : rec.id, chatIdx:raw??prev.chatIdx??null,
-                    i:rec.i??prev.i??null, q:rec.q||prev.q||'', loc:rec.loc||prev.loc||'',
+                if(opt.consolidating&&Number.isInteger(prev.chatIdx))continue;
+                arc[at]={...prev,...rec,id:prev.id||rec.id,i:rec.i??prev.i??null,
+                    q:rec.q||prev.q||'',loc:rec.loc||prev.loc||'',
                     who:Array.isArray(x.who)?rec.who:prev.who||[],
-                    tags:[...new Set([...rec.tags,...(prev.tags||[])])].slice(0,8),
-                    pin:!!(prev.pin||rec.pin), imp:Math.max(Number(prev.imp)||2,rec.imp),
-                };
+                    tags:[...new Set([...rec.tags,...(prev.tags||[])])].slice(0,8),pin:!!(prev.pin||rec.pin),
+                    imp:Math.max(Number(prev.imp)||2,rec.imp)};
                 byId.delete(prev.id);
-                byEvent.delete(eventKey(prev));
+                if(!Number.isInteger(prev.chatIdx))byEvent.delete(memoryEventKey(prev));
+                else{if(bySource.get(keyOf(prev))===at)bySource.delete(keyOf(prev));
+                    if(byIndex.get(indexKey(prev))===at)byIndex.delete(indexKey(prev));}
             }
             index(arc[at],at);
             added.push(arc[at]);
