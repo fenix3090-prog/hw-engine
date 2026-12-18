@@ -33,6 +33,32 @@ export async function extractSaveState(entry) {
     return entry.state ? clone(entry.state) : null;
 }
 
+export function checkpointProblem(st,modern) {
+    if(!Array.isArray(st?.ents)||st.ents.some(e=>!e||typeof e.n!=='string'||!e.a||Array.isArray(e.a)||typeof e.a!=='object'))
+        return 'Состояние точки сохранения повреждено. Исходная копия не изменена.';
+    const format=st.hwFormat==null||st.hwFormat===''?0:Number(st.hwFormat);
+    if(![0,1,2].includes(format))return 'Эта точка создана в неизвестном формате. Открой её в совместимой версии HW Engine.';
+    if(modern&&format!==2)return 'У этой точки старый или неподтверждённый формат. В новой игре она не загружается. Используй точку, созданную после перехода, или открой копию исходного чата с этой точкой.';
+    if(!modern&&format===2)return 'Эта точка использует новые характеристики. Загрузи её в копии игры, которая уже работает в новом формате.';
+    return '';
+}
+const recordKey=(row,i)=>typeof row?.id==='string'&&row.id?row.id:String(i);
+function ledgerDiff(a,b){
+    const out=[];
+    const rows=x=>new Map((Array.isArray(x?.rows)?x.rows:[]).filter(Boolean).map((r,i)=>[recordKey(r,i),r]));
+    const A=rows(a),B=rows(b);
+    const labels={rank:'Ранг и путь',talent:'Таланты',skill:'Навыки',ability:'Способности',item:'Предметы и эффекты'};
+    // Ни содержимое приватной записи, ни её персональное название не раскрываются в сравнении.
+    const add=r=>{const key=Object.hasOwn(labels,r?.kind)?labels[r.kind]:'Прочие записи реестра';if(r&&!out.includes(key))out.push(key);};
+    for(const id of new Set([...A.keys(),...B.keys()])){
+        const before=A.get(id),after=B.get(id);
+        const keys=new Set([...Object.keys(before||{}),...Object.keys(after||{})]);
+        if(!before||!after||[...keys].some(k=>JSON.stringify(before[k])!==JSON.stringify(after[k]))){add(before);add(after);}
+    }
+    if(!out.length&&JSON.stringify(a??null)!==JSON.stringify(b??null))out.push('Параметры реестра');
+    return out.map(k=>'Реестр · '+k);
+}
+
 export function compareSaveStates(oldSt, curSt) {
     const oldEnts = new Map((oldSt?.ents || []).map(e => [e.n, e]));
     const curEnts = new Map((curSt?.ents || []).map(e => [e.n, e]));
@@ -41,7 +67,7 @@ export function compareSaveStates(oldSt, curSt) {
     for (const [nm, e] of curEnts) {
         if (!oldEnts.has(nm)) { added.push({ name: nm, group: e.g }); continue; }
         const oe = oldEnts.get(nm);
-        const diffs = [];
+        const diffs = ledgerDiff(oe.hwSheet,e.hwSheet);
         if ((oe.holder || '') !== (e.holder || '') || (oe.locKey || '') !== (e.locKey || '')) {
             diffs.push(`Положение: ${oe.holder || oe.locKey || 'авто'} → ${e.holder || e.locKey || 'авто'}`);
         }

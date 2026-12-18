@@ -1,6 +1,6 @@
-import {parseTurnLines} from './turn-lines.js';
+import {normalizeTurnClock,parseTurnLines} from './turn-lines.js';
 // Независимый повтор учёта. Повреждённый ответ не пересылается модели и не сливается с повтором.
-import {parseTurnResponse} from './turn-response.js';
+import {hasTurnChange,parseTurnResponse,substantiveTurnText} from './turn-response.js';
 
 export function retryPrompt({cards,templates,rules,allowPowers,action,narrative,ledger=false}){
     const system=[
@@ -36,12 +36,19 @@ function fail(reason){
 // Одна минута может включать несколько реплик. Сверяемся со снимком до хода.
 export function checkTurnTime(p,st,parseT){
     if(p.time==null)return p;
-    const candidate=String(p.time).trim();
-    if(!/^\d{1,4}-\d{1,2}-\d{1,2}[ T]\d{1,2}:\d{2}(?::00)?$/.test(candidate)||!parseT(candidate))
-        fail('неверная дата или время хода');
+    const candidate=normalizeTurnClock(p.time),after=candidate&&parseT(candidate);
+    if(!after)fail('неверная дата или время хода');
     const before=parseT(st.time);
-    if(before&&parseT(candidate)<before)
+    if(before&&after<before)
         fail('модель вернула '+candidate+', раньше начала хода '+st.time+'. Часы не переведены назад');
+    p.time=candidate;
+    return p;
+}
+
+export function parseTurnAccounting(raw,{st,parseT,currentFormat,acceptField,acceptCreate}){
+    const p=checkTurnTime(parseTurnResponse(raw),st,parseT);
+    if(currentFormat&&!substantiveTurnText(p.log)&&!(p.time&&parseT(p.time)>parseT(st.time))&&
+        !hasTurnChange(p,{acceptField,acceptCreate}))fail('нет итога, времени или применимых изменений хода');
     return p;
 }
 
@@ -62,14 +69,12 @@ function sceneExcerpt(text){
 }
 const missing=v=>v==null||/^(?:[-–—]|null)?$/i.test(String(v).trim());
 
-function finishRetry(p,{st,parseT,narrative,onRecovery}){
+function finishRetry(p,{st,parseT,narrative,onRecovery,currentFormat,acceptField,acceptCreate}){
     const noTime=missing(p.time),noLog=missing(p.log);
     if(noTime)delete p.time;
     if(noLog)delete p.log;
     // Без полезных данных не подтверждаем пустую оболочку как успешный ход.
-    const changed=Object.keys(p.set||{}).some(k=>Object.keys(p.set[k]).length)||
-        [p.create,p.ledger,p.npc_knows,p.grimoire_add,p.fx,p.insights,p.timers?.set,p.timers?.remove].some(x=>x?.length)||
-        p.loc?.trim()||Array.isArray(p.present)||p.cells&&Object.keys(p.cells).length||p.map?.add?.length;
+    const changed=hasTurnChange(p,currentFormat?{acceptField,acceptCreate}:{})||(p.time&&parseT(p.time)>parseT(st.time));
     if(noLog&&(!changed||narrative===undefined))fail('нет итога и недостаточно данных для сверки хода');
     const notes=[];
     if(noTime){

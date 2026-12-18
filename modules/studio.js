@@ -1,4 +1,5 @@
 import {isPerson,splitSections} from './character-memory.js';
+import {foldField,current,hiddenField} from './runtime-field.js';
 // Изолированный запрос студии. История чата и списки персонажей в транспорт не передаются.
 const API='https://api.nano-gpt.com/api/v1/images';
 export const MAX_REFS=6;
@@ -17,33 +18,71 @@ export function defaultRole(kind,index=0,current=false){
     return (({
         portrait:['face','clothes','pose','background'],outfit:['clothes','shoes','accessory','face','pose','background'],
         thing:['base','details','material','palette'],creature:['base','shape','details','pose'],
-        scene:['subject','background','subject','pose'],room:['base','layout','details','lighting'],
+        scene:['base','background','details','lighting'],room:['base','layout','details','lighting'],
         location:['base','layout','details','background'],place:['background','details','lighting'],
     })[kind]||[])[index]||'style';
 }
 export function roleList(kind){
-    return [...new Set([defaultRole(kind),...(['portrait','outfit','scene'].includes(kind)?['face','body','clothes','shoes','accessory','pose','subject']:[]),
-        ...(['room','location','place'].includes(kind)?['layout','background','lighting']:[]),...Object.keys(ROLES)])];
+    const env=['background','layout','lighting','base','details','material','shape','style','palette'];
+    const allowed=['place','room','location'].includes(kind)?env:kind==='thing'?['base','details','material','shape','lighting','background','style','palette']:
+        kind==='creature'?['base','shape','details','pose','lighting','background','style','palette','material']:Object.keys(ROLES);
+    return [...new Set([defaultRole(kind),...allowed])];
 }
-export function describeRefs(refs){
-    return refs.map((r,i)=>'№'+(i+1)+' — '+(ROLES[r.role]||'основа')+(r.note?' ('+clean(r.note,64)+')':'')).join('. ');
+export const isScenery=kind=>['scene','place','location','room'].includes(kind);
+export function referenceRole(kind,role,i=0){
+    if(roleList(kind).includes(role))return role;
+    // A character photo on an environment board may suggest a style, never a new subject.
+    return role?'style':defaultRole(kind,i);
+}
+export function describeRefs(refs,kind){
+    return refs.map((r,i)=>'№'+(i+1)+' — '+(ROLES[kind?referenceRole(kind,r.role,i):r.role]||'основа')+(r.note?' ('+clean(r.note,64)+')':'')).join('. ');
 }
 export function imageKind(actor){
     return actor?.p||actor?.g==='Characters'?'portrait':actor?.g==='Локации'?'location':
         actor?.g==='Спутники и творения'?'creature':'thing';
 }
-export function visualSource(e,kind=imageKind(e)){
-    const attrs=isPerson(e)?splitSections(e.a||{},['Экипировка','Одежда','Наряд']):e?.a;
-    const entries=Object.entries(attrs||{}).filter(([,v])=>typeof v==='string'&&v.trim());
-    const pattern={
-        portrait:/внешн|волос|глаз|телослож|описание и возраст|^одежда|^экипировка/i,
-        outfit:/внешн|волос|глаз|телослож|описание и возраст/i,
-        location:/облик|фасад|вид снаружи|расположение|двор|вход/i,
-        creature:/облик|внешн|окрас|описание|вид,/i,
-        thing:/описание и свойства|внешн|материал|облик|краткое описание|^описание$|^цвет$/i,
-    }[kind];
-    const visible=entries.filter(([key])=>pattern?.test(key));
-    return [clean(e?.n,110),...visible.slice(0,5).map(([k,v])=>clean(k,48)+' — '+clean(v,320))].filter(Boolean).join('\n').slice(0,1050);
+export function visualSource(e,kind=imageKind(e),modern=false){
+    const attrs=e?.a||{},name=clean(e?.n,110);
+    const normalize=foldField;
+    const vals=new Map();
+    for(const [k,v] of Object.entries(attrs)){
+        const key=normalize(k);
+        if(vals.has(key)){vals.set(key,{k,value:''});continue;}
+        if(!hiddenField(e,k)&&typeof v==='string')vals.set(key,{k,value:current(v).trim()});
+        else vals.set(key,{k,value:''});
+    }
+    const has=(...keys)=>keys.some(k=>vals.has(normalize(k)));
+    const picked=[],seen=new Set();
+    function add(...keys){
+        for(const k of keys){
+            const row=vals.get(normalize(k));
+            if(!row?.value||seen.has(row.value))continue;
+            // Do not feed stale carried or dropped items into the wardrobe.
+            const v=isPerson(e)&&/^(?:экипировка|одежда|наряд)$/i.test(row.k)?
+                splitSections({[row.k]:row.value},[row.k])[row.k]:row.value;
+            if(!v)continue;
+            picked.push(clean(row.k,48)+' — '+clean(v,320));seen.add(row.value);
+        }
+    }
+    function match(re){add(...[...vals.values()].filter(r=>re.test(r.k)).map(r=>r.k));}
+    if(kind==='portrait'||kind==='outfit'){
+        add('Особые приметы','Внешность и параметры','Внешность','Описание и возраст');
+        match(/^(?:волос|глаз|телослож)/i);
+        if(kind==='portrait'){
+            if(has('Экипировка'))add('Экипировка');
+            else if(!modern)add(['Одежда','Наряд'].find(k=>vals.get(normalize(k))?.value));
+        }
+    }else if(kind==='creature'){
+        add('Вид','Особые приметы','Особенности существа','Окрас');
+        if(!has('Вид','Особенности существа'))add('Вид, происхождение и облик');
+        match(/^(?:внешность|облик|окрас)/i);
+    }else if(kind==='thing'){
+        add('Материал','Цвет','Описание и свойства','Краткое описание содержимого','Краткое описание','Описание','Состояние вещи','Износ','Состояние ткани');
+        if(!modern&&!has('Состояние вещи','Износ','Состояние ткани'))add('Состояние и статус');
+    }else if(kind==='location'){
+        match(/облик|фасад|вид снаружи|расположение|двор|вход/i);
+    }
+    return [name,...picked.slice(0,5)].filter(Boolean).join('\n').slice(0,1050);
 }
 const directions={
     outfit:'Изобрази персонажа в заданной одежде.',portrait:'Нарисуй портрет персонажа.',
@@ -56,7 +95,7 @@ const directions={
 };
 export function composePicture({kind,subject,desc,wish,refs=[],angle,frame,pose,background,style,negative,lock=true}){
     if(!KINDS[kind])throw Error('Неизвестный вид изображения.');
-    const named=describeRefs(refs);
+    const named=describeRefs(refs,kind);
     const person=kind==='portrait'||kind==='outfit';
     const bits=[directions[kind],named&&('Роли изображений по порядку. '+named+'.'),
         refs.length&&'Используй только указанные детали каждого источника. Одна иллюстрация без коллажа и надписей.',
@@ -75,13 +114,19 @@ export function catalogue(payload){
     const items=[payload?.data,payload?.models,payload?.data?.models,payload].find(Array.isArray)||[];
     return items.filter(m=>typeof m?.id==='string'&&m.id.trim()&&m.id.length<200).map(m=>{
         const params=m.supported_parameters,rule=params?.input_references;
-        const limits=m.input_reference_constraints||m.capabilities?.input_reference_constraints;
-        const supports=!!rule||!!limits||params?.includes?.('input_references')||m.architecture?.input_modalities?.includes?.('image')||
+        const limits=params?.input_image_constraints||m.input_reference_constraints||m.capabilities?.input_reference_constraints;
+        const supports=!!rule||!!limits||Number(params?.max_input_images)>0||params?.includes?.('input_references')||m.architecture?.input_modalities?.includes?.('image')||
             m.capabilities?.image_to_image===true||m.capabilities?.image_editing===true;
         const num=(v,d)=>v!=null&&v!==''&&Number.isInteger(+v)&&+v>=0?+v:d;
-        const min=num(rule?.min??rule?.min_items??limits?.min_items??limits?.min,0);
-        const max=rule===false||!supports?0:Math.min(MAX_REFS,num(rule?.max??rule?.max_items??limits?.max_items??limits?.max,MAX_REFS));
-        return {id:m.id.trim(),name:clean(m.name||m.id,110),min,max};
+        const min=num(rule?.min??rule?.min_items??params?.min_input_images??limits?.min_items??limits?.min,0);
+        const max=rule===false||!supports?0:Math.min(MAX_REFS,num(rule?.max??rule?.max_items??params?.max_input_images??limits?.max_items??limits?.max,MAX_REFS));
+        const shape={};
+        for(const k of ['aspect_ratio','size','resolution']){
+            const rule=params?.[k]??(k==='resolution'?params?.resolutions:null);
+            const values=Array.isArray(rule)?rule:rule?.values??rule?.enum;
+            if(Array.isArray(values))shape[k]=values.filter(v=>typeof v==='string'&&v.length<=32).slice(0,200);
+        }
+        return {id:m.id.trim(),name:clean(m.name||m.id,110),min,max,...(Object.keys(shape).length?{shape}:{})};
     });
 }
 // В журнал выводим только известную причину. Сервер может вернуть ключ, ссылку или часть снимка.
@@ -103,10 +148,30 @@ function providerReason(payload){
     ];
     return rows.find(([re])=>re.test(t))?.[1]||'';
 }
+// Never invent a field/value or upgrade resolution automatically (it can affect price).
+export function imageShape(size,card){
+    const value=String(size||'').trim().toLowerCase().replace(/\s+/g,'').replace(/[х×]/g,'x');
+    const exact=(card?.shape?.size||[]).find(x=>x.toLowerCase()===value);
+    if(exact&&/^\d{2,5}x\d{2,5}$/.test(value))return {size:exact};
+    const resolution=(card?.shape?.resolution||[]).find(x=>x.toLowerCase()===value);
+    if(resolution&&/^(?:\d+k|\d{2,5}x\d{2,5})$/.test(value))return {resolution};
+    const dim=/^(\d{2,5})x(\d{2,5})$/.exec(value);
+    if(!dim||!+dim[1]||!+dim[2])return {};
+    const goal=+dim[1]/+dim[2];
+    let best,distance=Infinity;
+    for(const entry of card?.shape?.aspect_ratio||[]){
+        const m=/^(\d{1,4}):(\d{1,4})$/.exec(entry);
+        if(!m||!+m[1]||!+m[2])continue;
+        const d=Math.abs(Math.log((+m[1]/+m[2])/goal));
+        if(d<=Math.log(1.05)&&d<distance){distance=d;best=entry;}
+    }
+    return best?{aspect_ratio:best}:{};
+}
 function uploadParts(body){
     if(!body.input_references?.length)throw Error('Для редактирования нужен хотя бы один снимок.');
     const form=new FormData();
     form.set('model',body.model);form.set('prompt',body.prompt);
+    for(const k of ['size','resolution','aspect_ratio'])if(body[k])form.set(k,body[k]);
     for(const [i,url] of body.input_references.entries()){
         const bin=atob(url.split(',')[1]);
         const bytes=Uint8Array.from(bin,c=>c.charCodeAt(0));
@@ -114,7 +179,7 @@ function uploadParts(body){
     }
     return form;
 }
-export function imageBody(model,prompt,refs=[],known=[]){
+export function imageBody(model,prompt,refs=[],known=[],size=''){
     const id=String(model||'').trim();
     if(!id||id.length>200||/\s/.test(id))throw Error('Укажи идентификатор модели NanoGPT.');
     if(!String(prompt||'').trim())throw Error('Заполни запрос для генерации.');
@@ -123,7 +188,7 @@ export function imageBody(model,prompt,refs=[],known=[]){
         throw Error('Проверь референсы. Можно добавить до шести подготовленных снимков.');
     if(card&&refs.length>card.max)throw Error(card.max?'Эта модель принимает до '+card.max+' фото. Убери лишние или выбери другую модель.':'Эта модель работает только по тексту. Выбери модель с референсами.');
     if(card&&refs.length<card.min)throw Error('Для этой модели добавь минимум '+card.min+' фото.');
-    const body={model:id,prompt,n:1};
+    const body={model:id,prompt,n:1,...imageShape(size,card)};
     if(refs.length)body.input_references=refs.map(x=>x.url);
     return body;
 }
@@ -142,14 +207,22 @@ export function pictureResult(payload){
     }
     throw Error('Нет готового изображения в ответе. Автоматического повтора не будет.');
 }
-export async function requestPicture({key,signal,models=false,model,prompt,refs=[],known=[],files=false},send=fetch){
-    if(signal?.aborted)throw Error('Запрос остановлен.');
-    if(!String(key||'').trim())throw Error('Для прямого запроса укажи ключ NanoGPT в настройках изображений HW Engine.');
+let publicList=null;
+export async function requestPicture({key,signal,models=false,model,prompt,refs=[],known=[],files=false,size='',valid=()=>true},send=fetch){
+    const check=()=>{if(signal?.aborted)throw Error('Запрос остановлен.');if(!valid())throw Error('Чат, сообщение или место изменилось. Картинка не применена.');};
+    check();
+    if(!models&&!String(key||'').trim())throw Error('Для прямого запроса укажи ключ NanoGPT в настройках изображений HW Engine.');
     const options={method:models?'GET':'POST',signal,credentials:'omit',redirect:'error',referrerPolicy:'no-referrer',
-        headers:{'x-api-key':key.trim()}};
+        headers:models?{}:{'x-api-key':key.trim()}};
     const edits=!models&&files;
     if(!models){
-        const body=imageBody(model,prompt,refs,known);
+        // The public capability lookup never sees keys, chat text or images. Failure on a
+        // text-only route leaves the provider default; there is still at most one paid POST.
+        if(size&&!refs.length&&!known.length){
+            try{known=(send===fetch&&publicList?.until>Date.now())?publicList.models:await requestPicture({models:true,signal,valid},send);}catch{check();}
+        }
+        check();
+        const body=imageBody(model,prompt,refs,known,size);
         if(edits)options.body=uploadParts(body);
         else{
             options.headers['Content-Type']='application/json';
@@ -157,8 +230,10 @@ export async function requestPicture({key,signal,models=false,model,prompt,refs=
         }
     }
     let response;
+    check();
     try{response=await send(API+(models?'/models':edits?'/edits':''),options);}
-    catch{throw Error(signal?.aborted?'Запрос остановлен.':'Нет связи с NanoGPT. Возможна блокировка браузером. Проверь журнал перед повтором.');}
+    catch{check();throw Error('Нет связи с NanoGPT. Возможна блокировка браузером. Проверь журнал перед повтором.');}
+    check();
     if(!response.ok){
         const hint=({400:'Проверь модель и допустимое число референсов.',401:'Проверь ключ.',403:'Нет доступа к модели.',
             402:'Проверь баланс.',404:'Проверь название модели.',413:'Уменьши число фото.',422:'Проверь настройки модели и референсы.',429:'Достигнут лимит запросов.'})[response.status];
@@ -169,21 +244,24 @@ export async function requestPicture({key,signal,models=false,model,prompt,refs=
             (!detail&&refs.length&&response.status===400?' Попробуй '+(edits?'«JSON»':'«Файлы» с моделью редактирования')+'.':''));
 
     }
-    if(signal?.aborted)throw Error('Запрос остановлен.');
+    check();
     if(!models&&/^image\/(?:jpeg|png|webp)\b/i.test(response.headers?.get?.('content-type'))){
         const blob=await response.blob();
         if(blob.size>30*1024*1024)throw Error('Результат больше 30 МБ.');
         const bytes=new Uint8Array(await blob.arrayBuffer());
+        check();
         let binary='';
         for(let i=0;i<bytes.length;i+=16384)binary+=String.fromCharCode(...bytes.subarray(i,i+16384));
         return pictureResult({image:btoa(binary)});
     }
     const result=await response.json().catch(()=>null);
+    check();
     if(result?.error)throw Error('NanoGPT · '+(providerReason(result)||'Сервис не выдал результат. Проверь журнал перед повтором.'));
 
     if(models){
         const list=catalogue(result);
         if(!list.length)throw Error('Не удалось прочитать список. Можно указать модель вручную.');
+        if(send===fetch)publicList={models:list,until:Date.now()+10*60*1000};
         return list;
     }
     return pictureResult(result);
@@ -227,7 +305,7 @@ export async function uploadResult(url,upload,signal){
         });
     }
     if(signal?.aborted)throw Error('Загрузка отменена.');
-    const path=await upload(input);
+    const path=await upload(input,signal);
     if(!imageSrc(path)||/^data:/i.test(path))throw Error('Сервер не сохранил результат. Черновик остался в окне.');
     return path;
 }

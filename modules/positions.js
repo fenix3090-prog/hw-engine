@@ -94,10 +94,12 @@ export function resolveBuilding(st,value,meta){
     if(site)options=options.filter(x=>score(x.locName)===site);
     const a=options[0];
     if(options.some(b=>!same(a.locName,b.locName)||!same(a.tab,b.tab)))return {ambiguous:true,label:raw};
+    let confirmedFloor='';
     if(floor){
         options=options.filter(x=>floorEquals(x.floor,floor));
         const spelled=options.filter(x=>norm(raw).includes(norm(x.floor))&&floorPattern.test(norm(x.floor)));
         if(spelled.length)options=spelled;
+        confirmedFloor=options[0]?.floor||'';
     }
     else if(options.some(x=>x.floor&&score(x.floor)))options=options.filter(x=>score(x.floor)>0);
     // Одно обиходное название («в зале») может обозначать «Общий зал».
@@ -128,8 +130,9 @@ export function resolveBuilding(st,value,meta){
     const exact=options.length===1&&(r>0||(!options[0].room&&(!options[0].floor||floor)));
     const ref=exact?options[0]:null;
     const oneFloor=options.length&&options.every(x=>x.floor===options[0].floor)?options[0].floor:'';
-    const result={locName:a.locName,tab:a.tab,floor:ref?.floor||(oneFloor&&(floor||score(oneFloor))?oneFloor:floor),room:ref?.room||'',
+    const result={locName:a.locName,tab:a.tab,floor:ref?.floor||(oneFloor&&(floor||score(oneFloor))?oneFloor:confirmedFloor),room:ref?.room||'',
         attrKey:ref?.attrKey||a.tab,sub:ref?.sub||''};
+    if(floor&&!confirmedFloor)result.unresolvedFloor=true;
     result.label=[result.locName,result.tab,result.floor,result.room].filter(Boolean).join(' · ');
     return result;
 }

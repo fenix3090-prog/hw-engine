@@ -62,7 +62,7 @@ export function buildWorldInfoBook(st, bookName, { sub, readCard=reader }) {
             const text=currentText(safe,k,liveText(st,safe,k,current));
             if(text.trim())lines.push(k+': '+text.trim());
         }
-        const records=ledgerLines(st,safe,read,false,12000);
+        const records=ledgerLines(st,e,read,false,12000);
         if(records.length)lines.push('Действующие записи реестра на '+st.time,...records);
         addEntry(`${e.g} · ${e.n}`, keys, lines.join('\n'), e.p ? 10 : (e.g === 'Characters' ? 30 : 50), !!e.p);
     }

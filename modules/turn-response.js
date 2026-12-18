@@ -1,10 +1,30 @@
 // Разбор ответа учёта. Нельзя достраивать конец незавершённого хода или извлекать из него отдельное вложенное изменение.
+import {foldField} from './runtime-field.js';
 const object=v=>!!v && typeof v==='object' && !Array.isArray(v);
 const keys=new Set('time loc present mood ledger set create delete timers fx cells map grimoire_add npc_knows log log_who log_imp log_tags log_pin insights weather eco factions quests rumors lore_add zone room floor simulation'.split(' '));
 const wrapper=['patch','hw_patch','changes','update','updates','delta','payload','result','data','output','response','arguments','content','text','json'];
 const limit=384000;
 function invalid(reason) {
     throw Object.assign(new Error(reason),{turnIssue:reason});
+}
+export const substantiveTurnText=v=>typeof v==='string'&&!!v.trim()&&!/^(?:[-–—]+|null|undefined|нет данных|не указано)[.!]?$/i.test(v.trim());
+const nonEmptyPayload=(v,depth=0)=>{
+    if(depth>4||v==null)return false;
+    if(typeof v==='object')return Object.values(v).some(x=>nonEmptyPayload(x,depth+1));
+    return typeof v==='string'?substantiveTurnText(v):typeof v==='number'||v===true;
+};
+// Данные свидетелей, важности и тегов не являются отдельной записью хода.
+export function hasTurnChange(p,{acceptField=()=>true,acceptCreate=()=>true}={}){
+    const changedFields=Object.entries(p.set||{}).some(([n,fields])=>Object.entries(fields).some(([k,v])=>v!==null&&(typeof v!=='object'||nonEmptyPayload(v))&&acceptField(n,k,v,fields)));
+    if(changedFields||p.create?.some(row=>acceptCreate(row))||substantiveTurnText(p.loc)||Array.isArray(p.present)||
+        ['calm','tense','action','sad','mystery','romantic','joyful','horror'].includes(p.mood))return true;
+    const timers=p.timers;
+    if((Array.isArray(timers)?timers:timers?.set||[]).some?.(row=>substantiveTurnText(row?.name)&&substantiveTurnText(row?.until))||
+        ['remove','cancel','done','delete'].some(k=>Array.isArray(timers?.[k])&&timers[k].some(x=>substantiveTurnText(x?.name??x))))return true;
+    const ledger=Array.isArray(p.ledger)?p.ledger:[p.ledger];
+    if(ledger.some(r=>substantiveTurnText(r?.who)&&substantiveTurnText(r?.kind)&&substantiveTurnText(r?.quote)))return true;
+    return ['delete','fx','cells','map','grimoire_add','npc_knows','insights','weather','eco','factions','quests','rumors','lore_add']
+        .some(k=>nonEmptyPayload(p[k]));
 }
 function label(v) {
     if(typeof v!=='string'||!v.trim())invalid('пустое имя карточки или поля');
@@ -29,10 +49,13 @@ function mergeFields(out,n,attrs) {
     const name=label(n);
     if(!object(attrs))invalid('в set нужны поля карточки');
     const old=Object.hasOwn(out,name)?out[name]:{};
-    for(const k of Object.keys(attrs)){
-        if(!k.trim()||Object.hasOwn(old,k)&&JSON.stringify(old[k])!==JSON.stringify(attrs[k]))invalid('в set противоречат друг другу два изменения');
+    const fields=new Map(Object.entries(old).map(([k,v])=>[foldField(k),[k,v]]));
+    for(const [k,v] of Object.entries(attrs)){
+        const key=foldField(k),prior=fields.get(key);
+        if(!key||prior&&JSON.stringify(prior[1])!==JSON.stringify(v))invalid('в set противоречат друг другу два изменения');
+        if(!prior)fields.set(key,[k,v]);
     }
-    Object.defineProperty(out,name,{value:{...old,...attrs},enumerable:true,configurable:true,writable:true});
+    Object.defineProperty(out,name,{value:Object.fromEntries(fields.values()),enumerable:true,configurable:true,writable:true});
 }
 function normalizeSet(value) {
     const result={};
@@ -113,7 +136,7 @@ function normalize(obj,depth=0){
         if(p[k]!=null&&(!Array.isArray(p[k])||p[k].some(x=>!object(x))))invalid('неверный список '+k);
     }
     if(p.time!=null&&typeof p.time!=='string'||p.loc!=null&&typeof p.loc!=='string')invalid('неверный формат времени или места');
-    if(!Object.entries(p).some(([k,v])=>keys.has(k)&&v!=null&&(typeof v!=='object'?String(v).trim():Object.keys(v).length||k==='present')))
+    if(!substantiveTurnText(p.time)&&!substantiveTurnText(p.log)&&!hasTurnChange(p))
         invalid('ответ не содержит данных хода');
     return p;
 }
@@ -272,11 +295,15 @@ export function parseTurnResponse(raw,depth=0){
     const body=raw.replace(/<(think|thinking|reasoning)>[\s\S]*?<\/\1>/gi,s=>' '.repeat(s.length));
     if(/^\s*<(?:think|thinking|reasoning)>/i.test(body))invalid('ответ содержит только рассуждение');
     const blocks=[];
+    let outside='',previousEnd=0;
     for(const m of body.matchAll(/```[ \t]*(?:jsonc?)?\s*([\s\S]*?)```/gi)){
+        outside+=body.slice(previousEnd,m.index);previousEnd=m.index+m[0].length;
         if(!/[{[]/.test(m[1]))continue;
         blocks.push({source:m[1],offset:m.index+m[0].length-3-m[1].length});
         if(blocks.length>8)invalid('слишком много блоков JSON');
     }
+    if(blocks.length&&/(?:^|\n)\s*(?:```(?:jsonc?)?\s*)?(?:\{|\[\s*(?=$|[\]{"']))/i.test(outside+body.slice(previousEnd)))
+        invalid('за блоком JSON остался ещё один фрагмент изменений');
     const sources=blocks.length?blocks:[{source:body,offset:0}];
     let best=null,last;
     for(const {source,offset} of sources){

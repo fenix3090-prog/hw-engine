@@ -1,6 +1,7 @@
-import {shortWhen} from './chronology.js';
+import {shortWhen,calendarDay} from './chronology.js';
 import {memoryKey,sceneScorer} from './memory-context.js';
 import {resolvePerson,describe} from './story.js';
+import {fieldValue,isModernSnapshot} from './current-format.js';
 import {firstWord} from './utils.js';
 export const paces={normal:'Обычный',micro:'По шагам',talk:'Разговор',cinema:'Кино',fast:'Быстро',routine:'Рутина',event:'До события'};
 export const rhythm={
@@ -12,12 +13,34 @@ export const rhythm={
     routine:'Сверни повторяющиеся дела в краткий итог. Сохрани значимые события и порученные реплики.',
     event:'Если игрок указал ожидание или длительное действие, остановись на первом значимом событии или выборе.',
 };
+// Разбираем предложение игрока, а не случайный фрагмент вроде «одежда» или реплику NPC.
+export function waitsForEvent(input){
+    const text=String(input??'').replace(/«[^»]*(?:»|$)|“[^”]*(?:”|$)|"[^"]*(?:"|$)/gu,' ').replace(/[*_]/g,'');
+    return text.split(/[.!;…\n]/u).some(part=>{
+        const clause=part.trim();
+        if(!clause||clause.includes('?')||/^(?:[-—–]|@)/u.test(clause))return false;
+        return /^(?:(?:затем|потом|тогда)\s+)?(?:(?:я|мы)\s+)?(?:жду|жд[её]м|подожду|подожд[её]м|ожидаю|ожидаем|выжидаю|сплю|лягу спать|ложусь спать|ложимся спать|отдыхаю|отдохну|отдохн[её]м|(?:буду|будем) (?:ждать|спать|отдыхать)|(?:пропускаю|пропустим|пропусти|промотаю|промотаем|промотай|перемотай) (?:время|ночь|день|час|до))(?![а-яёa-z])/iu.test(clause);
+    });
+}
+function stamp(raw){
+    const s=typeof raw==='string'?raw.trim():'', m=/^(\d{1,4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::[0-5]\d)?$/u.exec(s);
+    if(!m||calendarDay(s)==null)return '';
+    return m[1].padStart(4,'0')+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0')+' '+m[4].padStart(2,'0')+':'+m[5];
+}
 export function nextBoundary(st,scenario,view) {
-    return [...(scenario.recurring_events||[]).filter(e=>st.ev?.[e.id]!=='done')
-        .map(e=>st.ev?.[e.id]||e.next_trigger_time),...(st.tm||[]).map(t=>t.u),
-        ...[...view.latest.values()].filter(r=>!r.closed).map(r=>r.due),
-        ...st.ents.filter(e=>e.g==='Quests' && !['done','failed'].includes(e.qStatus)).map(e=>e.qDue)]
-        .filter(x=>x && x.slice?.(0,16)>st.time.slice(0,16)).sort()[0]?.slice(0,16);
+    const now=stamp(st.time);
+    if(!now)return;
+    const dates=[];
+    for(const e of scenario?.recurring_events||[]){
+        if(!e||st.ev?.[e.id]==='done')continue;
+        const next=stamp(st.ev?.[e.id]||e.next_trigger_time),until=stamp(e.expire_time);
+        if(next&&(!until||next<=until))dates.push(next);
+    }
+    for(const t of st.tm||[])dates.push(stamp(t?.u));
+    for(const fx of st.fx||[])if(fx&&fx.active!==false&&!fx.inPhase0)dates.push(stamp(fx.stageUntil));
+    for(const r of view?.latest?.values()||[])if(!r.closed)dates.push(stamp(r.due));
+    for(const q of st.ents||[])if(q.g==='Quests'&&!['done','failed'].includes(q.qStatus))dates.push(stamp(q.qDue));
+    return dates.reduce((first,d)=>d>now&&(!first||d<first)?d:first,undefined);
 }
 export function localIntent(text) {
     const terms=[];
@@ -56,8 +79,13 @@ export function narrationGuide(st,view,o,scenario,messages,clean,day) {
         lines.push('Проверяй, что персонаж действительно мог видеть или слышать происходящее. Учитывай комнаты, этажи, двери, изоляцию и громкость. Не приписывай знание сюжета из книг. Прошлое без подтверждения оставь неопределённым.');
         const pace=o.director==='low'?13:o.director==='often'?5:0;
         if(!st.hwLife && pace && view.valid.length>=pace && view.valid.length%pace===0 && (scenario.id!=='pravo-vladyki'||day>=4)){
-            const open=[...view.latest.values()].filter(r=>!r.closed && ['goal','promise','emotion','rumor'].includes(r.kind)
-                && st.here?.includes(r.who) && !view.valid.slice(0,4).some(v=>v.id===r.node));
+            // Без симулятора нет снимка режиссёра. Тогда у каждого узла одна
+            // возможность всплыть, а не неограниченное число повторов.
+            const window=new Set(view.valid.slice(4,4+pace).map(v=>v.id));
+            const recent=messages.filter(m=>m&&!m.is_system&&!m.is_user).slice(-3).map(m=>memoryKey(clean(m.mes||''))).join(' ');
+            const open=[...view.latest.values()].filter(r=>!r.closed && ['goal','promise'].includes(r.kind)
+                && st.here?.includes(r.who) && st.ents?.some(e=>e.n===r.who&&!e.p&&!e.dead)
+                && window.has(r.node)&&!recent.includes(memoryKey(r.topic)));
             if(open.length){
                 const item=open[Math.floor(view.valid.length/pace)%open.length];
                 lines.push('Если к месту, дай NPC проявить инициативу по старой теме. Не меняй канон и не прерывай выбор игрока. ['+shortWhen(st.time,item.t,item.text)+'] '+describe(item));
@@ -106,9 +134,9 @@ export function advanceDeadlines(prev,st,scenario,dayNo,parseT) {
         if(!old)continue;
         if(q.qDue && parseT(prev.time)<parseT(q.qDue) && parseT(st.time)>=parseT(q.qDue))
             st.pend.push({t:'Срок задания · '+q.n,d:'Сверь условия и покажи последствия. Сам срок не доказывает провал.'});
-        if(scenario.id!=='pravo-vladyki' || q.n!=='Крыша для семьи Варн' || !st.chg)continue;
-        const k='Срок до выселения',left=Number(old.a?.[k]);
-        const debt=String(q.a?.['Долг Красу']??'');
+        if(q.qDue&&parseT(q.qDue)||scenario.id!=='pravo-vladyki'||q.n!=='Крыша для семьи Варн'||!st.chg)continue;
+        const modern=isModernSnapshot(st),k='Срок до выселения';
+        const left=Number(fieldValue(old,k,{modern})),debt=String(fieldValue(q,'Долг Красу',{modern})??'');
         if(!Number.isFinite(left)||left<=0 || !debt)continue;
         const unpaid=/не\s+(погаш|оплач|выплач)|остал[оаи]|просроч/i.test(debt);
         const paid=!unpaid && !/частич|остаток|остал[оаи]|выплачено\s+\d+\s+из/i.test(debt) &&
@@ -126,12 +154,15 @@ const floor=s=>String(s||'').split(/[|.;]/)[0].toLowerCase().match(/(\d+)(?:-?[�
 export function filterWitnesses(st,p,opt) {
     const notes=[],proof=String(opt.turnText||'');
     const deny=new Set(), player=st.ents.find(e=>e.p);
-    const loc=st.loc || player?.a?.['Состояние и место'];
+    const modern=opt.modern===true||isModernSnapshot(st);
+    const address=e=>fieldValue(e,'Адрес',{modern})||fieldValue(e,'Локация',{modern})
+        ||fieldValue(e,'Состояние и место',{modern})||(!modern&&fieldValue(e,'Местоположение',{modern}))||'';
+    const loc=st.loc||address(player);
     const privateTalk=/ш[её]пот|прошеп|шепнул|на ухо|тих[оим]+ голос/i.test(proof);
     const here=new Set(st.here||[]);
     for(const e of st.ents){
         if(e.p || !['Characters','Спутники и творения'].includes(e.g))continue;
-        const place=e.a?.['Состояние и место']||e.a?.['Местоположение'];
+        const place=address(e);
         const pin=st.map?.pins?.[e.n],mine=st.map?.pins?.[player?.n];
         const absent=/в гостях|пост страж|на посту|отсутствует|за городом|уехал|на смене|далеко от/i.exec(String(place||'').split(/[|.;]/)[0]);
         const far=(absent&&!memoryKey(loc).includes(memoryKey(absent[0])))||(pin && mine && pin!==mine)||(floor(loc)&&floor(place)&&floor(loc)!==floor(place))||(room(loc)&&room(place)&&room(loc)!==room(place));
@@ -183,11 +214,11 @@ export function elapsedEvents(prev,st,scenario,parse,view,options){
         if(!e.expire_time || prev.ev?.[e.id]==='done')continue;
         const next=parse(prev.ev?.[e.id]||e.next_trigger_time),until=parse(e.expire_time);
         if(next && until && next>from && next<=until && to>until)
-            send(e.title,'Прошло за кадром '+e.next_trigger_time+'. Учти итог, не повторяй прошедшую сцену. '+e.description);
+            send(e.title,'Окно события закончилось; плановое время '+(prev.ev?.[e.id]||e.next_trigger_time)+'. Не разыгрывай прошлое повторно; не объявляй неизвестный исход фактом. '+e.description);
     }
     if(!options.auto)return;
     const threads=[...view.latest.values()].filter(r=>!r.closed && ['goal','promise'].includes(r.kind));
-    const due=threads.filter(r=>r.due && parse(r.due)>from && parse(r.due)<=to).sort((a,b)=>b.priority-a.priority);
+    const due=threads.filter(r=>r.due && parse(r.due)>from && parse(r.due)<=to).sort((a,b)=>parse(a.due)-parse(b.due)||(b.priority||3)-(a.priority||3));
     for(const r of due.slice(0,5))send((r.kind==='goal'?'План':'Обещание')+' · '+r.who+' · '+r.topic,
         'Подошёл срок. Проверь итог и реакцию участников. Не считай выполненным без подтверждения. '+r.text);
     if(st.hwLife || options.director==='off'||to-from<6*3600000 || due.length)return;

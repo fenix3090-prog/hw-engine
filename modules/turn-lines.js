@@ -1,9 +1,17 @@
 // Проверка строк внутри одного законченного HW-TURN. Разбираем до изменения
 // состояния, чтобы конфликт двух SET не оставлял в карточке первое значение.
 import {nameKey,turnNames} from './turn-names.js';
+import {isModernSnapshot,writable} from './current-format.js';
+import {selectItemTemplate} from './records.js';
 
 const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,LEDGER:2,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
-const clock=value=>value.replace(/^(\d{1,4}-\d\d-\d\d)T(\d\d:\d\d)(?::00)?$/,'$1 $2');
+// Одинаковая запись минут мира в JSON и в строках повтора. Секунды
+// допускаются только нулевые. Существование даты по-прежнему проверяет parseT.
+export function normalizeTurnClock(value){
+    const m=/^(\d{1,4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2}):(\d{2})(?::00)?$/.exec(String(value??'').trim());
+    if(!m)return '';
+    return m[1].padStart(4,'0')+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0')+' '+m[4].padStart(2,'0')+':'+m[5];
+}
 const emptyValue=value=>/^(?:[-–—]|null)?$/i.test(value);
 const forbidden=k=>Object.hasOwn(Object.prototype,k);
 const plainName=k=>nameKey(k).split(' — ')[0];
@@ -54,7 +62,7 @@ function tokenize(text,row,offset){
     return r;
 }
 
-export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userName,onUnresolved,onSkippedRows}){
+export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userName,onUnresolved,onSkippedRows,currentFormat=isModernSnapshot(st)}){
     const rows=[],issues=new Map(),warnings=[];
     const allowSkip=typeof onSkippedRows==='function';
     function reject(r,reason){
@@ -91,7 +99,7 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
         reject(prev.r,'конфликт со строкой '+r.row);
         reject(r,why);
     }
-    const validDate=v=>/^\d{1,4}-\d\d-\d\d \d\d:\d\d$/.test(v)&&parseT(v);
+    const validDate=v=>v&&parseT(v);
     const groups=new Set(templates.map(t=>t.target_group));
     const index=turnNames(st.ents.map(e=>({name:e.n,group:e.g,hero:e.p})),userName);
     // Объявления проверяем до связывания имён. Иначе SET после отклонённого
@@ -123,7 +131,15 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
         warnings.push({row:r.row,op:r.op,reason:result.reason,name:String(name).replace(/[<>\x00-\x1f]/g,'').slice(0,70)});
         return null;
     }
-    const editTargets=new Set();
+    const editTargets=new Set(),proposed=new Map();
+    if(currentFormat)for(const r of rows){
+        if(r.invalid||r.op!=='SET')continue;
+        const [name,k,v]=r.args,hit=index.find(name,false).name;
+        if(!created.has(hit)||!nameKey(k)||forbidden(k))continue;
+        if(!proposed.has(hit))proposed.set(hit,new Map());
+        proposed.get(hit).set(k,v);
+    }
+    const existing=new Map(st.ents.map(e=>[e.n,e]));
     for(const r of rows){
         if(r.op!=='SET'||!r.args[0])continue;
         const [a,b,c]=r.args;
@@ -131,6 +147,15 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
         if(!name)continue;
         editTargets.add(name);
         if(!nameKey(b)||forbidden(b)){reject(r,'недопустимое имя поля');continue;}
+        if(currentFormat){
+            const entry=created.get(name);
+            const e=entry?{g:entry.group,a:{}}:existing.get(name);
+            const choices=templates.filter(t=>t.target_group===e?.g);
+            const template=choices.find(t=>t.title===e?.tpl)||(e?.g==='Предметы'?
+                selectItemTemplate(choices,name,entry?Object.fromEntries(proposed.get(name)||[]):e.a):choices[0]);
+            const schema=template?.attributes||[];
+            if(!writable(e,b,schema)){reject(r,'поле отсутствует в рабочей схеме');continue;}
+        }
         r.name=name;
         unique(edits,JSON.stringify([name,nameKey(b)]),r,c);
     }
@@ -149,15 +174,15 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
     }
     const p={};
     const endTime=single.get('TIME')?.value;
-    const turnAt=parseT(endTime&&!emptyValue(endTime)?clock(endTime):st.time);
+    const turnAt=parseT(endTime&&!emptyValue(endTime)?normalizeTurnClock(endTime):st.time);
     for(const r of rows){
         if(r.invalid||r.repeat)continue;
         const {op,args:[a,b,c]}=r;
         switch(op){
             case 'TIME':
                 if(emptyValue(a))break;
-                if(!validDate(clock(a)))throw rowError(r,'неверная дата или время');
-                p.time=clock(a);
+                if(!validDate(normalizeTurnClock(a)))throw rowError(r,'неверная дата или время');
+                p.time=normalizeTurnClock(a);
                 break;
             case 'LOG':p.log=a;break;
             case 'LOC':p.loc=a;break;
@@ -186,7 +211,7 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
                 if(!allowPowers){reject(r,'добавление эффекта не разрешено для этого хода');break;}
                 (p.grimoire_add??=[]).push({sub:a,name:b,full:c});break;
             case 'TIMER':{
-                const until=clock(a);
+                const until=normalizeTurnClock(a);
                 if(!validDate(until)){reject(r,'неверная дата таймера');break;}
                 if(turnAt&&parseT(until)<=turnAt){reject(r,'срок таймера уже истёк');break;}
                 (p.timers??={set:[]}).set.push({until,name:b,note:c});break;

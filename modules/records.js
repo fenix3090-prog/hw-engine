@@ -13,7 +13,8 @@ function value(v) {
 export function actorGroup(group) {
     return group===actor || group===companion;
 }
-export function classifyCard({name,group='',templateGroup='',attributes={},holder,locKey,summary=''},legacy=false) {
+const companionName=/^(?:голем|гомункул|конструкт|автоматон|фамильяр|питомец|монстр)(?![\p{L}\p{N}])/iu;
+export function classifyCard({name,group='',templateGroup='',attributes={},holder,locKey,summary=''},legacy=false,currentFormat=false) {
     const n=String(name||'').trim(), declared=group||templateGroup;
     if(declared && !actorGroup(declared) && ![item,mindGroup,notesGroup].includes(declared))return declared;
     const entries=Object.entries(attributes||{}).filter(([,v])=>value(v)&&!/^(?:нет|отсутствует|неизвестно|не применимо|н\/д|[-—])\.?$/i.test(value(v)));
@@ -27,6 +28,13 @@ export function classifyCard({name,group='',templateGroup='',attributes={},holde
     const inventory=!!(value(holder)||value(locKey)||keys.some(k=>itemKey.test(k))||embedded);
     if(declared===mindGroup)return mindGroup;
     if(declared===companion)return declared;
+    if(currentFormat&&!legacy&&[actor,item,notesGroup,''].includes(declared)){
+        const has=(...names)=>keys.some(k=>names.includes(k.toLowerCase()));
+        const constructive=has('создатель')&&has('источник энергии','ограничения приказов','целостность');
+        const living=has('вид')&&has('связь с хозяином','знает команды','потребности');
+        if(templateGroup===companion||constructive||living||!inventory&&companionName.test(n))return companion;
+        if(!bio&&!role.test(n)&&isDocumentRecord(n,attributes))return item;
+    }
     if(mind.test(n) && !keys.some(k=>/^(?:внешност|родств|возраст|биография|вид, происхождение)/i.test(k)))return mindGroup;
     if(declared===item)return item;
     if(templateGroup===item && (inventory||!bio) && !role.test(n) && !keys.some(k=>/^(?:внешност|родств|возраст|биография)/i.test(k)))return item;

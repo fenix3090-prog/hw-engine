@@ -4,13 +4,15 @@ import {capturePlaces,verifyPlaces,keepPlaceTags,mergePlaceCatalog} from './plac
 import {calendarDay,sceneIndex,sceneTime} from './chronology.js';
 // HW Engine v20.6 — Перенос мира в «Том 2» (с метаданными SillyTavern/расширений) и Оптимизатор веса чата
 import {detachStory,validateStory,viewStory} from './story.js';
-import { hashArchiveText, activeArchiveEntry, messageHash } from './archive-v3.js';
+import { hashArchiveText, activeArchiveEntry, createArchiveSourceResolver, messageHash } from './archive-v3.js';
 import { esc, clone } from './utils.js';
+import { memoryKey } from './memory-context.js';
+import { SAVE_RECEIPT } from './save-queue.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 const SKIP_EXT_META_KEYS = new Set([
     'hw_manual_archive','hw_retired_templates','hw_story','hw_play','hw_volume','main_chat','stmembooks','stmemorybooks','memory_books','chat_id', 'integrity', 'tainted', 'timedWorldInfo',
-    'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache',
+    'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache','hw_fresh_format',SAVE_RECEIPT,'__proto__','prototype','constructor',
     'hw_bgs', 'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
     'note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role',
     'world_info', 'memory', 'summary', 'vectors',
@@ -22,18 +24,47 @@ export function collectExternalMetaKeys(chatMetadata) {
 }
 
 export function detachArchiveForTransfer(entries, volTag = '') {
-    if (!Array.isArray(entries)) return [];
-    return entries.filter(x => x && String(x.s || '').trim()).map((x, idx) => {
-        const { _rawTurn, sourceHash, userHash, userIdx, ...rec } = clone(x);
+    return detachedRecords(entries,null,volTag);
+}
+const transferable=entries=>Array.isArray(entries)?entries.filter(x=>x&&String(x.s||'').trim()):[];
+function detachedRecords(entries,links,scope=''){
+    return transferable(entries).map((x,idx)=>{
+
+        const { _rawTurn, sourceHash, userHash, userIdx, turnId, ...rec } = clone(x);
         const origId=String(rec.id||'');
-        if (!origId || (rec.src!=='prev_vol' && rec.src!=='mb')) {
-            rec.id='arc_pv_'+hashArchiveText(JSON.stringify([origId||idx,rec.t,rec.s,rec.q,rec.loc]));
+        const alreadyDetached=rec.i==null&&rec.chatIdx==null&&origId.startsWith('arc_pv_');
+        if(!origId||!alreadyDetached&&rec.src!=='prev_vol'&&rec.src!=='mb'){
+            rec.id='arc_pv_'+hashArchiveText(JSON.stringify([scope,origId||idx,rec.t,memoryKey(rec.s)]));
         }
+        if(links&&origId)links.set(JSON.stringify([origId,memoryKey(rec.s)]),rec.id);
         rec.i = null;
         rec.chatIdx = null;
         if (!rec.src || rec.src === 'turn' || rec.src === 'chat' || rec.src === 'chat_hid') rec.src = 'prev_vol';
         return rec;
     });
+}
+
+function restoreAnchorLinks(st,links,archive){
+    if(!Array.isArray(st.anchors))return;
+    // В старых экспортированных томах ссылка уже могла остаться с исходным ID.
+    // Восстанавливаем её лишь при единственном совпадении текста и даты.
+    const dated=new Map(),existing=new Set();
+    for(const row of [...(st.log||[]),...archive]){
+        const text=memoryKey(row.s),day=calendarDay(row.t);
+        existing.add(JSON.stringify([row.id,text]));
+        if(day==null||!row.id)continue;
+        const key=JSON.stringify([day,text]);
+        const ids=dated.get(key)||new Set();
+        ids.add(row.id);dated.set(key,ids);
+    }
+    for(const anchor of st.anchors){
+        if(!anchor?.sourceId)continue;
+        const text=memoryKey(anchor.s),key=JSON.stringify([anchor.sourceId,text]);
+        if(links.has(key)){anchor.sourceId=links.get(key);continue;}
+        if(existing.has(key))continue;
+        const day=calendarDay(anchor.t),ids=dated.get(JSON.stringify([day,text]));
+        if(ids?.size===1)anchor.sourceId=[...ids][0];
+    }
 }
 
 function rosterDigest(st){
@@ -55,12 +86,15 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     const md = ctx?.chatMetadata || {};
     await verifyTransferFields(md,st);
     const arcRaw = await hydrateArchiveAsync(md);
-    const arc = detachArchiveForTransfer(arcRaw.filter(x=>activeArchiveEntry(x,ctx.chat,st)));
+    const links=new Map(),scope=String(ctx?.getCurrentChatId?.()||'');
+    const resolveSource=createArchiveSourceResolver(ctx.chat,st);
+    const active=x=>activeArchiveEntry(x,ctx.chat,st,resolveSource);
+    const arc=detachedRecords(arcRaw.filter(active),links,scope);
     const arcGz = arc.length ? await compressJsonObj(arc) : null;
     const cleanSt = clone(st);
     // В другом томе номера и подписи локальных сообщений больше не действуют.
-    const detachPersonal = items => (items||[]).filter(e=>activeArchiveEntry(e,ctx.chat,st)).map(e=>{
-        delete e.sourceHash; delete e.chatIdx; delete e.userHash;delete e.userIdx; return e;
+    const detachPersonal = items => (items||[]).filter(active).map(e=>{
+        delete e.sourceHash; delete e.chatIdx; delete e.userHash; delete e.userIdx; delete e.turnId; return e;
     });
     if (Array.isArray(cleanSt.anchors)) cleanSt.anchors=detachPersonal(cleanSt.anchors);
     for(const ent of cleanSt.ents||[]) if (Array.isArray(ent.mem)) ent.mem=detachPersonal(ent.mem);
@@ -69,7 +103,8 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     delete cleanSt.hwSheetCheck;
     delete cleanSt.hwTurnEdits;
     verifySheets(cleanSt);
-    cleanSt.log = detachArchiveForTransfer((cleanSt.log||[]).filter(x=>activeArchiveEntry(x,ctx.chat,st)));
+    cleanSt.log=detachedRecords((cleanSt.log||[]).filter(active),links,scope);
+    restoreAnchorLinks(cleanSt,links,arc);
     const vol=Number(md.hw_volume)||((ctx.chat||[]).slice(0,3).some(m=>/\[ТОМ 2/i.test(m?.mes))||arcRaw.some(x=>x.src==='prev_vol')?2:1);
     const view=viewStory(md,st,ctx.chat);
     if(view.invalid.length)for(const e of cleanSt.ents)if(Array.isArray(e.knows))e.knows=e.knows.filter(x=>view.accepted(e,x));
@@ -166,7 +201,73 @@ export function downloadVolumePackage(pkg, titleHint = 'volume-2') {
     setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
-export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAsync, scheduleSaveMetadata, scheduleSaveChat }) {
+const importing=new WeakSet();
+export async function applyVolumePackage(ctx,pkg,opts={},services){
+    const owner=ctx?.chatMetadata,chat=ctx?.chat;
+    if(!owner||typeof owner!=='object'||!Array.isArray(chat))throw Error('Сначала открой чат, в который загружается том.');
+    if(importing.has(owner))throw Error('Загрузка тома уже выполняется.');
+    importing.add(owner);
+    try{return await applyVolumeToChat(ctx,owner,chat,pkg,opts,services);}
+    finally{importing.delete(owner);}
+}
+const absent=Symbol('absent');
+const field=(obj,key)=>Object.hasOwn(obj,key)?obj[key]:absent;
+
+function replaceFields(target,next,keys){
+    const undo=[];
+    const rollback=()=>{
+        for(const {key,prev,value} of undo.reverse()){
+            if(!Object.is(field(target,key),value))continue; // Не затираем более позднее изменение.
+            if(prev===absent)delete target[key];
+            else target[key]=prev;
+        }
+    };
+    try{
+        for(const key of keys){
+            const prev=field(target,key),value=field(next,key);
+            if(Object.is(prev,value))continue;
+            if(value===absent)delete target[key];
+            else target[key]=value;
+            undo.push({key,prev,value});
+        }
+    }catch(error){rollback();throw error;}
+    return rollback;
+}
+
+// A volume is a new root, not a reconstruction of another transcript. Refuse mixed
+// history rather than silently dropping the previous game's alternatives and snapshots.
+function volumeGreeting(chat){
+    let idx=-1;
+    const used=()=>{throw Error('Для следующего тома создай новый чат с этим персонажем. В этом уже есть ходы или альтернативы со своими сохранениями. Старый чат не изменён.');};
+    for(let i=0;i<chat.length;i++){
+        const m=chat[i];
+        if(!m||m.is_system)continue;
+        if(m.is_user||idx!==-1)used();
+        idx=i;
+    }
+    const msg=chat[idx];
+    if(!msg)return {idx,sid:0};
+    const sid=msg.swipe_id==null?0:Number(msg.swipe_id);
+    if(!Number.isSafeInteger(sid)||sid<0||Array.isArray(msg.swipes)&&msg.swipes.length&&sid>=msg.swipes.length)used();
+    const otherSaved=extra=>Object.entries(extra?.hw_swipes||{}).some(([k,r])=>k!==String(sid)&&(r?.state||r?.gzState||r?.archive));
+    if(otherSaved(msg.extra)||otherSaved(msg.swipe_info?.[sid]?.extra)||
+       (msg.swipe_info||[]).some((v,i)=>i!==sid&&(v?.extra?.hw_state||v?.extra?.hw_turn_id||Object.keys(v?.extra?.hw_swipes||{}).length)))used();
+    return {idx,sid};
+}
+const turnKeys=['hw_state','hw_src','hw_swipes','hw_sugs','hw_saved_draft','hw_turn_id','hw_user_src','hw_named'];
+async function applyVolumeToChat(ctx,owner,chat,pkg,opts,{hydrateArchiveAsync,scheduleSaveChat}){
+    const id=ctx.getCurrentChatId?.(),chatLength=chat.length;
+    const current=()=>globalThis.SillyTavern?.getContext?.()||ctx;
+    const sameDestination=()=>{
+        const active=current();
+        return active.chatMetadata===owner&&active.chat===chat&&active.getCurrentChatId?.()===id;
+    };
+    const {idx:lastAiIdx,sid}=volumeGreeting(chat);
+    const last=chat[lastAiIdx],originalMes=last?.mes,originalExtra=last?.extra,originalSwipe=last?.swipe_id;
+    const swipes=last?.swipes,info=last?.swipe_info,oldText=swipes?.[sid],oldInfo=info?.[sid],oldNative=oldInfo?.extra;
+    const ready=()=>sameDestination()&&chat.length===chatLength&&chat[lastAiIdx]===last
+        &&last?.mes===originalMes&&last?.extra===originalExtra&&last?.swipe_id===originalSwipe&&last?.swipes===swipes
+        &&last?.swipe_info===info&&swipes?.[sid]===oldText&&info?.[sid]===oldInfo&&oldInfo?.extra===oldNative;
     if (!pkg || pkg.format !== 'hw-engine-volume' || !pkg.hw) {
         throw new Error('Неверный формат файла тома (.hwvol.json)');
     }
@@ -186,37 +287,28 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     if (!Array.isArray(importedArc) || importedArc.some(e=>typeof e?.s!=='string')) {
         throw new Error('В файле тома повреждён архив. Состояние чата не изменено.');
     }
-    const detached=detachArchiveForTransfer(importedArc);
-    const gz=detached.length ? await compressJsonObj(detached) : null;
+    const links=new Map(),scope=String(pkg.sourceChat||''),detached=detachedRecords(importedArc,links,scope);
+    const gz=detached.length?await compressJsonObj(detached):null;
     delete st.hwSkippedTurns;
-    st.log=detachArchiveForTransfer(st.log||[]);
-    const current=()=>globalThis.SillyTavern?.getContext?.() || ctx;
-    if (current().chatMetadata!==ctx.chatMetadata || current().chat!==ctx.chat)
-        throw new Error('Чат сменился. Перенос отменён.');
-    if(opts.prepareWorld){
-        const before=places||capturePlaces(st);
-        opts.prepareWorld(st);
-        keepPlaceTags(st,before);
-        compareRoster(st,pkg.hw.sheetsHash);
-    }
-    const md = ctx.chatMetadata = ctx.chatMetadata || {};
+    st.log=detachedRecords(st.log||[],links,scope);
+    restoreAnchorLinks(st,links,detached);
+    if(!ready())throw Error('Чат изменился. Перенос отменён.');
+    const baseline={...owner},md={...baseline};
     md.hw_story=story||{version:1,nodes:{}};
     md.hw_volume=volume;
+    delete md.hw_fresh_format; // The source snapshot, not destination greeting metadata, owns the format.
     for(const k of ['hw_manual_archive','hw_retired_templates']){
         if(pkg.hw[k]!==undefined)md[k]=clone(pkg.hw[k]);
         else delete md[k];
     }
     if(pkg.hw.hw_play)md.hw_play=clone(pkg.hw.hw_play);
     md.hw_init = st;
-    if (pkg.hw.hw_img) md.hw_img = clone(pkg.hw.hw_img);
-    if (pkg.hw.hw_img_hist) md.hw_img_hist = clone(pkg.hw.hw_img_hist);
-    if (pkg.hw.hw_bg) md.hw_bg = pkg.hw.hw_bg;
-    if (pkg.hw.hw_bg_loc) md.hw_bg_loc = pkg.hw.hw_bg_loc;
-    if (pkg.hw.hw_bg_cache) md.hw_bg_cache = clone(pkg.hw.hw_bg_cache);
-    if (pkg.hw.hw_bgs) md.hw_bgs = clone(pkg.hw.hw_bgs);
-    if (pkg.hw.hw_chapters) md.hw_chapters = clone(pkg.hw.hw_chapters);
-    if (pkg.hw.hw_notes) md.hw_notes = clone(pkg.hw.hw_notes);
-    if (pkg.hw.hw_names) md.hw_names = clone(pkg.hw.hw_names);
+    // Distinguish an old package which did not export a setting from a source
+    // deliberately having no background, names or notes.
+    for(const k of ['hw_img','hw_img_hist','hw_bg','hw_bg_loc','hw_bg_cache','hw_bgs','hw_chapters','hw_notes','hw_names']){
+        if(Object.hasOwn(pkg.hw,k)&&pkg.hw[k]!==undefined)md[k]=clone(pkg.hw[k]);
+    }
+    if(Object.hasOwn(pkg.hw,'hw_bg')&&!md.hw_bg)md.hw_bg_loc='';
     if (pkg.hw.hw_force !== undefined) md.hw_force = pkg.hw.hw_force;
     if (gz) { md.hw_arc_gz = gz; delete md.hw_arc; }
     else { md.hw_arc = detached; delete md.hw_arc_gz; }
@@ -225,7 +317,7 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
     const oldKeys=Object.keys(pkg.extraExt||{}).filter(bookMetaKey);
     const oldBook=oldKeys.length?mainBook({...pkg.extraExt,world_info:pkg.stMeta?.world_info}):'';
     if(oldBook&&oldBook!==mainBook(md)){
-        const play=md.hw_play??={};
+        const play=md.hw_play=clone(md.hw_play||{});
         play.earlier=[...new Set([...(Array.isArray(play.earlier)?play.earlier:[]),oldBook])];
     }
     let restoredExtCount = 0;
@@ -246,36 +338,89 @@ export async function applyVolumePackage(ctx, pkg, opts = {}, { hydrateArchiveAs
         }
     }
 
-    // Если в текущем чате уже есть последнее сообщение ИИ (например стартовое), привязываем состояние и туда
-    const chat = ctx.chat || [];
-    let lastAiIdx = -1;
-    for (let i = chat.length - 1; i >= 0; i--) {
-        if (chat[i] && !chat[i].is_user && !chat[i].is_system) { lastAiIdx = i; break; }
-    }
-    const prologueUsed=!!(opts.insertPrologue !== false && Array.isArray(pkg.prologue) && pkg.prologue.length && chat.length <= 2 && lastAiIdx >= 0);
-    if (lastAiIdx>=0 && chat[lastAiIdx].extra) {
-        delete chat[lastAiIdx].extra.hw_swipes;
-        delete chat[lastAiIdx].extra.hw_src;
-        delete chat[lastAiIdx].extra.hw_sugs;
-    }
-    if (prologueUsed) {
+    const prologueUsed=!!(opts.insertPrologue!==false&&Array.isArray(pkg.prologue)&&pkg.prologue.length&&last);
+    const nextMessage=last?{mes:originalMes}:null;
+    if(prologueUsed){
         const when=st.time||pkg.gameTime;
-        const label=typeof opts.dayNo==='function' && when ? `День ${opts.dayNo(when)}, ` : '';
-        const recapText = `[ТОМ ${volume} — ПРОДОЛЖЕНИЕ ИСТОРИИ (на момент переноса — ${label}${when}${pkg.loc ? ` · ${pkg.loc}` : ''})]\n\n`
-            + pkg.prologue.map(p => (p.is_user ? `> **${p.name || 'Герой'}:** ${p.text}` : (calendarDay(p.time)!=null?'[Дата сцены '+p.time+']\n':'')+p.text)).join('\n\n---\n\n');
-        chat[lastAiIdx].mes = recapText;
-        chat[lastAiIdx].extra = chat[lastAiIdx].extra || {};
-        chat[lastAiIdx].extra.hw_state = clone(st);
-    } else if (lastAiIdx >= 0) {
-        chat[lastAiIdx].extra = chat[lastAiIdx].extra || {};
-        chat[lastAiIdx].extra.hw_state = clone(st);
-    }
+        const label=typeof opts.dayNo==='function'&&when?`День ${opts.dayNo(when)}, `:'';
+        nextMessage.mes=`[ТОМ ${volume} — ПРОДОЛЖЕНИЕ ИСТОРИИ (на момент переноса — ${label}${when}${pkg.loc?` · ${pkg.loc}`:''})]\n\n`
+            +pkg.prologue.map(p=>(p.is_user?`> **${p.name||'Герой'}:** ${p.text}`:(calendarDay(p.time)!=null?'[Дата сцены '+p.time+']\n':'')+p.text)).join('\n\n---\n\n');
+    }else if(last&&!Object.hasOwn(last,'mes'))delete nextMessage.mes;
 
+    const metaKeys=[...new Set([...Object.keys(baseline),...Object.keys(md)])]
+        .filter(key=>!Object.is(field(baseline,key),field(md,key)));
+    const nextExtra=last?{...originalExtra}:null;
+    if(nextExtra){
+        for(const k of turnKeys)delete nextExtra[k];
+        nextExtra.hw_state=clone(st);
+        nextExtra.hw_src='v2:'+messageHash(nextMessage);
+    }
+    const nativeKeys=turnKeys;
+    const snapshot=(o,keys)=>Object.fromEntries(keys.map(k=>[k,field(o||{},k)]));
+    const matches=(o,s)=>Object.entries(s).every(([k,v])=>Object.is(field(o||{},k),v));
+    const extraBefore=snapshot(originalExtra,turnKeys),nativeBefore=snapshot(oldNative,nativeKeys);
     await hydrateArchiveAsync(md);
-    if (current().chatMetadata!==md || await scheduleSaveChat(current,true)===false) throw new Error('Не удалось подтвердить сохранение тома.');
+    if(!ready()||metaKeys.some(k=>!Object.is(field(owner,k),field(baseline,k)))||
+        !matches(originalExtra,extraBefore)||!matches(oldNative,nativeBefore))throw Error('Чат изменился. Перенос отменён.');
+    volumeGreeting(chat); // recheck alternate data after asynchronous verification
+    const undo=[];
+    let init=st,expectedInfo=oldInfo,expectedInfoList=info;
+    const expectedState=nextExtra?.hw_state,expectedSrc=nextExtra?.hw_src;
+    const activeExtras=()=>last?.extra?.hw_state===expectedState&&last?.extra?.hw_src===expectedSrc;
+    const prepared=()=>sameDestination()&&chat.length===chatLength&&owner.hw_init===init&&
+        (!last||chat[lastAiIdx]===last&&last.mes===nextMessage.mes&&last.swipe_id===originalSwipe&&activeExtras()&&
+         last.swipes===swipes&&(!swipes?.length||swipes[sid]===nextMessage.mes)&&last.swipe_info===expectedInfoList&&
+         (!expectedInfo||expectedInfoList?.[sid]===expectedInfo&&expectedInfo.extra?.hw_state===expectedState&&expectedInfo.extra?.hw_src===expectedSrc));
+    try{
+        undo.push(replaceFields(owner,md,metaKeys));
+        if(last){
+            undo.push(replaceFields(last,nextMessage,['mes']));
+            if(originalExtra&&typeof originalExtra==='object'){
+                undo.push(replaceFields(originalExtra,nextExtra,turnKeys));
+            }else{
+                undo.push(replaceFields(last,{extra:nextExtra},['extra']));
+            }
+            if(Array.isArray(swipes)&&swipes.length){
+                undo.push(replaceFields(swipes,{[sid]:nextMessage.mes},[sid]));
+            }
+            if(oldInfo?.extra&&typeof oldInfo.extra==='object'){
+                // Keep ST timing and third-party fields; update only the current variant.
+                undo.push(replaceFields(oldInfo.extra,nextExtra,nativeKeys));
+            }else if(oldInfo&&typeof oldInfo==='object'){
+                undo.push(replaceFields(oldInfo,{extra:{hw_state:nextExtra.hw_state,hw_src:nextExtra.hw_src}},['extra']));
+            }else if(Array.isArray(info)||swipes?.length){
+                expectedInfo={extra:{hw_state:nextExtra.hw_state,hw_src:nextExtra.hw_src}};
+                expectedInfoList=Array.isArray(info)?info.slice():[];
+                // Some ST versions assume that every native variant has an info object
+                // as soon as the array exists. Do not copy the current world's extra to siblings.
+                for(let i=0;i<(swipes?.length||0);i++)if(!expectedInfoList[i])expectedInfoList[i]={extra:{}};
+                expectedInfoList[sid]=expectedInfo;
+                undo.push(replaceFields(last,{swipe_info:expectedInfoList},['swipe_info']));
+            }
+        }
+        // Normalize only after the source metadata, format and names have been staged.
+        // On refusal this is still the same reversible, unconfirmed transaction.
+        if(opts.prepareWorld){
+            const working=last?nextExtra.hw_state:st,before=places||capturePlaces(working);
+            opts.prepareWorld(working);
+            keepPlaceTags(working,before);
+            compareRoster(working,pkg.hw.sheetsHash);
+            if(last){
+                init=clone(working);
+                undo.push(replaceFields(owner,{hw_init:init},['hw_init']));
+            }
+        }
+        if(!prepared()||await scheduleSaveChat(current,true,prepared)!==true||!prepared())
+            throw Error('Не удалось подтвердить сохранение тома.');
+    }catch(error){
+        for(const rollback of undo.reverse())rollback();
+        throw Error('Перенос отменён в открытом чате: '+(error?.message||'запись не подтверждена')+' Серверную копию не перезаписывали повторно.');
+    }
+    // Кэш нужен для чтения сохранённого архива, но ошибка кэша не откатывает подтверждённую запись.
+    try{await hydrateArchiveAsync(owner);}catch(error){console.warn('[HW] Загружен том, но кэш архива не готов:',error?.message);}
     const effects=mergePlaceCatalog(places,opts.grimoireSettings||ctx.extensionSettings?.['hw-engine']);
     if(effects.added||effects.types)ctx.saveSettingsDebounced?.();
-    return {st,restoredExtCount,prologueUsed,effects};
+    return {st:init,restoredExtCount,prologueUsed,effects};
 }
 
 export async function optimizeChatStorage(ctx, { hydrateArchiveAsync, uploadDataUrl = null, keepStates = 5, milestoneEvery = 40 } = {}) {

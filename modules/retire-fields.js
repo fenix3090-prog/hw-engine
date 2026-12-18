@@ -54,7 +54,7 @@ function canRemove(e,k){
     if(!safeKey(k)||lifeField(k)||memoryGroup(k)||essential.test(k)||/\[|\]|\|\||\{\{/.test(e.a[k]))return false;
     return !extraField(e,k)||e.g!==items&&/^(?:ранг|тип силы|школа|талант|навыки|способности)$/i.test(k);
 }
-export function cleanupList(st,api,archive,only='',compact=false){
+export function cleanupList(st,api,archive,only='',compact=false,restoreOnly=false){
     const rows=[];
     if(!only&&api.templates){
         for(const t of api.templates()){
@@ -64,6 +64,7 @@ export function cleanupList(st,api,archive,only='',compact=false){
                 const k=a.name,value=String(a.value??'');
                 if(a.hidden||a.type==='number'||!canRemove({g:t.target_group,a:{[k]:value}},k)&&!t.removed?.includes(k))continue;
                 const restore=!!t.removed?.includes(k);
+                if(restoreOnly&&!restore)continue;
                 rows.push({templateOnly:true,i:-1,k,value,who,restore,refs:[{key,label:'Общий шаблон «'+t.title+'»'}],
                     evidence:['Изменится создание новых карточек. Существующие значения останутся у их владельцев.']});
             }
@@ -73,9 +74,9 @@ export function cleanupList(st,api,archive,only='',compact=false){
     for(const e of st.ents)counts.set(clean(e.n),(counts.get(clean(e.n))||0)+1);
     for(const [i,e] of st.ents.entries()){
         if(!eligible(e)||only&&only!==e.n||counts.get(clean(e.n))!==1)continue;
-        const visible=fields(e,api);
-        const facts=compact?[]:visible.filter(x=>memoryGroup(x.name)||extraField(e,x.name)).filter(x=>e.a[x.name]?.trim()).map(x=>x.name+' · '+e.a[x.name]);
-        const sheet=compact?[]:ownRows(e).map(x=>summaryLine(x,st.time,true));
+        const visible=restoreOnly?[]:fields(e,api);
+        const facts=compact||restoreOnly?[]:visible.filter(x=>memoryGroup(x.name)||extraField(e,x.name)).filter(x=>e.a[x.name]?.trim()).map(x=>x.name+' · '+e.a[x.name]);
+        const sheet=compact||restoreOnly?[]:ownRows(e).map(x=>summaryLine(x,st.time,true));
         const evidence=[...facts,...sheet];
         for(const {name:k} of visible){
             if(!Object.hasOwn(e.a,k)||typeof e.a[k]!=='string'||retired(e,k)||!canRemove(e,k))continue;
@@ -173,7 +174,7 @@ const root=()=>{const el=document.createElement('div');el.className='hw-ledger h
 const accept=v=>v===true||v===1;
 const show=(c,el,primary,cancel='Отмена')=>c.callGenericPopup(el,c.POPUP_TYPE.CONFIRM,'',{wide:true,large:true,allowVerticalScrolling:true,okButton:primary,cancelButton:cancel});
 const scope=x=>x.refs.map(r=>r.label).join(' · ')||'Только карточка, совпадений в шаблонах нет';
-export function cleanupMarkup(rows,restoring){
+export function cleanupMarkup(rows,restoring,restoreOnly=false){
     const groups=new Map();
     for(const [id,x] of rows.entries()){
         if(!!x.restore!==restoring)continue;
@@ -184,7 +185,7 @@ export function cleanupMarkup(rows,restoring){
         (restoring?'<p>Вернётся значение на момент удаления и строка связанного шаблона. Другие удалённые поля восстанавливаются по отдельности.</p>':
         '<p>Заверши перенос и сверь все факты. Раздел «Только шаблон» подходит, если карточки уже очищены. Совпадение названий не гарантирует полноту переноса. Отметь только ненужные строки. Поля текущего наряда, возраста и адреса, служебные шкалы, новые поля памяти и записи с ярлыками защищены.</p>')+
         '<div class="hl-bar"><button type="button" class="hl-btn" data-clean="backup">Скачать копию JSONL</button>'+
-        '<button type="button" class="hl-btn" data-clean="switch">'+(restoring?'К удалению':'Вернуть из архива')+'</button></div>';
+        (restoreOnly?'':'<button type="button" class="hl-btn" data-clean="switch">'+(restoring?'К удалению':'Вернуть из архива')+'</button>')+'</div>';
     if(!groups.size)html+='<p>Нет доступных полей для этого действия.</p>';
     for(const [name,list] of groups){
         html+='<details class="hl-box"'+(groups.size===1?' open':'')+'><summary>'+esc(name)+' · '+list.length+'</summary>';
@@ -197,21 +198,21 @@ export function cleanupMarkup(rows,restoring){
     }
     return html+'<div class="hm-msg" role="status"></div>';
 }
-export async function cleanupDialog(api,only=''){
+export async function cleanupDialog(api,only='',{restoreOnly=false}={}){
     const {st,c,valid}=api.context(),md=c.chatMetadata;
     const oldArchive=md.hw_manual_archive,oldRules=md.hw_retired_templates;
-    const archive=await readArchive(md),rows=cleanupList(st,api,archive,only);
-    api.audit?.(st,api,rows,archive,overrides(md),only);
+    const archive=await readArchive(md),rows=cleanupList(st,api,archive,only,false,restoreOnly);
+    if(!restoreOnly)api.audit?.(st,api,rows,archive,overrides(md),only);
     const current=()=>valid()&&oldArchive===md.hw_manual_archive&&oldRules===md.hw_retired_templates;
     const el=root();
-    let restoring=false;
+    let restoring=restoreOnly;
     const picked=()=>Array.from(el.querySelectorAll('[data-clean-id]')).filter(n=>n.checked).map(n=>rows[+n.dataset.cleanId]).filter(x=>x&&!x.blocked&&!!x.restore===restoring);
-    const render=()=>{el.innerHTML=cleanupMarkup(rows,restoring);};
+    const render=()=>{el.innerHTML=cleanupMarkup(rows,restoring,restoreOnly);};
     el.addEventListener('change',()=>{el.querySelector('.hm-msg').textContent='Отмечено · '+picked().length;});
     el.addEventListener('click',ev=>{
         const act=ev.target.closest('[data-clean]')?.dataset.clean;
         if(act==='backup')api.backup(c);
-        if(act==='switch'){restoring=!restoring;render();}
+        if(act==='switch'&&!restoreOnly){restoring=!restoring;render();}
     });
     render();
     while(current()){

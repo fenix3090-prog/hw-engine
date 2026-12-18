@@ -1,6 +1,7 @@
 // Состояние хранится вместе с карточкой. Время — только календарь мира, без системных таймеров.
 import {calendarDay} from './chronology.js';
 import {isPerson} from './character-memory.js';
+import {fieldText,foldField,hiddenField} from './runtime-field.js';
 
 export const types={
     rank:'Ранг и путь',talent:'Талант',skill:'Навык',ability:'Способность',
@@ -17,6 +18,8 @@ export const perPartner=k=>k==='pair'||k==='relation';
 export const timed=k=>trainable(k)||['item','change','milk'].includes(k);
 export const eq=(x,y)=>fold(x)===fold(y);
 const fold=s=>String(s??'').trim().toLowerCase().replace(/ё/g,'е').replace(/\s+/g,' ');
+const fields=(e,k)=>Object.keys(e?.a||{}).filter(n=>foldField(n)===foldField(k));
+
 const present=x=>x!==undefined&&x!==null&&x!=='';
 const check=(x,message)=>{if(!x)throw Error(message);};
 export function minute(t){
@@ -30,10 +33,12 @@ const day=t=>calendarDay(t);
 const ageCache=new WeakMap();
 export function ageInfo(e){
     if(!isPerson(e))return {age:null,adult:false,reason:'other'};
-    const a=e.a||{};
-    const manual=e.hwSheet?.adult===true;
+    const ageFields=['Возраст','Описание и возраст','Описание и семья'];
+    const a=Object.fromEntries(ageFields.map(k=>[k,fieldText(e,k,true)]));
+    const unavailable=ageFields.some(k=>(hiddenField(e,k)||fields(e,k).length>1)&&fields(e,k).some(n=>String(e.a[n]??'').trim()));
+    const manual=e.hwSheet?.adult===true&&!unavailable;
     const prev=ageCache.get(e);
-    if(prev&&prev.name===e.n&&prev.manual===manual&&prev.ageText===a.Возраст&&prev.desc===a['Описание и возраст']&&prev.family===a['Описание и семья'])return prev.info;
+    if(prev&&prev.name===e.n&&prev.manual===manual&&prev.unavailable===unavailable&&prev.ageText===a.Возраст&&prev.desc===a['Описание и возраст']&&prev.family===a['Описание и семья'])return prev.info;
     const self=fold(e.n).split(/\s+[—–-]\s+/)[0];
     const numbers=new Set();
     let ambiguous=false;
@@ -71,7 +76,7 @@ export function ageInfo(e){
         if(/^[,.]\d/.test(suffix)){if(labeled)ambiguous=true;return;}
         numbers.add(Number(m[1]));
     };
-    for(const k of ['Возраст','Описание и возраст','Описание и семья']){
+    for(const k of ageFields){
         const v=String(a[k]??'').trim().replace(/[*\x60]/g,'');
         if(!v)continue;
         if(k==='Возраст'&&!/^возраст/i.test(v))read(v,true);
@@ -86,9 +91,9 @@ export function ageInfo(e){
         if(first&&(self&&fold(first[1])===self||/^(?:мужчина|женщина|девушка|юноша|парень)$/i.test(first[1].trim())))read(first[2],false);
     }
     const age=numbers.size===1?[...numbers][0]:null;
-    const reason=numbers.size>1?'conflict':age!==null&&age<18?'minor':ambiguous?'ambiguous':age!==null?'known':manual?'confirmed':'unknown';
+    const reason=numbers.size>1?'conflict':age!==null&&age<18?'minor':ambiguous||unavailable&&age===null?'ambiguous':age!==null?'known':manual?'confirmed':'unknown';
     const info=Object.freeze({age,reason,adult:reason==='known'||reason==='confirmed'});
-    ageCache.set(e,{name:e.n,manual,ageText:a.Возраст,desc:a['Описание и возраст'],family:a['Описание и семья'],info});
+    ageCache.set(e,{name:e.n,manual,unavailable,ageText:a.Возраст,desc:a['Описание и возраст'],family:a['Описание и семья'],info});
     return info;
 }
 export const ageOf=e=>ageInfo(e).age;
@@ -406,7 +411,11 @@ export function activeModifiers(e,now){
     for(const [k,name] of [['arousal','Возбуждение'],['shame','Стыд']]){
         const mod=items.reduce((sum,r)=>sum+(Number(r[k])||0),0);
         if(!mod)continue;
-        const m=new RegExp(name+'\\s*[:—-]?\\s*(\\d{1,2})\\s*\\/\\s*(7|10)(?!\\d)','i').exec(e.a?.['Состояние и место']||'');
+        const dedicated=fields(e,name).length>0||hiddenField(e,name);
+        const scalar=fieldText(e,name,true);
+        const retained=fieldText(e,'Состояние и место',true);
+        const m=dedicated?/^\s*(\d{1,2})\s*\/\s*(7|10)\s*$/.exec(String(scalar||''))
+            :new RegExp(name+'\\s*[:—-]?\\s*\\(?\\s*(\\d{1,2})\\s*\\/\\s*(7|10)(?!\\d)','i').exec(String(retained||''));
         const text=m&&+m[1]<=+m[2]?m[1]+' → '+Math.max(0,Math.min(+m[2],+m[1]+mod))+'/'+m[2]+' ':'';
         out.push(name+' '+text+'('+(mod>0?'+':'')+mod+')');
     }

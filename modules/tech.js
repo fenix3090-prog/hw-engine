@@ -30,9 +30,16 @@ function contentOf(value,depth=0) {
         const err=value.error===true?value.message:value.error;
         throw explain({status:value.status||err?.status||err?.code,message:err?.message||err||value.message});
     }
-    const choice=value.choices?.[0];
-    if(['length','max_tokens'].includes(value.finish_reason||value.stop_reason||choice?.finish_reason))
+    const choice=value.choices?.[0], candidate=value.candidates?.[0];
+    // Проверяем только выбранный вариант, до извлечения текста или аргументов.
+    // Даже синтаксически полный JSON может быть лишь первым фрагментом хода.
+    const stops=[value.finish_reason,value.finishReason,value.stop_reason,choice?.finish_reason,choice?.finishReason,
+        candidate?.finishReason,candidate?.finish_reason,value.status==='incomplete'&&value.incomplete_details?.reason]
+        .filter(x=>typeof x==='string').map(x=>x.trim().toLowerCase());
+    if(stops.some(x=>['length','max_tokens','max_output_tokens'].includes(x)))
         throw failure('truncated','Ответ оборвался на лимите вывода. Увеличь лимит ответа технической модели');
+    if(value.status==='incomplete'||stops.some(x=>['content_filter','safety','recitation','blocklist','prohibited_content','spii'].includes(x)))
+        throw failure('incomplete','Провайдер не завершил ответ. Изменения не применены');
     const calls=choice?.message?.tool_calls??value.tool_calls;
     if(calls?.length>1)throw failure('json','В ответе несколько вызовов функций. Нужен один завершённый ход');
     const args=calls?.[0]?.function?.arguments??choice?.message?.function_call?.arguments??value.function_call?.arguments??
@@ -46,13 +53,14 @@ function contentOf(value,depth=0) {
         ['timers','npc_knows','fx','cells','quests','log_who','log_tags'].some(k=>value[k]&&typeof value[k]==='object')||
         typeof value.loc==='string'||typeof value.log==='object'&&value.log?.text)return JSON.stringify(value);
     for(const v of [value.content,choice?.message,choice?.text,choice?.delta?.content,value.output_text,value.text?.value,value.text,value.message?.content,
-        value.data,value.output,value.candidates?.[0]?.content?.parts,value.parts,value.result,value.response,value.patch,value.updates,value.changes,value.payload,value.json]){
+        value.data,value.output,candidate?.content?.parts,value.parts,value.results?.[0]?.text,value.result,value.response,value.patch,value.updates,value.changes,value.payload,value.json]){
         const out=contentOf(v,depth+1);
         if(out.trim())return out;
     }
     return '';
 }
-export function readTechResponse(response) {
+export function readTechResponse(response,depth=0) {
+    if(depth>8)throw failure('json','Слишком много вложенных ответов технической модели');
     const out=contentOf(response).trim();
     if(!out || !out.replace(/<think>[\s\S]*?<\/think>/gi,'').trim())
         throw failure('empty','Профиль вернул пустой ответ. Проверь лимит вывода и режим рассуждений');
@@ -60,7 +68,9 @@ export function readTechResponse(response) {
         let obj;
         try{obj=JSON.parse(out);}catch{}
         if(obj?.error)throw explain(obj.error===true?obj:obj.error);
-        if(obj?.choices||obj?.candidates)return readTechResponse(obj);
+        if(Array.isArray(obj?.choices)||Array.isArray(obj?.candidates)||obj?.status==='incomplete'||
+            (obj?.finish_reason||obj?.finishReason||obj?.stop_reason)&&('content' in obj||'output' in obj))
+            return readTechResponse(obj,depth+1);
     }
     return out;
 }
@@ -81,7 +91,9 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
     const route=id?'Технический профиль':'Основная модель';
     let timedOut=false;
     const timer=setTimeout(()=>{timedOut=true;controller.abort();},timeoutMs);
-    let extract=true, alternate=false;
+    // В обычном режиме ST извлекает текст и теряет причину остановки.
+    // Для учёта просим исходный ответ: не принимаем частичные изменения.
+    let extract=!(parse&&fallback), alternate=false;
     const check=()=>{if(signal.aborted||!valid())throw aborted();};
     try {
         if(id&&typeof service?.sendRequest!=='function')throw failure('missing','Сервис профилей SillyTavern недоступен. Проверь Connection Manager');
@@ -90,6 +102,7 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
         for(let attempt=0;attempt<2;attempt++){
             check();
             let note;
+            const requestedLimit=limit;
             try{
                 if(prepare){
                     const fitted=prepare({messages,limit,attempt,alternate});
@@ -134,6 +147,7 @@ export async function requestTech(c,{id,messages,limit,temperature,controller,pa
                     limit=Math.min(limit,2048);
                 }else if((e.kind==='json'||e.kind==='truncated')&&fallback){
                     messages=fallback();
+                    limit=requestedLimit; // для короткого повтора может поместиться полный ответ
                     alternate=true;
                     extract=false;
                     temperature=0.1;

@@ -2,6 +2,7 @@ import {lifeField} from './personal-data.js';
 import {fieldPassage,topic} from './scene-recall.js';
 import {estimateTokens,esc} from './utils.js';
 import {hashArchiveText} from './archive-v3.js';
+import {current,reference} from './runtime-field.js';
 
 const baseSystem='Ты ведёшь учёт RPG. Единственный ответ — JSON фактических изменений. Не пиши рассуждения, пустые секции, старые значения и правила. Не откатывай постоянные свойства. Время строго вперёд или стоит (стоп-кадр, 0 минут). Диалог 1–3 мин, быт до 10, явный пропуск по тексту. Создавай именные сущности со всеми известными полями шаблона, без массовки. В log только имена, факты, обещания и последствия либо "". Контролируй точные сроки, договорённости и «Активные таймеры» без дублей.';
 const common=[
@@ -9,11 +10,13 @@ const common=[
     'Сверяй Мир / Время, адреса, слои одежды, опыт и партнёров, зависимости, сроки [ВРЕМЕННО] и [ЗАКЛАДКА]. Утром обновляй раны, задания с дня 4, цикл (1–5, 11–17 риск, у зверолюдок выше фон), беременность X/10 с отцом и стадиями 1–3, 4–6, 7–9, на 10 роды, запись обоим родителям и 3 дня восстановления до исцеления.',
     'Репутация и молва только словами (Имя в народе | Отношение кругов | Свежая молва). Реакции индивидуальны, только на доступные улики и сведения.'
 ];
-export function trackerHeader(s,notes,routine,scene=''){
+export function trackerHeader(s,notes,routine,scene='',currentFormat=false){
     const original=hashArchiveText(JSON.stringify(s.tracker_system))==='18mn5yc_1ditco9';
     const stock=hashArchiveText(JSON.stringify(s.tracker_notes))==='hsy6y5_1x4qstq';
     // Не сокращаем пользовательскую редакцию.
-    const guidance=!stock?s.tracker_notes:routine?common:common.concat(notes.filter((n,i)=>
+    const base=currentFormat?common.map((n,i)=>i===1?
+        'Сверяй Мир / Время, адреса, экипировку, ношение, оставленные вещи и подтверждённые сроки. Игровые часы, дни и счётчики ведёт HW. Не переписывай их в свободном тексте; новые подтверждённые изменения передавай один раз через ledger.':n):common;
+    const guidance=!stock?s.tracker_notes:routine?base:base.concat(notes.filter((n,i)=>
         i===3 || i===1&&/сознани|внуш|заклад|приказ|мысл|установк|ментал|памят|подчин|телепат/i.test(scene) ||
         i===2&&/плот[иь]|жизн|тело|телес|био|исцел|ожив|здоров|зачати|вылеч|регенер|ранен|трансформ|бессмерт/i.test(scene) ||
         i===4&&/ошейник|табу|корон|реликви/i.test(scene)
@@ -92,7 +95,8 @@ export function cardPlan(requested,tight,scene,smart=false){
 export function protectedValue(partial,ent,field,value){
     const limited=partial?.get(ent)?.has(key(field))||partial?.get(ent)?.has('*');
     if(!limited&&!Array.isArray(value?.replace))return value;
-    const previous=String(ent.a[field]??'');
+    // Match only the active value that the tracker saw. setAttr keeps the old tail verbatim.
+    const previous=String(current(ent.a[field])??'');
     if(!previous)return Array.isArray(value?.replace)?previous:value;
     if(Array.isArray(value?.replace)){
         const [from,to]=value.replace;
@@ -101,7 +105,8 @@ export function protectedValue(partial,ent,field,value){
         if(pos<0||previous.lastIndexOf(from)!==pos)return previous;
         const before=previous.slice(0,pos);
         if(before.lastIndexOf('[')>before.lastIndexOf(']')||from.includes('[')||from.includes(']'))return previous;
-        return before+to+previous.slice(pos+from.length);
+        const proposed=before+to+previous.slice(pos+from.length);
+        return reference.test(proposed)?previous:proposed;
     }
     if(typeof value==='string'&&value.startsWith(previous))return value.includes(marker)?previous:value;
     // A clipped outfit is not enough context to replace it or append a new scene.
@@ -119,7 +124,7 @@ export function usageNumbers(row,usage){
     if(Number.isSafeInteger(output)&&output>=0)row.billedOutput=output;
     if(Number.isSafeInteger(cached)&&cached>0&&cached<=input)row.cached=cached;
 }
-const names={stop:'Отмена',transient:'Сбой сети',json:'Ошибка JSON',limit:'Контекст',rate:'Частота',quota:'Квота',temperature:'Температура',truncated:'Обрезан',empty:'Пустой ответ',auth:'Доступ',profile:'Профиль',other:'Сбой'};
+const names={stop:'Отмена',transient:'Сбой сети',json:'Ошибка JSON',limit:'Контекст',rate:'Частота',quota:'Квота',temperature:'Температура',truncated:'Обрезан',incomplete:'Не завершён',empty:'Пустой ответ',auth:'Доступ',profile:'Профиль',other:'Сбой'};
 export function usageHtml(log){
     if(!log.length)return '<p>Здесь появятся запросы к технической модели из HW Engine в этом чате после обновления.</p>';
     const total=log.reduce((n,r)=>n+(r.billedInput??r.input),0),approx=log.some(x=>x.billedInput==null);

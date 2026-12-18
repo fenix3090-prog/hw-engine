@@ -1,6 +1,6 @@
 import {frameMarkup,bindFrame} from './avatar-frame.js';
 import {esc} from './utils.js';
-import {MAX_REFS,KINDS,ROLES,roleList,composePicture,imageSrc,loadPhoto,uploadResult,defaultRole} from './studio.js';
+import {MAX_REFS,KINDS,ROLES,roleList,composePicture,imageSrc,loadPhoto,uploadResult,defaultRole,referenceRole,isScenery,imageShape} from './studio.js';
 
 const option=(v,text,chosen)=>`<option value="${esc(v)}"${chosen===v?' selected':''}>${esc(text)}</option>`;
 const list=(key,title,values,selected='')=>`<label>${title}<select class="text_pole" data-r="${key}">${option('','На выбор модели',selected)}${values.map(x=>option(x,x,selected)).join('')}</select></label>`;
@@ -9,9 +9,11 @@ export function studioMarkup(api,details,oldWarning=''){
     const {actor,outfit,profiles,profile,currentImage,mode,studio:s}=api;
     const person=s.kind==='portrait'||s.kind==='outfit',pose=person||['scene','creature'].includes(s.kind);
     const saved=!!outfit?.img,plain=!!api.generic;
-    const chosen=saved?'saved':actor?'none':plain&&currentImage?'current':'ref';
+    const landscape=isScenery(s.kind);
+    const chosen=saved?'saved':actor?'none':plain&&currentImage?'current':plain&&landscape?'pending':'ref';
     const target=actor?'Портрет образа':'Изображение';
     const action=s.kind==='outfit'?'Для комплекта заполни название и одежду. Можно нажать «Описать по фото».':
+        plain&&landscape?'Референсы служат подсказками. Нажми «Создать вариант», затем «Применить», либо явно выбери исходное фото.':
         plain?'Сохранится только выбранное изображение. Текст карточки и сцены не изменится.':'Проверь данные и выбери иллюстрацию предмета.';
     const via=s.direct&&s.route!=='st'?'nano':'st';
     return `<div class="hw-s-head"><div><small>СТУДИЯ ИЗОБРАЖЕНИЙ</small><h3>${esc(s.title||KINDS[s.kind])}</h3></div><span>${esc(KINDS[s.kind])}</span></div>
@@ -36,14 +38,16 @@ export function studioMarkup(api,details,oldWarning=''){
         ${plain?'<label>Описание для рисунка<textarea class="text_pole" rows="3" data-r="desc" placeholder="Можно оставить пустым"></textarea></label>':details}
         <details class="hw-s-config" open><summary>Композиция</summary>
         ${person?'<label class="hw-ref-check"><input type="checkbox" checked data-r="lock"> Сохранить лицо, причёску и телосложение</label>':''}
-        <div class="hw-s-pair">${list('frame','Кадр',pose?['Портрет по плечи','По пояс','В полный рост','Общий план','Крупный план']:['Общий план','Крупный план','Деталь','Панорама'],s.kind==='outfit'?'В полный рост':s.kind==='portrait'?'По пояс':'')}
-        ${list('angle','Ракурс',['Анфас','В три четверти','В профиль','Со спины','Сверху','Снизу','На уровне глаз','Вид в плане сверху'])}</div>
-        ${pose?'<label>Поза и действие<input class="text_pole" data-r="pose" maxlength="160" placeholder="Свободно стоит, чуть повернувшись"></label>':''}
+        <div class="hw-s-pair">${list('frame','Кадр',landscape?['Общий план','Средний план','Широкий план','Панорама','Деталь']:pose?['Портрет по плечи','По пояс','В полный рост','Общий план','Крупный план']:['Общий план','Крупный план','Деталь','Панорама'],s.kind==='outfit'?'В полный рост':s.kind==='portrait'?'По пояс':'')}
+        ${list('angle','Ракурс',landscape?['С уровня глаз','Сверху','Снизу','С высоты птичьего полёта','Вид в плане сверху']:['Анфас','В три четверти','В профиль','Со спины','Сверху','Снизу','На уровне глаз','Вид в плане сверху'])}</div>
+        ${s.kind==='scene'?'<label>Действие в кадре<input class="text_pole" data-r="pose" maxlength="160" placeholder="Например: фонарь качается на ветру"></label>':pose?'<label>Поза и действие<input class="text_pole" data-r="pose" maxlength="160" placeholder="Свободно стоит, чуть повернувшись"></label>':''}
         <label>${pose?'Фон и освещение':'Окружение и освещение'}<input class="text_pole" data-r="background" maxlength="200" placeholder="Каменная арка в вечернем свете"></label>
         <label>Стиль<input class="text_pole" data-r="style" maxlength="320" value="${esc(s.style||'')}"></label>
         <label>Исключить<input class="text_pole" data-r="negative" maxlength="220" value="${esc(s.negative||'')}"></label></details>
         <details class="hw-s-config"><summary>Исходное описание и итоговый запрос</summary>
-            <label>Что взять из игры<textarea data-r="subject" class="text_pole" rows="4" maxlength="1100">${esc(s.subject||'')}</textarea></label>
+            ${s.sceneContext?`<p>Сначала текстовая модель опишет выбранный ответ. Предыдущий ответ может уточнить только недостающие видимые детали.</p>
+            <label>Описание сцены от модели<textarea data-r="scene-description" class="text_pole" rows="4" maxlength="1000" placeholder="Появится при создании первого варианта"></textarea></label>`:''}
+            <label>${s.sceneContext?'Дополнительные детали сцены':'Что взять из игры'}<textarea data-r="subject" class="text_pole" rows="4" maxlength="1100">${esc(s.subject||'')}</textarea></label>
             <label>Будет отправлено генератору<textarea data-r="prompt" class="text_pole" rows="7" readonly></textarea></label>
         </details>
     </div>
@@ -54,9 +58,10 @@ export function studioMarkup(api,details,oldWarning=''){
         <div data-r="large" class="hw-s-zoom" hidden><div data-r="fullsize"></div>${btn('close-large','Вернуться','fa-xmark')}</div>
         <div class="hw-s-gallery" data-r="results"></div>
         <label>${target} при сохранении<select class="text_pole" data-r="photo">
+        ${plain&&landscape&&!currentImage?option('pending','Сначала выбери результат',chosen):''}
         ${saved?option('saved','Оставить прежний',chosen):''}
         ${currentImage?option('current',actor?'Текущий портрет персонажа':'Текущее изображение',chosen):''}
-        ${option('ref','Первое загруженное фото',chosen)}
+        ${option('ref',landscape?'Использовать первое фото без генерации':'Первое загруженное фото',chosen)}
         ${!plain?option('none',actor?'Не менять портрет при надевании':'Без изображения',chosen):''}
         <option value="render" disabled>Результат генерации</option>
         </select></label>
@@ -88,7 +93,7 @@ export function thumbMarkup(r,i,kind){
 const preview=(src,label)=>`<img src="${esc(src)}" referrerpolicy="no-referrer" alt="${esc(label)}">`;
 export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,render}){
     const s=api.studio,results=[];
-    let selected=-1,known=[],stale=false,checked=false;
+    let selected=-1,known=[],stale=false,checked=false,preparedScene='';
     const val=k=>$(k)?.value||'';
     const setText=(k,t)=>{if($(k))$(k).textContent=t;};
     const direct=()=>val('route')==='nano';
@@ -96,13 +101,16 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
     const output=()=>results[selected];
     const files=()=>!!refs.length&&(val('format')==='files'||val('format')!=='json'&&/(?:^|[/:_-])(?:edit|edits|editing)(?:[/:_-]|$)/i.test(val('model')));
     function choices(){
-        const list=known.filter(x=>x.max>0&&x.min<=MAX_REFS);
-        const label=x=>x.name+' · '+x.min+'–'+x.max+' фото';
+        const list=known.filter(x=>x.min<=MAX_REFS&&(!refs.length||x.max>0));
+        const label=x=>x.name+(x.max?' · '+x.min+'–'+x.max+' фото':' · только текст');
         const available=list.filter(x=>refs.length>=x.min&&refs.length<=x.max);
-        const rows=refs.length?[...available,...list.filter(x=>!available.includes(x))]:list;
+        const rows=[...available,...list.filter(x=>!available.includes(x))];
         return rows.map(x=>option(x.id,label(x),val('model'))).join('');
     }
-    const request=()=>composePicture({kind:s.kind,refs:direct()?refs:[],subject:val('subject'),desc:val('desc'),wish:val('wish'),
+    const sceneDescription=()=>$('scene-description')?val('scene-description'):preparedScene;
+    const request=()=>composePicture({kind:s.kind,refs:direct()?refs:[],
+        subject:s.sceneContext?[sceneDescription(),val('subject')].filter(Boolean).join('\n'):val('subject'),
+        desc:val('desc'),wish:val('wish'),
         style:val('style'),negative:val('negative'),pose:val('pose'),angle:val('angle'),frame:val('frame'),background:val('background'),lock:!!$('lock')?.checked});
     function update(){
         if($('prompt'))$('prompt').value=request();
@@ -110,17 +118,19 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
         const card=known.find(k=>k.id===val('model').trim());
         if(known.length&&$('catalog')?.querySelector?.('select')&&$('catalog').hwCount!==refs.length){
             $('catalog').hwCount=refs.length;
-            $('catalog').querySelector('select').innerHTML=option('','Выбери модель с фото')+choices();
+            $('catalog').querySelector('select').innerHTML=option('','Выбери модель')+choices();
         }
         if($('mode-row'))$('mode-row').hidden=!refs.length;
-        setText('route-info',refs.length?(files()?'Файлы · нужна модель редактирования':'JSON · нужны входные изображения у модели')+(card?' · принимает '+card.min+'–'+card.max:' · ID не проверен'):'');
+        const shape=imageShape(s.size,card),format=Object.values(shape)[0];
+        const formatHint=s.size?(format?'Формат по каталогу: '+format+'.':card?'Для '+s.size+' в каталоге нет подходящего формата; размер определит модель.':'Запрос: '+s.size+'. Фактический формат зависит от возможностей модели.'):'';
+        setText('route-info',(refs.length?(files()?'Файлы · нужна модель редактирования':'JSON · нужны входные изображения у модели')+(card?' · принимает '+card.min+'–'+card.max:' · ID не проверен. '):'')+formatHint);
         setText('counter',refs.length+' из '+MAX_REFS);
         const reason=card&&refs.length<card.min?'Добавь минимум '+card.min+' фото. ':card&&refs.length>card.max?(card.max?'Лимит этой модели — '+card.max+' фото. ':'Эта модель принимает только текст. '):'';
         setText('hint',direct()?reason+'В NanoGPT уйдут запрос и фото ('+refs.length+'). Один вариант за нажатие. Возможна оплата.':
             'Только текст через Image Generation. Сначала нажми «Описать по фото» или заполни описание вручную. Создание варианта может быть платным.');
         if($('generate'))$('generate').disabled=!!root.hwStudioBusy||direct()&&(!s.direct||!val('model').trim()||!!reason);
         if(direct()&&!s.direct)setText('hint','Для отправки референсов нужен прямой ключ NanoGPT в настройках изображений HW.');
-        if(direct()&&s.direct&&!val('model').trim())setText('hint','Нажми «Загрузить модели» и выбери модель для работы по фото.');
+        if(direct()&&s.direct&&!val('model').trim())setText('hint','Нажми «Загрузить модели» и выбери модель для этого типа изображения.');
     }
     function gallery(){
         if(!$('results'))return;
@@ -148,7 +158,7 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
             box.innerHTML=src?preview(src,'Выбранное изображение'):'<span><i class="fa-regular fa-image"></i>Здесь появится выбранный снимок или результат генерации</span>';
         }
         setText('which',entry?'Вариант '+(selected+1):pick==='ref'&&src?'Главное фото':src?'Сохранённое':'');
-        setText('storage',entry?(stale?'Настройки изменились. Выбран предыдущий вариант. ':'')+'При подтверждении сохранится выбранный результат.':
+        setText('storage',pick==='pending'?'Сначала создай вариант или явно выбери фото без генерации.':entry?(stale?'Настройки изменились. Выбран предыдущий вариант. ':'')+'При подтверждении сохранится выбранный результат.':
             pick==='ref'?'Сохранится главное фото. Остальные снимки используются как подсказки.':
             pick==='none'?'Сохранится только текст.':'Сохранится выбранное изображение.');
         gallery();update();
@@ -173,7 +183,7 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
             if(!valid()||ctl.signal.aborted)return;
             const ref=await makeReference(f);
             if(!valid()||ctl.signal.aborted)return;
-            refs.push({...ref,role});
+            refs.push({...ref,role:referenceRole(s.kind,role,refs.length)});
             if($('shelf'))$('shelf').hidden=true;
             changed();say('Фото добавлено. Проверь его роль.');
         });
@@ -216,13 +226,13 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
     listen('results','click',ev=>{const el=ev.target.closest('[data-result]');if(el&&!root.hwStudioBusy)choose(Number(el.dataset.result));});
     listen('preview','change',e=>{
         const i=e.target.dataset?.role;if(i===undefined||!refs[i])return;
-        refs[i].role=e.target.value;changed();
+        refs[i].role=referenceRole(s.kind,e.target.value,i);changed();
     });
     listen('preview','input',e=>{
         const i=e.target.dataset?.note;if(i===undefined||!refs[i])return;
         refs[i].note=e.target.value;changed();
     });
-    for(const k of ['subject','desc','wish','style','negative','pose','background','model'])listen(k,'input',changed);
+    for(const k of ['scene-description','subject','desc','wish','style','negative','pose','background','model'])listen(k,'input',changed);
     for(const k of ['route','format','angle','frame','lock'])listen(k,'change',changed);
     listen('list','click',()=>job('Получаю список моделей…',async ctl=>{
         const models=await s.models(ctl.signal);
@@ -230,12 +240,12 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
         known=models;checked=true;
         const supported=known.filter(x=>x.max>0&&x.min<=MAX_REFS);
         $('models').innerHTML=choices();
-        $('catalog').innerHTML=`<select aria-label="Модели с референсами" class="text_pole">${option('','Выбери модель с фото')}${choices()}</select>`;
+        $('catalog').innerHTML=`<select aria-label="Модели изображений" class="text_pole">${option('','Выбери модель')}${choices()}</select>`;
         $('catalog').onchange=e=>{if(e.target.value){$('model').value=e.target.value;changed();}};
-        say('Моделей с референсами в списке — '+supported.length+'. Можно ввести ID вручную.');
+        say('В каталоге '+known.length+' моделей, из них с фото: '+supported.length+'. Можно ввести ID вручную.');
     }));
-    listen('generate','click',()=>job('Генерирую один вариант…',async ctl=>{
-        const usePhotos=direct(),prompt=request(),model=val('model').trim();
+    listen('generate','click',()=>job(s.sceneContext?'Проверяю параметры сцены…':'Генерирую один вариант…',async ctl=>{
+        const usePhotos=direct(),model=val('model').trim();
         if(!usePhotos&&refs.length&&!val('desc').trim()&&!val('wish').trim())throw Error('Для текстового генератора нажми «Описать по фото» или опиши детали в пожеланиях.');
         if(usePhotos&&!s.direct)throw Error('Для NanoGPT нужен прямой ключ в настройках изображений.');
         if(usePhotos&&refs.length&&!checked&&s.checkModels){
@@ -251,7 +261,21 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
         if(spec&&refs.length>spec.max)throw Error(spec.max?'У модели лимит '+spec.max+' фото. Убери лишние.':'Модель работает только по тексту. Нажми «Загрузить модели» и выбери модель с фото.');
         if(spec&&refs.length<spec.min)throw Error('Для модели нужно минимум '+spec.min+' фото.');
         if(usePhotos&&s.checkModels&&refs.length&&known.length&&!spec&&val('format')==='auto')throw Error('Такого ID нет в каталоге. Выбери модель из списка или укажи способ передачи вручную.');
-        const url=await s.generate({direct:usePhotos,model,prompt,files:usePhotos&&files(),format:val('format'),refs:usePhotos?refs.map(r=>({url:r.url})):[],known,signal:ctl.signal});
+        if(s.sceneContext){
+            if(!preparedScene){
+                say('Текстовая модель описывает сцену…');
+                if(!s.prepareScene)throw Error('Не удалось подготовить выбранную сцену. Открой студию заново.');
+                const description=await s.prepareScene(ctl.signal);
+                if(!valid()||ctl.signal.aborted)return;
+                preparedScene=description;
+                if($('scene-description'))$('scene-description').value=description;
+            }
+            if(!sceneDescription().trim())throw Error('Восстанови описание сцены или открой студию заново.');
+        }
+        const prompt=request();
+        update();
+        if(s.sceneContext)say('Генерирую один вариант…');
+        const url=await s.generate({direct:usePhotos,model,prompt,size:s.size||'',files:usePhotos&&files(),format:val('format'),refs:usePhotos?refs.map(r=>({url:r.url})):[],known,signal:ctl.signal});
         if(!valid()||ctl.signal.aborted)return;
         if(!imageSrc(url))throw Error('Генератор не вернул изображение.');
         if(results.length===4){const removed=results.shift();crop?.clear(removed);}

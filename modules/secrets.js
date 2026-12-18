@@ -1,5 +1,5 @@
 // HW Engine v20.6 — Журнал тайн и дедукции (Secrets Ledger) с интеграцией в анти-метагейминг
-import {sceneScorer} from './memory-context.js';
+import {memoryKey,sceneScorer} from './memory-context.js';
 import { esc, firstWord } from './utils.js';
 
 export const SECRET_STATUSES = [
@@ -16,20 +16,33 @@ export function ensureSecrets(st) {
 export function secretsPromptForNarrator(st,query='',level=0) {
     const list = ensureSecrets(st);
     if (!list.length) return '';
-    const lines = ['[ЖУРНАЛ ТАЙН И ОСВЕДОМЛЁННОСТИ — СТРОГО СОБЛЮДАЙ КТО ЗНАЕТ КАЖДУЮ ТАЙНУ]'];
-    const score=sceneScorer(query);
-    const here=new Set(st.here||[]);
-    const relevant=list.map((s,i)=>({s,i,rank:score(s.title+' '+s.desc+' '+(s.clues||[]).join(' '))*3+
-        ([...(s.knowers||[]),...(s.suspects||[])].some(n=>here.has(n))?4:0)+(s.status==='hidden'?1:0)}))
-        .sort((a,b)=>b.rank-a.rank||b.i-a.i).slice(0,[14,10,5,3][level]);
-    for (const {s} of relevant) {
-        const stObj = SECRET_STATUSES.find(x => x.id === s.status) || SECRET_STATUSES[0];
-        const kn = (s.knowers || []).length ? `знают: ${s.knowers.join(', ')}` : 'знает только {{user}}';
-        const sp = (s.suspects || []).length ? `; подозревают: ${s.suspects.join(', ')}` : '';
-        const cl = level<2 && (s.clues || []).length ? ` | Улики: ${s.clues.join('; ')}` : '';
-        lines.push(`• «${s.title}» [${stObj.label}] (${kn}${sp}) — ${level>=2 ? String(s.desc||'').slice(0,160) : s.desc || ''}${cl}`);
+    const header='[ЖУРНАЛ ТАЙН: осведомлены только перечисленные персонажи; подозрение не равно знанию]';
+    const score=sceneScorer(query),here=new Set((st.here||[]).map(memoryKey));
+    const queryText=memoryKey(query),hero=st.ents?.find(e=>e.p);
+    const candidates=[];
+    for(const [i,s] of list.entries()){
+        const title=memoryKey(s.title), description=String(s.desc||'');
+        const clues=(Array.isArray(s.clues)?s.clues:[]).filter(Boolean);
+        const knowers=Array.isArray(s.knowers)?s.knowers:[],suspects=Array.isArray(s.suspects)?s.suspects:[];
+        const hasKnower=knowers.some(n=>here.has(memoryKey(n)));
+        const heroKnows=!knowers.length||(hero&&knowers.some(n=>memoryKey(n)===memoryKey(hero.n)));
+        const secretNamed=title.length>=4&&queryText.includes(title);
+        if((hasKnower&&(secretNamed||score(s.title+' '+clues.join(' '))>0))||(heroKnows&&secretNamed)){
+            const scope=knowers.length?'знают: '+knowers.join(', '):'знает только {{user}}';
+            candidates.push({i,rank:8+score(s.title+' '+clues.join(' ')),text:
+                '• «'+String(s.title||'').slice(0,90)+'» ('+scope+') — '+description.slice(0,level>=2?160:450)});
+            continue;
+        }
+        // Без знающего участника не включаем сам секрет, даже если его текст
+        // лексически совпадает со сценой. Подозревающему — лишь относящаяся улика.
+        if(suspects.some(n=>here.has(memoryKey(n)))){
+            const clue=clues.find(c=>score(c)>0);
+            if(clue)candidates.push({i,rank:score(clue),text:
+                '• Подозрение ('+suspects.filter(n=>here.has(memoryKey(n))).join(', ')+'): улика — '+String(clue).slice(0,160)});
+        }
     }
-    return lines.join('\n');
+    const selected=candidates.sort((a,b)=>b.rank-a.rank||a.i-b.i).slice(0,[14,10,5,3][level]??3);
+    return selected.length?[header,...selected.map(x=>x.text)].join('\n'):'';
 }
 
 export function renderSecretsHtml(list, filter = 'all', query = '') {

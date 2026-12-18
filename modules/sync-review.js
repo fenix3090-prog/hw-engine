@@ -1,20 +1,31 @@
 // Сверка текущего состояния не является ещё одним игровым событием.
 import {turnNames} from './turn-names.js';
 import {parseTurnResponse} from './turn-response.js';
+import {isModernSnapshot,writable} from './current-format.js';
+import {counterField,extraField} from './entity-profiles.js';
 
-export function syncReview(raw,st,userName){
+export function syncReview(raw,st,userName,{currentFormat=isModernSnapshot(st)}={}){
     // Пустой результат разрешён только при сверке. Не достраиваем оборванный JSON.
     const empty=typeof raw==='string'&&/^\{\s*\}$/.test(raw.trim()
         .replace(/^(?:<(think|thinking|reasoning)>[\s\S]*?<\/\1>\s*)+/i,'')
         .replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1').trim());
     const p=empty?{}:parseTurnResponse(raw);
     const names=turnNames(st.ents.map(e=>({name:e.n,group:e.g,hero:e.p})),userName);
-    const patch={}, set=new Map(),ignored=[];
+    const patch={}, set=new Map(),ignored=[],seen=new Set();
+    const cards=new Map(st.ents.map(e=>[e.n,e]));
     for(const [name,fields] of Object.entries(p.set||{})){
         const hit=names.find(name);
         if(!hit.name){ignored.push(hit.reason);continue;}
-        if(set.has(hit.name))throw Error('Сверка получила два варианта одной карточки. Изменения не записаны.');
-        set.set(hit.name,fields);
+        if(seen.has(hit.name))throw Error('Сверка получила два варианта одной карточки. Изменения не записаны.');
+        seen.add(hit.name);
+        const card=cards.get(hit.name);
+        const accepted=currentFormat?Object.fromEntries(Object.entries(fields).filter(([k])=>{
+            if(!writable(card,k)){ignored.push('поле отсутствует в рабочей схеме');return false;}
+            if(counterField(extraField(card,k)||k)||card.m?.[k]?.type==='number'||typeof card.a?.[k]==='number'||
+                /^(?:возраст|текущее время|holder|lockey)$/i.test(k)){ignored.push('счётчик доступен только для чтения');return false;}
+            return true;
+        })):fields;
+        if(Object.keys(accepted).length)set.set(hit.name,accepted);
     }
     if(set.size)patch.set=Object.fromEntries(set);
     if(p.cells)patch.cells=p.cells;
@@ -88,6 +99,6 @@ export function combineSync(parts,stages){
             }
         }
     }
-    const patch={...parts[0].patch,set:Object.fromEntries([...set].map(([n,m])=>[n,Object.fromEntries(m)]))};
+    const patch={...parts[0]?.patch,set:Object.fromEntries([...set].map(([n,m])=>[n,Object.fromEntries(m)]))};
     return {patch,ignored};
 }
