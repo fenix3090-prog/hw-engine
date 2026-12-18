@@ -62,7 +62,7 @@ function contentOf(value,depth=0) {
 export function readTechResponse(response,depth=0) {
     if(depth>8)throw failure('json','Слишком много вложенных ответов технической модели');
     const out=contentOf(response).trim();
-    if(!out || !out.replace(/<think>[\s\S]*?<\/think>/gi,'').trim())
+    if(!out || !out.replace(/<(?:think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/(?:think|thinking|reasoning)\s*>|$)/gi,'').trim())
         throw failure('empty','Профиль вернул пустой ответ. Проверь лимит вывода и режим рассуждений');
     if(/^\s*\{/.test(out)){
         let obj;

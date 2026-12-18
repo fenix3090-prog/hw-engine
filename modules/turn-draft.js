@@ -1,13 +1,14 @@
 import {compressJsonObj,decompressJsonObj} from './compression.js';
 export const draftPrefix='hw-engine:turn-draft:v1:';
-const maxChars=3500000;
+const maxChars=1500000;
 const json=v=>JSON.stringify(v);
 const deviceStorage=()=>{try{return globalThis.localStorage;}catch{return null;}};
 export function draftKey(c){
     const chat=String(c?.getCurrentChatId?.()??'').trim();
     // An ordinal character index may name a different card after a reload.
     const avatar=String(c?.characters?.[c?.characterId]?.avatar??'').trim();
-    return chat&&avatar&&!c.groupId?draftPrefix+JSON.stringify([avatar,chat]):'';
+    const grouped=typeof c?.groupId==='number'||(typeof c?.groupId==='string'&&c.groupId!=='');
+    return chat&&avatar&&!grouped?draftPrefix+JSON.stringify([avatar,chat]):'';
 }
 export function draftSignature(chat,index,hash){
     const m=chat?.[index];

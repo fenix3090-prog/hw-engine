@@ -10,9 +10,26 @@ const common=[
     'Сверяй Мир / Время, адреса, слои одежды, опыт и партнёров, зависимости, сроки [ВРЕМЕННО] и [ЗАКЛАДКА]. Утром обновляй раны, задания с дня 4, цикл (1–5, 11–17 риск, у зверолюдок выше фон), беременность X/10 с отцом и стадиями 1–3, 4–6, 7–9, на 10 роды, запись обоим родителям и 3 дня восстановления до исцеления.',
     'Репутация и молва только словами (Имя в народе | Отношение кругов | Свежая молва). Реакции индивидуальны, только на доступные улики и сведения.'
 ];
+function isStockTrackerSystem(s){
+    const raw=String(s?.tracker_system||'');
+    if(s?.custom_tracker_system)return false;
+    return hashArchiveText(JSON.stringify(s?.tracker_system))==='18mn5yc_1ditco9'
+        ||(/технический модуль учёта состояния текстовой RPG/i.test(raw)&&/Не выдумывай событий/i.test(raw));
+}
+function isStockTrackerNotes(s){
+    if(s?.custom_tracker_notes)return false;
+    if(hashArchiveText(JSON.stringify(s?.tracker_notes))==='hsy6y5_1x4qstq')return true;
+    const arr=Array.isArray(s?.tracker_notes)?s.tracker_notes:[];
+    return arr.length>=5&&/Уровни состояний/i.test(String(arr[0]||''))&&/Аспект Сознания/i.test(String(arr[1]||''))&&/Аспект Жизни/i.test(String(arr[2]||''));
+}
+export function isStockHeroTalents(v){
+    const raw=String(v||'');
+    return hashArchiveText(raw)==='1cyprb1_imf9hf'
+        ||(/^7\s+Аспектов\s+Владыки:/i.test(raw.trim())&&/Сознания/i.test(raw)&&/Похищения/i.test(raw)&&raw.length<1200);
+}
 export function trackerHeader(s,notes,routine,scene='',currentFormat=false){
-    const original=hashArchiveText(JSON.stringify(s.tracker_system))==='18mn5yc_1ditco9';
-    const stock=hashArchiveText(JSON.stringify(s.tracker_notes))==='hsy6y5_1x4qstq';
+    const original=isStockTrackerSystem(s);
+    const stock=isStockTrackerNotes(s);
     // Не сокращаем пользовательскую редакцию.
     const base=currentFormat?common.map((n,i)=>i===1?
         'Сверяй Мир / Время, адреса, экипировку, ношение, оставленные вещи и подтверждённые сроки. Игровые часы, дни и счётчики ведёт HW. Не переписывай их в свободном тексте; новые подтверждённые изменения передавай один раз через ledger.':n):common;
@@ -50,7 +67,7 @@ export function cardPlan(requested,tight,scene,smart=false){
             const passive=smart&&(ent.g==='Characters'||ent.p)&&!relevance(a.name,query)&&
                 !/характер|цели|план|границы|обязательств|отношени|услови|запрет|зависи|установк|внушен|эффект|состояние|здоровье/i.test(a.name)&&
                 !/\[[^\]]+[:|]/.test(v)&&(
-                a.name==='Таланты и способности'&&hashArchiveText(String(v))==='1cyprb1_imf9hf'?
+                a.name==='Таланты и способности'&&isStockHeroTalents(v)?
                     !/маги|эфир|заклин|рун[ауеы]|чар[аы]|аспект|знан|талант|сверх|похищ|краж|матери|физиолог|способнос|исцеле|плот[иь]|тело|близост|измен/i.test(query):
                 lifeField(a.name)||/интимная физиология|сексуальный опыт|ориентация и фетиши/i.test(a.name)?
                     !/близост|интим|физиолог|телес|обнаж|секс|влечен|поцел|страст|рожат|беремен|зачат|цикл|менстру/i.test(query):

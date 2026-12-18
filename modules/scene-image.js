@@ -46,12 +46,15 @@ export function sceneDescriptionRequest(text,{wish='',negative=''}={}){
         ...(wish?{visual_preferences:String(wish).slice(0,500)}:{}),...(negative?{exclude:String(negative).slice(0,500)}:{})})};
 }
 export function readSceneDescription(raw){
-    const src=String(raw??'').replace(/<think>[\s\S]*?<\/think>/gi,'').trim()
-        .replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i,'$1');
+    const src=String(raw??'').replace(/<(?:think|thinking|reasoning)\b[^>]*>[\s\S]*?(?:<\/(?:think|thinking|reasoning)\s*>|$)/gi,'').trim()
+        .replace(/^\x60\x60\x60(?:json)?\s*([\s\S]*?)\s*\x60\x60\x60$/i,'$1').trim();
     let body;
-    try{body=JSON.parse(src);}catch{}
+    try{body=JSON.parse(src);}catch{
+        const a=src.indexOf('{'),b=src.lastIndexOf('}');
+        if(a>=0&&b>a){try{body=JSON.parse(src.slice(a,b+1));}catch{}}
+    }
     const description=typeof body?.description==='string'?body.description.replace(/\s+/g,' ').trim():'';
-    if(!description||description.length>1000||body.error)
+    if(!description||description.length>1000||body?.error)
         throw Error('Модель не вернула описание сцены. Проверь текстовый профиль и повтори.');
     return description;
 }

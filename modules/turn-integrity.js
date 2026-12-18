@@ -56,10 +56,15 @@ export function inspectTurnHistory(ctx,{state,idx},matches,acknowledged=ctx.chat
     const ranges=Array.isArray(state?.hwSkippedTurns)?state.hwSkippedTurns:[];
     const skipped=i=>ranges.some(r=>Array.isArray(r)&&i>=r[0]&&i<=r[1]);
     const accepted=new Set(entries(acknowledged)),acceptedRows=new Set();
+    const advisoryFp=(i,why)=>{
+        const m=chat[i],u=priorVisible(chat,i);
+        return 'adv_'+hashArchiveText(JSON.stringify([i,why,m?.extra?.hw_turn_id||'',messageHash(m),u>=0?messageHash(chat[u]):'']));
+    };
     const report=(i,why,fp)=>{
-        if(fp&&accepted.has(fp)){acceptedRows.add(i);return;}
         const key=fp?'blocking':'advisory';
-        if(!out[key]||i<out[key].idx)out[key]={idx:i,why,...(fp?{fp}:{})};
+        const stamp=fp||advisoryFp(i,why);
+        if(stamp&&accepted.has(stamp)){if(fp)acceptedRows.add(i);return;}
+        if(!out[key]||i<out[key].idx)out[key]={idx:i,why,fp:stamp};
     };
     const byId=new Map(),byHash=new Map(),players=new Map();
     const add=(map,key,i)=>{

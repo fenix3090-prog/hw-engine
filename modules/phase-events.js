@@ -24,10 +24,12 @@ export function intakeInScene(st,fx,grim,narrative){
     const who=targetWord(fx.target);
     if(!who)return false;
     const actors=(st?.ents||[]).filter(e=>e.p||e.g==='Characters'||e.g==='Спутники и творения');
-    if(actors.filter(e=>targetWord(e.n)===who).length>1)return false;
+    const fullTarget=lower(fx.target||'').replace(/\s+/g,' ').trim();
+    const whoMatch=actors.filter(e=>targetWord(e.n)===who).length>1?fullTarget:who;
+    if(!whoMatch)return false;
     const obj=activeObject(grim?.mech?.trigger);
-    const action=new RegExp('(?:^|[^\\p{L}])'+escRe(who)+'\\s+'+adverb+verb+'\\s+'+dose+'[«„“"]?'+obj,'iu');
-    const text=lower(narrative).replace(/<(?:think|options|summary)\b[^>]*>[\s\S]*?(?:<\/(?:think|options|summary)>|$)/gi,' ')
+    const action=new RegExp('(?:^|[^\\p{L}])'+escRe(whoMatch)+'\\s+'+adverb+verb+'\\s+'+dose+'[«„“"]?'+obj,'iu');
+    const text=lower(narrative).replace(/<(?:think|thinking|reasoning|options|summary)\b[^>]*>[\s\S]*?(?:<\/(?:think|thinking|reasoning|options|summary)>|$)/gi,' ')
         .replace(/\[[^\]\n]*\]/g,' ').replace(/[*_~`]/g,'').replace(/[ \t]+/g,' ');
     for(const piece of text.split(/(?<=[.!?;…])|\n/)){
         const line=piece.trim();

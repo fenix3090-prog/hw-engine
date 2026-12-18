@@ -218,7 +218,7 @@ export async function requestPicture({key,signal,models=false,model,prompt,refs=
     if(!models){
         // The public capability lookup never sees keys, chat text or images. Failure on a
         // text-only route leaves the provider default; there is still at most one paid POST.
-        if(size&&!refs.length&&!known.length){
+        if(size&&!known.length){
             try{known=(send===fetch&&publicList?.until>Date.now())?publicList.models:await requestPicture({models:true,signal,valid},send);}catch{check();}
         }
         check();
