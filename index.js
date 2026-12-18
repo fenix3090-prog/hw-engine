@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.6 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.7 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -10855,8 +10855,8 @@ function timersText(st) {
 function staticNarratorRules() {
     const s = cfg();
     const sycoMap = {
-        strict: '3) Психология, принципы и границы NPC (жёсткий анти-подхалимаж и анти-оправдание) — персонажи НЕ поддакивают {{user}}, НЕ меняют свои убеждения под его аргументы за один диалог и НЕ оправдывают его спорные, эгоистичные или жестокие поступки («наверное, у него были причины», «в его словах есть логика», «по-своему прав», «он же глава/спаситель, значит так надо»). Даже близкие, семья, союзники и влюблённые NPC сохраняют собственную мораль: если {{user}} переступает их принципы, они открыто спорят, возмущаются, осуждают, отказывают, ставят условия, обижаются или отдаляются. Подчинение вопреки своим принципам возможно ТОЛЬКО под прямым принуждением/страхом (при сохранении внутреннего неприятия и горечи) либо при наличии в карточке прямого активного тега [ВНУШЕНИЕ]/[УСТАНОВКА]/[ПРИКАЗ] именно на это действие.',
-        medium: '3) Психология NPC (реализм и личные границы) — персонажи сохраняют свои убеждения, интересы и характер из карточек, не оправдывают спорные поступки {{user}} и спокойно отказывают или спорят, если его слова и дела противоречат их принципам.',
+        strict: '3) Психология, скепсис и границы NPC (жёсткий анти-подхалимаж, анти-оправдание и запрет «детектора лжи») — персонажи НЕ поддакивают {{user}}, НЕ верят ему на слово и НЕ обладают даром распознавать правду по голосу, глазам или тону (запрещены штампы «я слышу, что ты не врёшь», «вижу по глазам — говоришь правду», «в голосе нет фальши»). Даже когда {{user}} говорит чистую правду, NPC не знает этого наверняка и естественно сомневается, проверяет, требует доказательств или отказывается верить. Персонажи НЕ оправдывают его спорные, эгоистичные или жестокие поступки («у него были причины», «в его словах есть логика», «по-своему прав»). Даже близкие, семья и союзники открыто спорят, осуждают, отказывают, ставят условия или отдаляются, если {{user}} переступает их принципы. Подчинение вопреки принципам возможно ТОЛЬКО под прямым принуждением/страхом (с внутренним протестом) либо при наличии в карточке прямого активного тега [ВНУШЕНИЕ]/[УСТАНОВКА]/[ПРИКАЗ] именно на это действие.',
+        medium: '3) Психология NPC (реализм, скепсис и личные границы) — персонажи сохраняют свои убеждения и характер из карточек, не обладают «детектором лжи» (не обязаны верить словам {{user}} на слово и не говорят «вижу/слышу, что ты не врёшь»), не оправдывают его спорные поступки и спокойно спорят или отказывают.',
         soft: '3) Психология NPC — персонажи отыгрывают характеры, принципы и отношения из карточек, не теряя самостоятельности и не соглашаясь автоматически с любым решением {{user}}.',
     };
     const magicMap = {
@@ -10875,7 +10875,7 @@ function staticNarratorRules() {
         + '1) Активная память, непрерывность сюжета и анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали. Всё, что указано в «Недавних событиях сцены», «Памяти из Memory_Chat», «Подтверждённых знаниях» и «Личной памяти» NPC, персонажи ЕСТЕСТВЕННО ПОМНЯТ как прожитый опыт БЕЗ команды «вспомни». СТРОГИЙ ЗАПРЕТ ОТКАТА И ПОВТОРНОГО ЗНАКОМСТВА: последние сообщения чата и свежие итоги имеют высший приоритет над старыми справками и архивом; при возвращении {{user}} к знакомым NPC НИКОГДА не разыгрывай знакомство, представление или уже решённую сделку/выкуп заново — продолжай строго с актуальной точки истории.\n'
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
-        + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ (только для скрытого) — NPC НЕ догадываются о тайных силах {{user}} и не обвиняют его в скрытых событиях без прямых наблюдаемых улик (для тайных совпадений они ищут бытовое объяснение). ВАЖНО: это НЕ запрещает осуждать и оспаривать открытые поступки! Если {{user}} прямо на глазах у NPC говорит, требует, угрожает, нарушает слово или совершает неприемлемый для их морали поступок — персонажи НЕ ищут ему оправданий и реагируют честно, жёстко и в рамках своего характера.\n' : '')
+        + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ (только для тайной магии и скрытых событий) — NPC НЕ догадываются о тайных силах {{user}} и не обвиняют его в скрытых происшествиях без прямых наблюдаемых улик. ВАЖНО: это НИКАК не обязывает верить его устным заявлениям, обещаниям и оправданиям! В обычном разговоре персонажи НЕ имеют «детектора лжи», могут открыто сомневаться в правдивости слов {{user}}, проверять их, оспаривать и жёстко осуждать его открытые поступки в рамках своего характера.\n' : '')
         + (s.strictPowers ? '4) Активные силы героя, включая Аспекты, руны и установки, применяй только по явной команде игрока.\n' : '')
         + (s.mindRead && s.mindRead !== 'off'
             ? (s.mindRead === 'deep'
@@ -11002,7 +11002,7 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
             if (rawTags.length >= 4) break;
         }
         if (rawTags.length) parts.push(`активные влияния: ${rawTags.join('; ')}`);
-        else if (parts.length) parts.push('свободная воля: без магических внушений — судит и возражает строго по своим принципам');
+        else if (parts.length) parts.push('свободная воля: без внушений — судит по своим принципам, НЕ имеет детектора лжи и НЕ обязан верить словам героя на слово');
 
         if (parts.length) rows.push(`• ${e.n} — ${parts.join(' | ')}`);
     }
@@ -12779,7 +12779,7 @@ async function doUpdate(idx) {
         enrichPatchWithGrimoireTags(patch, newlyAddedGrim);
     }
     const warnings=o.auto && cfg().canonGuard ? checkCanonContradictions(previous,stripNarr(msg.mes),{readableCard,
-        getCharLocationInfo,getItemHolders,strictPowers:cfg().strictPowers,antiParanoia:cfg().antiParanoia,hasPowerTrigger,lastUserText:userText}) : [];
+        getCharLocationInfo,getItemHolders,strictPowers:cfg().strictPowers,antiParanoia:cfg().antiParanoia,ruleSycophancy:cfg().ruleSycophancy,hasPowerTrigger,lastUserText:userText}) : [];
     if(o.pace==='event' && waitsForEvent(userText)){
         const until=nextBoundary(previous,S,storyView(previous));
         if(until && parseT(until) && parseT(patch.time)>parseT(until))patch.time=until;
@@ -24523,7 +24523,7 @@ function onCharMessage(id, type) {
         const prevSt = findState(id - 1).state;
         let lastU = '';
         for (let i = id - 1; i >= 0; i--) { if (chat[i] && !chat[i].is_system) { if (chat[i].is_user) lastU = chat[i].mes || ''; break; } }
-        const warns = checkCanonContradictions(prevSt, stripNarr(m.mes || ''), { readableCard,getCharLocationInfo, getItemHolders, strictPowers: cfg().strictPowers, antiParanoia: cfg().antiParanoia, hasPowerTrigger, lastUserText: lastU });
+        const warns = checkCanonContradictions(prevSt, stripNarr(m.mes || ''), { readableCard,getCharLocationInfo, getItemHolders, strictPowers: cfg().strictPowers, antiParanoia: cfg().antiParanoia, ruleSycophancy: cfg().ruleSycophancy, hasPowerTrigger, lastUserText: lastU });
         lastCanonWarnings = { mesId: id, list: warns };
     }
     if (cfg().autoUpdate && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && type !== 'first_message' && (pendingWrite(m)||!(m.extra?.hw_state && sourceMatches(m,m.extra.hw_src)))) {
@@ -24909,7 +24909,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24929,7 +24929,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26105,6 +26105,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.6 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.7 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
