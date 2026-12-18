@@ -8,7 +8,7 @@ import {sceneMemoryQuery,sameSceneLocation,ensureEntityIds} from './entity-memor
 import {fieldValue,isModernSnapshot,replaced} from './current-format.js';
 import {retired} from './retire-fields.js';
 
-export const playDefaults = Object.freeze({agency:'slow',auto:true, compact:true, strict:false,life:true,tailBudget:'normal',smartBudget:true,packHistory:true,leanTracker:true,fastChat:true,leanContext:true,trackerBudget:"6500",economy:true,news:true,worldBudget:'90', pace:'normal', director:'low',
+export const playDefaults = Object.freeze({agency:'slow',auto:true, compact:false, strict:false,life:true,tailBudget:'normal',smartBudget:true,packHistory:true,leanTracker:true,fastChat:true,leanContext:true,trackerBudget:"6500",economy:true,news:true,worldBudget:'90', pace:'normal', director:'low',
     booksMode:'auto', booksAuto:true, books:[], excludeBooks:[], globalBooks:false, intent:'local', repeats:true, rules:true});
 export function preferences(md){
     const o={...playDefaults,...md?.hw_play};

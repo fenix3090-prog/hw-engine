@@ -12,7 +12,7 @@ import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 const SKIP_EXT_META_KEYS = new Set([
     'hw_manual_archive','hw_retired_templates','hw_story','hw_play','hw_volume','main_chat','stmembooks','stmemorybooks','memory_books','chat_id', 'integrity', 'tainted', 'timedWorldInfo',
-    'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache','hw_fresh_format',SAVE_RECEIPT,'__proto__','prototype','constructor',
+    'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache','hw_fresh_format','hw_history_ack',SAVE_RECEIPT,'__proto__','prototype','constructor',
     'hw_bgs', 'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
     'note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role',
     'world_info', 'memory', 'summary', 'vectors',
@@ -254,7 +254,7 @@ function volumeGreeting(chat){
        (msg.swipe_info||[]).some((v,i)=>i!==sid&&(v?.extra?.hw_state||v?.extra?.hw_turn_id||Object.keys(v?.extra?.hw_swipes||{}).length)))used();
     return {idx,sid};
 }
-const turnKeys=['hw_state','hw_src','hw_swipes','hw_sugs','hw_saved_draft','hw_turn_id','hw_user_src','hw_named'];
+const turnKeys=['hw_state','hw_src','hw_swipes','hw_sugs','hw_saved_draft','hw_turn_id','hw_user_src','hw_turn_proof','hw_named'];
 async function applyVolumeToChat(ctx,owner,chat,pkg,opts,{hydrateArchiveAsync,scheduleSaveChat}){
     const id=ctx.getCurrentChatId?.(),chatLength=chat.length;
     const current=()=>globalThis.SillyTavern?.getContext?.()||ctx;

@@ -12,10 +12,10 @@ const option=(v,t,yes)=>'<option value="'+esc(v)+'"'+(yes?' selected':'')+'>'+es
 const row=(t,d='')=>'<section><b>'+esc(t)+'</b><small>'+esc(d)+'</small></section>';
 const stat=(value,label)=>'<div><strong>'+esc(value)+'</strong><span>'+esc(label)+'</span></div>';
 export function playStrip(o,ready) {
-    return '<div class="hw-play-strip"><button type="button" data-act="play-hub" title="Открыть управление игрой"><i class="fa-solid fa-compass"></i> Игра · '+esc(paces[o.pace]||paces.normal)+'</button>'+
-        '<button type="button" data-act="play-story" title="История и источники">'+(ready?'История · авто':'История')+'</button>'+
-        '<button type="button" data-act="map">Карта</button>'+
-        '<button type="button" data-act="play-toggle" title="Свернуть или вернуть все инструменты">'+(o.compact?'Все функции':'Свернуть')+'</button></div>';
+    return '<div class="hw-play-strip"><button type="button" data-act="play-hub" title="Открыть управление игрой"><i class="fa-solid fa-compass" aria-hidden="true"></i> Игра · '+esc(paces[o.pace]||paces.normal)+'</button>'+
+        '<button type="button" data-act="play-story" title="История и источники"><i class="fa-solid fa-book-open" aria-hidden="true"></i> '+(ready?'История · авто':'История')+'</button>'+
+        '<button type="button" data-act="map"><i class="fa-solid fa-map-location-dot" aria-hidden="true"></i> Карта</button>'+
+        '<button type="button" data-act="play-toggle" aria-expanded="'+(!o.compact)+'" title="Свернуть или вернуть все инструменты"><i class="fa-solid '+(o.compact?'fa-table-cells-large':'fa-chevron-up')+'" aria-hidden="true"></i> '+(o.compact?'Все функции':'Свернуть')+'</button></div>';
 }
 export async function playDialog(api,tab='play') {
     const {c,cache,read,valid,refresh,save,mute,bookNames,branch,autoReady}=api;
