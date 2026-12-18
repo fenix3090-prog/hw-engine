@@ -5827,25 +5827,50 @@ dialog:has(.hw-manual) {width:min(1120px,96vw)!important;max-width:96vw!importan
 .hw-cryst-diff .hw-diff-card { overflow-wrap: anywhere; white-space: normal; }
 .hw-cryst-diff .hw-cd-ta { white-space: pre-wrap; resize: vertical; }
 
-/* «Сейчас»: scoped to the expanded HW panel; native disclosure stays keyboard-accessible. */
-#hw-left .hw-now { display: grid; gap: .35rem; min-width: 0; overflow-wrap: anywhere; line-height: 1.4; }
-#hw-left .hw-now h3 { margin: 0; color: var(--hw-gold); font: inherit; font-size: .86rem; font-weight: 700; }
-#hw-left .hw-now p, #hw-left .hw-now ul { margin: 0; }
-#hw-left .hw-now button, #hw-left .hw-now summary { box-sizing: border-box; max-width: 100%; min-width: 0; min-height: 28px; padding: 3px 6px; border: 1px solid var(--hw-line); border-radius: 6px; color: inherit; background: transparent; font: inherit; line-height: 1.35; text-align: start; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
-#hw-left .hw-now button:hover, #hw-left .hw-now summary:hover { background: rgba(255,255,255,.07); }
-#hw-left .hw-now :is(button,summary):focus-visible { outline: 2px solid var(--hw-gold); outline-offset: 1px; }
-#hw-left .hw-now-time { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .5rem; }
-#hw-left .hw-now-time strong { font-variant-numeric: tabular-nums; }
-#hw-left .hw-now-location { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .45rem; }
-#hw-left .hw-now-location > span { min-width: 0; }
-#hw-left .hw-now-k, #hw-left .hw-now-role, #hw-left .hw-now-empty { color: #bfb9af; font-size: .9em; }
-#hw-left .hw-now-weather { justify-self: start; }
-#hw-left .hw-now summary { display: list-item; font-weight: 650; }
-#hw-left .hw-now details ul { list-style: none; padding: 3px 0; display: grid; gap: 2px; max-height: min(30vh, 15rem); overflow-y: auto; }
-#hw-left .hw-now-person { display: grid; width: 100%; grid-template-columns: auto minmax(0,1fr); align-items: baseline; column-gap: .35rem; }
-#hw-left .hw-now-role { grid-column: 2; }
-#hw-left .hw-now-mark { color: var(--hw-gold); font-size: .74em; }
-#hw-left .hw-now-status { padding-top: .2rem; border-top: 1px solid var(--hw-line); }
-#hw-left .hw-now-status:is([data-phase="unsaved"],[data-phase="error"],[data-phase="partial"]) { color: #ffcd8b; }
-#hw-left .hw-now-status[data-phase="verified"] { color: #b8dfbb; }
-@media (pointer:coarse) { #hw-left .hw-now button, #hw-left .hw-now summary { min-height: 44px; } }
+/* Classic HW HUD: the clock, blue weather badge and gold location pin use the original palette.
+   Keep the v26.6 roster/receipt controls without applying generic field borders to the entire card. */
+#hw-left .hw-now { display:grid; gap:5px; min-width:0; overflow-wrap:anywhere; }
+#hw-left .hw-now p, #hw-left .hw-now ul { margin:0; }
+#hw-left .hw-now-clock { display:flex; flex-wrap:wrap; align-items:center; gap:2px 6px; min-width:0; }
+#hw-left .hw-now-time { box-sizing:border-box; max-width:100%; min-width:0; padding:2px 0; margin:0;
+    border:0; background:transparent; color:inherit; font:inherit; text-align:start; white-space:normal; overflow-wrap:anywhere; cursor:pointer; }
+#hw-left .hw-now-time:hover { color:#eee5d2; }
+#hw-left .hw-now-time b { font-variant-numeric:tabular-nums; white-space:nowrap; }
+#hw-left .hw-now-clock .hw-w-chip { margin:0; min-width:0; max-width:100%; white-space:normal; overflow-wrap:anywhere; font-family:inherit; }
+#hw-left .hw-w-chip i { color:inherit; }
+#hw-left .hw-now .hw-hud-loc { margin:0; flex-wrap:wrap; overflow:visible; white-space:normal; }
+#hw-left .hw-now .hw-hud-loc > span { flex:1 1 5em; overflow:visible; white-space:normal; }
+#hw-left .hw-now .hw-hud-loc > i { flex:none; margin:0; }
+#hw-left .hw-now .hw-loc-mkbtn { max-width:100%; }
+#hw-left .hw-now details { border:1px solid rgba(90,160,255,.55); background:var(--hw-panel); border-radius:10px; min-width:0; }
+#hw-left .hw-now summary { display:flex; align-items:center; flex-wrap:wrap; gap:3px 6px; padding:5px 8px; border-radius:9px; color:#8dbbfa;
+    cursor:pointer; list-style:none; user-select:none; }
+#hw-left .hw-now summary::-webkit-details-marker { display:none; }
+#hw-left .hw-now summary:hover, #hw-left .hw-now-person:hover { background:rgba(90,160,255,.1); }
+#hw-left .hw-now summary b { font-size:10px; letter-spacing:.08em; text-transform:uppercase; }
+#hw-left .hw-now-preview { flex:1 1 3em; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    color:#e9e6df; font-size:12px; }
+#hw-left .hw-now summary .fa-chevron-down { margin-inline-start:auto; font-size:10px; }
+#hw-left .hw-now details[open] summary .fa-chevron-down { transform:rotate(180deg); }
+#hw-left .hw-now details[open] .hw-now-preview { visibility:hidden; }
+#hw-left .hw-now details ul { list-style:none; padding:3px; border-top:1px solid var(--hw-line);
+    max-height:min(30vh,15rem); overflow-y:auto; overscroll-behavior:contain; }
+#hw-left .hw-now-person { display:grid; grid-template-columns:16px minmax(0,1fr); align-items:center; gap:0 6px; width:100%;
+    box-sizing:border-box; min-height:30px; border:0; background:transparent; border-radius:5px; padding:3px 5px;
+    color:inherit; font:inherit; text-align:start; white-space:normal; overflow-wrap:anywhere; cursor:pointer; }
+#hw-left .hw-now-person i { grid-row:1 / span 2; color:#8dbbfa; text-align:center; }
+#hw-left .hw-now-person i.fa-crown { color:var(--hw-gold); }
+#hw-left .hw-now-person small, #hw-left .hw-now-empty, #hw-left .hw-now-k { color:#bfb9af; font-size:11px; }
+#hw-left .hw-now-person small { grid-column:2; }
+#hw-left .hw-now-status { font-size:11.5px; color:#c1b9a9; }
+#hw-left .hw-now-status i { margin-inline-end:2px; }
+#hw-left .hw-now-status:is([data-phase="unsaved"],[data-phase="error"],[data-phase="partial"]) { color:#ffcd8b; }
+#hw-left .hw-now-status[data-phase="verified"] { color:#b8dfbb; }
+#hw-left .hw-play-strip { --hwp-mark:var(--hw-gold); --hwp-line:var(--hw-line); }
+#hw-left .hw-play-strip button { background:var(--hw-panel); color:#e9e6df; }
+#hw-left .hw-play-strip button:first-child { border-color:rgba(230,185,92,.5); background:rgba(76,59,32,.92); }
+#hw-left .hw-play-strip i { color:var(--hw-gold); }
+#hw-left :is(.hw-now,.hw-now-clock,.hw-play-strip) :is(button,summary):focus-visible { outline:2px solid var(--hw-gold); outline-offset:-2px; }
+@media (pointer:coarse) {
+    #hw-left :is(.hw-now,.hw-now-clock,.hw-play-strip) :is(button,summary) { min-height:44px; }
+}

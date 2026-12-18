@@ -62,7 +62,7 @@ import { questMemoryText, QUEST_STATUSES, questStatusOf, extractQuestChecklist, 
 import { buildMatrixRows, renderMatrixHtml } from './modules/matrix.js';
 import { WEATHER_TYPES, ensureWeather, weatherObjOf, weatherPromptForNarrator, weatherImgHint, advanceWeatherIfNewDay, applySimulationPatch, ensureEconomy, economySummaryLine, economyPromptForNarrator, ensureFactions, factionsPromptForNarrator, timeSlotOf, ensureSchedules, schedulesPromptForNarrator, rollFateCheck, runStateDoctor, applyDoctorFixes, exportStoryBook } from './modules/simulation.js';
 import { compressB64ToWebp } from './modules/media.js';
-import {findTurnConflict,previousUserHash} from './modules/turn-integrity.js';
+import {findTurnConflict,inspectTurnHistory,previousUserHash,markTurnProof,HISTORY_ACK,addHistoryAcknowledgement} from './modules/turn-integrity.js';
 import { getSavesList, createSaveEntry, extractSaveState, checkpointProblem, compareSaveStates, renderSavesHtml } from './modules/saves.js';
 import { compressJsonObj, decompressJsonObj } from './modules/compression.js';
 import { DEFAULT_HUD_TABS, ensureHudTabs, getActiveHudTab, moveArrayItem, renderHudTabBar } from './modules/hud-presets.js';
@@ -1348,6 +1348,8 @@ async function renameInChat(map,title){
         }
         return old;
     };
+    const remapProof=(p,idx,text)=>p?.v===1?{...p,u:remapPlayer(idx,p.u),
+        r:typeof text==='string'&&messageHash({mes:text})===p.r?messageHash({mes:newText(text)}):p.r}:p;
     const rehash=arr=>{for(const e of arr||[]){
         if(e.sourceHash)e.sourceHash=remap(e.chatIdx,e.sourceHash);
         if(e.userHash)e.userHash=remap(e.userIdx,e.userHash);
@@ -1369,6 +1371,7 @@ async function renameInChat(map,title){
         if(extra.hw_state)extra.hw_state=fixState(extra.hw_state);
         if(extra.hw_src&&sourceMatches({mes:sourceText},extra.hw_src))extra.hw_src=hashOf({mes:newText(sourceText)});
         if(extra.hw_user_src)extra.hw_user_src=remapPlayer(index,extra.hw_user_src);
+        if(extra.hw_turn_proof)extra.hw_turn_proof=remapProof(extra.hw_turn_proof,index,sourceText);
         if(extra.hw_sugs&&r.length)extra.hw_sugs=fix(extra.hw_sugs);
         if(withVariants&&extra.hw_swipes&&typeof extra.hw_swipes==='object'){
             const variants={};
@@ -1384,6 +1387,7 @@ async function renameInChat(map,title){
                     if(gzip)row.gzState=gzip;else {delete row.gzState;row.state=state;}
                 }else if(row.state)row.state=fixState(row.state);
                 if(row.user)row.user=remapPlayer(index,row.user);
+                if(row.proof)row.proof=remapProof(row.proof,index,vText);
                 if(row.archive){row.archive=fix(row.archive);rehash([row.archive]);}
                 if(row.sugs&&r.length)row.sugs=fix(row.sugs);
                 variants[key]=row;
@@ -7922,14 +7926,55 @@ function findState(upTo) {
     }
     return res;
 }
-function integrityMessage(c=C(),f=null,force=false){
+const pendingHistoryAcks=new WeakMap();
+function historyAcknowledgements(md){
+    return pendingHistoryAcks.has(md)?pendingHistoryAcks.get(md):md?.[HISTORY_ACK]??null;
+}
+function historyIntegrity(c=C(),f=null,force=false){
     f??=findState();
-    const cache=turnConflictCache;
-    if(!force&&cache&&cache.chat===c.chat&&cache.md===c.chatMetadata&&cache.len===c.chat.length&&cache.st===f.state&&cache.idx===f.idx)return cache.message;
-    const fault=findTurnConflict(c,f,sourceMatches);
-    const message=fault?'История не совпадает с карточками: '+fault.why+' (сообщение № '+(fault.idx+1)+'). Чтобы продолжить, верни исходную реплику или загрузи точку сохранения до спорного хода.':'';
-    turnConflictCache={chat:c.chat,md:c.chatMetadata,len:c.chat.length,st:f.state,idx:f.idx,message};
-    return message;
+    const cache=turnConflictCache,ack=historyAcknowledgements(c.chatMetadata);
+    if(!force&&cache&&cache.chat===c.chat&&cache.md===c.chatMetadata&&cache.len===c.chat.length&&cache.st===f.state&&cache.idx===f.idx&&cache.ack===ack)return cache.view;
+    const view=inspectTurnHistory(c,f,sourceMatches,ack);
+    turnConflictCache={chat:c.chat,md:c.chatMetadata,len:c.chat.length,st:f.state,idx:f.idx,ack,view};
+    return view;
+}
+function integrityText(fault){
+    return fault?'История не совпадает с карточками: '+fault.why+' (сообщение № '+(fault.idx+1)+'). Можно оставить текущие карточки или вернуться к точке до этой сцены.':'';
+}
+function integrityMessage(c=C(),f=null,force=false){return integrityText(historyIntegrity(c,f,force).blocking);}
+function historyAdvisory(c=C()){
+    const n=historyIntegrity(c).advisory?.idx;
+    return n==null?'':'Не удалось сверить старую запись истории (сообщение № '+(n+1)+'). Можно играть дальше; карточки не изменены.';
+}
+async function acknowledgeHistoryFault(){
+    const c=C(),md=c.chatMetadata,id=c.getCurrentChatId?.();
+    if(generating||updating||pendingHistoryAcks.has(md))return;
+    const fault=historyIntegrity(c,null,true).blocking;
+    if(!fault)return;
+    const note=integrityText(fault);
+    const ok=await c.callGenericPopup('Оставить текущие карточки и продолжить с изменённой историей?'
+        +'<br><small>Сообщения и карточки останутся как есть. Изменённый ход не будет пересчитан. Подтверждение относится только к этому расхождению.</small>',
+        c.POPUP_TYPE.CONFIRM,'',{okButton:'Продолжить с этими карточками',cancelButton:'Отмена'});
+    if(ok!==true&&ok!==1)return;
+    const owned=()=>sameChat(c)&&C().getCurrentChatId?.()===id;
+    const unchanged=()=>owned()&&!generating&&!updating&&historyIntegrity(c,null,true).blocking?.fp===fault.fp;
+    if(!unchanged()||pendingHistoryAcks.has(md))return toast('warning','Чат или спорный ход изменился. Проверь предупреждение заново.');
+    const had=Object.hasOwn(md,HISTORY_ACK),prev=md[HISTORY_ACK],next=addHistoryAcknowledgement(prev,fault.fp);
+    pendingHistoryAcks.set(md,prev??null);
+    md[HISTORY_ACK]=next;
+    let saved=false;
+    try{saved=await scheduleSaveMetadata(()=>owned()&&md[HISTORY_ACK]===next?C():null,true);}
+    catch(e){console.warn('[HW] Подтверждение истории',e);}
+    finally{pendingHistoryAcks.delete(md);}
+    if(!saved||!owned()||md[HISTORY_ACK]!==next){
+        if(md[HISTORY_ACK]===next){if(had)md[HISTORY_ACK]=prev;else delete md[HISTORY_ACK];}
+        if(owned()){invalidateStateCache();refreshSoon();toast('warning','SillyTavern не подтвердил запись. Карточки не изменены. '+lastWriteHint(c));}
+        return;
+    }
+    if(lastError===note||lastError==='Ошибка учёта: '+note)lastError='';
+    invalidateStateCache();
+    refreshSoon();
+    toast('success','Можно продолжать с текущими карточками. Сообщения и карточки оставлены без изменений.');
 }
 function stampUserSource(extra,chat,idx,expected=''){
     const hash=previousUserHash(chat,idx,expected);
@@ -7950,6 +7995,7 @@ async function saveSwipeSnapshot(msg, st, srcHash, sugs) {
         ? { gzState: gz, src: srcHash || hashOf(msg), sugs: Array.isArray(sugs) && sugs.length ? clone(sugs) : null }
         : { state: cleanSt, src: srcHash || hashOf(msg), sugs: Array.isArray(sugs) && sugs.length ? clone(sugs) : null };
     if(msg.extra.hw_user_src)msg.extra.hw_swipes[String(sid)].user=msg.extra.hw_user_src;
+    if(msg.extra.hw_turn_proof)msg.extra.hw_swipes[String(sid)].proof=clone(msg.extra.hw_turn_proof);
     if (record && !st.log?.some(x=>x.chatIdx===idx && x.sourceHash===src)) msg.extra.hw_swipes[String(sid)].archive=clone(record);
 }
 async function onMessageSwiped(mesId) {
@@ -7978,6 +8024,8 @@ async function onMessageSwiped(mesId) {
         msg.extra.hw_state = restoredState;
         msg.extra.hw_src = hashOf(msg);
         if(saved?.user)msg.extra.hw_user_src=saved.user;else if(saved)delete msg.extra.hw_user_src;
+        if(saved?.proof&&String(saved.proof.s)===sid)msg.extra.hw_turn_proof=clone(saved.proof);
+        else if(saved)delete msg.extra.hw_turn_proof;
         if (saved?.sugs) msg.extra.hw_sugs = clone(saved.sugs);
         else if (saved) delete msg.extra.hw_sugs;
         invalidateStateCache();
@@ -7995,6 +8043,7 @@ async function onMessageSwiped(mesId) {
         delete msg.extra.hw_state;
         delete msg.extra.hw_src;
         delete msg.extra.hw_user_src;
+        delete msg.extra.hw_turn_proof;
         delete msg.extra.hw_sugs;
         invalidateStateCache();
         _promptStatsCache.st = null;
@@ -8061,6 +8110,7 @@ async function recoverTurnDraft(){
         volatileDrafts.set(msg,row.id);
         extra.hw_saved_draft=row.id;
         if(data.turnId)extra.hw_turn_id=data.turnId;
+        markTurnProof(c.chat,idx,row.sig.user,newHwId,row.sig.userHash);
         if(data.sugs?.length)extra.hw_sugs=data.sugs;else delete extra.hw_sugs;
         invalidateStateCache();
         _promptStatsCache.st=null;
@@ -12762,6 +12812,7 @@ async function doUpdate(idx) {
     msg.extra.hw_state = st;
     msg.extra.hw_src = hashOf(msg);
     stampUserSource(msg.extra,c.chat,idx,sourceUser);
+    markTurnProof(c.chat,idx,userIdx,newHwId,sourceUser);
     volatileDrafts.set(msg,draftId);
     msg.extra.hw_saved_draft=draftId;
     const chgSugs = collectChangedSugs(st);
@@ -13730,12 +13781,13 @@ function renderLeft(st) {
     const recover=availableTurnDraft(C())&&!retrySave;
     const errHtml = recover ? '<span>Есть черновик на этом устройстве.</span> <button type="button" class="hw-retry-btn" data-act="recover-turn-draft">Восстановить без ИИ</button>' : retrySave ? `${esc(lastError)} <button type="button" class="hw-retry-btn" data-act="retry-save">Сохранить без ИИ</button> <button type="button" class="hw-retry-btn" data-act="backup-jsonl">Копия JSONL</button>` : lastError ? `${esc(lastError)} <button type='button' class='hw-retry-btn' data-act='retry-update' title='Повторить учёт карточек'><i class='fa-solid fa-rotate-right'></i> Повторить</button>${details}` : partialReport;
     const historyError=integrityMessage(C());
-    const recovery=historyError?`${esc(historyError)} <button type="button" class="hw-retry-btn" data-act="saves">Точки сохранения</button> <button type="button" class="hw-retry-btn" data-act="backup-jsonl">Копия JSONL</button>`:'';
-    const status = `<div class='hw-status${busy ? ' active' : ''}${(lastError||historyError) && !busy ? ' err' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}${stopBtn}` : recovery||errHtml}</div>`;
+    const advisory=historyAdvisory(C());
+    const recovery=historyError?`${esc(historyError)} <button type="button" class="hw-retry-btn" data-act="history-accept">Продолжить с этими карточками</button> <button type="button" class="hw-retry-btn" data-act="saves">Точки сохранения</button> <button type="button" class="hw-retry-btn" data-act="backup-jsonl">Копия JSONL</button>`:'';
+    const status = `<div class='hw-status${busy ? ' active' : ''}${(lastError||historyError) && !busy ? ' err' : ''}'>${busy ? `<i class='fa-solid fa-spinner fa-spin'></i> ${busy}${stopBtn}`  : recovery||errHtml||(advisory?`<small>${esc(advisory)}</small>`:'')}</div>`;
     const wObj = weatherObjOf(st);
-    const wChip = `<span class='hw-w-chip' data-act='weather' title='Погода: ${esc(wObj.label)} (клик — изменить)'><i class='fa-solid ${wObj.icon}'></i> ${esc(wObj.label)}</span>`;
-    const time = `<div class='hw-time' data-act='time' title='Клик — изменить игровое время' style='cursor:pointer'><i class='fa-regular fa-clock'></i> <b>${clock(st.time)}</b> ${esc(humanDate(st.time))} · День ${dayNo(st.time)} ${wChip}</div>`;
-    if (s.hudMin) return `<div class='hw-card hw-hud hw-hud-clean hw-mini'><div class='hw-hud-body'>${time}</div>${ctl}</div>${status}`;
+    const clockData={date:humanDate(st.time),clock:clock(st.time),day:parseT(st.time)?dayNo(st.time):null,
+        weather:wObj.label,weatherIcon:wObj.icon};
+    if (s.hudMin) return `<div class='hw-card hw-hud hw-hud-clean hw-mini'><div class='hw-hud-body'>${renderCurrentHud(clockData,true)}</div>${ctl}</div>${status}`;
     const owner=C(),lastMsg=owner.chat?.[lastNarrIdx()];
     const item=pendingWrite(lastMsg);
     const phase=generating?'prose':item?.saving?'saving':item||recover?'unsaved':updating?'accounting':
@@ -13745,8 +13797,7 @@ function renderLeft(st) {
     const actors=st.ents.filter(e=>!e.p&&['Characters','Спутники и творения'].includes(e.g));
     const here=Array.isArray(st.here)?new Set(st.here):null;
     const people=[...(hero?[hero]:[]),...(here?actors.filter(e=>here.has(e.n)):classifyChars(st,actors).now)];
-    const currentHud=renderCurrentHud({date:humanDate(st.time),clock:clock(st.time),day:parseT(st.time)?dayNo(st.time):null,place:st.loc,
-        weather:wObj.label,canCreatePlace:!!st.loc&&!hasCardForCurrentLoc(st),people,phase});
+    const currentHud=renderCurrentHud({...clockData,place:st.loc,canCreatePlace:!!st.loc&&!hasCardForCurrentLoc(st),people,phase});
 
     const btnHtmlMap = {
         'update': `<button draggable='true' data-hid='update' data-act='update' title='Пересчитать карточки по последнему ходу'><i class='fa-solid fa-rotate'></i></button>`,
@@ -13790,8 +13841,8 @@ function renderLeft(st) {
         'codex': `<button draggable='true' data-hid='codex' data-act='codex' title='Межчатовый Кодекс: перенос NPC, артефактов и локаций между чатами'><i class='fa-solid fa-book-journal-whills'></i></button>`,
         'wi-export': `<button draggable='true' data-hid='wi-export' data-act='wi-export' title='Экспорт карточек мира в книгу World Info (Lorebook SillyTavern)'><i class='fa-solid fa-file-export'></i></button>`,
         'nometa': `<button draggable='true' data-hid='nometa' data-act='nometa' title='Перегенерировать ответ без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i></button>`,
-        'scene': `<button draggable='true' data-hid='scene' data-act='scene' title='Студия · текущая сцена. Shift + клик — быстрая генерация'><i class='fa-solid fa-image'></i></button>`,
-        'bg': `<button draggable='true' data-hid='bg' data-act='bg' title='Студия · фон текущего места. Shift + клик — быстрая генерация'><i class='fa-solid fa-mountain-sun'></i></button>`,
+        'scene': `<button draggable='true' data-hid='scene' data-act='scene' title='Нарисовать текущую сцену. Shift + клик — открыть студию'><i class='fa-solid fa-image'></i></button>`,
+        'bg': `<button draggable='true' data-hid='bg' data-act='bg' title='Нарисовать фон текущего места. Shift + клик — открыть студию'><i class='fa-solid fa-mountain-sun'></i></button>`,
         'map': `<button draggable='true' data-hid='map' data-act='map' title='Схематическая карта мира, локаций и подвала (Alt+M)'><i class='fa-solid fa-map-location-dot'></i></button>`,
         'memory': `<button draggable='true' data-hid='memory' data-act='memory' title='Хроника — долгая память игры'><i class='fa-solid fa-book-open'></i></button>`,
         'music': `<button draggable='true' data-hid='music' data-act='music' title='Музыка по настроению сцены' class='${s.music ? 'on' : ''}'><i class='fa-solid fa-music'></i></button>`,
@@ -15465,7 +15516,7 @@ function decorateMsgControls(onlyEl = null) {
             if (!aBar) {
                 aBar = document.createElement('div');
                 aBar.className = 'hw-ai-acts';
-                aBar.innerHTML = `<button type='button' data-aact='studio' title='Студия · иллюстрация этого ответа'><i class='fa-solid fa-palette'></i></button><button type='button' data-aact='tts' title='Озвучить / остановить озвучку этого ответа (TTS)'><i class='fa-solid fa-volume-high'></i></button><button type='button' data-aact='nometa' title='Персонаж сказал то, чего не должен знать? Перегенерировать без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i><span>Анти-мета</span></button>`;
+                aBar.innerHTML = `<button type='button' data-aact='scene' aria-label='Нарисовать сцену' title='Нарисовать сцену этого ответа'><i class='fa-solid fa-image'></i></button><button type='button' data-aact='studio' aria-label='Открыть студию сцены' title='Студия · иллюстрация этого ответа'><i class='fa-solid fa-palette'></i></button><button type='button' data-aact='tts' title='Озвучить / остановить озвучку этого ответа (TTS)'><i class='fa-solid fa-volume-high'></i></button><button type='button' data-aact='nometa' title='Персонаж сказал то, чего не должен знать? Перегенерировать без метагейминга (Shift+клик — сразу без окна)'><i class='fa-solid fa-user-secret'></i><span>Анти-мета</span></button>`;
                 block.appendChild(aBar);
             }
             let cBadge = aBar.querySelector(`[data-aact='canon-warn']`);
@@ -18787,7 +18838,7 @@ async function savesDialog() {
         const conflict=integrityMessage(c,cur,true);
         if(conflict&&storyEnd===null)return toast('warning','Дата точки известна, но привязка к сообщениям не проверяется. Выбери точку до спорного хода.');
         if(storyEnd!==null){
-            const retained=findTurnConflict(c,{state:svState,idx:storyEnd},sourceMatches);
+            const retained=findTurnConflict(c,{state:svState,idx:storyEnd},sourceMatches,historyAcknowledgements(md));
             if(retained)return toast('warning','В самой точке уже учтена изменённая сцена. Выбери более раннюю точку или верни исходную реплику.');
         }
         const ok=await c.callGenericPopup(`Загрузить состояние мира из сохранения <b>«${esc(sv.name)}»</b> (${esc(stamp(sv.gameTime))})?<br><small>Сообщения останутся на месте. Ходы после точки больше не будут считаться текущей историей мира.</small>`,c.POPUP_TYPE.CONFIRM);
@@ -18811,6 +18862,7 @@ async function savesDialog() {
                 next={...before,hw_state:svState,hw_src:hashOf(msg),hw_swipes:{...before?.hw_swipes}};
                 delete next.hw_sugs;
                 delete next.hw_saved_draft;
+                delete next.hw_turn_proof;
                 stampUserSource(next,chat,idx);
                 msg.extra=next;
                 await saveSwipeSnapshot(msg,svState,next.hw_src,null);
@@ -24618,6 +24670,7 @@ async function onClick(ev) {
         case "voice-in": return dictate();
         case "voice-mode": return voiceDialog();
         case 'saves': savesDialog(); break;
+        case 'history-accept': return acknowledgeHistoryFault();
         case 'notes': playerNotesDialog(); break;
         case 'macros': macrosDialog(); break;
         case 'stats': campaignStatsDialog(); break;
@@ -24629,8 +24682,8 @@ async function onClick(ev) {
         case 'tok-stats': tokenStatsDialog(); break;
         case 'nometa': regenNoMeta(ev.shiftKey); break;
         case 'sync': queueUpdate(syncAllNow); break;
-        case 'scene': if(!ev.shiftKey)return showStudio({scene:-1});queueSceneImage();break;
-        case 'bg': if(!ev.shiftKey)return showStudio({background:true});queuePlaceImage();break;
+        case 'scene': return ev.shiftKey?showStudio({scene:-1}):queueSceneImage();
+        case 'bg': return ev.shiftKey?showStudio({background:true}):queuePlaceImage();
         case 'map': openMap = !openMap; if (openMap && narrow()) { openL = false; openR = false; openGrim = false; } renderMapModal(); applyLayout(); break;
         case 'memory': memoryDialog(); break;
         case 'settings': openSettings(); break;
@@ -24753,7 +24806,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.3</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24773,7 +24826,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.3</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -24961,6 +25014,7 @@ function buildDom() {
                 <button type='button' class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</button>
                 <button type='button' class='menu_button' id='hw_btn_bg'>Убрать фон</button>
               </div>
+              <p class='hw-ed-note'>Галочка промпта относится к быстрой генерации. Палитра и Shift + клик по кнопке сцены или фона открывают студию отдельно.</p>
               <h4>Базовый стиль и пресеты оформления</h4>
               <div class='flex-container' style='align-items:flex-end'>
                 <div class='flex1'><label for='hw_img_style_preset'>Готовый пресет стиля (заполнит стиль под все 6 типов)</label><select id='hw_img_style_preset' class='text_pole'></select></div>
@@ -25713,7 +25767,12 @@ function buildDom() {
             if (aBtn) {
                 ev.preventDefault();
                 ev.stopPropagation();
-                if(aBtn.dataset.aact==='studio')return showStudio({scene:Number(aBtn.closest('.hw-ai-acts').dataset.mes)});
+                if(aBtn.dataset.aact==='studio'||aBtn.dataset.aact==='scene'){
+                    const selected=aBtn.closest('.hw-ai-acts')?.dataset.mes;
+                    if(!/^\d+$/.test(selected||''))return;
+                    const idx=Number(selected);
+                    return aBtn.dataset.aact==='studio'?showStudio({scene:idx}):queueSceneImage(idx);
+                }
                 if (aBtn.dataset.aact === 'nometa') regenNoMeta(ev.shiftKey);
                 else if (aBtn.dataset.aact === 'canon-warn') canonWarningsDialog();
                 else if (aBtn.dataset.aact === 'tts') {
@@ -25934,6 +25993,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.2 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.3 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
