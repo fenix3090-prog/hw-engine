@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.5 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.6 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -10855,9 +10855,9 @@ function timersText(st) {
 function staticNarratorRules() {
     const s = cfg();
     const sycoMap = {
-        strict: '3) Психология и границы NPC (жёсткий анти-подхалимаж) — персонажи НЕ испытывают к {{user}} мгновенной симпатии, доверия, уступчивости или влечения без веских причин. Реакции строго опираются на шкалу отношений, характер, статус, стыд, осторожность и прошлые поступки {{user}}. Незнакомые держат дистанцию, настороженность или холодность; уступчивость возникает ТОЛЬКО через реальные действия, длительные манипуляции или явно действующие внушения из карточки.',
-        medium: '3) Психология NPC (умеренный реализм) — персонажи сохраняют личные границы, интересы и характер из карточек, реагируют на поступки и репутацию {{user}} естественно, без искусственного угождения.',
-        soft: '3) Психология NPC — персонажи отыгрывают характеры и отношения из карточек, оставаясь открытыми к развитию связей и драматичному отыгрышу.',
+        strict: '3) Психология, принципы и границы NPC (жёсткий анти-подхалимаж и анти-оправдание) — персонажи НЕ поддакивают {{user}}, НЕ меняют свои убеждения под его аргументы за один диалог и НЕ оправдывают его спорные, эгоистичные или жестокие поступки («наверное, у него были причины», «в его словах есть логика», «по-своему прав», «он же глава/спаситель, значит так надо»). Даже близкие, семья, союзники и влюблённые NPC сохраняют собственную мораль: если {{user}} переступает их принципы, они открыто спорят, возмущаются, осуждают, отказывают, ставят условия, обижаются или отдаляются. Подчинение вопреки своим принципам возможно ТОЛЬКО под прямым принуждением/страхом (при сохранении внутреннего неприятия и горечи) либо при наличии в карточке прямого активного тега [ВНУШЕНИЕ]/[УСТАНОВКА]/[ПРИКАЗ] именно на это действие.',
+        medium: '3) Психология NPC (реализм и личные границы) — персонажи сохраняют свои убеждения, интересы и характер из карточек, не оправдывают спорные поступки {{user}} и спокойно отказывают или спорят, если его слова и дела противоречат их принципам.',
+        soft: '3) Психология NPC — персонажи отыгрывают характеры, принципы и отношения из карточек, не теряя самостоятельности и не соглашаясь автоматически с любым решением {{user}}.',
     };
     const magicMap = {
         high: '5) МАГИЯ И АРТЕФАКТЫ МИРА — мир насыщен магией, поэтому у NPC, в лавках, тайниках, кладах и наградах естественно встречаются зачарованные вещи, рунические изделия, зелья и артефакты.',
@@ -10875,7 +10875,7 @@ function staticNarratorRules() {
         + '1) Активная память, непрерывность сюжета и анти-метагейминг — каждый NPC знает ТОЛЬКО то, что видел лично, слышал сам или что ему прямо рассказали. Всё, что указано в «Недавних событиях сцены», «Памяти из Memory_Chat», «Подтверждённых знаниях» и «Личной памяти» NPC, персонажи ЕСТЕСТВЕННО ПОМНЯТ как прожитый опыт БЕЗ команды «вспомни». СТРОГИЙ ЗАПРЕТ ОТКАТА И ПОВТОРНОГО ЗНАКОМСТВА: последние сообщения чата и свежие итоги имеют высший приоритет над старыми справками и архивом; при возвращении {{user}} к знакомым NPC НИКОГДА не разыгрывай знакомство, представление или уже решённую сделку/выкуп заново — продолжай строго с актуальной точки истории.\n'
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
-        + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ И ДОПРОСОВ — NPC НЕ обвиняют {{user}}, НЕ намекают на его вину и НЕ засыпают вопросами вроде «Это твоих рук дело?», «Ты тут ни при чём?», «Не ты ли это подстроил?», «Что ты скрываешь?», если в сцене нет прямых, наблюдаемых улик против {{user}}. Скрытые силы и действия {{user}} выглядят для остальных естественно: обычные люди и близкие ищут бытовое объяснение или совпадение, а не подозревают {{user}}.\n' : '')
+        + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ (только для скрытого) — NPC НЕ догадываются о тайных силах {{user}} и не обвиняют его в скрытых событиях без прямых наблюдаемых улик (для тайных совпадений они ищут бытовое объяснение). ВАЖНО: это НЕ запрещает осуждать и оспаривать открытые поступки! Если {{user}} прямо на глазах у NPC говорит, требует, угрожает, нарушает слово или совершает неприемлемый для их морали поступок — персонажи НЕ ищут ему оправданий и реагируют честно, жёстко и в рамках своего характера.\n' : '')
         + (s.strictPowers ? '4) Активные силы героя, включая Аспекты, руны и установки, применяй только по явной команде игрока.\n' : '')
         + (s.mindRead && s.mindRead !== 'off'
             ? (s.mindRead === 'deep'
@@ -10984,7 +10984,7 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
         const parts = [];
         const fields=modelFields(e);
         for(const {label,value} of behaviorFields(Object.fromEntries(fields.map(({name,value})=>[name,value])),currentFormat,e.a))
-            parts.push(label+': '+clampSentences(value,1,145));
+            parts.push(label+': '+clampSentences(value,label==='границы'||label==='характер'?2:1,label==='границы'||label==='характер'?240:150));
 
         const rawTags = [];
         const seenT = new Set();
@@ -10996,17 +10996,18 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
                 const key = `${tg.tag}|${tagEffectName(tg.short).toLowerCase()}`;
                 if (seenT.has(key)) continue;
                 seenT.add(key);
-                rawTags.push(`[${tg.tag}: ${clampSentences(tg.short, 1, 75)}]`);
+                rawTags.push(`[${tg.tag}: ${clampSentences(tg.short, 1, 85)}]`);
                 if (rawTags.length >= 4) break;
             }
             if (rawTags.length >= 4) break;
         }
         if (rawTags.length) parts.push(`активные влияния: ${rawTags.join('; ')}`);
+        else if (parts.length) parts.push('свободная воля: без магических внушений — судит и возражает строго по своим принципам');
 
         if (parts.length) rows.push(`• ${e.n} — ${parts.join(' | ')}`);
     }
     if (!rows.length) return '';
-    return sub('[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: удерживай границы характера, активные влияния/запреты и подтверждённые знания каждого присутствующего NPC]\n' + rows.join('\n'));
+    return sub('[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: удерживай характер, принципы, личные границы и несогласие каждого NPC. Не заставляй персонажа соглашаться с {{user}} или оправдывать его поступки вопреки этим границам, если ниже нет прямого активного тега [ВНУШЕНИЕ]/[УСТАНОВКА]/[ПРИКАЗ] именно на это действие]\n' + rows.join('\n'));
 }
 function recentLogPromptForNarrator(st, logs) {
     if (!logs.length) return '';
@@ -24908,7 +24909,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.5</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.6</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24928,7 +24929,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.5</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.6</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26104,6 +26105,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.5 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.6 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
