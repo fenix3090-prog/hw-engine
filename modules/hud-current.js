@@ -19,25 +19,34 @@ function rosterOf(people) {
         seen.add(name);
         const hero = entity.p === true, companion = entity.g === 'Спутники и творения';
         roster.push({name, role: hero ? 'Герой' : clean(entity.role) || (companion ? 'Спутник' : 'Персонаж'),
-            symbol: hero ? '◆' : (companion ? '◇' : '●')});
+            icon: hero ? 'fa-crown' : (companion ? 'fa-paw' : 'fa-user')});
     }
     return roster;
 }
 
+// Use the original v26.5 clock, location, weather and scene-chip styles.
+// Markup from game data never becomes an action or an arbitrary icon class.
+const glyph = (icon, family = 'solid') => `<i class="fa-${family} ${icon}" aria-hidden="true"></i>`;
+const statusIcons = {idle:'fa-hourglass',prose:'fa-feather',accounting:'fa-book-open',image:'fa-image',
+    saving:'fa-floppy-disk',unsaved:'fa-triangle-exclamation',partial:'fa-circle-exclamation',error:'fa-triangle-exclamation',verified:'fa-circle-check'};
+
 /** people: [{n, p?, g?, role?}]. Pass phase='verified' only for a confirmed current turn. */
-export function renderCurrentHud(input = {}) {
-    const roster = rosterOf(input.people), phase = phaseText.has(input.phase) ? input.phase : 'idle';
+export function renderCurrentHud(input = {}, minimized = false) {
     const date = clean(input.date), clock = clean(input.clock), weather = clean(input.weather), place = clean(input.place);
     const day = Number.isSafeInteger(input.day) && input.day > 0 ? `День ${input.day}` : '';
-    const dateText = [day, date].filter(Boolean).join(' · ') || 'Дата не указана';
-    const names = roster.map(({name,role,symbol}) => `<li><button type="button" class="hw-now-person" data-hw-now-key="person" data-act="goto" data-ent="${esc(name)}" aria-label="Открыть карточку: ${esc(name)} (${esc(role)})"><span class="hw-now-mark" aria-hidden="true">${symbol}</span><span class="hw-now-name">${esc(name)}</span><span class="hw-now-role">${esc(role)}</span></button></li>`).join('');
-    return `<section class="hw-now" aria-label="Сейчас"><h3>Сейчас</h3>`
-        + `<button type="button" class="hw-now-time" data-act="time" data-hw-now-key="time" title="Изменить игровое время"><strong>${esc(clock || '—')}</strong><span>${esc(dateText)}</span></button>`
-        + `<div class="hw-now-location"><span class="hw-now-k">Место</span><span>${esc(place || 'Не указано')}</span>`
-        + (place && input.canCreatePlace === true ? `<button type="button" data-act="make-cur-loc" data-hw-now-key="new-place">Создать карточку места</button>` : '') + `</div>`
-        + (weather ? `<button type="button" class="hw-now-weather" data-act="weather" data-hw-now-key="weather" title="Изменить погоду"><span class="hw-now-k">Погода</span> ${esc(weather)}</button>` : '')
-        + (names ? `<details data-hw-now-roster><summary data-hw-now-key="roster">В сцене: ${roster.length}</summary><ul>${names}</ul></details>` : `<p class="hw-now-empty">Участники сцены не указаны</p>`)
-        + `<p class="hw-now-status" data-phase="${phase}" role="status" aria-atomic="true"><span class="hw-now-k">Ход</span> ${phaseText.get(phase)}</p></section>`;
+    const dateText = [date, day].filter(Boolean).join(' · ') || 'Дата не указана';
+    const token = clean(input.weatherIcon), weatherIcon = /^fa-[a-z]+(?:-[a-z]+)*$/u.test(token) ? token : 'fa-cloud';
+    const time = `<div class="hw-time hw-now-clock"><button type="button" class="hw-now-time" data-act="time" data-hw-now-key="time" title="Изменить игровое время">${glyph('fa-clock','regular')} <b class="hw-now-hour">${esc(clock || '—')}</b> <span>${esc(dateText)}</span></button>`
+        + (weather ? `<button type="button" class="hw-w-chip" data-act="weather" data-hw-now-key="weather" title="Изменить погоду" aria-label="Погода: ${esc(weather)}">${glyph(weatherIcon)} ${esc(weather)}</button>` : '') + '</div>';
+    if (minimized) return time;
+    const roster = rosterOf(input.people), phase = phaseText.has(input.phase) ? input.phase : 'idle';
+    const names = roster.map(({name,role,icon}) => `<li><button type="button" class="hw-now-person" data-hw-now-key="person" data-act="goto" data-ent="${esc(name)}" aria-label="Открыть карточку: ${esc(name)} (${esc(role)})">${glyph(icon)}<span class="hw-now-name">${esc(name)}</span><small>${esc(role)}</small></button></li>`).join('');
+    const preview = roster.slice(0,2).map(p=>p.name).join(', ') + (roster.length > 2 ? ` +${roster.length - 2}` : '');
+    return `<section class="hw-now" aria-label="Сейчас">${time}`
+        + `<div class="hw-hud-loc"><i class="fa-solid fa-location-dot" aria-hidden="true"></i><span title="${esc(place)}">${esc(place || 'Не указано')}</span>`
+        + (place && input.canCreatePlace === true ? `<button type="button" class="hw-loc-mkbtn" data-act="make-cur-loc" data-hw-now-key="new-place" title="Создать карточку текущей локации">${glyph('fa-plus')} Карточка</button>` : '') + '</div>'
+        + (names ? `<details data-hw-now-roster><summary data-hw-now-key="roster">${glyph('fa-users')} <b class="hw-now-count">В сцене: ${roster.length}</b> <span class="hw-now-preview" aria-hidden="true">${esc(preview)}</span>${glyph('fa-chevron-down')}</summary><ul>${names}</ul></details>` : `<p class="hw-now-empty">${glyph('fa-users')} Участники сцены не указаны</p>`)
+        + `<p class="hw-now-status" data-phase="${phase}" role="status" aria-atomic="true">${glyph(statusIcons[phase])} <span class="hw-now-k">Ход</span> ${phaseText.get(phase)}</p></section>`;
 }
 
 /** Save disclosure/focus immediately before the host replaces its panel children.
