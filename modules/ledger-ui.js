@@ -57,15 +57,49 @@ export function ledgerEditor(st,e,kind,r={},grim=[],act='save',inline=false){
     return html+bar(button('ok',ok,'',act==='delete'?'hl-danger':'hl-primary')+button('back','Назад без изменений'));
 }
 const buttonInCard=(act,label)=>'<button type="button" class="hl-btn" data-act="'+act+'">'+label+'</button>';
+export function syncPregnancyField(st,e){
+    if(!e||!isPerson(e))return;
+    const activePreg=rowsFor(st,e).map(x=>x.r).find(r=>r.kind==='preg'&&status(r,st.time).active);
+    e.a??={};
+    if(activePreg){
+        const cur=status(activePreg,st.time);
+        const parts=[cur.label,activePreg.father?'отец: '+activePreg.father:'',activePreg.note||''].filter(Boolean);
+        e.a['Сведения о беременности']=parts.join(' · ');
+    }else if(Object.hasOwn(e.a,'Сведения о беременности')){
+        const delivered=rowsFor(st,e).map(x=>x.r).filter(r=>r.kind==='preg').at(-1);
+        if(delivered){
+            const cur=status(delivered,st.time);
+            e.a['Сведения о беременности']=[cur.label,delivered.father?'отец: '+delivered.father:'',delivered.note||''].filter(Boolean).join(' · ');
+        }
+    }
+}
 export function cardLedger(st,e){
     if(!developed(e))return '';
-    const n=rowsFor(st,e).filter(x=>status(x.r,st.time).active).length;
+    const activeRows=rowsFor(st,e).filter(x=>status(x.r,st.time).active);
+    const n=activeRows.length;
     const person=isPerson(e);
     const heading=person?'Развитие и личная история':'Развитие существа';
     const actions=buttonInCard('sheet-power','Силы и обучение')+
         (person?buttonInCard('sheet-life','Личные данные'):'')+
         (e.hwRetired?.length?buttonInCard('sheet-restore','Восстановить из архива'):'');
-    return '<details class="hw-fold hw-ledger-short"><summary>'+heading+(n?' · '+n:'')+'</summary>'+
+    const chips=[];
+    for(const {r} of activeRows){
+        if(r.kind==='preg'){
+            const cur=status(r,st.time);
+            const label=['Беременность: '+cur.label,r.father?'отец '+r.father:'',r.note?r.note.slice(0,80):''].filter(Boolean).join(' · ');
+            chips.push(`<button type="button" class="hw-ledger-pill preg" data-act="sheet-life" title="Открыть запись беременности в реестре">${esc(label)}</button>`);
+        }else if(r.kind==='rank'){
+            const t=rowTitle(r);
+            if(t)chips.push(`<button type="button" class="hw-ledger-pill" data-act="sheet-power" title="Открыть развитие в реестре">${esc(t)}</button>`);
+        }else if(r.kind==='milk'&&r.state){
+            chips.push(`<button type="button" class="hw-ledger-pill" data-act="sheet-life" title="Открыть личные данные в реестре">Лактация: ${esc(r.state.slice(0,48))}</button>`);
+        }else if(r.kind==='cycle'){
+            const cur=status(r,st.time);
+            if(cur.label)chips.push(`<button type="button" class="hw-ledger-pill" data-act="sheet-life" title="Открыть цикл в реестре">Цикл: ${esc(cur.label)}</button>`);
+        }
+    }
+    const strip=chips.length?`<div class="hw-ledger-live">${chips.slice(0,4).join('')}</div>`:'';
+    return strip+'<details class="hw-fold hw-ledger-short"><summary>'+heading+(n?' · '+n:'')+'</summary>'+
         bar(actions)+'<small>'+(n?'В реестре хранятся действующие записи и история изменений.':'Добавь запись через «Силы и обучение».')+'</small></details>';
 }
 function totalPairs(rows){
@@ -191,8 +225,10 @@ export async function sheetDialog(api,name,firstTab='power'){
                             values.partner=e.n;
                         }
                         saveRow(draft,owner,{...values,kind:mode.kind},id);
+                        if(mode.kind==='preg')syncPregnancyField(draft,owner);
                     }else{
                         action(draft,owner,id,act,values);
+                        if(selected?.r?.kind==='preg')syncPregnancyField(draft,owner);
                         if(values.to)touched.push(values.to);
                     }
                     return touched;

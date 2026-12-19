@@ -43,7 +43,7 @@ function okProof(e,x,st,narr,opt){
         const proof={copy:/копир/,give:/переда|дарова/,take:/изъя|похит|забра/};
         if(!proof[x.kind].test(q))return false;
     }
-    if(x.kind==='preg'&&(!/подтвер[дж]|забеременела|беременна|установлен[оа]? (?:беремен|зачат)/i.test(q)||!/беремен|зачат/i.test(q)||/(?:была|будто|провер|тест |выясн|или |ли )/.test(q)))return false;
+    if(x.kind==='preg'&&(!/подтвер[дж]|забеременел[аи]?|беременн[аоы]?|зачат[аиояе]|зародыш|двойн|плод|установлен[оа]? (?:беремен|зачат)/i.test(q)||/(?:не\s+беременн|не\s+заберемен|будто|если\s+бы|или\s+нет|может\s+быть)/i.test(q)))return false;
     if(x.kind==='milk'&&!/лактац|молоко/.test(q))return false;
     if(x.kind==='cycle'&&!/цикл/.test(q))return false;
     if(x.kind==='fertility'&&!/фертильн/.test(q))return false;
@@ -113,9 +113,17 @@ function integrate(st,e,x){
         for(const v of [data.real,data.visible])if(v!=null&&!word(x.quote).includes(word(v)))throw Error('Проверь ранг');
     }
     if(found){
-        if(!['rank','talent','relation','fertility','milk'].includes(k))return;
+        if(!['rank','talent','relation','fertility','milk','preg'].includes(k))return;
         saveRow(st,e,{...found.r,...data},found.r.id);
     }else saveRow(st,e,data);
+    if(k==='preg'){
+        const activePreg=ownRows(e).find(r=>r.kind==='preg'&&status(r,st.time).active);
+        if(activePreg){
+            const cur=status(activePreg,st.time);
+            e.a??={};
+            e.a['Сведения о беременности']=[cur.label,activePreg.father?'отец: '+activePreg.father:'',activePreg.note||''].filter(Boolean).join(' · ');
+        }
+    }
 }
 // Резервный протокол SET. Принимаем только однозначные новые записи из изменённого
 // поля с прямым подтверждением в ответе. Суммарные старые счётчики не являются прибавкой.
@@ -215,8 +223,9 @@ export function ledgerHint(st,e,scene,cap=300,read=null){
         if(perPartner(r.kind)&&!a)continue;
         const checkRank=r.kind==='rank'&&/ранг|аур[ауые]|маскиров|кристалл/i.test(scene);
         const score=checkRank?12:match?10:r.kind==='preg'?9:r.kind==='rank'?8:r.kind==='item'?6:4;
+        const showNote=!!r.note&&(match||r.kind==='preg');
         const text=summaryLine(r,st.time,false)+(r.kind==='rank'&&r.visible!=null?' (окружающим только видимый ранг)':'')+
-            (r.limits?' · '+r.limits:'')+(r.teacher?' · наставник '+r.teacher:'')+(r.note&&match?' · '+r.note:'');
+            (r.limits?' · '+r.limits:'')+(r.teacher?' · наставник '+r.teacher:'')+(showNote?' · '+r.note:'');
         lines.push([score,text]);
         if(checkRank&&r.note&&!sourceInPrompt(r))lines.push([5,'Условия ранга · '+r.note]);
     }
@@ -329,7 +338,7 @@ export function liveText(st,e,k,value){
         }
         if(kind==='item'&&!/^(?:нет|—|-)\.?$/i.test(m[2])&&!rows.some(x=>x.kind==='item'&&eq(m[2].split(';')[0],x.name)))return segment;
         const val=kind==='item'?rows.filter(x=>x.kind==='item'&&status(x,st.time).active).map(x=>x.name).join(', ')||'нет':
-            kind==='cycle'?state.label:kind==='preg'?[state.label,r.father&&'отец '+r.father].filter(Boolean).join(', '):
+            kind==='cycle'?state.label:kind==='preg'?[state.label,r.father&&'отец '+r.father,r.note].filter(Boolean).join(', '):
             kind==='milk'?state.active?r.state:'завершено':r.value+'%';
         if(personalKey&&['cycle','preg','fertility','milk'].includes(kind)&&/\d{4}-\d\d-|вчера|прежде|раньше|до этого|в прошлом/i.test(segment))return segment;
         if(personalKey&&kind==='cycle'&&r.note&&state.active)return val+' · '+r.note;
