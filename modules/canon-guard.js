@@ -1,7 +1,7 @@
 // HW Engine v21.5 — Детектор противоречий и «Проверка канона» последнего ответа рассказчика
 import { firstWord, hasName } from './utils.js';
 import {fieldValue,isModernSnapshot,replaced} from './current-format.js';
-import {truthSensorRe,crueltyTriggerRe,crueltyPassivityRe,therapySpeakRe,quickResetRe} from './agency.js';
+import {truthSensorRe,crueltyTriggerRe,crueltyPassivityRe,therapySpeakRe,quickResetRe,captiveGratitudeRe,hostileTraitRe} from './agency.js';
 
 export function checkCanonContradictions(st, msgText, { getCharLocationInfo, getItemHolders, strictPowers, antiParanoia, ruleSycophancy = 'strict', hasPowerTrigger, lastUserText,readableCard=e=>e,modern=isModernSnapshot(st) }) {
     modern ||= isModernSnapshot(st);
@@ -154,6 +154,31 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
             kind: 'quick_reset',
             title: 'Мгновенный сброс эмоций у NPC',
             detail: `Персонаж слишком резко «вытер слёзы» или переключился на спокойный тон без эмоционального отходняка («${hit.slice(0, 70)}»).`,
+        });
+    }
+
+    // 10. Проверка неуместной благодарности/смягчения у пленников и любых враждебных/холодных NPC в сцене
+    const hasCaptiveHere = inBasement || (st.hwCustody?.active || []).some(a => hereSet.has(a.name));
+    const hasHostileFreeHere = !hasCaptiveHere && (st.ents || []).some(e => {
+        if (e.p || !['Characters', 'Спутники и творения'].includes(e.g) || !hereSet.has(e.n)) return false;
+        const card = readableCard(e);
+        const traitBlob = ['Опорные черты', 'Характер и мировоззрение', 'Характер', 'Границы', 'Отношение к герою']
+            .map(k => fieldValue(card, k, { modern })).filter(Boolean).join(' ');
+        if (!hostileTraitRe.test(traitBlob)) return false;
+        const rel = String(fieldValue(card, 'Отношение к герою', { modern }) || fieldValue(card, 'Родство и отношения', { modern }) || '');
+        if (/любит|близк|дружелюб|тепло\s+относит|доверяет\s+полностью/i.test(rel) && !/не\s+(?:любит|верит|доверяет)|презир|ненавид|враждеб/i.test(rel)) return false;
+        return true;
+    });
+    if (ruleSycophancy !== 'soft' && (hasCaptiveHere || hasHostileFreeHere) && captiveGratitudeRe.test(text) && !/\[(?:ВНУШЕНИЕ|УСТАНОВКА|ПРИКАЗ)\s*:/i.test(text)) {
+        const hit = text.match(captiveGratitudeRe)?.[0] || '';
+        warnings.push(hasCaptiveHere ? {
+            kind: 'captive_gratitude',
+            title: 'Благодарность пленника за подачку',
+            detail: `Пленный персонаж поблагодарил тюремщика или смягчился за еду/воду («${hit.slice(0, 70)}»). Можно свайпнуть ответ для сохранения жёсткого характера.`,
+        } : {
+            kind: 'ooc_softening',
+            title: 'Смягчение характера NPC вопреки карточке',
+            detail: `Холодный/враждебный/гордый персонаж в сцене слишком легко поблагодарил или смягчился («${hit.slice(0, 70)}»). Можно свайпнуть ответ для сохранения характера.`,
         });
     }
 
