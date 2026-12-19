@@ -85,7 +85,8 @@ export function wholeLines(text,max,query=''){
     for(let i=0;i<lines.length;i++){
         const s=lines[i].trim();if(!s){group=null;continue;}
         const low=s.toLowerCase(),hit=words.some(w=>low.includes(w));
-        const score=(hit?6:0)+(/(?:текущий адрес|время:|локация|состояние и место|личные цели|обязательств|реестр hw|характер и мировоззрение|место героя)/i.test(s)?5:0);
+        const fxHot=/(?:активные механики|текущий этап|текущая фаза|базовое состояние|актуальная особенность|нерушимые правила|установки и внушения|полные инструкции эффектов|активные якоря поведения|активные влияния|амброз|\[(?:внушение|установка|закладка|приказ|запрет|триггер|эффект|руна|печать|чары|метка|био-свойство|проклятие)\s*:)/i.test(s);
+        const score=(hit?6:0)+(fxHot?10:0)+(/(?:текущий адрес|время:|локация|состояние и место|личные цели|обязательств|реестр hw|характер и мировоззрение|место героя)/i.test(s)?5:0);
         if(!group){group={index:i,title:s,n:cost(s)+1,score:i===0?100:score,rows:[]};groups.push(group);}
         else {group.score=Math.max(group.score,score);group.rows.push({index:i,n:cost(s)+1,score});}
     }

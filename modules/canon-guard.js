@@ -1,7 +1,7 @@
 // HW Engine v21.5 — Детектор противоречий и «Проверка канона» последнего ответа рассказчика
 import { firstWord, hasName } from './utils.js';
 import {fieldValue,isModernSnapshot,replaced} from './current-format.js';
-import {truthSensorRe,crueltyTriggerRe,crueltyPassivityRe,therapySpeakRe,quickResetRe,captiveGratitudeRe,hostileTraitRe} from './agency.js';
+import {truthSensorRe,crueltyTriggerRe,crueltyPassivityRe,therapySpeakRe,quickResetRe,captiveGratitudeRe,hostileTraitRe,activeInfluencesOf} from './agency.js';
 
 export function checkCanonContradictions(st, msgText, { getCharLocationInfo, getItemHolders, strictPowers, antiParanoia, ruleSycophancy = 'strict', hasPowerTrigger, lastUserText,readableCard=e=>e,modern=isModernSnapshot(st) }) {
     modern ||= isModernSnapshot(st);
@@ -127,8 +127,10 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
         });
     }
 
+    const presentInfluenced = (st.ents || []).some(e => !e.p && ['Characters', 'Спутники и творения'].includes(e.g) && hereSet.has(e.n) && activeInfluencesOf(st, readableCard(e), modern).length > 0);
+
     // 7. Проверка пассивного принятия жестокости / насилия
-    if (ruleSycophancy !== 'soft' && crueltyTriggerRe.test(`${lastUserText || ''} ${text}`) && crueltyPassivityRe.test(text) && !/\[(?:ВНУШЕНИЕ|УСТАНОВКА|ПРИКАЗ)\s*:/i.test(text)) {
+    if (ruleSycophancy !== 'soft' && !presentInfluenced && crueltyTriggerRe.test(`${lastUserText || ''} ${text}`) && crueltyPassivityRe.test(text) && !/\[(?:ВНУШЕНИЕ|УСТАНОВКА|ПРИКАЗ)\s*:/i.test(text)) {
         const hit = text.match(crueltyPassivityRe)?.[0] || '';
         warnings.push({
             kind: 'passive_cruelty',
@@ -169,7 +171,7 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
         if (/любит|близк|дружелюб|тепло\s+относит|доверяет\s+полностью/i.test(rel) && !/не\s+(?:любит|верит|доверяет)|презир|ненавид|враждеб/i.test(rel)) return false;
         return true;
     });
-    if (ruleSycophancy !== 'soft' && (hasCaptiveHere || hasHostileFreeHere) && captiveGratitudeRe.test(text) && !/\[(?:ВНУШЕНИЕ|УСТАНОВКА|ПРИКАЗ)\s*:/i.test(text)) {
+    if (ruleSycophancy !== 'soft' && !presentInfluenced && (hasCaptiveHere || hasHostileFreeHere) && captiveGratitudeRe.test(text) && !/\[(?:ВНУШЕНИЕ|УСТАНОВКА|ПРИКАЗ)\s*:/i.test(text)) {
         const hit = text.match(captiveGratitudeRe)?.[0] || '';
         warnings.push(hasCaptiveHere ? {
             kind: 'captive_gratitude',

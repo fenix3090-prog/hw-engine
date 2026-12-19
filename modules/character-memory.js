@@ -153,7 +153,8 @@ export function focusFacts(attrs,scene,cap=450){
         for(const [i,t] of lines.entries()){
             if(!t.trim())continue;
             const score=hits(t,words);
-            const priority=/Границы|Текущая задача|Личные цели|Отношение к герою|Обязательства|Опорные черты|Причины недоверия/.test(a.name)?4:/При себе|Манера речи|Травмы/.test(a.name)?2:0;
+            const hasEffectTag=/\[(?:внушение|установка|закладка|приказ|запрет|триггер|эффект|руна|печать|чары|метка|био-свойство|проклятие)\s*:/i.test(t);
+            const priority=hasEffectTag?10:/Границы|Текущая задача|Личные цели|Отношение к герою|Обязательства|Опорные черты|Причины недоверия/.test(a.name)?4:/При себе|Манера речи|Травмы/.test(a.name)?2:0;
             scores.push({a,t,i,score:score*7+priority+i/lines.length});
         }
     }
