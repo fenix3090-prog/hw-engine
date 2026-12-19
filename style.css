@@ -5532,6 +5532,7 @@ body.hw-on #hw-left > * {
 .hw-ledger-pill { border:1px solid rgba(230,185,92,.38); background:rgba(230,185,92,.11); color:#f3dca0; border-radius:9px; padding:4px 9px; font-size:11.5px; line-height:1.3; text-align:left; cursor:pointer; }
 .hw-ledger-pill:hover { background:rgba(230,185,92,.22); border-color:var(--hw-gold,#e6b95c); }
 .hw-ledger-pill.preg { border-color:rgba(240,140,175,.55); background:rgba(240,140,175,.14); color:#ffd5e5; font-weight:600; }
+.hw-ledger-pill.muted { border-color:rgba(255,255,255,.16); background:rgba(255,255,255,.05); color:var(--hw-dim,#a8a093); }
 .hw-fold > summary,.hw-crop > summary { cursor:pointer; padding:10px 12px; font-size:14px; color:var(--hw-gold,#eec681); overflow-wrap:anywhere; }
 .hw-fold[open] > summary { border-bottom:1px solid #ffffff1a; }
 .hw-fold > :not(summary) { margin:9px; overflow-wrap:anywhere; }

@@ -3,7 +3,7 @@ import * as Crystal from './modules/crystal.js';
 import * as Guard from './modules/context-guard.js';
 let budgetStory=null,budgetTech=null,budgetPacket=null;
 import * as EP from './modules/entity-profiles.js';
-import {developed,adult,renameLinks,calendarEvents,person as ledgerPerson,rowsFor as ledgerRowsFor,status as ledgerRowStatus,summaryLine as ledgerSummaryLine,saveRow as ledgerSaveRow,findRow as ledgerFindRow,action as ledgerAction} from './modules/person-ledger.js';
+import {developed,adult,activePregnancy,renameLinks,calendarEvents,person as ledgerPerson,rowsFor as ledgerRowsFor,status as ledgerRowStatus,summaryLine as ledgerSummaryLine,saveRow as ledgerSaveRow,findRow as ledgerFindRow,action as ledgerAction} from './modules/person-ledger.js';
 import {lifeField,lifeOverlay,lifeTopic,formerLife,lifeGuide,privateAttribute,emptyLegacy} from './modules/personal-data.js';
 import {migrationPlan as creationPlan,importRows as importCreation} from './modules/ledger-import.js';
 import {ledgerHint,trackerLedger,applyLedger,liveText} from './modules/ledger-turn.js';
@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.13 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.14 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -14083,11 +14083,21 @@ function toolFold(e,u){
     const key='tools|'+e.n;
     return `<details class="hw-fold" data-hw-fold="${esc(key)}"${openedSections.has(key)?' open':''}><summary>Управление карточкой</summary><div class='hw-ent-tools'><button type='button' data-act='entity-history'>История карточки</button>${u?'<button type="button" data-act="crop-avatar">Кадр аватара</button>':''}`;
 }
-function renderEntityAttrs(e, attrs, cm) {
+function renderEntityAttrs(e, attrs, cm, st = null) {
     const s = cfg();
     const showAll = !!s.showHidden || revealedEnts.has(e.n);
     const hiddenCount = attrs.filter(a => a.meta.hidden).length;
-    const visible = showAll ? attrs : attrs.filter(a => !a.meta.hidden);
+    const rawVisible = showAll ? attrs : attrs.filter(a => !a.meta.hidden);
+    const pregActive = !!(st && developed(e) && activePregnancy(e, st.time));
+    const visible = pregActive
+        ? rawVisible.map(a => {
+            if (/^(?:сведения о цикле|сведения о фертильности|сведения о беременности|цикл|фертильность|беременность|интимная физиология)$/i.test(String(a.name || '').trim()) && typeof a.value === 'string') {
+                const live = liveText(st, e, a.name, a.value);
+                if (live && live !== a.value) return { ...a, value: live };
+            }
+            return a;
+        })
+        : rawVisible;
     const groups = [];
     for (const a of visible) {
         const g = a.meta.group || (e.g === 'Characters' ? 'Прочее' : '');
@@ -15020,7 +15030,7 @@ function renderItemTile(e, st) {
         if (whoHtml || locPill) h += `<div class='hw-item-foot'>${whoHtml}${locPill}</div>`;
     } else {
         const attrs = attrList(e);
-        const grouped = renderEntityAttrs(e, attrs, cm);
+        const grouped = renderEntityAttrs(e, attrs, cm, st);
         const hidBtn = grouped.hiddenCount > 0
             ? `<button data-act='reveal-ent' class='hw-btn-hid${grouped.showAll ? ' on' : ''}' title='Показать или скрыть скрытые характеристики'><i class='fa-regular fa-eye${grouped.showAll ? '-slash' : ''}'></i> ${grouped.showAll ? 'Скрыть' : 'Скрыто'} (${grouped.hiddenCount})</button>`
             : '';
@@ -15191,7 +15201,7 @@ function entRow(e, st) {
     let h = `<div class='hw-ent${isOpen ? ' open' : ''}${cm ? ' chg' : ''}' data-ent='${esc(e.n)}'><div class='hw-ent-head' data-act='toggle'>${avatar(e, 'hw-av')}<div class='hw-ent-t'><div class='hw-ent-n'>${esc(e.n)}${cm ? `<i class='hw-dot' title='${cm['*'] !== undefined ? 'Новая карточка' : 'Изменено за ход'}'></i>` : ''}</div>${headBadges}<div class='hw-ent-s'>${esc(sub(briefOf(e)))}</div></div>${num ? bar(num) : ''}</div>`;
     if (isOpen) {
         const isSysCard = e.g === 'Механики' || e.g === 'Таймеры';
-        const grouped = isLoc ? { html: renderLocBody(e, attrs, cm, st), hiddenCount: 0, showAll: false } : renderEntityAttrs(e, attrs, cm);
+        const grouped = isLoc ? { html: renderLocBody(e, attrs, cm, st), hiddenCount: 0, showAll: false } : renderEntityAttrs(e, attrs, cm, st);
         const hidBtn = grouped.hiddenCount > 0
             ? `<button data-act='reveal-ent' class='hw-btn-hid${grouped.showAll ? ' on' : ''}' title='Показать или скрыть скрытые характеристики этой карточки'><i class='fa-regular fa-eye${grouped.showAll ? '-slash' : ''}'></i> ${grouped.showAll ? 'Скрыть' : 'Скрыто'} (${grouped.hiddenCount})</button>`
             : '';
@@ -15233,7 +15243,7 @@ function renderRight(st) {
     if (s.tab === 'player') {
         const u = imgOf(p), cm = st.chg?.[p.n];
         body += `<div class='hw-portrait' data-ent='${esc(p.n)}'>${u ? `<img${cropAttr(p,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : ''}<div class='hw-portrait-cap'><b>${esc(p.n)}</b><span>${esc(humanDate(st.time))} · ${clock(st.time)}</span></div></div>${renderCharPlaceBadges(st, p, false)}`;
-        const grouped = renderEntityAttrs(p, activeFields(p), cm);
+        const grouped = renderEntityAttrs(p, activeFields(p), cm, st);
         grouped.html+=referencePanel(p);
         const hidBtn = grouped.hiddenCount > 0
             ? `<button data-act='reveal-ent' class='hw-btn-hid${grouped.showAll ? ' on' : ''}' title='Показать или скрыть скрытые характеристики героя'><i class='fa-regular fa-eye${grouped.showAll ? '-slash' : ''}'></i> ${grouped.showAll ? 'Скрыть' : 'Скрыто'} (${grouped.hiddenCount})</button>`
@@ -25191,7 +25201,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.13</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.14</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25211,7 +25221,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.13</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.14</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26388,6 +26398,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.13 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.14 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
