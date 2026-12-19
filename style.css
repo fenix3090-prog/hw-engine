@@ -1,6 +1,8 @@
 /* HW Engine — визуальный стиль в духе dream.hiwaifu. Всё действует только при body.hw-on (движок активен в чате). */
 #hw-left, #hw-right, #hw-grim, #hw-options, .hw-tg, #hw-bg { display: none; }
-#hw-bg { position: fixed; inset: 0; z-index: -1; background-size: cover; background-position: center; pointer-events: none; }
+#hw-bg { position: fixed; inset: 0; z-index: 0; background-size: cover; background-position: center; pointer-events: none; }
+body.hw-on.hw-has-bg #bg1, body.hw-on.hw-has-bg #bg_custom { opacity: 0 !important; }
+body.hw-on #sheld { position: relative; z-index: 1; }
 body.hw-on { --hw-gold: #e6b95c; --hw-panel: rgba(24, 22, 22, .92); --hw-card: rgba(40, 38, 38, .85); --hw-line: rgba(255, 255, 255, .08); --hw-dim: #9b968d; }
 
 /* ---- лента истории ---- */

@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.7 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.9 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -94,7 +94,8 @@ import { checkCanonContradictions } from './modules/canon-guard.js';
 import { computeHoursBetween, buildWorldTickPrompt } from './modules/world-tick.js';
 import { evaluateRoadEncounter } from './modules/encounters.js';
 import { GAME_PRESETS, ensureUserProfiles, saveUserProfile, deleteUserProfile, applyProfileData, applyGamePreset, renderProfilesTabHtml } from './modules/profiles.js';
-import { NANOGPT_MODELS, DEFAULT_IMG_TYPES, IMG_STYLE_PRESETS, ensureImgTypes, resolveImgTypeConfig, applyImgStylePreset, renderImgTypesEditorHtml } from './modules/img-prompts.js';
+import { NANOGPT_MODELS, DEFAULT_IMG_TYPES, IMG_STYLE_PRESETS, stripNonCharTags, ensureImgTypes, resolveImgTypeConfig, applyImgStylePreset, renderImgTypesEditorHtml } from './modules/img-prompts.js';
+import { intimacyPhysicsPrompt } from './modules/intimacy-physics.js';
 import { renderAiFillBox, bindAiFillBox } from './modules/ai-fill.js';
 
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
@@ -1312,6 +1313,7 @@ function retitle(st, a, b) {
     if (st.chg && a in st.chg) { st.chg[b] = st.chg[a]; delete st.chg[a]; }
     if (Array.isArray(st.here)) st.here = st.here.map(x => (x === a ? b : x));
     if (st.seen && a in st.seen) { st.seen[b] = st.seen[a]; delete st.seen[a]; }
+    if (st.seenChat && a in st.seenChat) { st.seenChat[b] = st.seenChat[a]; delete st.seenChat[a]; }
     if (Array.isArray(st.fx)) for (const fx of st.fx) {
         if(fx?.target===a)fx.target=b;
         else if(fx?.target?.startsWith?.(a+' · '))fx.target=b+fx.target.slice(a.length);
@@ -7809,6 +7811,7 @@ function norm(st, force = false) {
     st.loc = st.loc || '';
     st.here = Array.isArray(st.here) ? st.here : null;
     st.seen = (st.seen && typeof st.seen === 'object') ? st.seen : {};
+    st.seenChat = (st.seenChat && typeof st.seenChat === 'object') ? st.seenChat : {};
     if(st.hwGrimCards!=null)st.hwGrimCards=Array.isArray(st.hwGrimCards)?st.hwGrimCards.filter(row=>row?.card?.n&&row?.card?.a&&row.sub&&row.name):[];
     if (Array.isArray(st.ents)) {
         for (const e of st.ents) {
@@ -8407,36 +8410,69 @@ function isClearlyElsewhere(e, st) {
     return false;
 }
 function classifyChars(st, chars) {
-    const core = (C().chat || []).filter(m => m && !m.is_system);
-    const total = core.length;
+    const chat = C().chat || [];
+    const lastIdx = chat.length - 1;
     const RECENT_MSGS = 20;
-    const lastMention = (name, limit) => {
-        const start = Math.max(0, total - limit);
-        for (let i = total - 1; i >= start; i--) {
-            if (hasName(stripNarr(core[i].mes || ''), name)) return i;
+    const skippedRanges = Array.isArray(st?.hwSkippedTurns) ? st.hwSkippedTurns : [];
+    const isSkipped = (i) => skippedRanges.some(r => Array.isArray(r) && i >= r[0] && i <= r[1]);
+
+    // Собираем последние RECENT_MSGS реальных сообщений чата по абсолютным индексам
+    // (включая скрытые Memory Books через is_system, чтобы /hide не сдвигал «недавних» в «давние» и наоборот).
+    const tailEntries = [];
+    let lastVisibleTxt = '';
+    for (let i = lastIdx; i >= 0 && tailEntries.length < RECENT_MSGS; i--) {
+        const m = chat[i];
+        if (!m || isSkipped(i) || m.extra?.isSmallSys) continue;
+        const txt = stripNarr(m.mes || '');
+        if (!txt) continue;
+        if (!lastVisibleTxt && !m.is_system) lastVisibleTxt = txt;
+        tailEntries.push({ idx: i, txt });
+    }
+    const cutoffIdx = tailEntries.length ? tailEntries[tailEntries.length - 1].idx : 0;
+
+    // Индексируем свежие упоминания участников в st.log по абсолютному chatIdx (текущего тома)
+    const logLastIdx = new Map();
+    for (const row of (st?.log || [])) {
+        if (!row || row.src === 'prev_vol' || !Number.isInteger(row.chatIdx) || row.chatIdx < 0 || row.chatIdx > lastIdx || isSkipped(row.chatIdx)) continue;
+        const whoList = Array.isArray(row.who) ? row.who : [];
+        for (const w of whoList) {
+            const k = String(w || '').trim().toLowerCase();
+            if (k && row.chatIdx > (logLastIdx.get(k) ?? -1)) logLastIdx.set(k, row.chatIdx);
+        }
+    }
+
+    const lastMentionIdx = (name) => {
+        for (const item of tailEntries) {
+            if (hasName(item.txt, name)) return item.idx;
         }
         return -1;
     };
-    const lastTxt = total ? stripNarr(core[total - 1].mes || '') : '';
+
     const now = [], recent = [], old = [];
-    const hereSet = Array.isArray(st.here) ? new Set(st.here) : null;
+    const hereSet = Array.isArray(st?.here) ? new Set(st.here) : null;
     for (const e of chars) {
         const isNow = hereSet
             ? hereSet.has(e.n)
-            : (!isClearlyElsewhere(e, st) && hasName(lastTxt, e.n));
+            : (!isClearlyElsewhere(e, st) && hasName(lastVisibleTxt, e.n));
         if (isNow) { now.push(e); continue; }
-        const seen = Number.isFinite(st.seen?.[e.n]) ? st.seen[e.n] : null;
-        if (seen !== null) {
-            if ((total - seen) <= RECENT_MSGS) recent.push({ e, rank: seen });
-            else old.push({ e, rank: seen });
+
+        // 1. Абсолютный индекс последнего присутствия в текущем чате (игнорируем устаревшие индексы > lastIdx от прошлого тома)
+        const rawAbs = st?.seenChat?.[e.n];
+        const seenAbs = (Number.isFinite(rawAbs) && rawAbs >= 0 && rawAbs <= lastIdx && !isSkipped(rawAbs)) ? rawAbs : -1;
+        // 2. Прямое упоминание в последних RECENT_MSGS реальных сообщениях чата
+        const mentionIdx = lastMentionIdx(e.n);
+        // 3. Последнее зафиксированное участие в st.log текущего тома
+        const logIdx = logLastIdx.get(e.n.toLowerCase()) ?? -1;
+
+        const bestIdx = Math.max(seenAbs, mentionIdx, logIdx);
+        if (bestIdx >= cutoffIdx && bestIdx >= 0) {
+            recent.push({ e, rank: bestIdx });
         } else {
-            const mIdx = lastMention(e.n, 14);
-            if (mIdx >= 0) recent.push({ e, rank: mIdx });
-            else old.push({ e, rank: -1 });
+            old.push({ e, rank: bestIdx });
         }
     }
-    recent.sort((a, b) => b.rank - a.rank);
-    old.sort((a, b) => b.rank - a.rank);
+    recent.sort((a, b) => (b.rank - a.rank) || a.e.n.localeCompare(b.e.n, 'ru'));
+    old.sort((a, b) => (b.rank - a.rank) || a.e.n.localeCompare(b.e.n, 'ru'));
     return { now, recent: recent.map(x => x.e), old: old.map(x => x.e) };
 }
 function findEnt(st, name) {
@@ -10738,7 +10774,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
                 allAttrs[i]={...a,value:'Семь аспектов Владыки — Сознание, Жизнь и Плоть, Эфир, Знания, Материя, Тень, Похищение. Заимствованных навыков нет.'};
         }
     }
-    if(isPerson(e)&&!adult(e))allAttrs=allAttrs.filter(a=>!privateAttribute(a.name));
+    // Ограничение проверки возраста 18+ отключено: личные поля доступны всем персонажам.
     let picked = allAttrs;
     let omitted = [];
     // Для многокомнатных локаций (>4 разделов) в промпте рассказчика передаём ТОЛЬКО текущую комнату (по st.loc) + «Облик и устав»,
@@ -10876,6 +10912,7 @@ function staticNarratorRules() {
         + '2) Хронология и таймеры — строго соблюдай текущее время суток и сроки активных таймеров; не приводи отсутствующих NPC в сцену раньше указанного времени их возвращения.\n'
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
         + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ (только для тайной магии и скрытых событий) — NPC НЕ догадываются о тайных силах {{user}} и не обвиняют его в скрытых происшествиях без прямых наблюдаемых улик. ВАЖНО: это НИКАК не обязывает верить его устным заявлениям, обещаниям и оправданиям! В обычном разговоре персонажи НЕ имеют «детектора лжи», могут открыто сомневаться в правдивости слов {{user}}, проверять их, оспаривать и жёстко осуждать его открытые поступки в рамках своего характера.\n' : '')
+        + '3б) ОЧЕЛОВЕЧИВАНИЕ И ЖИВОЙ ДИАЛОГ — (1) Подтекст вместо «языка психотерапии»: запрещены прямые исповеди в духе «ты нарушил мои границы», «я чувствую уязвимость», «мне нужно время осмыслить»; передавай чувства через подтекст, защитные реакции (ложь, недомолвки, сарказм, срыв на мелочи, грубость вместо признания страха), паузы, действия и мысли *«курсивом»*. (2) Право ошибаться: NPC не беспристрастные аналитики — они судят предвзято из-за статуса, гордости, ревности или слухов, делают неверные выводы из обрывков фактов и упрямо держатся за ошибочные догадки. (3) Асимметрия диалога: NPC не обязаны отвечать честно, полно или вообще отвечать — если разговор невыгоден, скучен, опасен или оскорбителен, персонаж может соврать ради выгоды, проигнорировать вопрос, перебить, оборвать беседу, заняться своим делом или просто уйти.\n'
         + (s.strictPowers ? '4) Активные силы героя, включая Аспекты, руны и установки, применяй только по явной команде игрока.\n' : '')
         + (s.mindRead && s.mindRead !== 'off'
             ? (s.mindRead === 'deep'
@@ -11275,6 +11312,7 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     const sceneGrimIds = new Set();
     pushSec('Инструкции ярлыков в сцене (Гримуар)', sceneGrimoireDetailsForNarrator(st, full, compactLevel, sceneGrimIds));
     pushSec('Справка Гримуара', referencedGrimoireText(list, '', st, false, sceneGrimIds));
+    pushSec('Физика тел и размеров', intimacyPhysicsPrompt(st, full, `${lastU}\n${text}`, cardReader));
     pushSec('Якоря поведения NPC', sceneBehaviorAnchorPrompt(st, full));
 
     const finalOut = sub(sections.join('\n\n'));
@@ -11708,7 +11746,7 @@ function setAttr(ent, name, value, chg, guardOpt = null) {
         ent.a[name]=Format.joinCurrent(next,tail);
         return;
     }
-    if(isPerson(ent)&&privateAttribute(name)&&!adult(ent))return;
+    // Ограничение проверки возраста 18+ отключено.
     if(lifeField(name)&&name==='История близости'&&!guardOpt?.exactFact)value=patchFacts('Значимые события',ent.a[name],value);
     if (name === 'holder' || name === 'locKey') {
         if(ent.posManual&&chg)return;
@@ -12075,10 +12113,13 @@ function applyPatch(st, p, opt = {}) {
             if (Array.isArray(st.fx)) st.fx = st.fx.filter(fx => fx && fx.target !== ent.n);
             unpin(st,ent.n);
             delete st.seen[ent.n];
+            if (st.seenChat) delete st.seenChat[ent.n];
         }
     }
+    const seenChatAt = Number.isInteger(opt.chatIdx) ? opt.chatIdx : Math.max(0, (C().chat || []).length - 1);
+    const seenAt = opt.logIdx ?? (C().chat || []).filter(m => m && !m.is_system).length;
+    st.seenChat = (st.seenChat && typeof st.seenChat === 'object') ? st.seenChat : {};
     if (Array.isArray(p.present)) {
-        const seenAt = opt.logIdx ?? (C().chat || []).filter(m => m && !m.is_system).length;
         const here = [];
         const names=currentFormat?turnNames(st.ents.map(e=>({name:e.n,group:e.g,hero:e.p}))):null;
         let unresolved=false;
@@ -12090,14 +12131,22 @@ function applyPatch(st, p, opt = {}) {
             } else unresolved=true;
         }
         if(!currentFormat||!unresolved){
-            for(const name of here)st.seen[name]=seenAt;
+            for(const name of here){ st.seen[name]=seenAt; st.seenChat[name]=seenChatAt; }
             st.here=here;
-        }else (info.issues??=[]).push('Состав сцены не заменён: не удалось однозначно определить всех участников');
+        }else {
+            for(const name of here){ st.seen[name]=seenAt; st.seenChat[name]=seenChatAt; }
+            (info.issues??=[]).push('Состав сцены не заменён: не удалось однозначно определить всех участников');
+        }
     } else if (Array.isArray(st.here)) {
         st.here = st.here.filter(n => {
             const ent = st.ents.find(x => x.n === n);
             return ent && !isClearlyElsewhere(ent, st);
         });
+        for(const name of st.here){ st.seen[name]=seenAt; st.seenChat[name]=seenChatAt; }
+    }
+    for (const crName of info.created) {
+        const ent = st.ents.find(x => x.n === crName);
+        if (ent && !ent.p && actorGroup(ent.g)) { st.seen[ent.n] = seenAt; st.seenChat[ent.n] = seenChatAt; }
     }
     const timerNameMatches = (aRaw, bRaw) => {
         const a = String(aRaw ?? '').trim().toLowerCase().replace(/ё/g, 'е');
@@ -12158,6 +12207,17 @@ function applyPatch(st, p, opt = {}) {
         const l = p.loc.trim().slice(0, 80);
         if (l.toLowerCase() !== String(st.loc).toLowerCase()) info.locChanged = true;
         st.loc = l;
+    } else if (p.set && typeof p.set === 'object') {
+        const hero = st.ents.find(e => e.p);
+        const heroPatch = hero && (p.set[hero.n] || Object.entries(p.set).find(([nm]) => sameEntityName(nm, hero.n))?.[1]);
+        const rawPlace = heroPatch && (heroPatch['Адрес'] || heroPatch['Локация'] || heroPatch['Местоположение'] || heroPatch['Состояние и место']);
+        if (typeof rawPlace === 'string' && rawPlace.trim()) {
+            const candidate = rawPlace.split(/\s*\|\s*/)[0].replace(/\[[^\]]+\]/g, '').trim().slice(0, 80);
+            if (candidate && candidate.length >= 3 && !/^(?:здоров|бодр|спокоен|возбужден|устал)/i.test(candidate)) {
+                if (candidate.toLowerCase() !== String(st.loc).toLowerCase()) info.locChanged = true;
+                st.loc = candidate;
+            }
+        }
     }
     // Сбрасываем устаревшие фишки на карте, если персонаж сменил место в карточке или герой/сцена переместились
     if(st.map?.placements){
@@ -12449,6 +12509,7 @@ async function confirmAutoCreatedEntitiesDialog(createdNames) {
                 if (Array.isArray(st2.here)) st2.here = st2.here.filter(x => x !== ent.n);
                 if (st2.chg) delete st2.chg[ent.n];
                 if (st2.seen) delete st2.seen[ent.n];
+            if (st2.seenChat) delete st2.seenChat[ent.n];
                 openEnts.delete(ent.n);
                 removed++;
                 return;
@@ -13329,7 +13390,7 @@ async function quickUploadEntImage(imgKey, displayTitle) {
     }
 }
 
-async function sdGenerate(prompt, size, extraNeg, valid=mediaOwner().valid) {
+async function sdGenerate(prompt, size, extraNeg, valid=mediaOwner().valid, modelOverride='') {
     requireMediaTarget(valid);
     const s = cfg();
     const clean = String(prompt).replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 950);
@@ -13337,10 +13398,10 @@ async function sdGenerate(prompt, size, extraNeg, valid=mediaOwner().valid) {
     const neg = [extraNeg, s.imgNeg].map(v => String(v || '').trim()).filter(Boolean).join(', ')
         .replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
 
-    // Прямой запрос в NanoGPT: передаёт showExplicitContent: true, повторяет без negative_prompt и показывает реальную ошибку
+    // Прямой запрос в NanoGPT: поддерживает новый api.nano-gpt.com и прежние endpoints
     const key = String(s.nanoKey || '').trim();
     if (key) {
-        const model = String(s.nanoModel || 'chroma').trim();
+        const model = String(modelOverride || s.nanoModel || 'chroma').trim();
         const isQwen3 = /qwen-image-3/i.test(model);
         const reqSize = isQwen3
         ? (/^2k$/i.test(String(size || '').trim()) ? '2K' : '1K')
@@ -13355,15 +13416,17 @@ async function sdGenerate(prompt, size, extraNeg, valid=mediaOwner().valid) {
         };
         const base = { model, prompt: clean, size: reqSize, showExplicitContent: true, response_format: 'b64_json' };
         const endpoints = [
+            'https://api.nano-gpt.com/api/v1/images',
             'https://nano-gpt.com/api/generate-image',
             'https://nano-gpt.com/api/v1/images/generations',
         ];
         let res, raw = '';
         try {
             for (const ep of endpoints) {
-                res = await post(ep, neg ? { ...base, negative_prompt: neg } : base);
-                if (!res.ok && neg && (res.status === 400 || res.status === 422)) {
-                    res = await post(ep, base);
+                const payload = ep.includes('api.nano-gpt.com') ? { model, prompt: clean, n: 1, size: reqSize } : base;
+                res = await post(ep, neg && !ep.includes('api.nano-gpt.com') ? { ...payload, negative_prompt: neg } : payload);
+                if (!res.ok && (res.status === 400 || res.status === 422)) {
+                    res = await post(ep, { model, prompt: clean, n: 1 });
                 }
                 raw = await res.text();
                 if (res.ok || (res.status !== 404 && res.status !== 405)) break;
@@ -13375,15 +13438,16 @@ async function sdGenerate(prompt, size, extraNeg, valid=mediaOwner().valid) {
         requireMediaTarget(valid);
         if (!res.ok) throw new Error(`NanoGPT · HTTP ${res.status}. Проверь модель, ключ и журнал сервиса.`);
         const data = JSON.parse(raw);
-        const item = data?.data?.[0];
-        const rawB64 = item?.b64_json || data?.image || (typeof data?.data === 'string' ? data.data : '');
-        if (rawB64) {
+        const item = data?.data?.[0] || data?.images?.[0] || data?.output?.[0];
+        const rawB64 = item?.b64_json || item?.base64 || data?.image || (typeof data?.data === 'string' ? data.data : '');
+        if (rawB64 && !/^https?:\/\//i.test(String(rawB64))) {
             const pureB64 = String(rawB64).replace(/^data:image\/[^;]+;base64,/i, '');
             const url=await uploadImgB64(pureB64,'',valid);
             if(/^data:/i.test(url))throw Error('SillyTavern не сохранил результат.');
             return url;
         }
-        if (item?.url || data?.url) return item?.url || data?.url;
+        const imgUrl = (typeof rawB64 === 'string' && /^https?:\/\//i.test(rawB64)) ? rawB64 : (item?.url || item?.image_url?.url || data?.url || '');
+        if (imgUrl) return imgUrl;
         throw new Error('NanoGPT не вернул картинку.');
     }
 
@@ -13414,6 +13478,9 @@ async function buildImgPrompt(kind, src, fallback, valid) {
     }
     if(valid&&!valid())return '';
     if (!body) body = sub(fallback).replace(/\s+/g, ' ').slice(0, 700);
+    if (s.imgCleanNonChar !== false && ['place', 'location', 'thing'].includes(kind)) {
+        body = stripNonCharTags(body);
+    }
     const envHint = (kind === 'scene' || isEnv) ? weatherImgHint(findState().state) : '';
     return [one(eff.style), isEnv ? PLACE_POS : '', body, envHint, one(eff.extra)].filter(Boolean).join(', ');
 }
@@ -13633,8 +13700,13 @@ function applyBg() {
     if (!el) return;
     const owner=mediaOwner(),md=owner.md;
     const shown=md?(backgroundSession(owner).writing||md):null;
+    const curLoc=findState().state.loc;
     const tagged=shown?.hw_bg_loc;
-    const url=isActive()&&shown&&(!tagged||bgKey(tagged)===bgKey(findState().state.loc))?shown.hw_bg:'';
+    let url=isActive()&&shown&&(!tagged||bgKey(tagged)===bgKey(curLoc))?shown.hw_bg:'';
+    if(!url&&isActive()&&shown&&cfg().bgCache!==false){
+        url=findCachedBg(shown.hw_bgs,curLoc)?.url||'';
+    }
+    document.body?.classList?.toggle?.('hw-has-bg', !!url);
     if (!url) { el.style.display = 'none'; el.style.backgroundImage = ''; return; }
     const d = clamp(Number(cfg().bgDim) || 0, 0, 0.95);
     el.style.backgroundImage = `linear-gradient(rgba(12,10,9,${d}),rgba(12,10,9,${d})),url("${safeUrl(url)}")`;
@@ -13805,7 +13877,7 @@ async function placeImage(auto,force,owner=mediaOwner(),key=bgKey(findState().st
             prompt=String(v);
         }
         const cfgForPlace=resolveImgTypeConfig(s,'place');
-        const url=await sdGenerate(prompt,cfgForPlace.size,[PLACE_NEG,cfgForPlace.neg].filter(Boolean).join(', '),valid);
+        const url=await sdGenerate(prompt,cfgForPlace.size,[PLACE_NEG,cfgForPlace.neg].filter(Boolean).join(', '),valid,cfgForPlace.studioModel);
         if(!valid())return;
         if(auto){
             session.unsaved.delete(key);
@@ -17291,7 +17363,7 @@ function getEffectiveSchemaForEnt(ent) {
     }
     if(S.id==='pravo-vladyki'){
         for(const a of EP.overlay(EP.profile(ent,itemCategoryOf)))if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
-        if(adult(ent))for(const a of lifeOverlay())if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
+        if(developed(ent))for(const a of lifeOverlay())if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
     }
     // Если есть поле с тем же именем в шаблоне и стартовой карточке, дополняем пустое правило из шаблона
     if (tpl && Array.isArray(tpl.attributes)) {
@@ -17463,7 +17535,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
 
     const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
-    const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(adult(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlay():[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
+    const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlay():[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
     const optional=extras.length?'\nОтдельно допускаются поля только по явному подтверждению, пустые пропусти: '+extras.map(a=>a.name).join(', '):'';
     const raw = await callTech((currentFormat?Format.instructions(sys):sys)+optional, sub(usr), tokLim, 0.15,'',{valid,task:'Пересборка карточки'})
         .catch(error=>{requireCurrent();throw error;});
@@ -18733,7 +18805,7 @@ function studioConfig(st,target,actor,outfit,valid){
     const key=String(prefs.nanoKey||'').trim();
     return {kind,title:target?.title||(actor?actor.n+(outfit?' · '+outfit.name:' · Новый образ'):'Новый предмет'),
         subject:target?.subject??(actor?visualSource(currentFormat?readableCard(actor):actor,'outfit',currentFormat):''),
-        active:target?.active,style:[config.style,config.extra,config.wish].filter(Boolean).join(', ').slice(0,320),negative:config.neg.slice(0,220),
+        active:target?.active,style:(prefs.imgCleanNonChar!==false&&['place','location','room','thing'].includes(kind)?stripNonCharTags([config.style,config.extra,config.wish].filter(Boolean).join(', ')):[config.style,config.extra,config.wish].filter(Boolean).join(', ')).slice(0,320),negative:config.neg.slice(0,220),
         sources:studioSources(st,kind,target?.key||actor?.n),
         sceneContext:kind==='scene',
         prepareScene:target?.sceneText?signal=>prepareSceneDescription(target.sceneText,valid,signal):null,
@@ -20689,7 +20761,7 @@ async function newEntity() {
         const ta = root.querySelector(`[data-nea='${i}']`);
         if (ta&&(!a.hwOptional||ta.value.trim())) vals[a.name] = ta.value;
     });
-    const skippedPrivate=curTpl.target_group==='Characters'&&Object.keys(vals).some(k=>privateAttribute(k)&&String(vals[k]).trim()&&!emptyLegacy(k,vals[k]))&&!adult({n:nm,g:curTpl.target_group,a:vals});
+    const skippedPrivate=false;
     for(const a of curTpl.attributes)if(a.hwOptional&&vals[a.name]&&!EP.fieldOK(a.name,vals[a.name])){
         toast('warning',a.name+' · '+a.rule);return;
     }
@@ -23390,6 +23462,7 @@ function applyOocExtendedStatePatch(st, p) {
             if(st.map?.placements?.[oldN]){st.map.placements[toNm]=st.map.placements[oldN];delete st.map.placements[oldN];}
             if (st.map?.pins && oldN in st.map.pins) { st.map.pins[toNm] = st.map.pins[oldN]; delete st.map.pins[oldN]; }
             if (st.seen && oldN in st.seen) { st.seen[toNm] = st.seen[oldN]; delete st.seen[oldN]; }
+            if (st.seenChat && oldN in st.seenChat) { st.seenChat[toNm] = st.seenChat[oldN]; delete st.seenChat[oldN]; }
             if (c.chatMetadata?.hw_img && oldN in c.chatMetadata.hw_img) { c.chatMetadata.hw_img[toNm] = c.chatMetadata.hw_img[oldN]; delete c.chatMetadata.hw_img[oldN]; }
             if (openEnts.has(oldN)) { openEnts.delete(oldN); openEnts.add(toNm); }
         }
@@ -24673,6 +24746,7 @@ async function onClick(ev) {
                     st.ents = st.ents.filter(e => e.n !== entName);
                     if (Array.isArray(st.here)) st.here = st.here.filter(x => x !== entName);
                     if (st.seen) delete st.seen[entName];
+            if (st.seenChat) delete st.seenChat[entName];
                     if (st.chg) delete st.chg[entName];
                 });
             });
@@ -24898,7 +24972,8 @@ function syncSettingsUi() {
     renderNames();
 }
 function buildDom() {
-    $('body').append(`<div id='hw-bg'></div><div id='hw-left' class='hw-panel'></div><div id='hw-right' class='hw-panel'></div><div id='hw-grim' class='hw-panel'></div><div id='hw-map' class='hw-panel'></div>`
+    $('body').prepend(`<div id='hw-bg'></div>`);
+    $('body').append(`<div id='hw-left' class='hw-panel'></div><div id='hw-right' class='hw-panel'></div><div id='hw-grim' class='hw-panel'></div><div id='hw-map' class='hw-panel'></div>`
         + `<div id='hw-tg-left' class='hw-tg' title='Игрок (HUD)'><i class='fa-solid fa-user'></i></div>`
         + `<div id='hw-tg-grim' class='hw-tg hw-tg-grim' title='Гримуар Владыки (потяните, чтобы переместить)'><i class='fa-solid fa-book-bookmark'></i><span>Гримуар</span></div>`
         + `<div id='hw-tg-fs' class='hw-tg hw-tg-fs' title='Полный экран'><i class='fa-solid fa-expand'></i></div>`
@@ -24909,7 +24984,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.7</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.9</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -24929,7 +25004,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.7</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.9</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -25225,7 +25300,8 @@ function buildDom() {
                 groupEffects(findState().state);
                 refreshAll();
             } else if (key === 'volume') applyMusic(findState().state);
-            else if (key === 'bgDim') applyBg();
+            else if (key === 'bgDim' || key === 'bgCache') applyBg();
+            else if (key === 'autoBg') { applyBg(); if (v && isActive()) autoPlaceBg(findState().state.loc); }
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
             else if (key === 'enabled') { $('#hw_enabled_mini').prop('checked', !!v); refreshAll(); }
             else if (key === 'genericWorld') { applyScenario(); refreshAll(); }
@@ -26105,6 +26181,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.7 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.9 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
