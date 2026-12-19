@@ -17,7 +17,7 @@ import {openState,unpackState,packState,compactHistory,statsMarkup,downloadChat}
 import {draftKey,draftPrefix,draftSignature,makeDraftStore,sourceMatchesDraft} from './modules/turn-draft.js';
 import {renderCurrentHud,rememberCurrentHud} from './modules/hud-current.js';
 import {ensureEntityIds,ensureNewEntityId,entityJournal} from './modules/entity-memory.js';
-import {frameStyle,readFrame,writeFrame} from './modules/avatar-frame.js';
+import {frameStyle,readFrame,writeFrame,avatarCssVars} from './modules/avatar-frame.js';
 import {KINDS,imageKind,visualSource,imageSrc,requestPicture,tavernPicture} from './modules/studio.js';
 import {latestSceneIndex,pickSceneText,sceneDescriptionRequest,readSceneDescription} from './modules/scene-image.js';
 import {referenceController,referenceForm,addPhotoItem,describeReferences} from './modules/references.js';
@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.10 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.12 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -400,10 +400,12 @@ function syncSayCache(st) {
     for (const e of st.ents) {
         const u = safeUrl(imgOf(e));
         if (u) preloadAva(u);
+        const rawU = imgOf(e);
+        const fr = avatarCssVars(readFrame(e, rawU));
         const parts = parseEntityNameParts(e.n);
         const full = parts.full;
         const first = parts.first;
-        sayLookup.push({ name: e.n, full, first, hasIndex: !!parts.index, isHero: !!e.p, url: u });
+        sayLookup.push({ name: e.n, full, first, hasIndex: !!parts.index, isHero: !!e.p, url: u, pos: fr.pos, scale: fr.scale });
         const rawNames = parts.index
             ? [e.n, parts.base && parts.index ? `${parts.base} №${parts.index}` : '', parts.base && parts.index ? `${parts.base} #${parts.index}` : '', parts.base && parts.index ? `${parts.base} ${parts.index}` : '']
             : [e.n, firstWord(e.n)];
@@ -421,16 +423,21 @@ function syncSayCache(st) {
         }
         if (u && !avaCache.get(u)?.err) {
             const avaSel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i] .custom-hw-ava, body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i] .custom-hw-ava`).join(', ');
-            dyn += `${avaSel}{background-image:url("${u}") !important;background-size:cover !important;background-position:var(--hw-ava-pos,center 15%) !important;background-repeat:no-repeat !important;font-size:0 !important;}`;
+            const avaBeforeSel = names.map(nm => `body.hw-on .custom-hw-say[data-n="${cssEscStr(nm)}" i] .custom-hw-ava::before, body.hw-on .custom-hw-say[data-n^="${cssEscStr(nm)} " i] .custom-hw-ava::before`).join(', ');
+            dyn += `${avaSel}{position:relative !important;overflow:hidden !important;background-image:none !important;font-size:0 !important;--hw-ava-img:url("${u}");--hw-ava-pos:${fr.pos};--hw-ava-scale:${fr.scale};}`
+                + `${avaBeforeSel}{content:"" !important;position:absolute !important;inset:0 !important;background-image:url("${u}") !important;background-size:cover !important;background-position:${fr.pos} !important;background-repeat:no-repeat !important;transform-origin:${fr.pos} !important;transform:scale(${fr.scale}) !important;pointer-events:none !important;}`;
             if (e.p) {
-                dyn += `body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar{background-image:url("${u}") !important;background-size:cover !important;background-position:var(--hw-ava-pos,center 15%) !important;background-repeat:no-repeat !important;overflow:hidden !important;}`
+                dyn += `body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar{position:relative !important;overflow:hidden !important;background-image:none !important;}`
+                    + `body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar::before{content:"" !important;position:absolute !important;inset:0 !important;background-image:url("${u}") !important;background-size:cover !important;background-position:${fr.pos} !important;background-repeat:no-repeat !important;transform-origin:${fr.pos} !important;transform:scale(${fr.scale}) !important;pointer-events:none !important;}`
                     + `body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar img{opacity:0 !important;}`;
             }
         }
     }
     let stEl = document.getElementById('hw-dyn-css');
     if (!stEl) { stEl = document.createElement('style'); stEl.id = 'hw-dyn-css'; document.head.appendChild(stEl); }
-    if (stEl.textContent !== dyn) stEl.textContent = dyn;
+    const changed = stEl.textContent !== dyn;
+    if (changed) stEl.textContent = dyn;
+    return changed;
 }
 function lookupSayEnt(rawName) {
     const n = String(rawName ?? '').trim().toLowerCase();
@@ -10891,7 +10898,7 @@ function timersText(st) {
 function staticNarratorRules() {
     const s = cfg();
     const sycoMap = {
-        strict: '3) Психология, скепсис и границы NPC (жёсткий анти-подхалимаж, анти-оправдание и запрет «детектора лжи») — персонажи НЕ поддакивают {{user}}, НЕ верят ему на слово и НЕ обладают даром распознавать правду по голосу, глазам или тону (запрещены штампы «я слышу, что ты не врёшь», «вижу по глазам — говоришь правду», «в голосе нет фальши»). Даже когда {{user}} говорит чистую правду, NPC не знает этого наверняка и естественно сомневается, проверяет, требует доказательств или отказывается верить. Персонажи НЕ оправдывают его спорные, эгоистичные или жестокие поступки («у него были причины», «в его словах есть логика», «по-своему прав»). Даже близкие, семья и союзники открыто спорят, осуждают, отказывают, ставят условия или отдаляются, если {{user}} переступает их принципы. Подчинение вопреки принципам возможно ТОЛЬКО под прямым принуждением/страхом (с внутренним протестом) либо при наличии в карточке прямого активного тега [ВНУШЕНИЕ]/[УСТАНОВКА]/[ПРИКАЗ] именно на это действие.',
+        strict: '3) Психология, верность характеру, скепсис и границы NPC (жёсткий анти-подхалимаж, анти-оправдание и запрет «детектора лжи») — каждый NPC (свободный или пленный) строго держит свой характер, темперамент и манеру речи из карточки: пара бесед, вежливость или мелкая бытовая услуга НЕ ломают натуру и не превращают злых, холодных, гордых, циничных или недоверчивых персонажей в мягких и благодарных. Персонажи НЕ поддакивают {{user}}, НЕ верят ему на слово и НЕ обладают даром распознавать правду по голосу, глазам или тону (запрещены штампы «я слышу, что ты не врёшь», «вижу по глазам — говоришь правду», «в голосе нет фальши»). Даже когда {{user}} говорит правду, NPC не знает этого наверняка и естественно сомневается, проверяет или требует доказательств. Персонажи НЕ оправдывают его спорные, эгоистичные или жестокие поступки («у него были причины», «в его словах есть логика», «по-своему прав»). Даже близкие, семья и союзники открыто спорят, осуждают, отказывают, ставят условия или отдаляются, если {{user}} переступает их принципы. Подчинение вопреки принципам возможно ТОЛЬКО под прямым принуждением/страхом (с внутренним протестом) либо при наличии в карточке прямого активного тега [ВНУШЕНИЕ]/[УСТАНОВКА]/[ПРИКАЗ] именно на это действие.',
         medium: '3) Психология NPC (реализм, скепсис и личные границы) — персонажи сохраняют свои убеждения и характер из карточек, не обладают «детектором лжи» (не обязаны верить словам {{user}} на слово и не говорят «вижу/слышу, что ты не врёшь»), не оправдывают его спорные поступки и спокойно спорят или отказывают.',
         soft: '3) Психология NPC — персонажи отыгрывают характеры, принципы и отношения из карточек, не теряя самостоятельности и не соглашаясь автоматически с любым решением {{user}}.',
     };
@@ -13562,7 +13569,7 @@ async function setImg(name, url,valid=mediaOwner().valid) {
         throw Error('SillyTavern не подтвердил запись изображения. Проверь сохранение чата.');
     }
     if(!sameChat(c))return;
-    document.querySelectorAll('#chat .custom-hw-say[data-hw]').forEach(el => { el.removeAttribute('data-hw'); const av = el.querySelector('.custom-hw-ava'); if (av) { av.classList.remove('hw-has-ava'); av.style.backgroundImage = ''; av.querySelector('img')?.remove(); } });
+    document.querySelectorAll('#chat .custom-hw-say[data-hw]').forEach(el => { el.removeAttribute('data-hw'); const av = el.querySelector('.custom-hw-ava'); if (av) { av.classList.remove('hw-has-ava'); av.style.backgroundImage = ''; av.style.removeProperty('--hw-ava-img'); av.style.removeProperty('--hw-ava-pos'); av.style.removeProperty('--hw-ava-scale'); av.querySelector('img')?.remove(); } });
     refreshAll();
 }
 async function imgHistoryDialog(entName) {
@@ -15770,7 +15777,12 @@ function decorateSayFast(recheckAll = false, onlyLast = false) {
                 av.setAttribute('title', tip);
                 if (info?.url && !avaCache.get(info.url)?.err) {
                     const bg = `url("${info.url}")`;
-                    if (av.style.backgroundImage !== bg) av.style.backgroundImage = bg;
+                    if (av.style.backgroundImage !== 'none') av.style.backgroundImage = 'none';
+                    if (av.style.getPropertyValue('--hw-ava-img') !== bg) av.style.setProperty('--hw-ava-img', bg);
+                    const pos = info.pos || '50% 15%';
+                    const scale = info.scale || '1';
+                    if (av.style.getPropertyValue('--hw-ava-pos') !== pos) av.style.setProperty('--hw-ava-pos', pos);
+                    if (av.style.getPropertyValue('--hw-ava-scale') !== scale) av.style.setProperty('--hw-ava-scale', scale);
                     av.classList.add('hw-has-ava');
                 }
             }
@@ -15825,8 +15837,8 @@ function decorateExtras(onlyLast = false, focus=null, known=null) {
 }
 function decorateBubbles() {
     if (!isActive()) return;
-    syncSayCache(findState().state);
-    decorateSayFast(false);
+    const changed = syncSayCache(findState().state);
+    decorateSayFast(!!changed);
     decorateExtras();
 }
 function applyMusic(st) {
@@ -25119,7 +25131,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.10</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.12</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25139,7 +25151,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.10</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.12</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26316,6 +26328,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.10 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.12 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

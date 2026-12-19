@@ -341,13 +341,26 @@ body.hw-on .custom-hw-say.hw-say-hero .custom-hw-bubble {
     border-color: rgba(230, 185, 92, .32);
 }
 
-/* Прячем букву под загруженной аватаркой без мерцания (background-image + синхронный рендер) */
+/* Прячем букву под загруженной аватаркой и рисуем зум/позицию через ::before без искажения кружка */
 body.hw-on .custom-hw-ava:has(img),
 body.hw-on .custom-hw-ava.hw-has-ava {
     font-size: 0 !important;
+    position: relative !important;
+    overflow: hidden !important;
+    background-image: none !important;
+}
+body.hw-on .custom-hw-ava.hw-has-ava::before,
+body.hw-on #chat .mes[is_user="true"] .mesAvatarWrapper .avatar.hw-has-ava::before {
+    content: "" !important;
+    position: absolute !important;
+    inset: 0 !important;
+    background-image: var(--hw-ava-img, none) !important;
     background-size: cover !important;
-    background-position: var(--hw-ava-pos, center 15%) !important;
+    background-position: var(--hw-ava-pos, 50% 15%) !important;
     background-repeat: no-repeat !important;
+    transform-origin: var(--hw-ava-pos, 50% 15%) !important;
+    transform: scale(var(--hw-ava-scale, 1)) !important;
+    pointer-events: none !important;
 }
 
 /* Сокращённый вид закладок по умолчанию, полный — при раскрытии */
@@ -5521,8 +5534,17 @@ body.hw-on #hw-left > * {
 .hw-size-panel { display:grid; gap:7px; padding:12px; border-radius:12px; background:#cbb76d12; margin-block:8px; }
 .hw-size-panel button { width:100%; min-height:38px; white-space:normal; }
 .hw-size-panel small,.hw-fold small { line-height:1.45; }
-.hw-crop-box { display:flex; gap:12px; align-items:center; justify-content:center; padding:10px; }
-.hw-crop-box > div { width:114px; height:114px; border-radius:50%; overflow:hidden; background:#191618; outline:2px solid #e6bf77; }
+.hw-crop-tabs { display:flex; gap:6px; padding:8px 8px 2px; }
+.hw-crop-tabs > button { flex:1; border-radius:9px; opacity:.78; }
+.hw-crop-tabs > button.on { opacity:1; border-color:var(--hw-gold,#e6bf77)!important; background:rgba(230,185,92,.22)!important; color:#ffe6a8!important; font-weight:700; }
+.hw-crop-box { display:flex; gap:16px; align-items:flex-end; justify-content:center; padding:10px 8px; flex-wrap:wrap; }
+.hw-crop-item { margin:0; display:flex; flex-direction:column; align-items:center; gap:6px; cursor:pointer; opacity:.72; transition:opacity .15s ease; }
+.hw-crop-item.on { opacity:1; }
+.hw-crop-item figcaption { font-size:11.5px; color:var(--hw-dim,#b9b1a3); }
+.hw-crop-item.on figcaption { color:var(--hw-gold,#eec681); font-weight:600; }
+.hw-crop-circle { width:92px; height:92px; border-radius:50%; overflow:hidden; background:#191618; outline:2px solid rgba(255,255,255,.18); }
+.hw-crop-rect { width:112px; height:92px; border-radius:11px; overflow:hidden; background:#191618; outline:2px solid rgba(255,255,255,.18); }
+.hw-crop-item.on .hw-crop-circle, .hw-crop-item.on .hw-crop-rect { outline:2px solid #e6bf77; box-shadow:0 0 12px rgba(230,185,92,.32); }
 .hw-photo-studio .hw-crop-box img { display:block; width:100%!important; height:100%!important; max-height:none!important; border:0; margin:0; padding:0; }
 .hw-photo-studio .hw-crop input[type=range] { width:100%; height:30px; accent-color:#e6bf77; touch-action:pan-y; }
 .hw-photo-studio .hw-s-jump { display:none; }
