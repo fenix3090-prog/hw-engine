@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.14 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.15 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -2292,10 +2292,12 @@ function activeFxPromptForNarrator(st, list) {
     const active = st.fx.filter(x => x && x.active !== false);
     if (!active.length) return '';
     const recent = recentText(4, list);
+    const hereSet = new Set(Array.isArray(st.here) ? st.here : []);
     const blocks = [];
     for (const fx of active) {
         const targetEnt = findEnt(st, effectSite(st,fx.target)?.locName||fx.target);
-        const relevant = active.length <= 6 || !targetEnt || inScene(targetEnt, recent, st) || hasName(recent, fx.target);
+        const inHere = !!(targetEnt && hereSet.has(targetEnt.n)) || [...hereSet].some(hn => sameEntityName(hn, fx.target));
+        const relevant = active.length <= 6 || !targetEnt || inHere || inScene(targetEnt, recent, st) || hasName(recent, fx.target);
         if (!relevant) continue;
         const info = fxCurrentSummary(st, fx);
         const mc = info.mc;
@@ -7901,9 +7903,61 @@ function norm(st, force = false) {
     pruneExpiredStatuses(st, parseT);
     cleanOneShotEvents(st);
     Retired.purgeRetired(st);
+    rescueLegacyEffectTags(st);
     ensureEntityIds(st);
     _normedStates.add(st);
     return st;
+}
+const RESCUE_EFFECT_TAG_RE = /\[(?:ВНУШЕНИЕ|УСТАНОВКА|ЗАКЛАДКА|ПРИКАЗ|ЗАПРЕТ|ТРИГГЕР|ЭФФЕКТ|БИО-СВОЙСТВО|МЕТКА|РУНА|ПЕЧАТЬ|ПРОКЛЯТИЕ|ЧАРЫ|ЗАЧАРОВАНИЕ|РИТУАЛ)\s*:[^\]\n]+\]/gi;
+function rescueLegacyEffectTags(st) {
+    if (!st || !Format.isModernSnapshot(st) || !Array.isArray(st.ents)) return 0;
+    let movedCount = 0;
+    for (const e of st.ents) {
+        if (!e?.a || typeof e.a !== 'object' || (!e.p && !['Characters', 'Спутники и творения'].includes(e.g))) continue;
+        const targetKey = e.g === 'Спутники и творения'
+            ? (Object.hasOwn(e.a, 'Установки и внушения') ? 'Установки и внушения' : 'Особенности существа')
+            : 'Установки и внушения';
+        if (e.m?.[targetKey]?.hidden || Retired.retired(e, targetKey)) continue;
+        const migrated = new Set(Array.isArray(e.hwMigratedTags) ? e.hwMigratedTags : []);
+        const activeKeys = Object.keys(e.a).filter(k => !Format.replaced(e, k) && !Retired.retired(e, k) && !e.m?.[k]?.hidden);
+        const existingNorm = new Set();
+        for (const ak of activeKeys) {
+            const v = Format.current(e.a[ak]);
+            if (typeof v !== 'string' || !v.includes('[')) continue;
+            for (const m of v.matchAll(RESCUE_EFFECT_TAG_RE)) {
+                const raw = m[0].trim();
+                const head = raw.slice(1, -1).split('||')[0].split(/[—–-]/)[0].trim().toLowerCase().replace(/ё/g, 'е');
+                existingNorm.add(raw.toLowerCase().replace(/ё/g, 'е'));
+                if (head) existingNorm.add(head);
+            }
+        }
+        const toAdd = [];
+        for (const [k, rawVal] of Object.entries(e.a)) {
+            if (!Format.replaced(e, k) || Retired.retired(e, k) || e.m?.[k]?.hidden) continue;
+            const activePart = Format.current(rawVal);
+            if (typeof activePart !== 'string' || !activePart.includes('[')) continue;
+            for (const m of activePart.matchAll(RESCUE_EFFECT_TAG_RE)) {
+                const tagRaw = m[0].trim();
+                const fp = hashArchiveText(k.toLowerCase() + '|' + tagRaw.toLowerCase());
+                if (migrated.has(fp)) continue;
+                const low = tagRaw.toLowerCase().replace(/ё/g, 'е');
+                const head = tagRaw.slice(1, -1).split('||')[0].split(/[—–-]/)[0].trim().toLowerCase().replace(/ё/g, 'е');
+                migrated.add(fp);
+                if (existingNorm.has(low) || (head && existingNorm.has(head))) continue;
+                existingNorm.add(low);
+                if (head) existingNorm.add(head);
+                toAdd.push(tagRaw);
+            }
+        }
+        if (toAdd.length) {
+            const cur = String(e.a[targetKey] ?? '').trim();
+            const isEmpty = !cur || /^(?:нет|пусто|—|-)\.?$/i.test(cur);
+            e.a[targetKey] = isEmpty ? toAdd.join('\n') : (cur + '\n' + toAdd.join('\n'));
+            e.hwMigratedTags = [...migrated].slice(-120);
+            movedCount += toAdd.length;
+        }
+    }
+    return movedCount;
 }
 function initialState() {
     const t0=String(S.start_time).slice(0,16);
@@ -11022,7 +11076,10 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
     const presentNpcs = hereSet.size ? st.ents.filter(e=>!e.p&&hereSet.has(e.n)&&['Characters','Спутники и творения'].includes(e.g)) : allNpcs.slice(0, 5);
     if (!presentNpcs.length) return '';
 
-    const BINDING_TAG_RE = /^(?:ВНУШЕНИЕ|УСТАНОВКА|ЗАКЛАДКА|ПРИКАЗ|ЗАПРЕТ|ТРИГГЕР|РУНА|ПЕЧАТЬ|ПРОКЛЯТИЕ)$/i;
+    const BINDING_TAG_RE = /^(?:ВНУШЕНИЕ|УСТАНОВКА|ЗАКЛАДКА|ПРИКАЗ|ЗАПРЕТ|ТРИГГЕР|ЭФФЕКТ|БИО-СВОЙСТВО|МЕТКА|РУНА|ПЕЧАТЬ|ПРОКЛЯТИЕ|ЧАРЫ|ЗАЧАРОВАНИЕ|РИТУАЛ)$/i;
+    const activeFxList = Array.isArray(st?.fx) ? st.fx.filter(x => x && x.active !== false && x.target) : [];
+    const normLow = s => String(s || '').trim().toLowerCase().replace(/ё/g, 'е');
+    const fwOf = s => normLow(s).split(/[\s—–-]+/)[0] || '';
     const rows = [];
     for (const e of presentNpcs.slice(0, 6)) {
         const parts = [];
@@ -11032,18 +11089,34 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
 
         const rawTags = [];
         const seenT = new Set();
+        const eLow = normLow(e.n), eFw = fwOf(e.n);
+        const sameFwCnt = (st?.ents || []).filter(x => !x.p && ['Characters', 'Спутники и творения'].includes(x.g) && fwOf(x.n) === eFw).length;
+        for (const fx of activeFxList) {
+            const tLow = normLow(fx.target), tFw = fwOf(fx.target);
+            const matched = tLow === eLow || (sameFwCnt <= 1 && tFw && tFw === eFw) || (typeof sameEntityName === 'function' && sameEntityName(fx.target, e.n));
+            if (!matched) continue;
+            const info = typeof fxCurrentSummary === 'function' ? fxCurrentSummary(st, fx) : null;
+            const stageStr = info?.phaseStr || (fx.inPhase0 ? 'Фаза 0' : ((Number(fx.stage) || 0) > 0 ? `Этап ${fx.stage}` : 'Активно'));
+            const key = `${normLow(fx.tag || 'ЭФФЕКТ')}|${normLow(fx.name)}`;
+            if (seenT.has(key)) continue;
+            seenT.add(key);
+            rawTags.push(`[${fx.tag || 'ЭФФЕКТ'}: «${fx.name}» — ${stageStr}${info?.cStr ? ` (${info.cStr})` : ''}]`);
+            if (rawTags.length >= 6) break;
+        }
         for (const {value:val} of fields) {
             const sv = String(val ?? '');
-            if (!sv.includes('[')) continue;
-            for (const tg of extractTags(normalizeBareTags(sv))) {
+            if (!sv.includes('[') || typeof extractTags !== 'function') continue;
+            const normalizedVal = typeof normalizeBareTags === 'function' ? normalizeBareTags(sv) : sv;
+            for (const tg of extractTags(normalizedVal)) {
                 if (!BINDING_TAG_RE.test(tg.tag)) continue;
-                const key = `${tg.tag}|${tagEffectName(tg.short).toLowerCase()}`;
+                const effNm = typeof tagEffectName === 'function' ? tagEffectName(tg.short) : tg.short;
+                const key = `${normLow(tg.tag)}|${normLow(effNm)}`;
                 if (seenT.has(key)) continue;
                 seenT.add(key);
-                rawTags.push(`[${tg.tag}: ${clampSentences(tg.short, 1, 85)}]`);
-                if (rawTags.length >= 4) break;
+                rawTags.push(`[${tg.tag}: ${clampSentences(tg.short, 1, 95)}]`);
+                if (rawTags.length >= 6) break;
             }
-            if (rawTags.length >= 4) break;
+            if (rawTags.length >= 6) break;
         }
         const clothField = fields.find(f => /^(?:экипировка|одежда|наряд)$/i.test(String(f.name || '').trim()) && String(f.value || '').trim());
         if (clothField) {
@@ -11051,13 +11124,13 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
             const revealing = /(?:коротк|едва|еле\s+прикрыв|задир|открыт|ягодиц|б[её]др|прозрач|без\s+белья|нет\s+белья|обнаж|полуобнаж|гола|нага|разрез|декольте|ошейник|обтяг)/i.test(clothVal);
             parts.push((revealing ? 'одежда (обязательно отражай при движениях, наклонах и позах): ' : 'одежда: ') + clothVal);
         }
-        if (rawTags.length) parts.push(`активные влияния: ${rawTags.join('; ')}`);
+        if (rawTags.length) parts.push(`активные влияния и эффекты (ПРИОРИТЕТ НАД СОПРОТИВЛЕНИЕМ — ОБЯЗАТЕЛЬНО ПРОЯВЛЯТЬ): ${rawTags.join('; ')}`);
         else if (parts.length) parts.push('свободная воля: без внушений — судит по своим принципам, НЕ имеет детектора лжи и НЕ обязан верить словам героя на слово');
 
         if (parts.length) rows.push(`• ${e.n} — ${parts.join(' | ')}`);
     }
     if (!rows.length) return '';
-    return sub('[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: удерживай характер, принципы, личные границы и несогласие каждого NPC. Не заставляй персонажа соглашаться с {{user}} или оправдывать его поступки вопреки этим границам, если ниже нет прямого активного тега [ВНУШЕНИЕ]/[УСТАНОВКА]/[ПРИКАЗ] именно на это действие]\n' + rows.join('\n'));
+    return sub('[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: если у NPC указаны «активные влияния и эффекты» (Амброзия, [ВНУШЕНИЕ], [УСТАНОВКА], [ЗАКЛАДКА], [ПРИКАЗ], [ЭФФЕКТ], [РУНА]), они ОБЯЗАНЫ ярко проявляться в теле, мыслях и поступках поверх обычного сопротивления; без них удерживай характер, принципы, личные границы и несогласие каждого NPC]\n' + rows.join('\n'));
 }
 function recentLogPromptForNarrator(st, logs) {
     if (!logs.length) return '';
@@ -25201,7 +25274,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.14</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.15</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25221,7 +25294,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.14</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.15</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26398,6 +26471,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.14 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.15 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
