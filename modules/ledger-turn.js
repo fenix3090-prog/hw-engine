@@ -1,7 +1,7 @@
 import {liveKey,lifeField} from './personal-data.js';
 import {partner as migratedPartner} from './full-records.js';
 import {migrationPlan} from './ledger-import.js';
-import {activeModifiers,adult,person,ownRows,status,types,personal,perPartner,learnable,rowsFor,summaryLine,saveRow,action,findRow,calendarEvents,eq,minute} from './person-ledger.js';
+import {activeModifiers,activePregnancy,adult,person,ownRows,status,types,personal,perPartner,learnable,rowsFor,summaryLine,saveRow,action,findRow,calendarEvents,eq,minute} from './person-ledger.js';
 import {hashArchiveText} from './archive-v3.js';
 import {topic,hits} from './scene-recall.js';
 import {current,isModernSnapshot,replaced} from './current-format.js';
@@ -197,8 +197,10 @@ export function ledgerHint(st,e,scene,cap=300,read=null){
     const modifiers=(!read||!Object.hasOwn(e.a||{},'Состояние и место')||read('Состояние и место'))&&
         ownRows(e).every(r=>r.kind!=='item'||allowed(e,r))&&activeModifiers(e,st.time);
     if(modifiers)lines.push([11,'Временный итог, не прибавляй повторно · '+modifiers]);
+    const preg=activePregnancy(e,st.time);
     const candidates=(a?rowsFor(st,e):ownRows(e).map(r=>({owner:e,r}))).filter(({owner,r})=>allowed(owner,r)).map(({r})=>r);
     for(const r of candidates){
+        if(preg&&(r.kind==='cycle'||r.kind==='fertility'))continue;
         if(personal(r.kind)&&!adult(e))continue;
         const x=status(r,st.time);
         if(x.label==='До начала записи')continue;
@@ -270,6 +272,7 @@ export function liveText(st,e,k,value){
     if(personalKey&&Object.hasOwn(liveKey,personalKey))k=liveKey[personalKey];
     if(!st?.time||!e||!value||!e.hwSheet&&!/^сексуальный опыт$/i.test(k))return value;
     const rows=ownRows(e);
+    const preg=activePregnancy(e,st.time);
     const last=kind=>rows.filter(r=>r.kind===kind&&minute(r.at)<=minute(st.time)).at(-1);
     if(/^ранг(?:, талант и навыки|, способности и свойства)?$/i.test(k)){
         const rank=last('rank'),talent=rows.find(r=>r.kind==='talent'&&r.name==='Основной талант'&&status(r,st.time).active);
@@ -320,6 +323,24 @@ export function liveText(st,e,k,value){
         if(!m)return segment;
         const kind=({'цикл':'cycle','беременность':'preg','фертильность':'fertility','лактация':'milk','игрушки':'item','интимные предметы':'item'})[m[1].toLowerCase()];
         const r=last(kind);
+        if(preg&&kind==='cycle'){
+            const paused=preg.status.delivered
+                ?'приостановлен (восстановление после родов, осталось дней '+preg.status.remaining+')'
+                :'приостановлен на время беременности (возобновится после родов и восстановления)';
+            return one?('Цикл '+paused):(' '+m[1]+': '+paused+' ');
+        }
+        if(preg&&kind==='fertility'){
+            const note=preg.status.delivered
+                ?'восстановление после родов (повторное зачатие временно невозможно)'
+                :'сейчас беременна (повторное зачатие невозможно до родов и восстановления)';
+            const base=r&&r.value!=null
+                ?(r.value+'%')
+                :String(m[2]||'')
+                    .replace(/(?:[-—–,;:\s]*)(?:риск\s+беременност\w*|вероятност\w*\s+зачати\w*|высок(?:ий|ая)\s+риск|опасные\s+дни|скоро\s+овуляц\w*|овуляц\w*)[^.;|]*/gi,'')
+                    .replace(/[—–,;\s.-]+$/,'').trim();
+            const outVal=base&&!/^(?:зачатие\s+возможно|фертильн\w*)$/i.test(base)?(base+' · '+note):note;
+            return (one?'':' '+m[1]+': ')+outVal+(one?'':' ');
+        }
         if(!r)return segment;
         const state=status(r,st.time);
         if(personalKey&&kind==='item'){

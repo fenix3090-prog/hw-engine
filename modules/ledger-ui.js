@@ -1,7 +1,7 @@
 import {lifeNames} from './personal-data.js';
 import {esc,clone} from './utils.js';
 import {isPerson} from './character-memory.js';
-import {developed,activeModifiers,eq,adult,ageInfo,person,personal,types,origins,levels,learnable,trainable,perPartner,timed,rowsFor,status,parentEvents,summaryLine,action,saveRow,sheet,rowTitle} from './person-ledger.js';
+import {developed,activeModifiers,activePregnancy,eq,adult,ageInfo,person,personal,types,origins,levels,learnable,trainable,perPartner,timed,rowsFor,status,parentEvents,summaryLine,action,saveRow,sheet,rowTitle} from './person-ledger.js';
 import {migrationPlan,importRows} from './ledger-import.js';
 
 const button=(act,title,i='',cls='')=>`<button type="button" class="hl-btn ${cls}" data-led="${act}" data-i="${esc(i)}">${esc(title)}</button>`;
@@ -82,6 +82,7 @@ export function cardLedger(st,e){
     const actions=buttonInCard('sheet-power','Силы и обучение')+
         (person?buttonInCard('sheet-life','Личные данные'):'')+
         (e.hwRetired?.length?buttonInCard('sheet-restore','Восстановить из архива'):'');
+    const preg=activePregnancy(e,st.time);
     const chips=[];
     for(const {r} of activeRows){
         if(r.kind==='preg'){
@@ -94,8 +95,13 @@ export function cardLedger(st,e){
         }else if(r.kind==='milk'&&r.state){
             chips.push(`<button type="button" class="hw-ledger-pill" data-act="sheet-life" title="Открыть личные данные в реестре">Лактация: ${esc(r.state.slice(0,48))}</button>`);
         }else if(r.kind==='cycle'){
-            const cur=status(r,st.time);
-            if(cur.label)chips.push(`<button type="button" class="hw-ledger-pill" data-act="sheet-life" title="Открыть цикл в реестре">Цикл: ${esc(cur.label)}</button>`);
+            if(preg){
+                const reason=preg.status.delivered?'восстановление':'беременность';
+                chips.push(`<button type="button" class="hw-ledger-pill muted" data-act="sheet-life" title="Цикл автоматически приостановлен на время беременности и восстановления">Цикл: на паузе (${reason})</button>`);
+            }else{
+                const cur=status(r,st.time);
+                if(cur.label)chips.push(`<button type="button" class="hw-ledger-pill" data-act="sheet-life" title="Открыть цикл в реестре">Цикл: ${esc(cur.label)}</button>`);
+            }
         }
     }
     const strip=chips.length?`<div class="hw-ledger-live">${chips.slice(0,4).join('')}</div>`:'';
@@ -143,8 +149,12 @@ export function sheetPage(st,e,tab,grim){
         for(const evt of events)html+=`<section class="hl-box"><b>Роды · ${esc(evt.when)}</b>${esc(evt.mother)} · ${esc(evt.father)}</section>`;
     }
     if(!rows.length&&!notes)html+='<p>В этом разделе пока нет записей. Можно начать с переноса старых характеристик.</p>';
+    const preg=priv?activePregnancy(e,st.time):null;
     rows.forEach(({owner,r},i)=>{
         const cur=status(r,st.time);
+        const displayLabel=(preg&&r.kind==='cycle'&&cur.active)
+            ?(preg.status.delivered?'на паузе · восстановление после родов':'на паузе · беременность')
+            :cur.label;
         const g=r.grim&&grim.find(x=>eq(x.name,r.grim));
         const meta=[r.updated&&'Обновлено · '+r.updated,r.origin,r.source&&'Источник · '+r.source,r.teacher&&'Наставник · '+r.teacher,r.limits,r.note,r.until&&'Срок · '+r.until,r.import&&'Перенесено из «'+r.import+'»'].filter(Boolean);
         for(const [key,label] of [['arousal','Возбуждение'],['shame','Стыд']])if(r[key])meta.push(label+' '+(r[key]>0?'+':'')+r[key]);
@@ -154,7 +164,7 @@ export function sheetPage(st,e,tab,grim){
         if(cur.active&&(timed(r.kind)||r.kind==='preg'&&!cur.delivered))actions+=button('finish',r.kind==='item'?'Снять':'Завершить',i);
         actions+=button('delete','Удалить',i,'hl-danger');
         html+=`<details class="hl-box ${cur.active?'':'hl-old'}"><summary><small>${esc(types[r.kind])}</small>
-            <b>${esc(rowTitle(r))}</b> ${esc(cur.label)}</summary>
+            <b>${esc(rowTitle(r))}</b> ${esc(displayLabel)}</summary>
             ${learnable(r.kind)&&r.level!=null?`<progress max="100" value="${r.level===10?100:r.progress||0}"></progress>`:''}
             <small>Отсчёт · ${esc(r.at)}${r.kind==='item'&&!cur.active?' · '+cur.minutes+' мин':''}</small>
             ${meta.map(t=>`<p>${esc(t)}</p>`).join('')}

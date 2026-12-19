@@ -220,6 +220,17 @@ export function validate(st,e,input){
     return r;
 }
 export const dueDay=r=>day(r.at)+10-r.day;
+export function activePregnancy(e,time){
+    if(!e||!time)return null;
+    const rows=ownRows(e);
+    for(let i=rows.length-1;i>=0;i--){
+        const r=rows[i];
+        if(r?.kind!=='preg')continue;
+        const x=status(r,time);
+        if(x.active)return {r,status:x};
+    }
+    return null;
+}
 export function status(r,time){
     const now=minute(time),start=minute(r.at);
     if(now==null||start==null||now<start)return {active:false,label:'До начала записи'};
