@@ -102,6 +102,8 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     delete cleanSt.hwSheetTurn;
     delete cleanSt.hwSheetCheck;
     delete cleanSt.hwTurnEdits;
+    cleanSt.seen = {};
+    cleanSt.seenChat = {};
     verifySheets(cleanSt);
     cleanSt.log=detachedRecords((cleanSt.log||[]).filter(active),links,scope);
     restoreAnchorLinks(cleanSt,links,arc);
@@ -290,6 +292,8 @@ async function applyVolumeToChat(ctx,owner,chat,pkg,opts,{hydrateArchiveAsync,sc
     const links=new Map(),scope=String(pkg.sourceChat||''),detached=detachedRecords(importedArc,links,scope);
     const gz=detached.length?await compressJsonObj(detached):null;
     delete st.hwSkippedTurns;
+    st.seen = {};
+    st.seenChat = {};
     st.log=detachedRecords(st.log||[],links,scope);
     restoreAnchorLinks(st,links,detached);
     if(!ready())throw Error('Чат изменился. Перенос отменён.');
