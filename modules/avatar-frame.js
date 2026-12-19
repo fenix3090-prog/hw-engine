@@ -9,6 +9,25 @@ const slotOf=(v)=>({
 });
 const isDefaultSlot=(s)=>s.zoom===100&&s.x===50&&s.y===15;
 
+export function normFrameUrl(u){
+    let s=String(u??'').trim();
+    if(!s)return '';
+    if(/^data:/i.test(s))return s;
+    s=s.split('#')[0].split('?')[0].replace(/\\/g,'/');
+    try{s=decodeURIComponent(s);}catch{}
+    return s.replace(/^\/+/,'');
+}
+export function sameFrameUrl(a,b){
+    const na=normFrameUrl(a),nb=normFrameUrl(b);
+    return !!na&&na===nb;
+}
+function urlBasename(u){
+    const n=normFrameUrl(u);
+    if(!n||/^data:/i.test(n))return '';
+    const part=n.split('/').at(-1)||'';
+    return part.length>=5?part.toLowerCase():'';
+}
+
 export function frameOf(v){
     const ava=slotOf(v);
     const legacyCover=v?.cover===true;
@@ -18,19 +37,56 @@ export function frameOf(v){
     const hasCardCustom=!isDefaultSlot(card);
     return {...ava,card,cover:legacyCover||hasCardCustom};
 }
+export function hasCustomFrame(frame,large=false){
+    if(!frame)return false;
+    const full=frameOf(frame);
+    if(large){
+        if(!frame.card&&!frame.cover)return false;
+        return !isDefaultSlot(full.card)||frame.cover===true;
+    }
+    return !isDefaultSlot(full);
+}
 export function readFrame(e,url,row){
-    if(!url)return;
+    if(!e||!url)return;
+    const norm=normFrameUrl(url);
+    const rawKey=hashArchiveText(String(url));
+    const normKey=norm?hashArchiveText(norm):'';
     const look=row||e?.outfits?.find?.(o=>o?.id===e?.activeOutfit);
-    if(look?.img===url&&look.avatarFrame?.image===hashArchiveText(url))return look.avatarFrame;
-    return e?.avatarFrames?.[hashArchiveText(url)];
+    if(look?.avatarFrame&&sameFrameUrl(look.img,url)){
+        const imgTag=look.avatarFrame.image;
+        if(!imgTag||imgTag===rawKey||imgTag===normKey||sameFrameUrl(look.avatarFrame.u,url))return look.avatarFrame;
+    }
+    const store=e?.avatarFrames;
+    if(store&&typeof store==='object'){
+        if(normKey&&store[normKey])return store[normKey];
+        if(store[rawKey])return store[rawKey];
+        const entries=Object.values(store).filter(x=>x&&typeof x==='object');
+        const byNorm=entries.find(x=>x.u&&sameFrameUrl(x.u,url));
+        if(byNorm)return byNorm;
+        const base=urlBasename(url);
+        if(base){
+            const byBase=entries.find(x=>x.u&&urlBasename(x.u)===base);
+            if(byBase)return byBase;
+        }
+    }
+    if(Array.isArray(e?.outfits)){
+        const anyLook=e.outfits.find(o=>o?.avatarFrame&&sameFrameUrl(o.img,url));
+        if(anyLook)return anyLook.avatarFrame;
+    }
 }
 export function writeFrame(e,url,frame,look){
     if(!e||!url||!frame)return;
-    const image=hashArchiveText(url),f=frameOf(frame);
-    if(look&&look.img===url){look.avatarFrame={...f,image};return;}
+    const norm=normFrameUrl(url);
+    const key=hashArchiveText(norm||String(url));
+    const rawKey=hashArchiveText(String(url));
+    const f={...frameOf(frame),image:key,u:norm||String(url)};
+    if(look&&sameFrameUrl(look.img,url)){
+        look.avatarFrame={...f};
+    }
     const store={...e.avatarFrames};
-    delete store[image];
-    store[image]=f;
+    if(rawKey&&rawKey!==key)delete store[rawKey];
+    delete store[key];
+    store[key]=f;
     e.avatarFrames=Object.fromEntries(Object.entries(store).slice(-12));
 }
 export function frameStyle(frame,large=false){
@@ -39,20 +95,22 @@ export function frameStyle(frame,large=false){
     const target=large?full.card:full;
     if(large&&!frame.card&&!frame.cover)return '';
     if(large&&isDefaultSlot(target)&&!frame.cover)return '';
+    if(!large&&isDefaultSlot(target))return '';
     const position=target.x+'% '+target.y+'%';
-    return 'object-fit:cover!important;object-position:'+position+'!important;transform-origin:'+position+'!important;transform:scale('+(target.zoom/100)+')!important';
+    return 'object-fit:cover!important;object-position:'+position+'!important;transform-origin:'+position+'!important;transform:scale('+(target.zoom/100)+')!important;';
 }
 export function avatarCssVars(frame){
     const {zoom,x,y}=frameOf(frame);
     return {pos:x+'% '+y+'%',scale:String(Math.round(zoom)/100)};
 }
 export function frameMarkup(){
-    const slider=(k,l,min,max,d)=>`<label>${l}<input data-r="crop-${k}" type="range" min="${min}" max="${max}" value="${d}"></label>`;
+    const slider=(k,l,min,max,d)=>`<label>${l} <small data-r="crop-lbl-${k}"></small><input data-r="crop-${k}" type="range" min="${min}" max="${max}" value="${d}"></label>`;
     return `<details data-r="crop" class="hw-s-config hw-crop" hidden><summary>Кадр аватара и карточки</summary>
       <div class="hw-crop-tabs">
         <button type="button" class="hw-s-btn on" data-r="crop-tab-ava">Аватарка (чат и HUD)</button>
         <button type="button" class="hw-s-btn" data-r="crop-tab-card">Карточка персонажа</button>
       </div>
+      <div class="hw-crop-active" data-r="crop-active-lbl">Сейчас настраивается: <b>Аватарка (чат и HUD)</b></div>
       <div class="hw-crop-box">
         <figure class="hw-crop-item on" data-r="crop-pick-ava">
           <div class="hw-crop-circle" data-r="crop-preview"></div>
@@ -69,7 +127,7 @@ export function frameMarkup(){
         <button type="button" class="hw-s-btn" data-r="crop-reset">Сбросить</button>
       </div>
       ${slider('zoom','Увеличение',100,500,100)}${slider('x','Левее / правее',0,100,50)}${slider('y','Выше / ниже',0,100,15)}
-      <small>Аватарка в чате/HUD и фото в карточке настраиваются отдельно. Нажмите на нужный предпросмотр или вкладку выше. Полный снимок остаётся в студии без лишней генерации.</small></details>`;
+      <small>Аватарка в чате/HUD и фото в карточке настраиваются отдельно. Нажмите на нужную вкладку или предпросмотр выше, затем нажмите «Применить» внизу окна.</small></details>`;
 }
 // Отдельный черновик на каждый вариант, даже при одинаковых путях у образа и портрета.
 export function bindFrame($,api){
@@ -87,6 +145,8 @@ export function bindFrame($,api){
         $('crop-pick-card')?.classList?.toggle('on',isCard);
         const copyBtn=$('crop-copy');
         if(copyBtn)copyBtn.textContent=isCard?'Взять с аватарки':'Взять с карточки';
+        const lbl=$('crop-active-lbl');
+        if(lbl)lbl.innerHTML='Сейчас настраивается: <b>'+(isCard?'Карточка персонажа':'Аватарка (чат и HUD)')+'</b>';
     }
 
     function paintPreview(el,slot,alt){
@@ -95,7 +155,9 @@ export function bindFrame($,api){
             el.innerHTML=src?`<img src="${esc(src)}" alt="${alt}" referrerpolicy="no-referrer">`:'';
             el.hwSrc=src;
         }
-        el.querySelector?.('img')?.setAttribute('style',frameStyle({...slot,card:slot,cover:true},false));
+        const position=slot.x+'% '+slot.y+'%';
+        const css='object-fit:cover!important;object-position:'+position+'!important;transform-origin:'+position+'!important;transform:scale('+(slot.zoom/100)+')!important;';
+        el.querySelector?.('img')?.setAttribute('style',css);
     }
 
     function set(f){
@@ -104,6 +166,8 @@ export function bindFrame($,api){
         for(const k of fields){
             const inp=$('crop-'+k);
             if(inp)inp.value=slot[k];
+            const lb=$('crop-lbl-'+k);
+            if(lb)lb.textContent=slot[k]+'%';
         }
         paintTarget();
         paintPreview($('crop-preview'),current,'Аватар');
