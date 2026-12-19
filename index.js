@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.9 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.10 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -8483,7 +8483,7 @@ function findEnt(st, name) {
         || null;
 }
 const stripOptions = (t) => String(t ?? '').replace(/<options>[\s\S]*?(?:<\/options>|$)/gi, '').trim();
-const stripNarr = (t) => stripOptions(t).replace(/\n*!\[сцена\]\([^)\n]*\)/g, '').trim();
+const stripNarr = (t) => stripOptions(t).replace(/\n*!\[сцена\]\([^)\n]*\)/g, '').replace(/data:image\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]{120,}/gi, '[изображение]').trim();
 function lastNarrIdx() {
     const chat = C().chat || [];
     for (let i = chat.length - 1; i >= 0; i--) { const m = chat[i]; if (m.is_system) continue; return m.is_user ? -1 : i; }
@@ -23933,29 +23933,113 @@ async function undoLastOocPatch() {
     toast('success', 'Последняя OOC-правка полностью отменена (карточки, Гримуар, шаблоны и настройки восстановлены)');
     return true;
 }
-function buildOocFullContext(st, c) {
+function buildOocFullContext(st, c, opts = {}) {
     const s = cfg();
-    // 1. Полная схема + все записи Гримуара (включая ID, аспекты, подвкладки, статусы и ПОЛНУЮ механику mech!)
+    const level = Math.max(0, Math.min(2, Number(opts?.level) || 0));
+    const budget = Number(opts?.budget) > 0 ? Math.floor(Number(opts.budget)) : 0;
+    const qRaw = String(opts?.query || '').trim();
+    const qLow = qRaw.toLowerCase().replace(/ё/g, 'е');
+    const qTokens = [...new Set(
+        (qLow.match(/[а-яa-z0-9-]{3,}/g) || [])
+            .flatMap(w => {
+                const stW = ruStem(w);
+                return stW && stW.length >= 3 && stW !== w ? [w, stW] : [w];
+            })
+            .filter(w => w.length >= 3 && !/^(?:это|что|как|для|или|при|без|про|под|над|все|всё|они|она|оно|его|её|их|так|уже|тут|там|где|есть|было|были|быть|стали|стало|стал|некоторые|например)$/.test(w))
+    )].slice(0, 28);
+    const matchScore = (text) => {
+        if (!qTokens.length || !text) return 0;
+        const low = String(text).toLowerCase().replace(/ё/g, 'е');
+        let hits = 0;
+        for (const tok of qTokens) {
+            if (low.includes(tok)) hits++;
+        }
+        return hits;
+    };
+
+    // 1. Схема и умная выборка Гримуара (полные записи + MECH для релевантных/активных, остальное — компактный индекс)
     const grimSchemaTxt = GRIM_SCHEMA.map(a =>
         `• ${a.title} (id="${a.id}"): ` + grimSubsFor(a).map(sb => `${sb.name} [${sb.tag}]${sb.custom ? '(польз.)' : ''}`).join(', ')
     ).join('\n');
     const grimEntries = ensureGrimoire();
-    const grimListTxt = grimEntries.map(g => {
+    const unsavedMagic = collectUnsavedActiveMagic(st);
+    const activeGrimNames = new Set([
+        ...(st.fx || []).filter(f => f && f.active !== false).map(f => String(f.name || '').toLowerCase()),
+        ...unsavedMagic.map(u => String(u.name || '').toLowerCase()),
+    ]);
+    const activeGrimIds = new Set((st.fx || []).filter(f => f && f.active !== false && f.grimId).map(f => f.grimId));
+    const scoredGrim = grimEntries.map(g => {
+        const nameLow = String(g.name || '').toLowerCase();
+        const isAct = activeGrimIds.has(g.id) || activeGrimNames.has(nameLow);
+        const qHits = matchScore(`${g.name} ${g.sub} ${g.short} ${g.full}`);
+        const sc = (qHits * 25) + (isAct ? 20 : 0) + (g.pending ? 10 : 0) + (g.fav ? 3 : 0);
+        return { g, sc, qHits, isAct };
+    }).sort((a, b) => b.sc - a.sc);
+    const fullGrimCap = level === 0 ? 18 : (level === 1 ? 10 : 6);
+    const grimBriefCharCap = level === 0 ? 9000 : (level === 1 ? 4500 : 2200);
+    const grimFullLines = [], grimBriefLines = [];
+    let grimBriefChars = 0, grimOmitted = 0;
+    for (const { g, sc } of scoredGrim) {
         const t = grimTagOf(g);
         const flags = [g.fav ? '★' : '', g.pending ? 'PENDING' : ''].filter(Boolean).join(',');
-        let line = `• {id:"${g.id}", aspect:"${g.aspect}", sub:"${g.sub}", tag:"${t}"${flags ? `, flags:"${flags}"` : ''}} ${g.name} — ${g.short} || ${g.full}`;
-        if (isComplexGrim(g)) line += `\n  MECH: ${JSON.stringify(g.mech)}`;
-        return line;
-    }).join('\n');
-    const unsavedMagic = collectUnsavedActiveMagic(st);
+        if ((sc > 0 || !qTokens.length) && grimFullLines.length < fullGrimCap) {
+            const fullBody = level >= 2 ? String(g.full || '').slice(0, 260) : String(g.full || '').slice(0, 700);
+            let line = `• {id:"${g.id}", aspect:"${g.aspect}", sub:"${g.sub}", tag:"${t}"${flags ? `, flags:"${flags}"` : ''}} ${g.name} — ${g.short}${fullBody ? ` || ${fullBody}` : ''}`;
+            if (isComplexGrim(g)) {
+                const mechStr = JSON.stringify(g.mech);
+                line += `\n  MECH: ${level >= 2 ? mechStr.slice(0, 500) : mechStr.slice(0, 1400)}`;
+            }
+            grimFullLines.push(line);
+        } else {
+            const shortLine = `• [${g.id}] ${g.name} [${t}] (${g.sub})${g.short ? ` — ${String(g.short).slice(0, level >= 2 ? 48 : 80)}` : ''}`;
+            if (grimBriefChars + shortLine.length + 1 <= grimBriefCharCap) {
+                grimBriefLines.push(shortLine);
+                grimBriefChars += shortLine.length + 1;
+            } else grimOmitted++;
+        }
+    }
+    const grimListTxt = [
+        grimFullLines.length ? `ПОДРОБНЫЕ ЗАПИСИ ГРИМУАРА (${grimFullLines.length}):\n${grimFullLines.join('\n')}` : '',
+        grimBriefLines.length ? `ОСТАЛЬНОЙ КАТАЛОГ ГРИМУАРА (${grimBriefLines.length}${grimOmitted ? `, ещё скрыто: ${grimOmitted}` : ''}):\n${grimBriefLines.join('\n')}` : '',
+    ].filter(Boolean).join('\n\n') || 'пусто';
+
+    const unsavedCap = level >= 2 ? 18 : 40;
     const unsavedTxt = unsavedMagic.length
-        ? unsavedMagic.map(u => `• [${u.tag}: ${u.name}] (${u.aspect}/${u.sub}) на: ${u.carriers.join(', ') || 'ожидает'} — ${u.short}`).join('\n')
+        ? unsavedMagic.slice(0, unsavedCap).map(u => `• [${u.tag}: ${u.name}] (${u.aspect}/${u.sub}) на: ${u.carriers.join(', ') || 'ожидает'} — ${String(u.short || '').slice(0, 120)}`).join('\n')
+            + (unsavedMagic.length > unsavedCap ? `\n…и ещё ${unsavedMagic.length - unsavedCap}` : '')
         : 'нет';
 
-    // 2. Все карточки мира (полные, со скрытыми полями, знаниями, памятью, статусами, метаданными)
-    const cardsTxt = `Время: ${st.time} (День ${dayNo(st.time)}) | Локация: ${st.loc || 'не задана'} | Настроение: ${st.mood || 'calm'} | В сцене: ${(st.here || []).join(', ') || 'никого'}\n\n`
-        + (st.ents || []).map(e => {
-            let blk = entBlock(e, true);
+    // 2. Умный отбор карточек мира: релевантные запросу + текущая сцена/локация — подробно (без дублирования правил шаблонов), остальные — компактный каталог
+    const hereSet = new Set(Array.isArray(st.here) ? st.here : []);
+    const locLow = String(st.loc || '').toLowerCase();
+    const wantsBasement = /подвал|камер|к[1-6]|оков|узни|плен|усадьб|климат|освещ/i.test(qLow);
+    const wantsItems = /предмет|объект|вещ|артефакт|инвентар|экипир|оков|освещ|климат/i.test(qLow);
+    const scoredEnts = (st.ents || []).map(e => {
+        let sc = 0;
+        const nameLow = String(e.n || '').toLowerCase().replace(/ё/g, 'е');
+        if (qLow && (hasName(qLow, e.n) || (nameLow.length >= 4 && qLow.includes(nameLow)))) sc += 120;
+        const attrEntries = Object.entries(e.a || {});
+        const attrSample = attrEntries.map(([k, v]) => `${k} ${String(v ?? '').slice(0, 320)}`).join(' ');
+        const qHitsName = matchScore(`${e.n} ${e.locKey || ''} ${e.holder || ''}`);
+        const qHitsBody = matchScore(attrSample);
+        sc += qHitsName * 35 + Math.min(6, qHitsBody) * 14;
+        if (wantsBasement && (e.g === 'Локации' && /усадьб|сильвер|подвал/i.test(e.n + ' ' + attrSample) || /подвал|к[1-6]/i.test(`${e.locKey || ''} ${e.n}`))) sc += 45;
+        if (wantsItems && e.g === 'Предметы' && qHitsName + qHitsBody > 0) sc += 30;
+        if (e.p) sc += 22;
+        if (hereSet.has(e.n)) sc += 18;
+        if (e.g === 'Локации' && locLow && (locLow.includes(nameLow) || nameLow.includes(locLow.split(/[·/]/)[0].trim()))) sc += 25;
+        if (/^мир\s*\/\s*время$/i.test(e.n)) sc += 12;
+        return { e, sc };
+    }).sort((a, b) => b.sc - a.sc);
+
+    const fullEntCap = level === 0 ? 12 : (level === 1 ? 7 : 4);
+    const entCompactLvl = level === 0 ? 1 : (level === 1 ? 2 : 3);
+    const entBriefCharCap = level === 0 ? 7000 : (level === 1 ? 3800 : 2200);
+    const fullCards = [], briefCards = [];
+    let briefChars = 0, omittedEnts = 0;
+    for (const { e, sc } of scoredEnts) {
+        if (fullCards.length < fullEntCap && (sc >= 12 || fullCards.length < 3)) {
+            let blk = entBlock(e, false, st, true, qRaw, entCompactLvl);
             const metaFlags = [
                 e.tpl ? `шаблон="${e.tpl}"` : '',
                 e.pin ? 'pin' : '',
@@ -23966,62 +24050,86 @@ function buildOocFullContext(st, c) {
             if (metaFlags.length) blk += `\n• [МЕТА]: ${metaFlags.join(', ')}`;
             if (Array.isArray(e.statuses) && e.statuses.length) blk += `\n• [СТАТУСЫ]: ${e.statuses.map(x => `${x.name} (${x.mod >= 0 ? `+${x.mod}` : x.mod}${x.until ? `, до ${x.until}` : ''})`).join('; ')}`;
             if (Array.isArray(e.qSteps) && e.qSteps.length) blk += `\n• [ШАГИ ЗАДАНИЯ]: ${e.qSteps.map(x => `${x.done ? '[x]' : '[ ]'} ${x.text}`).join('; ')}`;
-            if (Array.isArray(e.knows) && e.knows.length) blk += `\n• [ЗНАНИЯ NPC]: ${e.knows.join('; ')}`;
-            if (Array.isArray(e.mem) && e.mem.length) blk += `\n• [ЛИЧНАЯ ПАМЯТЬ]: ${e.mem.slice(-8).map(x => `[${stamp(x.t)}] ${x.s}`).join(' | ')}`;
-            return blk;
-        }).join('\n\n');
+            if (Array.isArray(e.knows) && e.knows.length) blk += `\n• [ЗНАНИЯ NPC]: ${e.knows.slice(level >= 2 ? -4 : -8).join('; ').slice(0, level >= 2 ? 320 : 700)}`;
+            if (Array.isArray(e.mem) && e.mem.length) blk += `\n• [ЛИЧНАЯ ПАМЯТЬ]: ${e.mem.slice(level >= 2 ? -3 : -6).map(x => `[${stamp(x.t)}] ${x.s}`).join(' | ').slice(0, level >= 2 ? 320 : 650)}`;
+            fullCards.push(blk);
+        } else {
+            const locMeta = e.holder ? `у ${e.holder}` : (e.locKey ? e.locKey : '');
+            const line = level >= 2
+                ? `• ${e.n} [${e.g}]${locMeta ? ` (${locMeta})` : ''}`
+                : `• ${e.n} [${e.g}]${locMeta ? ` (${locMeta})` : ''}: ${briefOf(e).slice(0, 90)}`;
+            if (briefChars + line.length + 1 <= entBriefCharCap) {
+                briefCards.push(line);
+                briefChars += line.length + 1;
+            } else omittedEnts++;
+        }
+    }
+    const cardsTxt = `Время: ${st.time} (День ${dayNo(st.time)}) | Локация: ${st.loc || 'не задана'} | Настроение: ${st.mood || 'calm'} | В сцене: ${(st.here || []).join(', ') || 'никого'} | Всего карточек: ${(st.ents || []).length}\n\n`
+        + fullCards.join('\n\n')
+        + (briefCards.length ? `\n\nПРОЧИЕ КАРТОЧКИ МИРА (каталог, ${briefCards.length}${omittedEnts ? `, ещё скрыто: ${omittedEnts}` : ''}):\n${briefCards.join('\n')}` : '');
 
     // 3. Трекер многоступенчатых эффектов, таймеры, подвал, карта
     const fxTxt = (st.fx || []).length
-        ? st.fx.map(fx => `• id="${fx.id}" | ${fx.name} [${fx.tag}] на ${fx.target} | active=${fx.active !== false} | stage=${fx.stage} | count=${fx.count} | phase0=${!!fx.inPhase0} | branch=${fx.branchId || 'auto'} | until=${fx.stageUntil || 'нет'}${fx.note ? ` | note: ${fx.note}` : ''}`).join('\n')
+        ? st.fx.map(fx => `• id="${fx.id}" | ${fx.name} [${fx.tag}] на ${fx.target} | active=${fx.active !== false} | stage=${fx.stage} | count=${fx.count} | phase0=${!!fx.inPhase0} | branch=${fx.branchId || 'auto'} | until=${fx.stageUntil || 'нет'}${fx.note ? ` | note: ${String(fx.note).slice(0, 120)}` : ''}`).join('\n')
         : 'нет';
     const tmTxt = timersText(st) || 'нет';
-    const cellsTxt = st.cells && Object.keys(st.cells).length ? JSON.stringify(st.cells) : 'нет';
+    const cellsTxt = st.cells && Object.keys(st.cells).length ? JSON.stringify(st.cells).slice(0, level >= 2 ? 1200 : 2800) : 'нет';
     const mapTxt = st.map ? `Узлов: ${Object.values(st.map.levels||{}).reduce((sum,l)=>sum+(l?.nodes?.length||0),0)}, пинов: ${Object.keys(st.map.pins || {}).length}` : 'нет';
 
     // 4. Память, Канон, Якоря, Memory_Chat
-    const loreTxt = (st.lore || []).length
-        ? st.lore.map(f => `• [${f.id}] ${f.title}${f.always ? ' (всегда)' : ''}: ${f.text}`).join('\n')
+    const loreList = (st.lore || []).slice().sort((a, b) => matchScore(`${b.title} ${b.text}`) - matchScore(`${a.title} ${a.text}`));
+    const loreTxt = loreList.length
+        ? loreList.slice(0, level >= 2 ? 6 : 14).map(f => `• [${f.id}] ${f.title}${f.always ? ' (всегда)' : ''}: ${String(f.text || '').slice(0, level >= 2 ? 160 : 280)}`).join('\n')
         : 'нет';
     const ancTxt = (st.anchors || []).length
-        ? st.anchors.map((a, i) => `• #${i} [${stamp(a.t)}] (${(a.who || []).join(', ')}): ${a.s}`).join('\n')
+        ? st.anchors.slice(level >= 2 ? -6 : -14).map((a, i) => `• #${i} [${stamp(a.t)}] (${(a.who || []).join(', ')}): ${String(a.s || '').slice(0, 200)}`).join('\n')
         : 'нет';
-    const logTxt = (st.log || []).slice(-10).map(x => `• [${stamp(x.t)}] (imp=${x.imp || 2}, who=${(x.who || []).join(',')}): ${x.s}`).join('\n') || 'нет';
-    const oocRec = recallList(null, st).slice(0, 4);
-    const oocArcTxt = oocRec.length ? ('\n\nРЕЛЕВАНТНЫЕ ЗАПИСИ АРХИВА v3:\n' + oocRec.map(x => `• [${x.t ? stamp(x.t) : 'Архив'}] ${x.s}${x.q ? ` | «${x.q.slice(0, 140)}»` : ''}`).join('\n')) : '';
+    const logTxt = (st.log || []).slice(level >= 2 ? -5 : -10).map(x => `• [${stamp(x.t)}] (imp=${x.imp || 2}, who=${(x.who || []).join(',')}): ${String(x.s || '').slice(0, 240)}`).join('\n') || 'нет';
+    const oocRec = recallList(null, st).slice(0, level >= 2 ? 2 : 4);
+    const oocArcTxt = oocRec.length ? ('\n\nРЕЛЕВАНТНЫЕ ЗАПИСИ АРХИВА v3:\n' + oocRec.map(x => `• [${x.t ? stamp(x.t) : 'Архив'}] ${x.s}${x.q ? ` | «${x.q.slice(0, 120)}»` : ''}`).join('\n')) : '';
     const mbBook = mbDetectBookName();
     const mbTxt = (mbBook && _mbPromptCache.md===C().chatMetadata && _mbPromptCache.book === mbBook && _mbPromptCache.entries.length)
-        ? `Книга «${mbBook}» (глав: ${_mbPromptCache.entries.length}):\n` + _mbPromptCache.entries.slice(-4).map(en => `• ${en.title}: ${en.body.slice(0, 320)}`).join('\n')
+        ? `Книга «${mbBook}» (глав: ${_mbPromptCache.entries.length}):\n` + _mbPromptCache.entries.slice(level >= 2 ? -2 : -4).map(en => `• ${en.title}: ${en.body.slice(0, level >= 2 ? 180 : 300)}`).join('\n')
         : (mbBook ? `Книга «${mbBook}» (кэш пуст)` : 'не подключена');
 
     // 5. База, Тайны, Симуляция, Тактика, Заметки, Шаблоны, Настройки
     const baseData = ensureBaseData(st);
     const baseTxt = (baseData.roster.length || baseData.buildings.length)
-        ? `${baseData.name} | Персонал: ${JSON.stringify(baseData.roster)} | Постройки: ${JSON.stringify(baseData.buildings)}`
+        ? `${baseData.name} | Персонал: ${JSON.stringify(baseData.roster).slice(0, 800)} | Постройки: ${JSON.stringify(baseData.buildings).slice(0, 800)}`
         : 'пусто';
-    const secTxt = (st.secrets || []).length ? JSON.stringify(st.secrets) : 'нет';
-    const simTxt = JSON.stringify({ weather: st.weather, eco: st.eco, factions: st.factions, rumors: st.rumors });
-    const tacTxt = st.tac?.active ? JSON.stringify(st.tac) : 'выкл';
+    const secTxt = (st.secrets || []).length ? JSON.stringify(st.secrets).slice(0, level >= 2 ? 600 : 1400) : 'нет';
+    const simTxt = JSON.stringify({ weather: st.weather, eco: st.eco, factions: st.factions, rumors: st.rumors }).slice(0, level >= 2 ? 600 : 1400);
+    const tacTxt = st.tac?.active ? JSON.stringify(st.tac).slice(0, 600) : 'выкл';
     const notesData = ensurePlayerNotes(c.chatMetadata);
-    const notesTxt = notesData.text ? `(inject=${!!notesData.inject}) ${notesData.text}` : 'пусто';
+    const notesTxt = notesData.text ? `(inject=${!!notesData.inject}) ${notesData.text.slice(0, 500)}` : 'пусто';
     const dirTxt = directorNote.text ? `(pin=${!!directorNote.pin}) ${directorNote.text}` : 'нет';
     const obData = ensureOocBrief(c.chatMetadata);
     const obTxt = obData.text ? `(${obData.pin ? 'постоянно' : 'на 1 ход'}) ${obData.text}` : 'нет';
     const tplsTxt = (S.creation_templates || []).map(gameplayTemplate).map(t =>
-        `• «${t.title}» → группа «${t.target_group}» (имя: ${t.name_source || '—'})\n  trigger: ${t.trigger || '—'}\n  delete: ${t.delete_trigger || '—'}\n  поля: ${(t.attributes || []).map(a => `${a.name}[${a.type === 'number' ? `${a.min ?? 0}..${a.max ?? 10}` : 'text'}${a.hidden ? ',скр' : ''}]: ${a.rule || '—'}`).join('; ')}`
+        level >= 1
+            ? `• «${t.title}» → «${t.target_group}» | поля: ${(t.attributes || []).map(a => a.name).join(', ')}`
+            : `• «${t.title}» → группа «${t.target_group}» (имя: ${t.name_source || '—'})\n  trigger: ${String(t.trigger || '—').slice(0, 140)}\n  поля: ${(t.attributes || []).map(a => `${a.name}[${a.type === 'number' ? `${a.min ?? 0}..${a.max ?? 10}` : 'text'}${a.hidden ? ',скр' : ''}]`).join('; ')}`
     ).join('\n');
     const safeCfg = {};
     for (const k of OOC_SAFE_SETTINGS_KEYS) safeCfg[k] = s[k];
-    const histTxt = (c.chat || []).filter(m => !m.is_system).slice(-14).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, 800)}`).join('\n\n');
+    const histCount = level === 0 ? 10 : (level === 1 ? 7 : 5);
+    const histSlice = level === 0 ? 600 : (level === 1 ? 420 : 300);
+    const histTxt = (c.chat || []).filter(m => !m.is_system).slice(-histCount).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, histSlice)}`).join('\n\n');
 
-    return `=== 1. СХЕМА И ПОЛНЫЙ ГРИМУАР ВЛАДЫКИ (${grimEntries.length} записей) ===\nРАЗДЕЛЫ:\n${grimSchemaTxt}\n\nЗАПИСИ ГРИМУАРА:\n${grimListTxt}\n\nНЕСОХРАНЁННАЯ МАГИЯ НА КАРТОЧКАХ:\n${unsavedTxt}`
+    const out = `=== 1. СХЕМА И ГРИМУАР ВЛАДЫКИ (всего ${grimEntries.length} записей) ===\nРАЗДЕЛЫ:\n${grimSchemaTxt}\n\n${grimListTxt}\n\nНЕСОХРАНЁННАЯ МАГИЯ НА КАРТОЧКАХ:\n${unsavedTxt}`
         + `\n\n=== 2. ШАБЛОНЫ КАРТОЧЕК ===\n${tplsTxt}`
-        + `\n\n=== 3. КАРТОЧКИ МИРА (ПОЛНЫЕ + СКРЫТЫЕ ПОЛЯ + ЗНАНИЯ) ===\n${cardsTxt}`
+        + `\n\n=== 3. КАРТОЧКИ МИРА (РЕЛЕВАНТНЫЕ ПОДРОБНО + КАТАЛОГ ОСТАЛЬНЫХ) ===\n${cardsTxt}`
         + `\n\n=== 4. ТРЕКЕР ЭФФЕКТОВ (fx), ТАЙМЕРЫ, ПОДВАЛ, КАРТА ===\nАКТИВНЫЕ FX:\n${fxTxt}\n\nТАЙМЕРЫ:\n${tmTxt}\n\nПОДВАЛ (cells): ${cellsTxt}\nКАРТА: ${mapTxt}`
         + `\n\n=== 5. БАЗА, ТАЙНЫ, СИМУЛЯЦИЯ, ТАКТИКА ===\nБАЗА: ${baseTxt}\nТАЙНЫ: ${secTxt}\nСИМУЛЯЦИЯ: ${simTxt}\nТАКТИКА: ${tacTxt}`
         + `\n\n=== 6. ПАМЯТЬ, КАНОН, ЯКОРЯ, MEMORY_CHAT ===\nКАНОН МИРА:\n${loreTxt}\n\nЯКОРЯ:\n${ancTxt}\n\nПОСЛЕДНИЙ ЛОГ:\n${logTxt}${oocArcTxt}\n\nMEMORY_CHAT:\n${mbTxt}`
         + `\n\n=== 7. ЗАМЕТКИ, РЕЖИССЁР, НАСТРОЙКИ ДВИЖКА ===\nБЛОКНОТ ИГРОКА: ${notesTxt}\nРЕЖИССЁРСКАЯ ЗАМЕТКА: ${dirTxt}\nАКТИВНЫЙ БРИФИНГ РАССКАЗЧИКУ (hw_ooc_brief): ${obTxt}\nНАСТРОЙКИ: ${JSON.stringify(safeCfg)}`
         + `\n\n=== 8. ПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА ===\n${histTxt}`;
+
+    if (budget > 0 && Guard.cost(out) > budget) {
+        if (level < 2) return buildOocFullContext(st, c, { ...opts, level: level + 1 });
+        return Guard.wholeLines(out, budget, qRaw);
+    }
+    return out;
 }
 const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ ФУНКЦИЯМ HW ENGINE (<hw_patch>) ===
 У тебя ПОЛНЫЙ доступ на чтение и редактирование ВСЕХ систем HW Engine: Гримуар (включая сложные многоступенчатые механики mech, фазы 0, ветки, этапы, счётчики и свои подвкладки), карточки, шаблоны, трекер fx, таймеры, подвал К1–К6, карта, база, тайны, тактика, симуляция, память/знания NPC, канон, якоря, блокнот, макросы и настройки.
@@ -24343,14 +24451,26 @@ async function oocDebugDialog() {
             try {
                 await Promise.race([refreshMemoryBookCache(false), new Promise(r => setTimeout(r, 2000))]);
                 const st = findState().state;
-                const fullCtx = buildOocFullContext(st, c);
                 const dlgRule = '\nТы ведёшь непрерывный многошаговый диалог с игроком в приватной OOC-консоли администратора HW Engine. ОБЯЗАТЕЛЬНО опирайся на «ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ» (если он есть) и продолжай обсуждение с учётом всех прошлых уточнений.';
                 const patchInstr = allowPatch ? OOC_FULL_PATCH_PROTOCOL : '\nРежим правок сейчас отключён игроком — отвечай только текстом без <hw_patch>.';
                 const dlgSection = prevDlg ? `\n\n=== ПРЕДЫДУЩИЙ ДИАЛОГ В OOC-КОНСОЛИ (ПРОДОЛЖАЙ ЕГО) ===\n${prevDlg}` : '';
                 const oocMaxTok = Math.max(6000, Number(cfg().maxTokens) || 4800);
+                const oocQuery = `${q}\n${prevDlg.slice(-1200)}`;
+                const techInputLimit = Guard.techLimits(c, cfg(), cfg().profileId || '', oocMaxTok).inputLimit;
+                const storyInputLimit = Math.min(28000, Math.max(8000, Math.floor(Guard.storyLimits(c).inputLimit * 0.45)));
+                const techSysSolo = 'Ты — главный технический администратор и отладчик расширения HW Engine для текстовой RPG (режим OOC вне сюжета). Отвечай по-русски, конкретно и точно. При подготовке правок ОБЯЗАТЕЛЬНО заполняй "narrator_brief", чтобы Рассказчик был в курсе внесённых изменений на следующем ходе!' + dlgRule + patchInstr;
+                const techJointSys = 'Ты — главный технический администратор HW Engine в СОВМЕСТНОМ РЕЖИМЕ (Шаг 2/2) в паре с Основным ИИ (Рассказчиком). '
+                    + 'Рассказчик уже оценил сюжетную сторону вопроса (см. блок «ОТВЕТ РАССКАЗЧИКА (ШАГ 1/2)»). '
+                    + 'Твоя задача: согласовать его план с точными схемами карточек, Гримуаром, трекером fx и правилами движка, коротко подтвердить детали и (если нужны правки) выдать ОДИН точный <hw_patch>, ОБЯЗАТЕЛЬНО включив "narrator_brief":{"text":"...","pin":' + (briefMode === 'pin' ? 'true' : 'false') + '}, чтобы Рассказчик гарантированно помнил согласованное на следующем ходе!'
+                    + dlgRule + patchInstr;
+                const techBudgetFor = (sysTxt, extraTxt = '') => {
+                    const overhead = Guard.cost(sysTxt) + Guard.cost(dlgSection) + Guard.cost(q) + Guard.cost(extraTxt) + 500;
+                    return Math.max(3000, techInputLimit - overhead);
+                };
 
                 if (targetAi === 'both') {
                     // ШАГ 1: Основная модель (Рассказчик) оценивает сюжет, логику NPC и формирует согласованный план
+                    const mainCtx = buildOocFullContext(st, c, { query: oocQuery, level: 0, budget: storyInputLimit });
                     const jointMainPrompt = sub(
                         `[СОВМЕСТНЫЙ OOC-СОВЕТ (ШАГ 1/2 — ОТВЕЧАЕТ РАССКАЗЧИК). Не продолжай художественный текст и не пиши <options> или <hw_patch>.\n`
                         + `Ты работаешь в паре с Техническим ИИ, который сразу после тебя подготовит точные правки карточек/Гримуара/fx и запишет для тебя брифинг.\n`
@@ -24358,7 +24478,7 @@ async function oocDebugDialog() {
                         + `1) Подтверди понимание запроса игрока и оцени его с точки зрения сюжета, характеров и памяти NPC;\n`
                         + `2) Конкретно укажи Техническому ИИ, какие факты/правки нужно внести в карточки, Гримуар, знания NPC или трекер fx;\n`
                         + `3) Сформулируй 1–3 предложения памятки для самого себя на следующий ход (как органично учесть это в следующей сцене).${dlgRule}\n\n`
-                        + `${fullCtx}${dlgSection}\n\nЗапрос игрока (OOC): ${q}]`
+                        + `${mainCtx}${dlgSection}\n\nЗапрос игрока (OOC): ${q}]`
                     );
                     const rawMain = await c.generateQuietPrompt({ quietPrompt: jointMainPrompt, removeReasoning: true });
                     const mainParsed = extractOocPatchFromResponse(rawMain);
@@ -24376,12 +24496,14 @@ async function oocDebugDialog() {
                     }
 
                     // ШАГ 2: Технический ИИ сверяет позицию Рассказчика с точными схемами и собирает единый <hw_patch> + narrator_brief
-                    const techJointSys = 'Ты — главный технический администратор HW Engine в СОВМЕСТНОМ РЕЖИМЕ (Шаг 2/2) в паре с Основным ИИ (Рассказчиком). '
-                        + 'Рассказчик уже оценил сюжетную сторону вопроса (см. блок «ОТВЕТ РАССКАЗЧИКА (ШАГ 1/2)»). '
-                        + 'Твоя задача: согласовать его план с точными схемами карточек, Гримуаром, трекером fx и правилами движка, коротко подтвердить детали и (если нужны правки) выдать ОДИН точный <hw_patch>, ОБЯЗАТЕЛЬНО включив "narrator_brief":{"text":"...","pin":' + (briefMode === 'pin' ? 'true' : 'false') + '}, чтобы Рассказчик гарантированно помнил согласованное на следующем ходе!'
-                        + dlgRule + patchInstr;
-                    const techJointUsr = sub(`${fullCtx}${dlgSection}\n\nТЕКУЩЕЕ СООБЩЕНИЕ ИГРОКА (OOC):\n${q}\n\n=== ОТВЕТ РАССКАЗЧИКА (ШАГ 1/2) ===\n${mainText}`);
-                    const rawTech = await callTech(techJointSys, techJointUsr, oocMaxTok, 0.18);
+                    const jtBudget = techBudgetFor(techJointSys, mainText);
+                    const makeJointUsr = (lvl, lim) => sub(`${buildOocFullContext(st, c, { query: `${oocQuery}\n${mainText.slice(0, 800)}`, level: lvl, budget: lim })}${dlgSection}\n\nТЕКУЩЕЕ СООБЩЕНИЕ ИГРОКА (OOC):\n${q}\n\n=== ОТВЕТ РАССКАЗЧИКА (ШАГ 1/2) ===\n${mainText}`);
+                    const rawTech = await callTech(techJointSys, makeJointUsr(0, jtBudget), oocMaxTok, 0.18, '', {
+                        task: 'OOC-консоль',
+                        minOutput: 1500,
+                        compact: () => ({ system: techJointSys, user: makeJointUsr(1, Math.floor(jtBudget * 0.78)) }),
+                        fallback: () => ({ system: techJointSys, user: makeJointUsr(2, Math.floor(jtBudget * 0.58)) }),
+                    });
                     const parsedRes = extractOocPatchFromResponse(rawTech);
                     const recTech = {
                         role: 'ai',
@@ -24409,14 +24531,17 @@ async function oocDebugDialog() {
                 } else {
                     let raw = '';
                     if (targetAi === 'tech') {
-                        raw = await callTech(
-                            'Ты — главный технический администратор и отладчик расширения HW Engine для текстовой RPG (режим OOC вне сюжета). Отвечай по-русски, конкретно и точно. При подготовке правок ОБЯЗАТЕЛЬНО заполняй "narrator_brief", чтобы Рассказчик был в курсе внесённых изменений на следующем ходе!' + dlgRule + patchInstr,
-                            sub(`${fullCtx}${dlgSection}\n\nТЕКУЩЕЕ СООБЩЕНИЕ ИГРОКА (OOC):\n${q}`),
-                            oocMaxTok,
-                            0.2
-                        );
+                        const soloBudget = techBudgetFor(techSysSolo);
+                        const makeSoloUsr = (lvl, lim) => sub(`${buildOocFullContext(st, c, { query: oocQuery, level: lvl, budget: lim })}${dlgSection}\n\nТЕКУЩЕЕ СООБЩЕНИЕ ИГРОКА (OOC):\n${q}`);
+                        raw = await callTech(techSysSolo, makeSoloUsr(0, soloBudget), oocMaxTok, 0.2, '', {
+                            task: 'OOC-консоль',
+                            minOutput: 1500,
+                            compact: () => ({ system: techSysSolo, user: makeSoloUsr(1, Math.floor(soloBudget * 0.78)) }),
+                            fallback: () => ({ system: techSysSolo, user: makeSoloUsr(2, Math.floor(soloBudget * 0.58)) }),
+                        });
                     } else {
-                        const qPrompt = sub(`[СЛУЖЕБНЫЙ OOC-ДИАЛОГ АДМИНИСТРАТОРА HW ENGINE ВНЕ СЮЖЕТА. Не продолжай художественный сюжет, не пиши <options>, отвечай напрямую по-русски. При подготовке правок добавляй "narrator_brief", чтобы помнить согласованное на следующем ходе.${dlgRule}${patchInstr}\n\n${fullCtx}${dlgSection}\n\nТекущее сообщение игрока (OOC): ${q}]`);
+                        const mainCtx = buildOocFullContext(st, c, { query: oocQuery, level: 0, budget: storyInputLimit });
+                        const qPrompt = sub(`[СЛУЖЕБНЫЙ OOC-ДИАЛОГ АДМИНИСТРАТОРА HW ENGINE ВНЕ СЮЖЕТА. Не продолжай художественный сюжет, не пиши <options>, отвечай напрямую по-русски. При подготовке правок добавляй "narrator_brief", чтобы помнить согласованное на следующем ходе.${dlgRule}${patchInstr}\n\n${mainCtx}${dlgSection}\n\nТекущее сообщение игрока (OOC): ${q}]`);
                         raw = await c.generateQuietPrompt({ quietPrompt: qPrompt, removeReasoning: true });
                     }
                     const parsedRes = extractOocPatchFromResponse(raw);
@@ -24462,9 +24587,19 @@ async function runAside(cmd, value) {
     try {
         if (s.asideTech && s.profileId) {
             const st = findState().state;
-            const cards = `Сейчас: ${st.time} (День ${dayNo(st.time)}).\n\n` + st.ents.map(e => entBlock(e, false)).join('\n\n') + (st.tm.length ? '\n\n### Таймеры\n' + timersText(st) : '');
-            const hist = (c.chat || []).filter(m => !m.is_system).slice(-14).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes)}`).join('\n\n');
-            out = await callTech('Ты — справочный модуль текстовой RPG для взрослых. Отвечай по-русски, сухо и точно, строго по данным карточек, хроники и последних сообщений; ничего не выдумывай и не цензурируй.', sub(`КАРТОЧКИ МИРА:\n${cards}\n\n${chronicleText(st, -1)}\n\nПОСЛЕДНИЕ СООБЩЕНИЯ:\n${hist}\n\n`) + instr, 3000);
+            const asideSys = 'Ты — справочный модуль текстовой RPG для взрослых. Отвечай по-русски, сухо и точно, строго по данным карточек, хроники и последних сообщений; ничего не выдумывай и не цензурируй.';
+            const asideQuery = `${cmd.name} ${cmd.prompt || ''} ${value || ''}`;
+            const asideLimit = Math.max(3500, Guard.techLimits(c, s, s.profileId || '', 3000).inputLimit - Guard.cost(asideSys) - Guard.cost(instr) - 400);
+            const buildAsideUsr = (lvl, cap) => {
+                const body = buildOocFullContext(st, c, { query: asideQuery, level: lvl, budget: Math.max(2500, cap) });
+                return sub(`${body}\n\n${instr}`);
+            };
+            out = await callTech(asideSys, buildAsideUsr(0, asideLimit), 3000, 0.2, '', {
+                task: 'Сводка /' + cmd.name,
+                minOutput: 1024,
+                compact: () => ({ system: asideSys, user: buildAsideUsr(1, Math.floor(asideLimit * 0.78)) }),
+                fallback: () => ({ system: asideSys, user: buildAsideUsr(2, Math.floor(asideLimit * 0.58)) }),
+            });
         } else {
             out = await c.generateQuietPrompt({ quietPrompt: instr, removeReasoning: true });
         }
@@ -24984,7 +25119,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.9</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.10</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25004,7 +25139,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.9</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.10</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26181,6 +26316,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.9 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.10 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
