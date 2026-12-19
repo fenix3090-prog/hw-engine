@@ -3,11 +3,11 @@ import * as Crystal from './modules/crystal.js';
 import * as Guard from './modules/context-guard.js';
 let budgetStory=null,budgetTech=null,budgetPacket=null;
 import * as EP from './modules/entity-profiles.js';
-import {developed,adult,renameLinks,calendarEvents} from './modules/person-ledger.js';
+import {developed,adult,renameLinks,calendarEvents,person as ledgerPerson,rowsFor as ledgerRowsFor,status as ledgerRowStatus,summaryLine as ledgerSummaryLine,saveRow as ledgerSaveRow,findRow as ledgerFindRow,action as ledgerAction} from './modules/person-ledger.js';
 import {lifeField,lifeOverlay,lifeTopic,formerLife,lifeGuide,privateAttribute,emptyLegacy} from './modules/personal-data.js';
 import {migrationPlan as creationPlan,importRows as importCreation} from './modules/ledger-import.js';
 import {ledgerHint,trackerLedger,applyLedger,liveText} from './modules/ledger-turn.js';
-import {cardLedger,sheetDialog} from './modules/ledger-ui.js';
+import {cardLedger,sheetDialog,syncPregnancyField} from './modules/ledger-ui.js';
 import {campaignFormat,isNewCampaign,seedModernStarter,FRESH_FORMAT,MODERN_FORMAT} from './modules/campaign-format.js';
 import * as Format from './modules/current-format.js';
 import * as Retired from './modules/retire-fields.js';
@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.12 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.13 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -10927,7 +10927,7 @@ function staticNarratorRules() {
                     : '4а) ПАССИВНОЕ ЧТЕНИЕ МЫСЛЕЙ (ВСЕГДА АКТИВНО) — {{user}} постоянно и незаметно слышит поверхностные мысли всех NPC, физически находящихся в сцене. В КАЖДОМ ответе, где присутствуют NPC, органично показывай 1–2 их живые скрытые мысли в формате *«текст мысли»*, опираясь строго на их карточки, характер, статусы и личную память. Сами NPC не чувствуют чтения и не догадываются о нём.')
                 + (s.mindReadBarrier ? ' ИСКЛЮЧЕНИЕ — МЕНТАЛЬНАЯ ЗАЩИТА: если у NPC в карточке или активных эффектах есть [РУНА: Ментальный барьер], ментальный щит или защита разума, его мысли для {{user}} закрыты (описывай глухую стену/тишину вместо мыслей).' : '') + '\n'
             : 'Пассивное чтение мыслей выключено. Описывай услышанные мысли NPC только по прямому указанию игрока.\n')
-        + 'Изменения тел, сознания и предметов без отметки [СВОЙСТВО] или «навсегда» временны. По истечении действия восстанови исходное состояние.\n'
+        + 'Одежда и облик в сцене — строго учитывай реальную длину, крой, открытость и стеснение текущей одежды из карточки при ходьбе, наклонах, коленопреклонении и позах (не заменяй короткий, узкий или открытый наряд шаблонным «скромно прикрыла»). Изменения тел, сознания и предметов без отметки [СВОЙСТВО] или «навсегда» временны. По истечении действия восстанови исходное состояние.\n'
         + (magicMap[s.ruleMagic] || magicMap.high) + '\n'
         + (realMap[s.ruleRealism] || realMap.balanced)
         + (custom ? `\n7) ПОЛЬЗОВАТЕЛЬСКИЕ ЗАКОНЫ МИРА:\n${custom}` : '') + ']');
@@ -11044,6 +11044,12 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
                 if (rawTags.length >= 4) break;
             }
             if (rawTags.length >= 4) break;
+        }
+        const clothField = fields.find(f => /^(?:экипировка|одежда|наряд)$/i.test(String(f.name || '').trim()) && String(f.value || '').trim());
+        if (clothField) {
+            const clothVal = clampSentences(String(clothField.value).replace(/\s*\n+\s*/g, ' '), 2, 195);
+            const revealing = /(?:коротк|едва|еле\s+прикрыв|задир|открыт|ягодиц|б[её]др|прозрач|без\s+белья|нет\s+белья|обнаж|полуобнаж|гола|нага|разрез|декольте|ошейник|обтяг)/i.test(clothVal);
+            parts.push((revealing ? 'одежда (обязательно отражай при движениях, наклонах и позах): ' : 'одежда: ') + clothVal);
         }
         if (rawTags.length) parts.push(`активные влияния: ${rawTags.join('; ')}`);
         else if (parts.length) parts.push('свободная воля: без внушений — судит по своим принципам, НЕ имеет детектора лжи и НЕ обязан верить словам героя на слово');
@@ -22959,7 +22965,7 @@ const OOC_SAFE_SETTINGS_KEYS = new Set([
 ]);
 const OOC_KNOWN_PATCH_KEYS = new Set([
     'set', 'create', 'delete', 'rename', 'move', 'del_attr', 'attr_meta', 'entity_flags',
-    'statuses', 'quests_edit', 'time', 'loc', 'mood', 'present', 'timers', 'fx', 'cells', 'map',
+    'statuses', 'quests_edit', 'ledger_set', 'ledger_remove', 'time', 'loc', 'mood', 'present', 'timers', 'fx', 'cells', 'map',
     'weather', 'eco', 'factions', 'rumors', 'quests', 'log', 'log_who', 'log_tags', 'log_pin', 'log_imp', 'log_delete', 'npc_knows',
     'npc_knows_remove', 'npc_mem_add', 'npc_mem_remove', 'lore_add', 'lore_delete',
     'anchor_add', 'anchor_delete', 'base', 'secrets', 'tactical', 'notes', 'director_note', 'narrator_brief',
@@ -23123,6 +23129,7 @@ function summarizeOocPatch(p) {
     if (p.tactical) out.push('Тактика');
     if (p.weather || p.eco || p.factions || p.rumors || p.quests || len(p.quests_edit)) out.push('Симуляция/Задания');
     if (len(p.statuses)) out.push('Статусы');
+    if (len(p.ledger_set) || len(p.ledger_remove)) out.push(`Реестр HW (${len(p.ledger_set) + len(p.ledger_remove)})`);
     if (p.narrator_brief) out.push('Брифинг Рассказчику');
     if (p.notes || p.director_note || len(p.macros_add) || len(p.macros_delete)) out.push('Заметки/Макросы');
     if (p.settings && typeof p.settings === 'object' && Object.keys(p.settings).length) out.push(`Настройки (${Object.keys(p.settings).length})`);
@@ -23695,6 +23702,46 @@ function applyOocExtendedStatePatch(st, p) {
         if (p.tactical.stepSec !== undefined) tac.stepSec = Math.max(5, Number(p.tactical.stepSec) || 15);
         if (Array.isArray(p.tactical.units)) tac.units = clone(p.tactical.units);
     }
+    // 13. Прямая правка реестра HW (hwSheet: беременность, цикл, ранги, навыки, лактация, фертильность и др.)
+    if (Array.isArray(p.ledger_remove)) {
+        for (const rm of p.ledger_remove) {
+            const ent = ledgerPerson(st, rm?.who);
+            if (!ent) continue;
+            const kind = String(rm?.kind || '').trim();
+            const match = ledgerRowsFor(st, ent).find(({ r }) =>
+                (!kind || r.kind === kind)
+                && (!rm?.name || String(r.name || '').toLowerCase() === String(rm.name).trim().toLowerCase())
+                && (!rm?.partner || String(r.partner || '').toLowerCase() === String(rm.partner).trim().toLowerCase())
+            );
+            if (match) {
+                try {
+                    ledgerAction(st, match.owner, match.r.id, rm?.finish ? 'finish' : 'delete', {});
+                    if (match.r.kind === 'preg') syncPregnancyField(st, match.owner);
+                } catch (e) { console.warn('[HW OOC ledger_remove]', e); }
+            }
+        }
+    }
+    if (Array.isArray(p.ledger_set)) {
+        for (const item of p.ledger_set) {
+            const ent = ledgerPerson(st, item?.who);
+            if (!ent || !item?.kind) continue;
+            try {
+                const payload = { ...item };
+                delete payload.who;
+                if (payload.father) {
+                    const fatherEnt = ledgerPerson(st, payload.father);
+                    if (fatherEnt) payload.father = fatherEnt.n;
+                }
+                if (payload.partner) {
+                    const partnerEnt = ledgerPerson(st, payload.partner);
+                    if (partnerEnt) payload.partner = partnerEnt.n;
+                }
+                const existing = ledgerFindRow(st, ent, payload);
+                ledgerSaveRow(st, existing?.owner || ent, existing ? { ...existing.r, ...payload } : payload, existing?.r?.id);
+                if (payload.kind === 'preg') syncPregnancyField(st, ent);
+            } catch (e) { console.warn('[HW OOC ledger_set]', e); }
+        }
+    }
 }
 function buildAutoNarratorBriefFromPatch(p, fallbackSummaryText = '') {
     if (!p || typeof p !== 'object') return '';
@@ -23725,6 +23772,7 @@ function buildAutoNarratorBriefFromPatch(p, fallbackSummaryText = '') {
     }
     if (p.time) bits.push(`время скорректировано на ${p.time}`);
     if (p.loc) bits.push(`локация: ${p.loc}`);
+    if (Array.isArray(p.ledger_set) && p.ledger_set.length) bits.push(`обновлён реестр HW (${p.ledger_set.map(x => `${x?.who || '?'}: ${x?.kind || ''}`).join(', ')})`);
     if (p.settings?.customRules) bits.push('обновлены постоянные законы мира');
 
     const cleanFallback = String(fallbackSummaryText || '').replace(/\s+/g, ' ').trim();
@@ -23816,8 +23864,12 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
             : String(p.narrator_brief?.text || '').trim();
         if (nbText) {
             const wantPin = briefMode === 'pin' ? true : (typeof p.narrator_brief === 'object' && p.narrator_brief?.pin !== undefined ? !!p.narrator_brief.pin : false);
-            if (nb.text && nb.pin && !wantPin) {
-                nb.text = `${nb.text}\n${nbText}`.slice(-1400);
+            const wantReplace = typeof p.narrator_brief === 'object' && p.narrator_brief?.replace === true;
+            if (nb.text && nb.pin && !wantReplace) {
+                const prevLines = nb.text.split('\n').map(x => x.trim()).filter(Boolean);
+                const addLines = nbText.split('\n').map(x => x.trim()).filter(l => l && !prevLines.includes(l));
+                nb.text = [...prevLines, ...addLines].join('\n').slice(-1400);
+                nb.pin = true;
             } else {
                 nb.text = nbText.slice(0, 1400);
                 nb.pin = wantPin;
@@ -23836,8 +23888,10 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
         if (autoBrief) {
             const nb = ensureOocBrief(c.chatMetadata);
             const wantPin = briefMode === 'pin';
-            if (nb.text && nb.pin && !wantPin) {
-                nb.text = `${nb.text}\n${autoBrief}`.slice(-1400);
+            if (nb.text && nb.pin) {
+                const prevLines = nb.text.split('\n').map(x => x.trim()).filter(Boolean);
+                if (!prevLines.includes(autoBrief.trim())) nb.text = [...prevLines, autoBrief.trim()].join('\n').slice(-1400);
+                nb.pin = true;
             } else {
                 nb.text = autoBrief.slice(0, 1400);
                 nb.pin = wantPin;
@@ -24060,6 +24114,10 @@ function buildOocFullContext(st, c, opts = {}) {
                 e.qStatus ? `quest=${e.qStatus}${e.qDue ? ` до ${e.qDue}` : ''}` : '',
             ].filter(Boolean);
             if (metaFlags.length) blk += `\n• [МЕТА]: ${metaFlags.join(', ')}`;
+            if (developed(e)) {
+                const lRows = ledgerRowsFor(st, e).filter(({ r }) => ledgerRowStatus(r, st.time).active).map(({ r }) => ledgerSummaryLine(r, st.time, true));
+                if (lRows.length) blk += `\n• [РЕЕСТР HW (hwSheet)]: ${lRows.join(' | ').slice(0, level >= 2 ? 320 : 750)}`;
+            }
             if (Array.isArray(e.statuses) && e.statuses.length) blk += `\n• [СТАТУСЫ]: ${e.statuses.map(x => `${x.name} (${x.mod >= 0 ? `+${x.mod}` : x.mod}${x.until ? `, до ${x.until}` : ''})`).join('; ')}`;
             if (Array.isArray(e.qSteps) && e.qSteps.length) blk += `\n• [ШАГИ ЗАДАНИЯ]: ${e.qSteps.map(x => `${x.done ? '[x]' : '[ ]'} ${x.text}`).join('; ')}`;
             if (Array.isArray(e.knows) && e.knows.length) blk += `\n• [ЗНАНИЯ NPC]: ${e.knows.slice(level >= 2 ? -4 : -8).join('; ').slice(0, level >= 2 ? 320 : 700)}`;
@@ -24170,6 +24228,8 @@ const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ �
   - "attr_meta": {"Карточка":{"Поле":{"hidden":false,"group":"Раздел","rule":"...","type":"text|number","min":0,"max":10}}}
   - "entity_flags": {"Карточка":{"pin":true,"holder":"...","locKey":"..."}}
   - "statuses": {"Карточка":{"add":[{"name":"...","mod":-1,"hours":6}],"remove":["..."]}}
+  - "ledger_set": [{"who":"Полное имя","kind":"preg|cycle|fertility|milk|rank|talent|skill|ability|item|pair|relation|body|change","day":3,"father":"Имя","note":"Двойня (мальчик и девочка)"}] (встроенный реестр HW — САМ двигает дни беременности 1–10/10, цикл и роды! Используй его вместо создания дублей полей в шаблоне или записи временных статусов в Канон)
+  - "ledger_remove": [{"who":"Полное имя","kind":"preg","finish":false}]
   - "quests_edit": [{"name":"...","status":"active|done|failed|paused","due":"ГГГГ-ММ-ДД ЧЧ:ММ","steps":[{"text":"...","done":false}]}]
 • ТРЕКЕР, ТАЙМЕРЫ, СЦЕНА, ПОДВАЛ, КАРТА:
   - "time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя"]
@@ -24193,7 +24253,7 @@ const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ �
   - "templates_edit":[{"title":"Текущее название","new_title":"...","target_group":"...","trigger":"...","attributes_set":[{"name":"...","new_name":"...","rule":"...","group":"...","hidden":false}],"attributes_remove":["..."]}]
   - "templates_delete":["Название"]
 • ЗАМЕТКИ, РЕЖИССЁР, МАКРОСЫ, НАСТРОЙКИ, ДЕЙСТВИЯ:
-  - "narrator_brief":{"text":"краткая директива Рассказчику (1–4 предл.): что изменено/согласовано в OOC и как органично учесть это в следующей сцене (ОБЯЗАТЕЛЬНО заполняй при правках, чтобы Рассказчик был в курсе!)","pin":false}
+  - "narrator_brief":{"text":"краткая директива Рассказчику (1–3 предл.) на 1 следующий ход; НЕ ставь pin:true для одежды, внешности или беременности одного NPC — они уже передаются автоматически из карточки и реестра hwSheet только когда персонаж в сцене!","pin":false}
   - "notes":{"text":"...","append":"...","inject":true}, "director_note":{"text":"...","pin":false}
   - "macros_add":[{"title":"...","text":"...","autoSend":false}], "macros_delete":["Название"]
   - "settings":{"customRules":"...","mindRead":"off|surface|deep","strictPowers":true,"antiParanoia":true,"maxTokens":5000,...}
@@ -25131,7 +25191,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.12</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.13</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25151,7 +25211,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.12</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.13</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26328,6 +26388,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.12 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.13 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
