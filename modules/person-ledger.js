@@ -91,13 +91,13 @@ export function ageInfo(e){
         if(first&&(self&&fold(first[1])===self||/^(?:мужчина|женщина|девушка|юноша|парень)$/i.test(first[1].trim())))read(first[2],false);
     }
     const age=numbers.size===1?[...numbers][0]:null;
-    const reason=numbers.size>1?'conflict':age!==null&&age<18?'minor':ambiguous||unavailable&&age===null?'ambiguous':age!==null?'known':manual?'confirmed':'unknown';
-    const info=Object.freeze({age,reason,adult:reason==='known'||reason==='confirmed'});
+    const reason=numbers.size>1?'conflict':ambiguous||unavailable&&age===null?'ambiguous':age!==null?'known':'unrestricted';
+    const info=Object.freeze({age,reason,adult:developed(e)});
     ageCache.set(e,{name:e.n,manual,unavailable,ageText:a.Возраст,desc:a['Описание и возраст'],family:a['Описание и семья'],info});
     return info;
 }
 export const ageOf=e=>ageInfo(e).age;
-export const adult=e=>ageInfo(e).adult;
+export const adult=e=>developed(e);
 export const developed=e=>isPerson(e)||e?.g==='Спутники и творения';
 export function person(st,n){
     if(!n||typeof n!=='string')return null;
@@ -117,14 +117,14 @@ export function sheet(e){
 }
 export function rowsFor(st,e){
     const out=[];
-    const ok=adult(e);
+    const ok=developed(e);
     for(const r of ownRows(e)){
         if(personal(r.kind)&&!ok)continue;
-        if(perPartner(r.kind)&&!adult(person(st,r.partner)))continue;
+        if(perPartner(r.kind)&&!person(st,r.partner))continue;
         out.push({owner:e,r});
     }
     if(ok)for(const other of st?.ents||[]){
-        if(other===e||eq(other.n,e.n)||!adult(other))continue;
+        if(other===e||eq(other.n,e.n)||!developed(other))continue;
         for(const r of ownRows(other))if(r.kind==='pair'&&eq(r.partner,e.n))out.push({owner:other,r:{...r,partner:other.n}});
     }
     return out;
@@ -142,10 +142,9 @@ function keyRank(v){return /^абсолют$|^вне рангов$/i.test(v)?'А
 export function validate(st,e,input){
     check(input&&Object.hasOwn(types,input.kind)&&developed(e),'Неизвестный тип записи.');
     const k=input.kind,r={kind:k};
-    if(personal(k))check(adult(e),'Нужен подтверждённый возраст 18+ в карточке.');
     if(perPartner(k)){
         const other=person(st,input.partner);
-        check(other&&other!==e&&other.n!==e.n&&adult(other),'Выбери другую однозначно определённую взрослую карточку.');
+        check(other&&other!==e&&other.n!==e.n,'Выбери другую карточку персонажа.');
         r.partner=other.n;
     }
     if(['item','body','change','pair'].includes(k)||trainable(k)){
@@ -179,7 +178,7 @@ export function validate(st,e,input){
         if(input.father){
             const name=text(input.father,110);
             const father=person(st,name);
-            if(father)check(adult(father),'Проверь данные второго родителя.');
+            if(father)check(developed(father),'Проверь данные второго родителя.');
             r.father=father?.n||name;
             check(!eq(r.father,e.n),'Проверь имя второго родителя.');
         }

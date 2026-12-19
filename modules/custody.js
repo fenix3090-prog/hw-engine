@@ -104,7 +104,7 @@ export function custodyPrompt(st,query=''){
     const nearby=/подвал|камер[еау]|плен|заточ|узни|[кk][1-6]/i.test(st.loc+' '+query);
     const rows=active.filter(p=>nearby||st.here?.includes(p.name)||hasName(query,p.name));
     if(!rows.length)return '';
-    const lines=['Несвобода не означает доверия. У каждого свои цели и право отказаться.'];
+    const lines=['Несвобода и насилие не вызывают смирения: пленники испытывают живой страх, боль, шок, злость или ненависть, инстинктивно реагируют на боль, могут кричать, проклинать или враждебно молчать, сохраняя свои цели и право сопротивляться.'];
     for(const p of rows){
         const room=st.cells?.[p.code];
         const parts=[p.name,p.code,'с '+p.since,'еда '+(p.food?.ever?p.food.lastAt:'нет записи'),'вода '+(p.water?.ever?p.water.lastAt:'нет записи'),room?.temp?.current,room?.comfort?.score!=null?'быт '+room.comfort.score+'/10':''];

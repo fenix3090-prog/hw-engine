@@ -19,9 +19,8 @@ export function reader(e,schema=[],off=()=>false,{currentOnly=false,ledgerOff=of
         const n=key(k);
         counts.set(n,(counts.get(n)||0)+1);values.set(n,value);
     }
-    const limited=isPerson(e)&&!adult(e);
     const allowed=(k,value)=>!!safeKey(k)&&!technical.test(k)&&!hidden.has(key(k))&&!(counts.get(key(k))>1)&&
-        !(limited&&privateAttribute(k))&&!unsafe.test(String((currentOnly?onlyCurrent(value):value)??''));
+        !unsafe.test(String((currentOnly?onlyCurrent(value):value)??''));
     const read=k=>allowed(k,e.a?.[k])&&!retired.has(key(k))&&!off(k);
     // Import records have their own content. Allow only the provenance gate here:
     // never select source prose, and distinguish a merely superseded label from a hidden field.

@@ -93,7 +93,7 @@ export function sheetPage(st,e,tab,grim){
         for(const {r} of rowsFor(st,e).filter(x=>!status(x.r,st.time).active))html+=`<div class="hl-box">${esc(summaryLine(r,st.time,true))}</div>`;
         return {html,rows:[]};
     }
-    if(priv&&!adult(e))return {html:html+'<p>Для личного раздела требуется возраст 18+. Укажи в описании карточки явное поле «Возраст».</p>'+(ageInfo(e).reason==='unknown'?button('adult','Подтверждаю, что персонажу 18 лет или больше'):''),rows:[]};
+    // Раздел личных данных доступен для всех карточек без ограничения проверки возраста.
     const rows=rowsFor(st,e).filter(x=>personal(x.r.kind)===priv).sort((a,b)=>Number(status(b.r,st.time).active)-Number(status(a.r,st.time).active));
     html+=bar(button('new','＋ Добавить','','hl-primary'));
     let notes=0;

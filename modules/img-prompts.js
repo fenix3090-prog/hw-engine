@@ -103,23 +103,39 @@ export const IMG_STYLE_PRESETS = [
     },
 ];
 
-const NON_CHAR_STRIP_RE = [
-    /\b(?:lifelike|realistic|detailed|smooth|pale|soft)?\s*skin\s*texture\b/gi,
-    /\braw\s+intimate\s+realism\b/gi,
-    /\buncensored\s+adult\s+artwork\b/gi,
-    /\b(?:nsfw|explicit|erotic|sensual|seductive|nude|naked|nudity|intimate\s+realism|adult\s+artwork)\b/gi,
-    /\b(?:(?:bust|headshot|close[- ]?up)\s+portrait|portrait|headshot|detailed\s+face|upper\s+body|looking\s+at\s+viewer|1girl|1boy|solo\s+girl|solo\s+boy)\b/gi,
+const PORTRAIT_FRAME_STRIP_RE = [
+    /\b(?:(?:bust|headshot|close[- ]?up|upper[- ]?body|half[- ]?body|waist[- ]?up)\s+portrait|portrait|headshot|detailed\s+face|upper\s+body|looking\s+at\s+viewer)\b/gi,
 ];
 
-export function stripCharTagsFromStyle(rawStyle) {
+const NON_CHAR_EXTRA_STRIP_RE = [
+    /\b(?:lifelike|realistic|detailed|smooth|pale|soft|flawless|glowing|warm)?\s*skin\s*texture\b/gi,
+    /\braw\s+intimate\s+realism\b/gi,
+    /\buncensored\s+adult\s+artwork\b/gi,
+    /\b(?:nsfw|explicit|erotic|erotica|sensual|seductive|lewd|ecchi|hentai|porn|nude|naked|nudity|topless|lingerie|underwear|cleavage|breasts?|boobs?|nipples?|pussy|penis|genitals?|intimate(?:\s+realism)?|adult\s+artwork|sexy|pin[- ]?up)\b/gi,
+    /\b(?:\d+girls?|\d+boys?|solo\s+girl|solo\s+boy|beautiful\s+(?:woman|girl|man)|young\s+(?:woman|girl|man)|sexy\s+(?:woman|girl)|characters?|people|humans?)\b/gi,
+    /(?:^|[^\p{L}])(?:эротик\p{L}*|обнаж\p{L}*|гол(?:ая|ый|ые|ое|ую)|интим\p{L}*|откровенн\p{L}*|соблазн\p{L}*|чувственн\p{L}*|груд[ьи]|соск\p{L}*|бель[её]|текстур\p{L}*\s+кожи|живая\s+кожа|18\+|без\s+цензур\p{L}*)(?!\p{L})/giu,
+];
+
+const RU_PORTRAIT_CHUNK_RE = /^(?:(?:крупный |поясной |погрудный )?портрет(?: персонажа| по плечи| по пояс| до груди| до плеч)?|анфас|по плечи|по пояс|смотрит в камеру|лицом к зрителю|детализированное лицо|крупный план лица)$/i;
+
+export function stripCharTagsFromStyle(rawStyle, { fullNonChar = false } = {}) {
     let s = String(rawStyle || '');
-    for (const rx of NON_CHAR_STRIP_RE) s = s.replace(rx, '');
+    for (const rx of PORTRAIT_FRAME_STRIP_RE) s = s.replace(rx, '');
+    if (fullNonChar) {
+        for (const rx of NON_CHAR_EXTRA_STRIP_RE) s = s.replace(rx, '');
+    }
     return s
         .split(',')
-        .map(p => p.trim())
-        .filter(p=>p&&!/^(?:(?:крупный |поясной |погрудный )?портрет(?: персонажа| по плечи| по пояс| до груди| до плеч)?|анфас|по плечи|по пояс|смотрит в камеру|лицом к зрителю|детализированное лицо)$/i.test(p))
+        .map(p => p.replace(/\s+/g, ' ').trim())
+        .filter(p => p && !RU_PORTRAIT_CHUNK_RE.test(p))
         .join(', ');
 }
+
+export function stripNonCharTags(rawText) {
+    return stripCharTagsFromStyle(rawText, { fullNonChar: true });
+}
+
+const NON_CHAR_CLEAN_NEG = 'nsfw, nudity, nude, naked, erotic, portrait, face, people, person, human, character, skin texture';
 
 export function ensureImgTypes(s) {
     if (!s.imgTypes || typeof s.imgTypes !== 'object') s.imgTypes = {};
@@ -154,18 +170,24 @@ export function resolveImgTypeConfig(s, kind) {
     const tc = types[id] || DEFAULT_IMG_TYPES[id];
     const cleanNonChar = s.imgCleanNonChar !== false;
 
-    let style = String(tc.style || '').trim();
-    if (!style) {
-        const globalS = String(s.imgStyle || '').trim();
-        style = (!meta.isChar && cleanNonChar) ? stripCharTagsFromStyle(globalS) : globalS;
+    const isStrictNonChar = ['place', 'location', 'thing'].includes(id);
+    let style = String(tc.style || '').trim() || String(s.imgStyle || '').trim();
+    if (cleanNonChar && !meta.isChar) {
+        style = stripCharTagsFromStyle(style, { fullNonChar: isStrictNonChar });
     }
-    const extra = String(tc.extra || '').trim();
+    let extra = String(tc.extra || '').trim();
+    if (cleanNonChar && isStrictNonChar) {
+        extra = stripNonCharTags(extra);
+    }
     const storedWish = String(tc.wish || '').trim(), globalWish=String(s.imgWish || '').trim();
     // Old releases copied the portrait wish to scenes automatically. Suppress only a
     // matching portrait-specific copy; retain custom scene text and the stored value.
     const copiedPortrait=id==='scene'&&storedWish===globalWish&&/(?:портрет|анфас|по грудь|по плечи|bust portrait|headshot|looking at viewer)/i.test(storedWish);
-    const wish = copiedPortrait?'':storedWish || (meta.isChar ? globalWish : '');
-    const negParts = [String(tc.neg || '').trim(), String(s.imgNeg || '').trim()].filter(Boolean);
+    let wish = copiedPortrait?'':storedWish || (meta.isChar ? globalWish : '');
+    if (cleanNonChar && isStrictNonChar && wish) {
+        wish = stripNonCharTags(wish);
+    }
+    const negParts = [String(tc.neg || '').trim(), String(s.imgNeg || '').trim(), (cleanNonChar && isStrictNonChar) ? NON_CHAR_CLEAN_NEG : ''].filter(Boolean);
     const neg = [...new Set(negParts.join(', ').split(',').map(x => x.trim()).filter(Boolean))].join(', ');
     const size = String(tc.size || '').trim() || (id === 'scene' ? s.imgSizeS : (id === 'place' || id === 'location' ? s.imgSizeB : s.imgSizeP)) || '';
     // The old studio kept only its *last* model. Reuse it for portraits, never

@@ -35,7 +35,7 @@ function okProof(e,x,st,narr,opt){
     if(!named(e,q)&&!(e.p&&/(?:^| )(?:я|ты|вы) /.test(q)))return false;
     if(perPartner(x.kind)){
         const other=person(st,x.partner);
-        if(!adult(e)||!adult(other)||!named(other,q)||!intimacy.test(q))return false;
+        if(!other||!named(other,q)||!intimacy.test(q))return false;
     }
     if(['copy','give','take'].includes(x.kind)){
         const to=person(st,x.to);
@@ -78,7 +78,7 @@ function integrate(st,e,x){
         action(st,e,rows[0].id,k,x);
         return;
     }
-    if(!Object.hasOwn(types,k)||personal(k)&&!adult(e))throw Error('Проверь тип или возраст');
+    if(!Object.hasOwn(types,k))throw Error('Проверь тип записи');
     const data={kind:k};
     for(const key of ['name','partner','path','school','grade','real','visible','level','teacher','source','limits','grim','note','day','period','value','state','where','effect','until','father'])
         if(x[key]!==undefined&&x[key]!==null&&x[key]!=='')data[key]=x[key];
@@ -100,7 +100,7 @@ function integrate(st,e,x){
     }
     if(k==='preg'&&data.father){
         const father=person(st,data.father);
-        if(!father||!adult(father)||!named(father,x.quote))delete data.father;
+        if(!father||!named(father,x.quote))delete data.father;
     }
     if(k==='preg'&&data.day==null)data.day=1;
     if(['preg','cycle'].includes(k)&&+data.day!==1&&!new RegExp('(?:^|\\D)'+Number(data.day)+'(?!\\d)').test(x.quote))throw Error('Проверь дату');

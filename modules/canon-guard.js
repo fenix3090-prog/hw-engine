@@ -1,7 +1,7 @@
 // HW Engine v21.5 — Детектор противоречий и «Проверка канона» последнего ответа рассказчика
 import { firstWord, hasName } from './utils.js';
 import {fieldValue,isModernSnapshot,replaced} from './current-format.js';
-import {truthSensorRe} from './agency.js';
+import {truthSensorRe,crueltyTriggerRe,crueltyPassivityRe,therapySpeakRe,quickResetRe} from './agency.js';
 
 export function checkCanonContradictions(st, msgText, { getCharLocationInfo, getItemHolders, strictPowers, antiParanoia, ruleSycophancy = 'strict', hasPowerTrigger, lastUserText,readableCard=e=>e,modern=isModernSnapshot(st) }) {
     modern ||= isModernSnapshot(st);
@@ -124,6 +124,36 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
             kind: 'polygraph',
             title: '«Детектор лжи» / слепая вера у NPC',
             detail: `Персонаж чудесным образом определил правдивость слов героя («${hit.slice(0, 70)}»). У NPC нет телепатии — можно свайпнуть ответ или нажать «Анти-мета».`,
+        });
+    }
+
+    // 7. Проверка пассивного принятия жестокости / насилия
+    if (ruleSycophancy !== 'soft' && crueltyTriggerRe.test(`${lastUserText || ''} ${text}`) && crueltyPassivityRe.test(text) && !/\[(?:ВНУШЕНИЕ|УСТАНОВКА|ПРИКАЗ)\s*:/i.test(text)) {
+        const hit = text.match(crueltyPassivityRe)?.[0] || '';
+        warnings.push({
+            kind: 'passive_cruelty',
+            title: 'Пассивное принятие жестокости NPC',
+            detail: `Персонаж или свидетели слишком безропотно отреагировали на насилие («${hit.slice(0, 70)}»). Можно свайпнуть ответ для более живой реакции.`,
+        });
+    }
+
+    // 8. Проверка «языка психотерапии» в репликах NPC
+    if (ruleSycophancy !== 'soft' && therapySpeakRe.test(text)) {
+        const hit = text.match(therapySpeakRe)?.[0] || '';
+        warnings.push({
+            kind: 'therapy_speak',
+            title: '«Язык психотерапии» у NPC',
+            detail: `Персонаж проговаривает чувства как на сеансе у психолога («${hit.slice(0, 70)}») вместо живого подтекста и защитных реакций.`,
+        });
+    }
+
+    // 9. Проверка мгновенного сброса сильных эмоций
+    if (ruleSycophancy !== 'soft' && quickResetRe.test(text)) {
+        const hit = text.match(quickResetRe)?.[0] || '';
+        warnings.push({
+            kind: 'quick_reset',
+            title: 'Мгновенный сброс эмоций у NPC',
+            detail: `Персонаж слишком резко «вытер слёзы» или переключился на спокойный тон без эмоционального отходняка («${hit.slice(0, 70)}»).`,
         });
     }
 
