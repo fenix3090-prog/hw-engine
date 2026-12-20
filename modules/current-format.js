@@ -26,9 +26,12 @@ export function migrated(rules){
 
 // Это проекция рабочих шаблонов; сохранённое определение для переноса не меняем.
 const core={
-    Characters:['Знания и источники','Мысли и мотивы','Текущая задача','Личные цели','Связи с другими','Самочувствие и лечение','При себе','Оставлено'],
+    Characters:['Характер и мировоззрение','Знания и источники','Мысли и мотивы','Текущая задача','Личные цели','Связи с другими','Самочувствие и лечение','При себе','Оставлено'],
     'Спутники и творения':['Вид','Связь с хозяином','Текущий приказ','Здоровье','Целостность'],
     'Предметы':['Состояние вещи','Количество','Ношение']
+};
+const fallbackCore={
+    'Характер и мировоззрение':{name:'Характер и мировоззрение',value:'',type:'text',group:'Личность',rule:'Черты характера, принципы, манера речи и границы персонажа.'}
 };
 export function activeTemplate(t){
     const e={g:t.target_group},attributes=(t.attributes||[]).filter(a=>a&&safeKey(a.name)&&!a.hidden&&!replaced(e,a.name));
@@ -36,7 +39,8 @@ export function activeTemplate(t){
     const defaults=overlay(e.g==='Characters'?'npc':e.g===pets?'creation':'other');
     // Не переоткрываем поле, скрытое в исходном шаблоне.
     const declared=new Set((t.attributes||[]).filter(Boolean).map(a=>fold(a.name)));
-    const extras=new Map(defaults.filter(a=>!declared.has(fold(a.name))).map(a=>[a.name,a]));
+    const extras=new Map(defaults.filter(a=>!declared.has(fold(a.name))).map(a=>[a.name,{...a,hwOptional:false}]));
+    for(const [k,def] of Object.entries(fallbackCore))if(!declared.has(fold(k))&&!extras.has(k))extras.set(k,{...def,hwOptional:false});
     return {...t,attributes:[...attributes,...core[e.g].map(k=>extras.get(k)).filter(Boolean)]};
 }
 export function writable(e,k,schema=[]){
