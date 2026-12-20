@@ -21,7 +21,7 @@ import {frameStyle,readFrame,writeFrame,avatarCssVars,sameFrameUrl,hasCustomFram
 import {KINDS,imageKind,visualSource,imageSrc,requestPicture,tavernPicture} from './modules/studio.js';
 import {latestSceneIndex,pickSceneText,sceneDescriptionRequest,readSceneDescription} from './modules/scene-image.js';
 import {referenceController,referenceForm,addPhotoItem,describeReferences} from './modules/references.js';
-import {isAmbrosia,intakeInScene,guardAutomaticFx} from './modules/phase-events.js';
+import {isAmbrosia,intakeInScene,guardAutomaticFx,userRequestsAmbrosiaIntake} from './modules/phase-events.js';
 import {cardPlan,protectedValue,trackerHeader,usageHtml,usageNumbers,isStockHeroTalents} from './modules/tracker-economy.js';
 import {prepareSpells,normalizeSpellText} from './modules/spell-tags.js';
 import {mainBook,bookStatus,repairBook} from './modules/book-progress.js';
@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.17 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.18 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -2404,10 +2404,17 @@ function sceneActiveEffectsDepth0Prompt(st, list) {
             } else if ((fx.count || 0) > 0) {
                 lines.push(`    Счётчик (${mc?.counterName || 'Срабатывания'}): ${fx.count}`);
             }
+            const lastUForFx = lastUserTextOf(list);
+            const liveIntakeP0 = !fx.inPhase0 && info.activeP0s.length && isAmbrosia(fx, info.g) && userRequestsAmbrosiaIntake(st, fx, info.g, lastUForFx);
             if (fx.inPhase0 && info.activeP0s.length) {
                 for (const { p0, ev } of info.activeP0s) {
                     const condLbl = ev.label ? `[${ev.label}] ` : '';
                     lines.push(`    ⚡ ТЕКУЩАЯ ФАЗА 0 — ${condLbl}${p0.name}: ${p0.desc}`);
+                }
+            } else if (liveIntakeP0) {
+                for (const { p0, ev } of info.activeP0s) {
+                    const condLbl = ev.label ? `[${ev.label}] ` : '';
+                    lines.push(`    ⚡ ПРИ ПРИЁМЕ ДОЗЫ В ЭТОМ ХОДЕ — НЕМЕДЛЕННО ЗАПУСТИ И ОТЫГРАЙ ФАЗУ 0 (${condLbl}${p0.name}): ${p0.desc}`);
                 }
             } else if (info.stages.length && (Number(fx.stage) || 0) > 0) {
                 const idx = Math.min(info.stages.length, Number(fx.stage)) - 1;
@@ -11115,7 +11122,7 @@ function computePromptStats(st, force = false) {
         const cut = cutPoint(list.length);
         const rules = staticNarratorRules();
         const stateTxt = narratorText(st, list);
-        const styleTxt = povText(list);
+        const styleTxt = povText(list, 'normal', st);
         const dirTxt = [directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '', oocBriefPromptForNarrator(C().chatMetadata), pendingFateRoll?.promptText || '', sub(notesPromptForNarrator(C().chatMetadata))].filter(Boolean).join('\n');
         const extras=[dirTxt,commandText(list),s.antiSlop ? buildAntiSlopPrompt(list,stripNarr) : ''].filter(Boolean).join('\n');
         const mem = planMemory(st,list,cut,stateTxt,[rules,styleTxt,extras]).text;
@@ -11571,7 +11578,7 @@ function chronicleText(st, cut) {
     if (log.length) out += '\nПо ходам:\n' + log.map(x => `• ${stamp(x.t)} — ${x.s}`).join('\n');
     return sub(out);
 }
-function povText(list,type='normal') {
+function povText(list,type='normal',st=null) {
     const raw=lastUserTextOf(list);
     let text=raw;
     // Номер варианта может означать «Спросить…». Для подсказки берём только соседний ответ.
@@ -11580,7 +11587,16 @@ function povText(list,type='normal') {
         const before=rows[rows.findLastIndex(m=>m.is_user)-1];
         if(before&&!before.is_user)text=optionsFromMessage(before)[parseInt(raw,10)-1]||raw;
     }
-    return sub(roleGuide(cfg(),playOpts(),{text,type,triggered:hasPowerTrigger(raw)}));
+    const curSt=st||findState()?.state||null;
+    const here=Array.isArray(curSt?.here)?curSt.here:[];
+    const activeFx=(curSt?.fx||[]).filter(x=>x&&x.active!==false&&(!here.length||here.some(h=>sameEntityName(h,x.target)||firstWord(h).toLowerCase()===firstWord(x.target||'').toLowerCase())));
+    const scene={
+        npcCount:here.length,
+        hasActiveFx:activeFx.length>0,
+        hasPhase0:activeFx.some(x=>x.inPhase0),
+        tactical:!!curSt?.tac?.active,
+    };
+    return sub(roleGuide(cfg(),playOpts(),{text,type,triggered:hasPowerTrigger(raw),scene}));
 }
 function userCommand(list) {
     for (let i = list.length - 1; i >= 0; i--) {
@@ -12392,12 +12408,12 @@ function applyPatch(st, p, opt = {}) {
         const acceptedFx=[];
         for (const fxCmd of p.fx) {
             const cmd=opt.manualFx?fxCmd:guardAutomaticFx(st,fxCmd,findGrimForFx,grimNameSimilar,{
-                narrative:opt.narrative,allowNew:!!opt.createAmbrosia,allowRemove:!!opt.removeAmbrosia
+                narrative:opt.narrative,userText:opt.userText||'',allowNew:!!opt.createAmbrosia,allowRemove:!!opt.removeAmbrosia
             });
             if(!cmd)continue;
             const res=applyFxAction(st,cmd,opt.syncOnly);
             if(res)acceptedFx.push(cmd);
-            if (typeof res === 'string'&&!(cmd.action==='apply'&&isAmbrosia(cmd))) info.touchedFxIds.add(res);
+            if (typeof res === 'string'&&!(cmd.action==='apply'&&!cmd.triggerNow&&isAmbrosia(cmd))) info.touchedFxIds.add(res);
         }
         p.fx=acceptedFx;
     }
@@ -12781,7 +12797,7 @@ function autoDetectActiveFxTriggers(st, patch, userText, narrText, touchedFxIds)
         if (!targetName) continue;
 
         if(isAmbrosia(fx,g)){
-            if(!intakeInScene(st,fx,g,narrText))continue;
+            if(!intakeInScene(st,fx,g,narrText,userText))continue;
             const done=applyFxAction(st,{id:fx.id,action:'trigger',effect:fx.name,target:fx.target});
             if(done){
                 touched.add(fx.id);
@@ -13051,7 +13067,8 @@ async function doUpdate(idx) {
     const info = applyPatch(st, patch, {
         powerAllowed,volume:c.chatMetadata.hw_volume||1,
         narrative:stripNarr(msg.mes),
-        createAmbrosia:powerAllowed&&/амбрози|ambrosia/i.test(userText),
+        userText,
+        createAmbrosia:/амбрози|ambrosia/i.test(userText),
         removeAmbrosia:/амбрози|ambrosia/i.test(userText)&&/(?:снимаю|удаляю|отменяю|снять|развеять|убираю|развеиваю)/i.test(userText),
         partial, previousHere:previous.here, logIdx: coreIdx, chatIdx:idx, sourceHash:signature,turnId,userIdx,userHash:userIdx<0?'':messageHash(c.chat[userIdx]),
         turnText: `${userText}\n${stripNarr(msg.mes)}`,
@@ -13402,7 +13419,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         let stateTxt = narratorText(st, list,0,null,view,intent);
         const styleTxt = type==='quiet'||type==='impersonate'?'':[
             narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
-            agencyPrompt(st,view,play.agency,list,stripNarr,currentFormat),povText(list,type)
+            agencyPrompt(st,view,play.agency,list,stripNarr,currentFormat),povText(list,type,st)
         ].filter(Boolean).join('\n');
         const fxDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : sceneActiveEffectsDepth0Prompt(st, list);
         const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
@@ -25416,7 +25433,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.17</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.18</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25436,7 +25453,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.17</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.18</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -25507,7 +25524,7 @@ function buildDom() {
               <div class='flex-container'>
                 <div class='flex1'><label for='hw_pov'>Лицо</label><select id='hw_pov' class='text_pole'><option value='3'>Третье лицо («герой входит»)</option><option value='1'>Первое лицо («я вхожу»)</option><option value='2'>Второе лицо («ты входишь»)</option></select></div>
                 <div class='flex1'><label for='hw_tense'>Время</label><select id='hw_tense' class='text_pole'><option value='auto'>на усмотрение модели</option><option value='past'>прошедшее («она вошла»)</option><option value='present'>настоящее («она входит»)</option></select></div>
-                <div class='flex1'><label for='hw_len'>Объём ответа</label><select id='hw_len' class='text_pole'><option value='s'>коротко (80–180 слов)</option><option value='m'>средне (120–350 слов)</option><option value='l'>развёрнуто (300–600 слов)</option></select></div>
+                <div class='flex1'><label for='hw_len'>Объём ответа</label><select id='hw_len' class='text_pole'><option value='auto'>адаптивно (по темпу сцены, без потолка)</option><option value='s'>коротко (80–180 слов)</option><option value='m'>средне (120–350 слов)</option><option value='l'>развёрнуто (300–600 слов)</option></select></div>
               </div>
               <label for='hw_style'>Манера рассказчика (свободный текст, необязательно)</label>
               <textarea id='hw_style' class='text_pole' rows='2' placeholder='например: ироничный наблюдатель; больше внимания запахам и звукам'></textarea>
@@ -26613,6 +26630,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.17 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.18 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
