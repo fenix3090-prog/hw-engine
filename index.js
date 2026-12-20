@@ -18,6 +18,7 @@ import {draftKey,draftPrefix,draftSignature,makeDraftStore,sourceMatchesDraft} f
 import {renderCurrentHud,rememberCurrentHud} from './modules/hud-current.js';
 import {ensureEntityIds,ensureNewEntityId,entityJournal} from './modules/entity-memory.js';
 import {frameStyle,readFrame,writeFrame,avatarCssVars,sameFrameUrl,hasCustomFrame} from './modules/avatar-frame.js';
+import {CHG_DOT_TTL_MS,isKeyUnread,visibleChgFor,dismissKeys,dismissAllCurrent,nextExpiryDelay} from './modules/chg-badges.js';
 import {KINDS,imageKind,visualSource,imageSrc,requestPicture,tavernPicture} from './modules/studio.js';
 import {latestSceneIndex,pickSceneText,sceneDescriptionRequest,readSceneDescription} from './modules/scene-image.js';
 import {referenceController,referenceForm,addPhotoItem,describeReferences} from './modules/references.js';
@@ -41,7 +42,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.21 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.22 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -2267,7 +2268,7 @@ function applyFxAction(st, raw, syncOnly=false) {
         }
     }
     fx.updatedAt = st.time;
-    if (st.chg) st.chg['__tm__'] = { '*': '' };
+    if (st.chg) { st.chg['__tm__'] = { '*': '' }; st.chgAt = Date.now(); }
     return fx.id || true;
 }
 function fxCurrentSummary(st, fx) {
@@ -5480,7 +5481,7 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
                         ? `<div class='hw-who-strip'><span class='hw-who-lbl'>Здесь:</span>${occ.map(o => {
                             const nm = shortEntityLabel(o.ent.n);
                             const u = imgOf(o.ent);
-                            return `<span class='hw-who-chip${o.isCaptive ? ' hw-who-cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}'><span class='hw-mini-av'>${u ? `<img src='${esc(safeUrl(u))}' alt=''>` : `<b>${esc((nm[0] || '?').toUpperCase())}</b>`}</span>${o.isCaptive ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}<span class='hw-who-nm'>${esc(nm)}</span></span>`;
+                            return `<span class='hw-who-chip${o.isCaptive ? ' hw-who-cap' : ''}' data-mact='char' data-ent='${esc(o.ent.n)}'><span class='hw-mini-av'>${u ? `<img${cropAttr(o.ent,u)} src='${esc(safeUrl(u))}' alt=''>` : `<b>${esc((nm[0] || '?').toUpperCase())}</b>`}</span>${o.isCaptive ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}<span class='hw-who-nm'>${esc(nm)}</span></span>`;
                         }).join('')}</div>`
                         : '';
                     const cellHtml = rm.cellCode ? renderCellPanel(st, rm.cellCode, occ) : '';
@@ -12994,6 +12995,7 @@ async function doUpdate(idx) {
     const prevPend = clone(st.pend || []);
     st.pend = [];
     st.chg = {};
+    st.chgAt = Date.now();
     let userText = '';
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) {userIdx=i;userText = m.mes || '';} break; }
     const sourceUser=userIdx>=0?messageHash(c.chat[userIdx]):'';
@@ -15048,7 +15050,7 @@ function renderWhoChips(list, compact = false) {
         const letter = esc((nm[0] || '?').toUpperCase());
         const tip = `${ent.n}${cap ? ' (в заточении)' : ''}${where} — клик, чтобы открыть профиль`;
         return `<span class='hw-who-chip${cap ? ' hw-who-cap' : ''}${compact ? ' compact' : ''}' data-act='goto' data-ent='${esc(ent.n)}' title='${esc(tip)}'>`
-            + `<span class='hw-mini-av'>${u ? `<img${cropAttr(ch,u)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : `<b>${letter}</b>`}</span>`
+            + `<span class='hw-mini-av'>${u ? `<img${cropAttr(ent,u)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : `<b>${letter}</b>`}</span>`
             + `${cap ? `<i class='fa-solid fa-lock hw-who-lk'></i>` : ''}`
             + `<span class='hw-who-nm'>${esc(nm)}</span>`
             + `</span>`;
@@ -15213,9 +15215,53 @@ function sortItemsList(list, st, mode) {
         default: return arr.sort((a, b) => (Number(!!st.chg?.[b.n]) - Number(!!st.chg?.[a.n])) || cmpName(a, b));
     }
 }
+let _chgFadeTimer = null;
+function isChgUnread(st, key) {
+    return isKeyUnread(st, C().chatMetadata, key, Date.now(), CHG_DOT_TTL_MS);
+}
+function visibleChg(st, key) {
+    return visibleChgFor(st, C().chatMetadata, key, Date.now(), CHG_DOT_TTL_MS);
+}
+function tabChgKeys(st, tabId) {
+    if (!st || !Array.isArray(st.ents)) return [];
+    const p = st.ents.find(e => e.p) || st.ents[0];
+    if (tabId === 'player') return p ? [p.n] : [];
+    if (tabId === 'chars') return st.ents.filter(e => !e.p && e.g === 'Characters').map(e => e.n);
+    if (tabId === 'items') return st.ents.filter(e => e.g === 'Предметы').map(e => e.n);
+    if (tabId === 'timers' || tabId === 'mechs') {
+        const timerEnts = st.ents.filter(e => e.g === 'Таймеры').map(e => e.n);
+        return ['__tm__', '__pend__', ...timerEnts];
+    }
+    if (tabId === 'locs') return st.ents.filter(e => e.g === 'Локации').map(e => e.n);
+    return st.ents.filter(e => !e.p && !['Characters', 'Предметы', 'Механики', 'Таймеры', 'Локации'].includes(e.g)).map(e => e.n);
+}
+function clearTabChangeDots(tabId) {
+    const c = C(), st = findState().state;
+    const keys = tabChgKeys(st, tabId);
+    const n = dismissKeys(st, c.chatMetadata, keys);
+    if (n > 0) scheduleSaveMetadata(C);
+    _lastRightHtml = '';
+    renderRightOnly(st, true);
+}
+function scheduleChgDotFade(st) {
+    if (_chgFadeTimer) { clearTimeout(_chgFadeTimer); _chgFadeTimer = null; }
+    if (!st || !isActive()) return;
+    const keys = Object.keys(st.chg || {});
+    if (Array.isArray(st.pend) && st.pend.length) keys.push('__pend__');
+    if (!keys.length) return;
+    const delay = nextExpiryDelay(st, C().chatMetadata, keys, Date.now(), CHG_DOT_TTL_MS);
+    if (delay > 0) {
+        _chgFadeTimer = setTimeout(() => {
+            _chgFadeTimer = null;
+            if (!isActive()) return;
+            _lastRightHtml = '';
+            renderRightOnly(null, true);
+        }, delay);
+    }
+}
 function renderItemTile(e, st) {
     const isOpen = openEnts.has(e.n);
-    const cm = st.chg?.[e.n];
+    const cm = visibleChg(st, e.n);
     const u = imgOf(e);
     const catId = itemCategoryOf(e);
     const cat = itemCatObj(catId);
@@ -15403,7 +15449,7 @@ function renderLocBody(e, attrs, cm, st) {
 function entRow(e, st) {
     const isOpen = openEnts.has(e.n);
     const attrs = activeFields(e);
-    const cm = st.chg?.[e.n];
+    const cm = visibleChg(st, e.n);
     const num = attrs.find(a => a.meta.type === 'number' && a.meta.max != null);
     const u = imgOf(e);
     const isLoc = e.g === 'Локации';
@@ -15445,17 +15491,18 @@ function renderRight(st) {
     const timerEnts = st.ents.filter(e => e.g === 'Таймеры');
     const locs = st.ents.filter(e => e.g === 'Локации');
     const others = st.ents.filter(e => !e.p && !['Characters', 'Предметы', 'Механики', 'Таймеры', 'Локации'].includes(e.g));
-    const hasChg = (list) => list.some(e => st.chg?.[e.n]);
+    const hasChg = (list) => list.some(e => isChgUnread(st, e.n));
     const activeFxCount = (st.fx || []).filter(x => x && x.active !== false).length;
     const tmCount = (st.tm?.length || 0) + timerEnts.length + activeFxCount;
-    const tmChg = !!st.chg?.['__tm__'] || !!st.pend?.length || hasChg(timerEnts);
+    const pendUnread = isChgUnread(st, '__pend__');
+    const tmChg = isChgUnread(st, '__tm__') || pendUnread || hasChg(timerEnts);
     if (s.tab === 'mechs') s.tab = 'timers';
     const text = recentText(2);
     const tools = `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='scan-chat' title='Просканировать последние сообщения чата и добавить обсуждаемых персонажей, существ, предметы или локации в нужную вкладку'><i class='fa-solid fa-radar'></i> Найти в чате (ИИ)</button><button data-act='fill-char-fields' title='Мгновенно добавить всем персонажам недостающие поля из шаблона (без ИИ и без потери данных)'><i class='fa-solid fa-list-check'></i> Дополнить поля</button><button data-act='editor'>Шаблоны карточек</button></div>`;
     let body = '';
 
     if (s.tab === 'player') {
-        const u = imgOf(p), cm = st.chg?.[p.n];
+        const u = imgOf(p), cm = visibleChg(st, p.n);
         body += `<div class='hw-portrait${isFramedCard(p,u)?' hw-framed':''}' data-ent='${esc(p.n)}'>${u ? `<img${cropAttr(p,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''>` : ''}<div class='hw-portrait-cap'><b>${esc(p.n)}</b><span>${esc(humanDate(st.time))} · ${clock(st.time)}</span></div></div>${renderCharPlaceBadges(st, p, false)}`;
         const grouped = renderEntityAttrs(p, activeFields(p), cm, st);
         grouped.html+=referencePanel(p);
@@ -15498,7 +15545,7 @@ function renderRight(st) {
         }
         if (st.pend?.length) {
             body += `<div class='hw-sec hw-sec-now'>Сработавшие сроки и события <small>${st.pend.length}</small></div>`
-                + st.pend.map(x => `<div class='hw-attr chg'><div class='hw-attr-n'>${esc(x.t)}</div><div class='hw-attr-v full'>${esc(sub(x.d))}</div></div>`).join('');
+                + st.pend.map(x => `<div class='hw-attr${pendUnread ? ' chg' : ''}'><div class='hw-attr-n'>${esc(x.t)}</div><div class='hw-attr-v full'>${esc(sub(x.d))}</div></div>`).join('');
         }
         if (timerEnts.length) {
             body += `<div class='hw-sec'>Служебные сводки таймеров <small>${timerEnts.length}</small></div>${timerEnts.map(e => entRow(e, st)).join('')}`;
@@ -15544,12 +15591,20 @@ function renderRight(st) {
     }
 
     const worldOn = !['player', 'chars', 'items', 'timers', 'locs'].includes(s.tab);
+    const activeTabId = worldOn ? 'world' : s.tab;
+    const activeTabKeys = tabChgKeys(st, activeTabId);
+    const activeUnread = activeTabKeys.filter(k => isChgUnread(st, k)).length;
+    if (activeUnread > 0) {
+        body = `<div class='hw-chg-bar'><span><i class='hw-dot'></i> Обновлений во вкладке: <b>${activeUnread}</b></span>`
+            + `<button type='button' class='hw-chg-clr' data-act='clear-tab-chg' data-tab='${esc(activeTabId)}' title='Снять синие отметки обновлений во всей этой вкладке (история отката сохранится)'><i class='fa-solid fa-check-double'></i> Очистить отметки</button></div>`
+            + body;
+    }
     const dot = (on) => (on ? `<i class='hw-dot'></i>` : '');
     const wideOn = !!s.rightWide || (Number.isFinite(Number(s.rightW)) && Number(s.rightW) > 0);
     return `<div class='hw-right-resize' title='Клик — быстро свернуть панель (Alt+X); потянуть — изменить ширину; двойной клик — сброс ширины'></div>`
         + `<button type='button' class='hw-right-edge-fold' data-act='right-min' title='Быстро свернуть правую панель (Alt+X)'><i class='fa-solid fa-chevron-right'></i></button>`
         + `<div class='hw-tabs'>`
-        + `<button data-act='tab' data-tab='player' class='${s.tab === 'player' ? 'on' : ''}'>Игрок${dot(st.chg?.[p.n])}</button>`
+        + `<button data-act='tab' data-tab='player' class='${s.tab === 'player' ? 'on' : ''}'>Игрок${dot(isChgUnread(st, p.n))}</button>`
         + `<button data-act='tab' data-tab='chars' class='${s.tab === 'chars' ? 'on' : ''}'>Персонажи${dot(hasChg(chars))}</button>`
         + `<button data-act='tab' data-tab='items' class='${s.tab === 'items' ? 'on' : ''}'>Предметы${items.length ? ` (${items.length})` : ''}${dot(hasChg(items))}</button>`
         + `<button data-act='tab' data-tab='timers' class='${s.tab === 'timers' ? 'on' : ''}'>Таймеры${tmCount ? ` (${tmCount})` : ''}${dot(tmChg)}</button>`
@@ -16398,6 +16453,7 @@ function renderRightOnly(st = null, skipLayout = false) {
         bindImgErrorHandlers(right);
     }
     scrollActiveTab = false;
+    scheduleChgDotFade(state);
     if (!skipLayout) applyLayout();
 }
 function refreshAll() {
@@ -18087,6 +18143,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
 
         // 5. Фиксируем дифф для Undo / Изменений и записываем пересобранную карточку
         st.chg = st.chg || {};
+        st.chgAt = Date.now();
         for (const [k, v] of Object.entries(nextA)) {
             if (String(oldA[k] ?? '') !== String(v ?? '')) {
                 (st.chg[e.n] = st.chg[e.n] || {})[k] = String(oldA[k] ?? '').slice(0, 800);
@@ -25250,6 +25307,7 @@ async function onClick(ev) {
     const s = cfg();
     switch (act) {
         case 'tab': s.tab = t.dataset.tab; saveCfg(); renderRightOnly(); break;
+        case 'clear-tab-chg': clearTabChangeDots(t.dataset.tab || cfg().tab); break;
         case 'toggle': if (openEnts.has(entName)) openEnts.delete(entName); else openEnts.add(entName); renderRightOnly(); break;
         case 'more': {
             const k = `${entName}|${t.closest('[data-attr]')?.dataset.attr}`, sg = ev.target.closest('.hw-sug');
@@ -25556,7 +25614,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.21</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.22</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25576,7 +25634,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.21</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.22</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26668,7 +26726,7 @@ function bindEvents() {
         } catch (e) { console.error('[HW] обработка готового запроса', e); }
     });
     on('CHARACTER_MESSAGE_RENDERED', onCharMessage);
-    on('USER_MESSAGE_RENDERED', refreshSoon);
+    on('USER_MESSAGE_RENDERED', () => { if (isActive()) { const stNow = findState().state; if (dismissAllCurrent(stNow, C().chatMetadata) > 0) { scheduleSaveMetadata(C); _lastRightHtml = ''; } } refreshSoon(); });
     on('MESSAGE_SWIPED', onMessageSwiped);
     const afterEdit=()=>{
         sourceEditEpoch++;
@@ -26753,6 +26811,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.21 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.22 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
