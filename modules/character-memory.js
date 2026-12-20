@@ -149,13 +149,22 @@ export function focusFacts(attrs,scene,cap=450){
     const words=topic(scene);
     const scores=[];
     for(const a of attrs.filter(a=>memoryGroup(a.name))){
-        const lines=String(a.value??'').trim().split('\n');
+        const lines=String(a.value??'').trim().split('\n').filter(l=>l.trim());
+        const fieldEntries=[];
         for(const [i,t] of lines.entries()){
-            if(!t.trim())continue;
             const score=hits(t,words);
             const hasEffectTag=/\[(?:внушение|установка|закладка|приказ|запрет|триггер|эффект|руна|печать|чары|метка|био-свойство|проклятие)\s*:/i.test(t);
-            const priority=hasEffectTag?10:/Границы|Текущая задача|Личные цели|Отношение к герою|Обязательства|Опорные черты|Причины недоверия/.test(a.name)?4:/При себе|Манера речи|Травмы/.test(a.name)?2:0;
-            scores.push({a,t,i,score:score*7+priority+i/lines.length});
+            const priority=hasEffectTag?12
+                :/^(?:Знания и источники|Значимые события|Отношение к герою|Обязательства)$/i.test(a.name)?6
+                :/^(?:Связи с другими|Границы|Текущая задача|Личные цели|Опорные черты|Причины недоверия|Причины доверия|Мысли и мотивы)$/i.test(a.name)?5
+                :/^(?:Личные наблюдения|Со слов|Подозрения|Травмы|Зависимости|Самочувствие и лечение|При себе|Манера речи|Опасения)$/i.test(a.name)?3:1;
+            fieldEntries.push({a,t,i,score:score*7+priority+i/Math.max(1,lines.length)});
+        }
+        // Гарантируем приоритет лучшей/свежей строки каждого непустого поля, чтобы одно длинное поле не вытесняло знания и события.
+        if(fieldEntries.length){
+            const best=fieldEntries.reduce((m,x)=>x.score>m.score?x:m,fieldEntries[0]);
+            best.score+=2.5;
+            scores.push(...fieldEntries);
         }
     }
     const selected=new Map();
@@ -174,9 +183,9 @@ export function focusFacts(attrs,scene,cap=450){
     }
     return attrs.flatMap(a=>!memoryGroup(a.name)?[a]:selected.has(a)?[{...a,value:selected.get(a).sort((a,b)=>a.i-b.i).map(row=>row.part).join('\n')}]:[]);
 }
-// Только при перегрузке массовой сцены. Активные эффекты и ограничения остаются.
+// Только при перегрузке массовой сцены. Активные эффекты, знания и ограничения остаются.
 export function crowdFields(attrs,scene){
-    return attrs.filter(a=>/характер|причины недоверия|текущая задача|опорные черты|травмы|услови|запрет|принцип|цели|план|обязательств|границы|отношени|состояние|здоровье|доверие|статус|установк|внушен|эффект/i.test(a.name)||
+    return attrs.filter(a=>/характер|знания|событи|связи|мысли|наблюден|со слов|подозрен|зависим|причины недоверия|причины доверия|текущая задача|опорные черты|травмы|услови|запрет|принцип|цели|план|обязательств|границы|отношени|состояние|здоровье|доверие|статус|установк|внушен|эффект/i.test(a.name)||
         /\[[^\]]+[:|]/.test(String(a.value))||a.meta?.rule&&a.meta?.type==='number'||
         a.name.toLowerCase().split(/[^а-яёa-z]+/).some(w=>w.length>=5&&scene.includes(w.slice(0,5))));
 }

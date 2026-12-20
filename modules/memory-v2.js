@@ -186,7 +186,7 @@ export function npcMemoryPromptForNarrator(st,fullEnts,{stamp,sub,query='',level
             &&(today==null||calendarDay(m.t)==null||calendarDay(m.t)<=today)
             &&(!m.who?.length||m.who.some(n=>memoryKey(n)===actor))&&!represented.has(memoryEventKey(m)));
         const known=(Array.isArray(e.knows)?e.knows:[]).filter(x=>x&&acceptFact(e,x));
-        const factLimit=[8,6,4,3][level]??3,memLimit=[6,5,4,3][level]??3;
+        const factLimit=[12,9,6,4][level]??4,memLimit=[6,5,4,3][level]??3;
         const weight=(m,rank)=>((target!=null&&calendarDay(m.t)===target)?20:0)+(m.pin?10:0)+(Number(m.imp)||2)
             +rank(m.s+' '+(m.loc||''))*2;
         const renderFact=f=>{
@@ -194,9 +194,9 @@ export function npcMemoryPromptForNarrator(st,fullEnts,{stamp,sub,query='',level
             return '✓ '+(calendarDay(t)!=null?'[узнал(а) '+shortWhen(st.time,t,f)+'] ':'')+f;
         };
         const renderMem=m=>'['+recordLabel(st.time,m.t,stamp,m.s)+'] '+m.s;
-        const old=[...relevantRows(known,factLimit,score,2).map(renderFact),
+        const old=[...relevantRows(known,factLimit,score,3).map(renderFact),
             ...relevantRows(pool,memLimit,m=>weight(m,score),1).map(renderMem)];
-        const next=[...relevantRows(known,factLimit,localScore,2).map(renderFact),
+        const next=[...relevantRows(known,factLimit,localScore,3).map(renderFact),
             ...relevantRows(pool,memLimit,m=>weight(m,localScore)+(sameSceneLocation(m.loc,st.loc)?8:0),1).map(renderMem)];
         // Не увеличиваем бюджет личной памяти даже если подходящие строки длиннее.
         const cap=estimateTokens(sub(old.join(' | ')));
