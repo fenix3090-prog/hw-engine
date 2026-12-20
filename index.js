@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.20 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.21 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -17732,7 +17732,7 @@ function entitySchemaStats(ent) {
     }).map(a => a.name);
     return { schema, tplTitle: tpl?.title || '', missingFields, emptyFields, totalSchemaFields: schema.length };
 }
-function gatherEntityRebuildHistory(st, ent) {
+function gatherEntityRebuildHistory(st, ent, level = 0) {
     const c = C();
     const parts = [];
     const nameLow = String(ent.n || '').toLowerCase();
@@ -17751,62 +17751,74 @@ function gatherEntityRebuildHistory(st, ent) {
     if (fxList.length) {
         parts.push('АКТИВНЫЕ ЭФФЕКТЫ ТРЕКЕРА (fx) НА ЭТОЙ КАРТОЧКЕ:\n' + fxList.map(f => {
             const info = fxCurrentSummary(st, f);
-            return `• ${f.name} [${f.tag}]: ${info.cStr ? info.cStr + ', ' : ''}${info.phaseStr}${info.mc?.rules ? ` | правила: ${info.mc.rules.slice(0, 220)}` : ''}${f.note ? ` | заметка: ${f.note}` : ''}`;
+            return `• ${f.name} [${f.tag}]: ${info.cStr ? info.cStr + ', ' : ''}${info.phaseStr}${info.mc?.rules ? ` | правила: ${info.mc.rules.slice(0, level >= 2 ? 120 : 220)}` : ''}${f.note ? ` | заметка: ${f.note}` : ''}`;
         }).join('\n'));
     }
     if (Array.isArray(ent.statuses) && ent.statuses.length) {
         parts.push('СТАТУСЫ: ' + ent.statuses.map(s => `${s.name} (${s.mod >= 0 ? `+${s.mod}` : s.mod}${s.until ? `, до ${s.until}` : ''})`).join('; '));
     }
     if (Array.isArray(ent.knows) && ent.knows.length) {
-        parts.push('ПОДТВЕРЖДЁННЫЕ ЗНАНИЯ (knows): ' + ent.knows.join('; '));
+        const knowsLim = level >= 2 ? 8 : (level === 1 ? 16 : 32);
+        const knowsCap = level >= 2 ? 900 : (level === 1 ? 1800 : 3400);
+        parts.push('ПОДТВЕРЖДЁННЫЕ ЗНАНИЯ (knows): ' + ent.knows.slice(-knowsLim).join('; ').slice(0, knowsCap));
     }
     if (Array.isArray(ent.mem) && ent.mem.length) {
-        parts.push('ЛИЧНАЯ ПАМЯТЬ (mem):\n' + ent.mem.slice(-14).map(m => `• [${stamp(m.t)}] ${m.s}`).join('\n'));
+        const memLim = level >= 2 ? 5 : (level === 1 ? 8 : 14);
+        parts.push('ЛИЧНАЯ ПАМЯТЬ (mem):\n' + ent.mem.slice(-memLim).map(m => `• [${stamp(m.t)}] ${String(m.s || '').slice(0, level >= 2 ? 160 : 260)}`).join('\n'));
     }
     if (ent.g === 'Characters' || ent.p) {
         const held = (st.ents || []).filter(it => it.g === 'Предметы' && it.holder && (sameEntityName(it.holder, ent.n) || firstWord(it.holder).toLowerCase() === fw));
         if (held.length) {
-            parts.push('ПРЕДМЕТЫ У ЭТОГО ПЕРСОНАЖА:\n' + held.map(it => `• ${it.n}: ${String(it.a?.['Описание и свойства'] || Object.values(it.a || {})[0] || '').slice(0, 180)}`).join('\n'));
+            parts.push('ПРЕДМЕТЫ У ЭТОГО ПЕРСОНАЖА:\n' + held.slice(0, level >= 2 ? 10 : 24).map(it => `• ${it.n}: ${String(it.a?.['Описание и свойства'] || Object.values(it.a || {})[0] || '').slice(0, level >= 2 ? 100 : 180)}`).join('\n'));
         }
     }
 
-    // 2. Только главы с упоминанием сущности, чтобы не приписать ей чужое событие.
-    const book = mbDetectBookName();
+    // 2. Главы Memory_Chat (при level 2 пропускаем для экономии бюджета)
+    const book = level < 2 ? mbDetectBookName() : '';
     if (book && _mbPromptCache.book === book && _mbPromptCache.md===C().chatMetadata && _mbPromptCache.entries.length) {
         const matchedChaps = _mbPromptCache.entries.filter(en => mentionsEnt(en.body) || en.keys.some(k => mentionsEnt(k)));
-        const pickedChaps = matchedChaps.slice(-4);
+        const chapLim = level === 1 ? 2 : 4;
+        const chapChars = level === 1 ? 360 : 680;
+        const pickedChaps = matchedChaps.slice(-chapLim);
         if (pickedChaps.length) {
-            parts.push(`ГЛАВЫ ИЗ MEMORY_CHAT («${book}»):\n` + pickedChaps.map(en => `• ${en.title}: ${fieldPassage(en.body,680,topic(ent.n))??en.body.slice(0, 680)}`).join('\n'));
+            parts.push(`ГЛАВЫ ИЗ MEMORY_CHAT («${book}»):\n` + pickedChaps.map(en => `• ${en.title}: ${fieldPassage(en.body,chapChars,topic(ent.n))??en.body.slice(0, chapChars)}`).join('\n'));
         }
     }
 
     // 3. Хроника, якоря, итоги дней и записи лога
-    const relAnchors = (st.anchors || []).filter(a => mentionsEnt(a.s) || (a.who || []).some(w => mentionsEnt(w))).slice(-8);
-    if (relAnchors.length) {
-        parts.push('ЯКОРЯ ИСТОРИИ:\n' + relAnchors.map(a => `• [${stamp(a.t)}] ${a.s}`).join('\n'));
+    if (level < 2) {
+        const relAnchors = (st.anchors || []).filter(a => mentionsEnt(a.s) || (a.who || []).some(w => mentionsEnt(w))).slice(-(level === 1 ? 4 : 8));
+        if (relAnchors.length) {
+            parts.push('ЯКОРЯ ИСТОРИИ:\n' + relAnchors.map(a => `• [${stamp(a.t)}] ${a.s}`).join('\n'));
+        }
+        const relDays = (st.days || []).filter(d => mentionsEnt(d.s)).slice(-(level === 1 ? 2 : 5));
+        if (relDays.length) {
+            parts.push('ИТОГИ ДНЕЙ:\n' + relDays.map(d => `• День ${d.day}: ${d.s.slice(0, level === 1 ? 200 : 320)}`).join('\n'));
+        }
     }
-    const relDays = (st.days || []).filter(d => mentionsEnt(d.s)).slice(-5);
-    if (relDays.length) {
-        parts.push('ИТОГИ ДНЕЙ:\n' + relDays.map(d => `• День ${d.day}: ${d.s.slice(0, 320)}`).join('\n'));
-    }
-    const relLogs = (st.log || []).filter(x => mentionsEnt(x.s) || (x.who || []).some(w => mentionsEnt(w))).slice(-14);
+    const logLim = level >= 2 ? 4 : (level === 1 ? 7 : 14);
+    const relLogs = (st.log || []).filter(x => mentionsEnt(x.s) || (x.who || []).some(w => mentionsEnt(w))).slice(-logLim);
     if (relLogs.length) {
-        parts.push('ЗАПИСИ ХРОНИКИ:\n' + relLogs.map(x => `• [${stamp(x.t)}] ${x.s}`).join('\n'));
+        parts.push('ЗАПИСИ ХРОНИКИ:\n' + relLogs.map(x => `• [${stamp(x.t)}] ${String(x.s || '').slice(0, level >= 2 ? 160 : 280)}`).join('\n'));
     }
 
-    // 4. Сообщения чата с упоминанием карточки (из последних 45 сообщений) + 6 самых свежих сообщений
+    // 4. Сообщения чата с упоминанием карточки + самые свежие
     const chatMsgs = (c.chat || []).filter(m => m && !m.is_system);
-    const tail45 = chatMsgs.slice(-45);
+    const tailN = level >= 2 ? 12 : (level === 1 ? 24 : 45);
+    const freshN = level >= 2 ? 2 : (level === 1 ? 3 : 6);
+    const msgLim = level >= 2 ? 4 : (level === 1 ? 6 : 14);
+    const msgChars = level >= 2 ? 260 : (level === 1 ? 380 : 620);
+    const tail = chatMsgs.slice(-tailN);
     const mentionedMsgs = [];
-    for (let i = 0; i < tail45.length; i++) {
-        const clean = stripNarr(tail45[i].mes || '');
+    for (let i = 0; i < tail.length; i++) {
+        const clean = stripNarr(tail[i].mes || '');
         if (!clean) continue;
-        if (i >= tail45.length - 6 || mentionsEnt(clean)) {
-            mentionedMsgs.push(`${tail45[i].is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${clean.slice(0, 620)}`);
+        if (i >= tail.length - freshN || mentionsEnt(clean)) {
+            mentionedMsgs.push(`${tail[i].is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${clean.slice(0, msgChars)}`);
         }
     }
     if (mentionedMsgs.length) {
-        parts.push('РЕЛЕВАНТНЫЕ И ПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА:\n' + mentionedMsgs.slice(-14).join('\n\n'));
+        parts.push('РЕЛЕВАНТНЫЕ И ПОСЛЕДНИЕ СООБЩЕНИЯ ЧАТА:\n' + mentionedMsgs.slice(-msgLim).join('\n\n'));
     }
     return parts.join('\n\n');
 }
@@ -17846,11 +17858,9 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         }).join('\n')
         : '(шаблон не задан — упорядочи существующие поля без потерь)';
 
-    const historyCtx = gatherEntityRebuildHistory(st0, ent);
     const grimList = ensureGrimoire();
-    const grimHint = grimList.map(g => `[${grimTagOf(g)}: ${g.name} — ${g.short} || ${g.full}]`).join('\n').slice(0, 7500);
-    const customRules = String(cfg().customRules || '').trim();
-    const trackerNotes = (S.tracker_notes || []).map(n => '— '+(currentFormat?Format.instructions(n):n)).join('\n');
+    const customRulesFull = String(cfg().customRules || '').trim();
+    const trackerNotesFull = (S.tracker_notes || []).map(n => '— '+(currentFormat?Format.instructions(n):n)).join('\n');
     const extraHint = String(opt.hint || '').trim();
 
     const sys = 'Ты — точный редактор-архивариус карточек RPG. Твоя задача — ПЕРЕСОБРАТЬ И ОБНОВИТЬ ОДНУ карточку строго по схеме шаблона, правилам полей, законам мира и реальным событиям истории БЕЗ МАЛЕЙШЕЙ ПОТЕРИ УЖЕ ВНЕСЁННЫХ ДАННЫХ.\n'
@@ -17866,23 +17876,44 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
         + '(поля "grimoire_add", "npc_knows" и "fx" включай только если нужно добавить/синхронизировать). Никакого текста кроме JSON.';
 
-    const usr = `КАРТОЧКА: ${ent.n}${ent.p ? ' (герой игрока)' : ''} | Группа: ${ent.g} | Текущее время мира: ${st0.time} (День ${dayNo(st0.time)}), локация сцены: ${st0.loc || 'не задана'}`
-        + (missingFields.length ? `\nОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА: ${missingFields.join(', ')}` : '')
-        + (emptyFields.length ? `\nПУСТЫЕ ПОЛЯ ШАБЛОНА: ${emptyFields.join(', ')}` : '')
-        + (extraHint ? `\n\n=== ОСОБОЕ УКАЗАНИЕ ИГРОКА ДЛЯ ЭТОЙ ПЕРЕСБОРКИ ===\n${extraHint}` : '')
-        + `\n\n=== СХЕМА ШАБЛОНА И ПРАВИЛА КАЖДОГО ПОЛЯ ===\n${schemaText}`
-        + `\n\n=== ТЕКУЩИЕ ДАННЫЕ КАРТОЧКИ (СОХРАНИТЬ 100% ФАКТОВ И ЯРЛЫКОВ!) ===\n${curAttrsText || '(пусто)'}`
-        + (context.length?'\n\nРЕЕСТР · ТОЛЬКО ДЛЯ СВЕРКИ\n'+context.join('\n'):'')
-        + (customRules ? `\n\n=== ПОСТОЯННЫЕ ЗАКОНЫ МИРА И МЕХАНИКИ ===\n${customRules}` : '')
-        + (trackerNotes ? `\n\n=== ПРАВИЛА УЧЁТА СЦЕНАРИЯ ===\n${trackerNotes}` : '')
-        + (historyCtx ? `\n\n=== ИСТОРИЯ, MEMORY_CHAT И АКТИВНЫЕ МЕХАНИКИ ПО ЭТОЙ КАРТОЧКЕ ===\n${historyCtx}` : '')
-        + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
+    const cardLowForGrim = curAttrsText.toLowerCase();
+    const buildRebuildPacket = (lvl = 0) => {
+        const historyCtx = gatherEntityRebuildHistory(st0, ent, lvl);
+        const relGrim = lvl >= 2
+            ? grimList.filter(g => g?.name && cardLowForGrim.includes(String(g.name).toLowerCase()))
+            : grimList;
+        const grimCap = lvl >= 2 ? 1800 : (lvl === 1 ? 3600 : 7500);
+        const grimHint = relGrim.map(g => lvl >= 1
+            ? `[${grimTagOf(g)}: ${g.name} — ${String(g.short || '').slice(0, 120)}]`
+            : `[${grimTagOf(g)}: ${g.name} — ${g.short} || ${g.full}]`).join('\n').slice(0, grimCap);
+        const customRules = lvl >= 2 ? customRulesFull.slice(0, 1400) : (lvl === 1 ? customRulesFull.slice(0, 2600) : customRulesFull);
+        const trackerNotes = lvl >= 2 ? '' : (lvl === 1 ? trackerNotesFull.slice(0, 1400) : trackerNotesFull);
+        const userBody = `КАРТОЧКА: ${ent.n}${ent.p ? ' (герой игрока)' : ''} | Группа: ${ent.g} | Текущее время мира: ${st0.time} (День ${dayNo(st0.time)}), локация сцены: ${st0.loc || 'не задана'}`
+            + (missingFields.length ? `\nОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА: ${missingFields.join(', ')}` : '')
+            + (emptyFields.length ? `\nПУСТЫЕ ПОЛЯ ШАБЛОНА: ${emptyFields.join(', ')}` : '')
+            + (extraHint ? `\n\n=== ОСОБОЕ УКАЗАНИЕ ИГРОКА ДЛЯ ЭТОЙ ПЕРЕСБОРКИ ===\n${extraHint}` : '')
+            + `\n\n=== СХЕМА ШАБЛОНА И ПРАВИЛА КАЖДОГО ПОЛЯ ===\n${schemaText}`
+            + `\n\n=== ТЕКУЩИЕ ДАННЫЕ КАРТОЧКИ (СОХРАНИТЬ 100% ФАКТОВ И ЯРЛЫКОВ!) ===\n${curAttrsText || '(пусто)'}`
+            + (context.length?'\n\nРЕЕСТР · ТОЛЬКО ДЛЯ СВЕРКИ\n'+context.join('\n'):'')
+            + (customRules ? `\n\n=== ПОСТОЯННЫЕ ЗАКОНЫ МИРА И МЕХАНИКИ ===\n${customRules}` : '')
+            + (trackerNotes ? `\n\n=== ПРАВИЛА УЧЁТА СЦЕНАРИЯ ===\n${trackerNotes}` : '')
+            + (historyCtx ? `\n\n=== ИСТОРИЯ, MEMORY_CHAT И АКТИВНЫЕ МЕХАНИКИ ПО ЭТОЙ КАРТОЧКЕ ===\n${historyCtx}` : '')
+            + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
+        return { system: sysFull, user: sub(userBody) };
+    };
 
     const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
     const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlayFor(ent):[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
     const optional=extras.length?'\nОтдельно допускаются поля только по явному подтверждению, пустые пропусти: '+extras.map(a=>a.name).join(', '):'';
-    const raw = await callTech((currentFormat?Format.instructions(sys):sys)+optional, sub(usr), tokLim, 0.15,'',{valid,task:'Пересборка карточки'})
-        .catch(error=>{requireCurrent();throw error;});
+    const sysFull = (currentFormat?Format.instructions(sys):sys)+optional;
+    const initialPkt = buildRebuildPacket(0);
+    const raw = await callTech(initialPkt.system, initialPkt.user, tokLim, 0.15,'',{
+        valid,
+        task:'Пересборка карточки',
+        minOutput:2048,
+        compact:()=>buildRebuildPacket(1),
+        fallback:()=>buildRebuildPacket(2),
+    }).catch(error=>{requireCurrent();throw error;});
     requireCurrent();
     const now=findState().state;
     if(crystalStamp(now,crystalOwner(now,entName))!==source)throw Error('Карточка изменилась. Пересборка остановлена.');
@@ -25525,7 +25556,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.20</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.21</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25545,7 +25576,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.20</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.21</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26722,6 +26753,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.20 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.21 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
