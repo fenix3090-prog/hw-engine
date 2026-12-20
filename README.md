@@ -6,8 +6,8 @@ Install: Extensions -> Install extension -> paste this repository URL.
 
 The four files (`manifest.json`, `index.js`, `style.css`, `scenario.json`) must stay in the repository root.
 
-Version 26.6.23
+Version 26.6.25
 
-[Архив исправлений 26.6.22](RELEASE-26.6.22-RU.md).
+[Архив исправлений 26.6.24](RELEASE-26.6.24-RU.md).
 
-[Инструкция по обновлению и список исправлений 26.6.23](RELEASE-26.6.23-RU.md).
+[Инструкция по обновлению и список исправлений 26.6.25](RELEASE-26.6.25-RU.md).
