@@ -37,6 +37,44 @@ const perspectives={
 };
 const tenses={auto:'выбери по контексту и сохраняй в сцене',past:'прошедшее',present:'настоящее'};
 const lengths={s:'80–180',m:'120–350',l:'300–600'};
+const richIntimacyRe=/(?:разде[влт]|обнаж|интим|секс|близост|член|влагалищ|груд[ьи]|соск|анал|оральн|минет|ласк|поцелу[йя]|кончи|семя|сперм|оргазм|проник|возбужд|насади|трах|амброз)/iu;
+const richConflictRe=/(?:бой|удар|битв|атак|меч|кинжал|кров[ьи]|ранен|пытк|слома|угроз|скандал|спор|крик|убий|схватк|заточ|подвал|допрос|казн|насиль)/iu;
+const richTravelRe=/(?:ид[уё]т?|отправл|приход|приш[её]л|захож|вош[её]л|спуска|поднима|еду|прибыл|осматрив|оглядыв|изуча|обыскив|переход|дорог|город|рынок|таверн|лес|замок|усадьб)/iu;
+
+export function adaptiveLengthHint(text='',scene={}){
+    const raw=String(text||'').trim();
+    const words=(raw.match(/[\p{L}\d]+/gu)||[]).length;
+    const npcCount=Number(scene?.npcCount)||0;
+    const hasPhase0=!!scene?.hasPhase0;
+    const hasActiveFx=!!scene?.hasActiveFx;
+    const tactical=!!scene?.tactical;
+    const triggered=!!scene?.triggered;
+    const isIntimate=richIntimacyRe.test(raw);
+    const isConflict=tactical||richConflictRe.test(raw);
+    const isTravel=richTravelRe.test(raw);
+
+    let richness=0;
+    if(isIntimate)richness+=2;
+    if(isConflict)richness+=2;
+    if(hasPhase0)richness+=2;
+    if(triggered)richness+=1;
+    if(hasActiveFx)richness+=1;
+    if(isTravel)richness+=1;
+    if(npcCount>=2)richness+=1;
+    if(words>=35)richness+=1;
+    if(words>=55)richness+=1;
+
+    if(richness>=3){
+        return 'Объём сцены (адаптивно · крупный эпизод, без ограничения сверху): пиши максимально подробно и кинематографично — от 500–900+ слов и столько, сколько реально требует сцена (без жёсткого верхнего потолка, без учёта блока вариантов), чтобы целиком раскрыть все фазы действия, физиологию, эффекты и реакции каждого участника до естественной точки выбора игрока.';
+    }
+    if(richness>=1){
+        return 'Объём сцены (адаптивно · развёрнутая сцена): от 350 слов и выше без жёсткого верхнего потолка (500, 800, 1000+ слов при необходимости, без учёта блока вариантов). Раскрой действия, физику, атмосферу, мысли и реакции всех участников целиком, не сжимай и не обрывай важный момент искусственно; остановись только в естественной точке выбора игрока.';
+    }
+    if(words<=14&&npcCount<=1){
+        return 'Объём сцены (адаптивно · короткий такт): ориентир 90–200 слов без блока вариантов — живая, ёмкая реакция и диалог без лишней воды; остановись на естественном моменте выбора игрока.';
+    }
+    return 'Объём сцены (адаптивно · средний темп): ориентир 180–400 слов без блока вариантов — ровно столько, сколько нужно для полноценной реакции и деталей сцены; не растягивай искусственно и не обрывай важный эпизод ради лимита.';
+}
 
 // Поясняем формат вопроса на одном примере, только если в ходе есть указание на речь.
 // Это подсказка к форме ответа. Само намерение определяет рассказчик по полному ходу.
@@ -53,16 +91,19 @@ export function speechHint(text) {
     return spokenCue;
 }
 
-export function roleGuide(settings,play,{text='',type='normal',triggered=false}={}) {
+export function roleGuide(settings,play,{text='',type='normal',triggered=false,scene=null}={}) {
     if(type==='quiet'||type==='impersonate')return '';
     const mode=heroMode(settings,play);
     const passive=['surface','deep'].includes(settings.mindRead);
     const continued=type==='continue';
+    const lenLine=settings.len==='auto'
+        ? adaptiveLengthHint(text,{...(scene||{}),triggered})
+        : 'Объём сцены — '+(lengths[settings.len]||lengths.m)+' слов без блока вариантов.';
     const parts=[
         'Герой {{user}}. Режим «'+roleNames[mode]+'». '+roleInstructions[mode],
         continued?'Продолжай с места обрыва. Не повторяй исполненные действия и реплики, заверши оборванную речь.':'',
         perspectives[settings.pov]||perspectives[3],
-        'Время повествования — '+(tenses[settings.tense]||tenses.auto)+'. Объём сцены — '+(lengths[settings.len]||lengths.m)+' слов без блока вариантов.',
+        'Время повествования — '+(tenses[settings.tense]||tenses.auto)+'. '+lenLine,
         typeof settings.style==='string'&&settings.style.trim()?'Манера рассказчика — '+settings.style.trim():'',
         settings.strictPowers&&!triggered?'В этом ходе нет команды применять силы.'+(passive?' Пассивное чтение мыслей сохраняется.':''):'',
         !continued&&mode==='director'?speechHint(text):'',
