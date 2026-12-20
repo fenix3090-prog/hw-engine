@@ -20,7 +20,53 @@ const fold=s=>String(s??'').trim().toLowerCase().replace(/ё/g,'е');
 const names=new Map(lifeNames.map(k=>[fold(k),k]));
 export const lifeField=k=>names.get(fold(k));
 export const formerLife=/^(?:Ориентация и фетиши|Интимная физиология|Игрушки|Интимные предметы|Сексуальный опыт|Беременность|Цикл|Лактация|Фертильность|Сексуальное отношение|Био-свойства|Изменения организма|Интимные предметы и игрушки|Интимный опыт|Интимные отношения|Менструальный цикл)$/i;
+export const FEMALE_ONLY_LIFE_FIELDS=['Сведения о цикле','Сведения о беременности','Сведения о лактации'];
+const femaleOnlySet=new Set(FEMALE_ONLY_LIFE_FIELDS.map(fold));
+export const isFemaleOnlyLifeField=k=>femaleOnlySet.has(fold(k));
+
+const femaleAnatRe=/(?:^|[^а-яё])(?:груд[ьи]\s*\d|ареол|влагалищ|клитор|девственн(?:а|иц)|рожавш|матк[ауие]|яичник|менстру|овуляц|лактац)/i;
+const maleAnatRe=/(?:^|[^а-яё])(?:член\s*(?:\d|[:—–-]|огромн|больш|крупн|прям|ровн|плотн|толст|длинн)|пенис|фаллос|мошонк|яичк|фертильность\s+семени|объ[её]м\s+(?:и\s+фертильность\s+)?семени)/i;
+const femaleNameRoleRe=/(?:^|[^а-яё])(?:мать|мама|сестра|дочь|жена|супруга|т[её]тя|бабушка|девушка|женщина|девочка|эльфийка|служанка|горничная|кухарка|травница|целительница|ведьма|принцесса|королева|леди|госпожа|рабыня|пленница|ученица|зверолюдка|хозяйка|графиня|баронесса|герцогиня|монахиня|жрица|волшебница|магиня|колдунья)(?![а-яё])/i;
+const maleNameRoleRe=/(?:^|[^а-яё])(?:отец|папа|брат|сын|муж(?!\w)|супруг(?![аи])|дядя|дед|парень|юноша|мужчина|мальчик|старик|эльф(?!ийк)|стражник|кузнец|торговец|заимодавец|перекупщик|барон(?!есс)|лорд|король(?!ев)|принц(?!есс)|рыцарь|мастер|наставник|хозяин|раб(?!ын)|пленник|командир|начальник|трактирщик|охотник|воин|лучник|конюх|слуга|лекарь|алхимик|капитан|граф(?!ин)|герцог(?!ин)|жрец)(?![а-яё])/i;
+const femaleSelfRe=/(?:^|[^а-яё])(?:женщина|девушка|девочка|дама|старуха|домохозяйка|вышла\s+за|замужем|рожавшая|стройная|невысокая|хрупкая|застенчивая|робкая|заботливая|ласковая|терпеливая|домашняя|злая|гордая|холодная|упрямая|красивая|молодая|юная|миниатюрная|эльфийка|зверолюдка|рабыня|пленница)(?![а-яё])/i;
+const maleSelfRe=/(?:^|[^а-яё])(?:мужчина|парень|юноша|мальчик|старик|здоровяк|широкоплечий|бородатый|борода|щетина|женат|командир|начальник\s+стражи|перерожденец|молодой|суров|уважаем|добрый|справедливый|высокий|крепкий|мускулистый|плечистый|подтянутого\s+спортивного\s+сложения)(?![а-яё])/i;
+
+export function inferCharacterGender(e){
+    if(!e||typeof e!=='object')return 'unknown';
+    const a=e.a||{};
+    const readVal=k=>String(a[k]??'').trim();
+    const sheetRows=Array.isArray(e.hwSheet?.rows)?e.hwSheet.rows:[];
+    if(sheetRows.some(r=>r&&['preg','cycle','milk'].includes(r.kind)&&!r.end))return 'female';
+
+    let male=0,female=0;
+    const anatBlob=[readVal('Внешность и параметры'),readVal('Внешность'),readVal('Особенности физиологии'),readVal('Интимная физиология'),readVal('Изменения физиологии')].filter(Boolean).join(' | ');
+    if(femaleAnatRe.test(anatBlob))female+=5;
+    if(maleAnatRe.test(anatBlob))male+=5;
+
+    for(const fk of FEMALE_ONLY_LIFE_FIELDS){
+        const v=readVal(fk);
+        if(v&&!/^(?:нет|неприменимо|отсутствует|—|-)\.?$/i.test(v))female+=4;
+    }
+
+    const nameStr=String(e.n||'');
+    if(femaleNameRoleRe.test(nameStr))female+=4;
+    if(maleNameRoleRe.test(nameStr))male+=4;
+
+    const stripRel=s=>String(s||'').replace(/(?:^|[.;|\n]\s*)(?:семья|дети|родственники|супруг[а]?|родители|привязанные\s+ошейниками)\s*:[^.!?\n]*/gi,' ');
+    const selfBlob=[stripRel(readVal('Описание и возраст')),stripRel(readVal('Описание и семья')),stripRel(readVal('Характер и мировоззрение')),stripRel(readVal('Внешность и параметры'))].filter(Boolean).join(' | ');
+    if(femaleSelfRe.test(selfBlob))female+=2;
+    if(maleSelfRe.test(selfBlob))male+=2;
+
+    if(male>female)return 'male';
+    if(female>male)return 'female';
+    return 'unknown';
+}
+
 export const lifeOverlay=()=>lifeNames.map(name=>({name,rule:lifeSections[name],group:'Личные данные',type:'text',value:'',hwOptional:true}));
+export function lifeOverlayFor(e){
+    const isMale=inferCharacterGender(e)==='male';
+    return lifeOverlay().filter(a=>!isMale||!isFemaleOnlyLifeField(a.name)||String(e?.a?.[a.name]??'').trim());
+}
 export const lifeGuide='Новые личные факты записывай по смыслу в set/create, история дополняется. Названия полей — '+lifeNames.join(', ')+'. Точные итоговые значения в реестре имеют приоритет. Не повторяй прошлые события как новые.';
 export const lifeTopic=/близост|интим|физиолог|телес|обнаж|секс|влечен|поцел|страст|рожат|беремен|зачат|цикл|менстру|лактац|фертильн|ориентаци|фетиш|предпочтен|партн[её]р|границы/i;
 const explicit=[

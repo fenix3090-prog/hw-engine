@@ -2,7 +2,7 @@
 import {isDocumentTemplate,isDocumentRecord} from './records.js';
 import {ownRows,status,adult,eq} from './person-ledger.js';
 import {memoryFields} from './character-memory.js';
-import {lifeOverlay} from './personal-data.js';
+import {lifeOverlayFor} from './personal-data.js';
 import {esc} from './utils.js';
 import {current,fieldText,joinCurrent} from './runtime-field.js';
 
@@ -177,7 +177,7 @@ export async function profileEditor(api,name,category){
     const sel=root.querySelector('select'),grid=root.querySelector('.hl-grid');
     function paint(){
         for(const el of grid.querySelectorAll('textarea'))cache.set(el.dataset.k,el.value);
-        const fieldsList=sel.value==='npc'?[...overlay(sel.value),...lifeOverlay()]:overlay(sel.value);
+        const fieldsList=sel.value==='npc'?[...overlay(sel.value),...lifeOverlayFor(e)]:overlay(sel.value);
         grid.innerHTML=fieldsList.filter(a=>!api.blocked?.(e,a.name)&&!e.m?.[a.name]?.hidden&&e.m?.[a.name]?.type!=='number').map(({name:k,rule})=>
             '<label>'+esc(k)+'<textarea rows="2" class="text_pole" data-k="'+esc(k)+'" placeholder="'+esc(rule)+'">'+esc(cache.get(k)??e.a?.[k]??'')+'</textarea></label>').join('');
     }
