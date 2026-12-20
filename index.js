@@ -42,7 +42,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.26 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.27 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -11320,22 +11320,28 @@ function itemExplicitlyInScene(e, textLast2, st, hereSet) {
 
 function partitionEntitiesForNarrator(st, list, text, compactLevel) {
     const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
+    const lastU = lastUserTextOf(list) || '';
     const last2 = recentText(2, list);
     const locLow = String(st?.loc || '').toLowerCase();
     const full = [];
     const mentionedBrief = [];
     const distantBrief = [];
+    let extraDirect = 0;
 
     for (const e of st?.ents || []) {
         if (!e) continue;
         // 1. Герой игрока — всегда полностью
         if (e.p) { full.push(e); continue; }
 
-        // 2. Персонажи и спутники: ПОЛНАЯ карточка только для физически присутствующих сейчас (st.here);
-        //    упомянутые в диалоге, но отсутствующие в комнате — компактной 1 строкой (экономит 10 000+ токенов!)
+        // 2. Персонажи и спутники: ПОЛНАЯ карточка для присутствующих (st.here) и до 2 NPC,
+        //    к которым игрок прямо обращается/идёт в текущем ходе (lastU), чтобы при входе в комнату
+        //    модель сразу видела актуальную одежду, внешность и возраст, не отсекая карточку по прошлому адресу.
         if (e.g === 'Characters' || e.g === 'Спутники и творения') {
             if (hereSet.has(e.n)) {
                 full.push(e);
+            } else if (compactLevel < 2 && extraDirect < 2 && lastU && hasName(lastU, e.n)) {
+                full.push(e);
+                extraDirect++;
             } else if (compactLevel === 0 && hasName(last2, e.n) && !isClearlyElsewhere(e, st)) {
                 full.push(e);
             } else if (hasName(text, e.n)) {
@@ -11459,10 +11465,15 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
         if(compactLevel<2)pushSec('Планы и рынок',localGuide(st,view,{...playOpts(),economy:playOpts().economy&&s.modSim!==false},sceneQuery));
     }
     const correctionReaders=new Map(full.map(e=>[e.n,e]));
-    const relevantCorrections=(Array.isArray(st.hwCorrections)?st.hwCorrections:[]).filter(Boolean).map(r=>{
+    const relevantCorrections=(Array.isArray(st.hwCorrections)?st.hwCorrections:[]).filter(r=>{
+        if(!r||!r.name||!r.key)return false;
+        if(r.t&&st.time&&computeHoursBetween(r.t,st.time,parseT)>48)return false;
+        return true;
+    }).map(r=>{
         const e=correctionReaders.get(r.name),a=e&&metaFor(e).find(d=>d.name===r.key);
         if(!e||!a||a.hidden||e.m?.[r.key]?.hidden||typeof e.a?.[r.key]!=='string')return '';
-        return e.n+' · '+r.key+': '+e.a[r.key].slice(0,160);
+        const curVal=String(currentFormat?Format.current(e.a[r.key]):e.a[r.key]).trim();
+        return curVal?e.n+' · '+r.key+': '+curVal.slice(0,260):'';
     }).filter(Boolean).slice(-[6,4,3,2][compactLevel]);
     if(relevantCorrections.length)pushSec('Ручные исправления', '[При расхождении старых реплик и карточек с ручным исправлением действует этот факт:]\n'+relevantCorrections.join('\n'));
     pushSec('Знания и память NPC в сцене', npcMemoryPromptForNarrator(st, full, { stamp, sub, query:sceneQuery, level:compactLevel, recent, active,acceptFact:view.accepted,learnedAt:view.learnedAt,focusDate }));
@@ -16523,6 +16534,12 @@ async function experimentalBranch(){
 const canUndoAttribute=(ent,key,was)=>!!ent&&Object.hasOwn(ent.a||{},key)&&key!=='*'&&typeof was==='string'&&
     typeof ent.a[key]==='string'&&ent.a[key]!==was&&!ent.m?.[key]?.rule&&!ent.m?.[key]?.hidden&&
     !/положение|место|адрес|этаж|комнат|владел|экипиров|статус|количество|отношени|текущ|время|срок/i.test(key);
+const MANUAL_PRIORITY_FIELD_RE=/^(?:экипировка|одежда|наряд|одежда и экипировка|внешность и параметры|внешность|описание и возраст|описание и семья|возраст|особенности физиологии|изменения физиологии)$/i;
+function recordManualFactCorrection(st,name,key){
+    if(!st||!name||!key)return;
+    const refs=(Array.isArray(st.hwCorrections)?st.hwCorrections:[]).filter(r=>r&&(r.name!==name||r.key!==key)).slice(-7);
+    st.hwCorrections=[...refs,{name,key,t:st.time}];
+}
 async function undoSingleAttribute(name,key,was,valid){
     if(!valid())throw Error('Ход изменился. Открой список изменений заново.');
     await mutate(st=>{
@@ -16531,8 +16548,7 @@ async function undoSingleAttribute(name,key,was,valid){
         e.a[key]=was;
         delete st.chg[name][key];
         if(!Object.keys(st.chg[name]).length)delete st.chg[name];
-        const refs=(Array.isArray(st.hwCorrections)?st.hwCorrections:[]).filter(r=>r&&(r.name!==name||r.key!==key)).slice(-11);
-        st.hwCorrections=[...refs,{name,key,t:st.time}];
+        recordManualFactCorrection(st,name,key);
         markTurnEdit(st,'profileFields',JSON.stringify([name,key]));
     });
 }
@@ -19207,6 +19223,7 @@ async function applyCharacterOutfit(entName,i,id) {
         const e=outfitOwner(st,entName);
         wear(e,lookupOutfit(e,i,id));
         markTurnEdit(st,'looks',e.n);markTurnEdit(st,'worn',e.n);
+        recordManualFactCorrection(st,e.n,findClothingAttrKey(e));
     });
     if(!sameChat(c))return;
     if(outfit.img&&outfit.img!==imgOf(cur))await setImg(entName,outfit.img);
@@ -21059,7 +21076,7 @@ async function editAttr(entName, attrName) {
     const val = await ask(`<b>${esc(entName)}</b> — ${esc(attrName)}`, cur.a[attrName] ?? '', 8);
     if (val === null) return;
     if(!valid()){toast('warning','Карточка изменилась. Открой поле заново.');return;}
-    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; setAttr(e, attrName, val,null,{exactFact:true}); });
+    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; setAttr(e, attrName, val,null,{exactFact:true}); if (isPerson(e) && MANUAL_PRIORITY_FIELD_RE.test(String(attrName || '').trim())) recordManualFactCorrection(st, e.n, attrName); });
 }
 async function editTime() {
     const st0 = findState().state;
@@ -25700,7 +25717,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.26</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.27</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25720,7 +25737,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.26</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.27</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26897,6 +26914,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.26 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.27 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
