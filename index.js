@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.18 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.19 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -95,7 +95,7 @@ import { computeHoursBetween, buildWorldTickPrompt } from './modules/world-tick.
 import { evaluateRoadEncounter } from './modules/encounters.js';
 import { GAME_PRESETS, ensureUserProfiles, saveUserProfile, deleteUserProfile, applyProfileData, applyGamePreset, renderProfilesTabHtml } from './modules/profiles.js';
 import { NANOGPT_MODELS, DEFAULT_IMG_TYPES, IMG_STYLE_PRESETS, stripNonCharTags, ensureImgTypes, resolveImgTypeConfig, applyImgStylePreset, renderImgTypesEditorHtml } from './modules/img-prompts.js';
-import { intimacyPhysicsPrompt } from './modules/intimacy-physics.js';
+import { physicalRealismPrompt } from './modules/intimacy-physics.js';
 import { renderAiFillBox, bindAiFillBox } from './modules/ai-fill.js';
 
 // Состояние мира хранится в сообщениях чата (message.extra.hw_state) и ведётся технической моделью.
@@ -11521,7 +11521,6 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     const sceneGrimIds = new Set();
     pushSec('Инструкции ярлыков в сцене (Гримуар)', sceneGrimoireDetailsForNarrator(st, full, compactLevel, sceneGrimIds));
     pushSec('Справка Гримуара', referencedGrimoireText(list, '', st, false, sceneGrimIds));
-    pushSec('Физика тел и размеров', intimacyPhysicsPrompt(st, full, `${lastU}\n${text}`, cardReader));
     pushSec('Якоря поведения NPC', sceneBehaviorAnchorPrompt(st, full));
 
     const finalOut = sub(sections.join('\n\n'));
@@ -13421,7 +13420,12 @@ async function interceptor(chat, _ctxSize, _abort, type) {
             narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
             agencyPrompt(st,view,play.agency,list,stripNarr,currentFormat),povText(list,type,st)
         ].filter(Boolean).join('\n');
-        const fxDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : sceneActiveEffectsDepth0Prompt(st, list);
+        const physDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : (() => {
+            const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
+            const actors = (st?.ents || []).filter(e => e && (e.p || (hereSet.size ? hereSet.has(e.n) : true) && ['Characters', 'Спутники и творения'].includes(e.g)));
+            return sub(physicalRealismPrompt(st, actors, `${live}\n${recentText(2, list)}`, cardReader));
+        })();
+        const fxDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : [sceneActiveEffectsDepth0Prompt(st, list), physDepth0Txt].filter(Boolean).join('\n\n');
         const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
         const dirTxt = type !== 'quiet' && directorNote.text.trim() ? sub(`[РЕЖИССЁРСКАЯ ЗАМЕТКА ИГРОКА НА ЭТОТ ХОД. Учти без цитирования.\n${directorNote.text.trim()}]`) : '';
         const oocBriefTxt = type !== 'quiet' ? oocBriefPromptForNarrator(c.chatMetadata) : '';
@@ -15447,7 +15451,7 @@ function renderRight(st) {
     const tmChg = !!st.chg?.['__tm__'] || !!st.pend?.length || hasChg(timerEnts);
     if (s.tab === 'mechs') s.tab = 'timers';
     const text = recentText(2);
-    const tools = `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='scan-chat' title='Просканировать последние сообщения чата и добавить обсуждаемых персонажей, существ, предметы или локации в нужную вкладку'><i class='fa-solid fa-radar'></i> Найти в чате (ИИ)</button><button data-act='editor'>Шаблоны карточек</button></div>`;
+    const tools = `<div class='hw-ent-tools'><button data-act='new'>+ Новая сущность</button><button data-act='scan-chat' title='Просканировать последние сообщения чата и добавить обсуждаемых персонажей, существ, предметы или локации в нужную вкладку'><i class='fa-solid fa-radar'></i> Найти в чате (ИИ)</button><button data-act='fill-char-fields' title='Мгновенно добавить всем персонажам недостающие поля из шаблона (без ИИ и без потери данных)'><i class='fa-solid fa-list-check'></i> Дополнить поля</button><button data-act='editor'>Шаблоны карточек</button></div>`;
     let body = '';
 
     if (s.tab === 'player') {
@@ -17611,8 +17615,9 @@ function getEffectiveSchemaForEnt(ent) {
         for (const a of base.attributes) pushAttr(a);
     }
     const mergeTplFields = !base || isCharLike || !!ent.tpl;
-    if (mergeTplFields && tpl && Array.isArray(tpl.attributes)) {
-        for (const a of tpl.attributes) pushAttr(a);
+    const activeTpl = (currentFormat && tpl) ? Format.activeTemplate(tpl) : tpl;
+    if (mergeTplFields && activeTpl && Array.isArray(activeTpl.attributes)) {
+        for (const a of activeTpl.attributes) pushAttr(a);
     }
     if (isCharLike && out.length < 3) {
         for (const a of (ent.g===EP.pets?EP.petTemplate.attributes:characterDefaults())) pushAttr(a);
@@ -17631,6 +17636,61 @@ function getEffectiveSchemaForEnt(ent) {
         }
     }
     return out.filter(a=>!inactiveField(ent,a.name));
+}
+async function fillMissingCharacterFieldsDialog(onlyName = '') {
+    const c = C(), st0 = findState().state;
+    const targets = (st0.ents || []).filter(e => e && isPerson(e) && (!onlyName || e.n === onlyName));
+    if (!targets.length) { toast('info', 'Карточек персонажей не найдено'); return; }
+    const corePersonal = ['Ориентация', 'Особенности физиологии', 'Изменения физиологии', 'История близости', 'Сведения о цикле', 'Сведения о фертильности', 'Сведения о беременности'];
+    const planFor = (e, includePersonal) => {
+        const have = new Set(Object.keys(e.a || {}).map(k => k.trim().toLowerCase().replace(/ё/g, 'е')));
+        const baseSchema = getEffectiveSchemaForEnt(e).map(a => a.name);
+        const wanted = [...baseSchema];
+        if (!e.p && !wanted.some(k => k.toLowerCase() === 'характер и мировоззрение')) wanted.push('Характер и мировоззрение');
+        if (includePersonal) {
+            for (const pk of corePersonal) if (!wanted.some(k => k.toLowerCase() === pk.toLowerCase())) wanted.push(pk);
+        }
+        return wanted.filter(k => {
+            const low = k.trim().toLowerCase().replace(/ё/g, 'е');
+            return !have.has(low) && !inactiveField(e, k) && !e.m?.[k]?.hidden;
+        });
+    };
+    const root = document.createElement('div');
+    root.className = 'hw-ed';
+    root.innerHTML = `<h3><i class='fa-solid fa-list-check'></i> Дополнить недостающие характеристики</h3>`
+        + `<p class='hw-ed-note'>Добавляет пустые поля из актуального шаблона персонажам, у которых они отсутствуют (без вызова ИИ и без потери существующих данных).</p>`
+        + `<label class='checkbox_label'><input type='checkbox' data-fmf='life' checked> Также добавить базовые личные и физиологические поля (Ориентация, Особенности/Изменения физиологии, История близости, Цикл, Фертильность, Беременность)</label>`
+        + `<div data-fmf='preview' style='margin-top:8px;max-height:46vh;overflow:auto'></div>`;
+    const cb = root.querySelector(`[data-fmf='life']`);
+    const prev = root.querySelector(`[data-fmf='preview']`);
+    const renderPrev = () => {
+        const inc = !!cb.checked;
+        const rows = targets.map(e => ({ e, add: planFor(e, inc) })).filter(x => x.add.length);
+        if (!rows.length) {
+            prev.innerHTML = `<p class='hw-ed-note'>У всех проверенных персонажей уже есть полный комплект выбранных характеристик.</p>`;
+            return;
+        }
+        prev.innerHTML = rows.map(r => `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${esc(r.e.n)}</b><small>+${r.add.length} пол.</small></div><div class='hw-diff-row'><small>${esc(r.add.join(', '))}</small></div></div>`).join('');
+    };
+    cb.addEventListener('change', renderPrev);
+    renderPrev();
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Добавить поля', cancelButton: 'Отмена' });
+    if (!(ok === true || ok === 1)) return;
+    const inc = !!cb.checked;
+    let totalEnts = 0, totalFields = 0;
+    await mutate(st => {
+        for (const e of (st.ents || []).filter(x => x && isPerson(x) && (!onlyName || x.n === onlyName))) {
+            const add = planFor(e, inc);
+            if (!add.length) continue;
+            e.a ??= {};
+            for (const k of add) e.a[k] = '';
+            totalEnts++;
+            totalFields += add.length;
+        }
+        return totalFields > 0;
+    });
+    if (totalFields) toast('success', `Дополнено карточек: ${totalEnts} (добавлено полей: ${totalFields})`);
+    else toast('info', 'Все поля уже присутствуют');
 }
 function entitySchemaStats(ent) {
     const tpl = !ent?.p ? templateForEnt(ent) : null;
@@ -20354,6 +20414,7 @@ async function stateDoctorDialog() {
         + `<h4>🛠 Пересборка карточек по шаблонам</h4>`
         + `<div class='hw-diff-card'><div class='hw-diff-hd'><span><b>Всего карточек: ${rebuildAllEnts.length}</b>${incompleteEnts.length ? ` · <span style='color:#f8de9a'>с пустыми/пропущенными полями: ${incompleteEnts.length}</span>` : ''}</span>`
         + `<button type='button' class='menu_button hw-mb-primary' data-docmemory='1'>Память персонажей · без ИИ</button>`
+        + `<button type='button' class='menu_button' data-docfill='1'><i class='fa-solid fa-list-check'></i> Дополнить поля персонажей</button>`
         + `<button type='button' class='menu_button' data-docrebuild='1'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки…</button></div>`
         + `<div class='hw-diff-row'><small>Пересобирает доступные поля по шаблону и истории. Действующие записи реестра используются для сверки. Скрытые поля остаются без изменений. Доступен откат.</small></div></div>`;
 
@@ -20450,6 +20511,7 @@ async function stateDoctorDialog() {
             return;
         }
         if (ev.target.closest('[data-docmemory]')) { action={type:'memory'};root.closest('dialog')?.querySelector('.popup-button-ok')?.click();return; }
+        if (ev.target.closest('[data-docfill]')) { action = { type: 'fill-fields' }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
         if (ev.target.closest('[data-docrebuild]')) { action = { type: 'rebuild' }; root.closest('dialog')?.querySelector('.popup-button-ok')?.click(); return; }
         if(ev.target.closest('[data-hw-backup]')){downloadChat(c);return;}
         if(ev.target.closest('[data-hw-pack]')){action={type:'pack'};root.closest('dialog')?.querySelector('.popup-button-ok')?.click();return;}
@@ -20466,6 +20528,7 @@ async function stateDoctorDialog() {
     if (!action) return;
 
     if(action.type==='memory'){if(sameChat(c))await memoryUpdateDialog();return;}
+    if(action.type==='fill-fields'){if(sameChat(c)){await fillMissingCharacterFieldsDialog();stateDoctorDialog();}return;}
     if (action.type === 'rebuild') {
         await rebuildCardsDialog(incompleteEnts.length ? 'incomplete' : 'all');
         stateDoctorDialog();
@@ -25274,6 +25337,7 @@ async function onClick(ev) {
         case 'outfit-ai': outfitAiDialog(entName); break;
         case 'opt-gen': generateFallbackOptions(false); break;
         case 'scan-chat': scanChatEntitiesDialog(); break;
+        case 'fill-char-fields': fillMissingCharacterFieldsDialog().catch(e => toast('error', e?.message || e)); break;
         case 'nfact-edit': editNpcRecall(entName,Number(t.dataset.fi),true); break;
         case 'nmem-edit': editNpcRecall(entName,Number(t.dataset.mi),false); break;
         case 'nfact-add': npcFactAddDialog(entName); break;
@@ -25433,7 +25497,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.18</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.19</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25453,7 +25517,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.18</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.19</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26630,6 +26694,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.18 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.19 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
