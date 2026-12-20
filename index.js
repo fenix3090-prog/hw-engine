@@ -42,7 +42,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.25 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.26 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -10944,7 +10944,11 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
     const words=isPerson(e)&&!withRules&&!plan?topic(sceneHint):null;
     if(words){
         const copy=personFields(view,undefined,lockedMemory(e));
-        allAttrs=focusFacts(modelFields({...e,a:copy},read),sceneHint,eco?compactLevel>=2?230:440:900);
+        const isPresent=!!(e.p||(Array.isArray(st?.here)&&st.here.includes(e.n)));
+        const factCap=isPresent
+            ?(eco?(compactLevel>=3?520:compactLevel>=2?850:1400):2200)
+            :(eco?(compactLevel>=2?340:650):1150);
+        allAttrs=focusFacts(modelFields({...e,a:copy},read),sceneHint,factCap);
         if(eco&&S.id==='pravo-vladyki'&&compactLevel>=3&&!e.p&&st?.here?.length>5&&!personallyNamed(e,sceneHint,st)&&playOpts().smartBudget!==false){
             allAttrs=crowdFields(allAttrs,sceneHint);
         }
@@ -11423,9 +11427,11 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
         }
     };
 
+    const sceneQuery = ((lastUserTextOf(list)||text)+' '+extraQuery).trim();
+    const cardQuery = `${text}\n${sceneQuery}`.trim();
     pushSec('Заголовок и время', `[ПАМЯТЬ МИРА — состояние на ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)})]`);
     for (const e of full) {
-        const blk = entBlock(e, false, st, eco || compactLevel >= 1, text, compactLevel);
+        const blk = entBlock(e, false, st, eco || compactLevel >= 1, cardQuery, compactLevel);
         pushSec(`Карточка: ${e.n} [${GROUP_TITLES[e.g] || e.g}]`, blk);
     }
     if (mentionedBrief.length) {
@@ -11441,7 +11447,6 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     if (s.modCells !== false && compactLevel < 3) {
         pushSec('Подвал К1–К6', custodyPrompt(st,extraQuery||lastUserTextOf(list)));
     }
-    const sceneQuery = ((lastUserTextOf(list)||text)+' '+extraQuery).trim();
     const focusDate=requestedDay(lastUserTextOf(list),st.time,S.start_time);
     const chatForMemory=C().chat;
     const locateFact=createArchiveSourceResolver(chatForMemory,st);
@@ -25695,7 +25700,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.25</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.26</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25715,7 +25720,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.25</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.26</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26892,6 +26897,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.25 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.26 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
