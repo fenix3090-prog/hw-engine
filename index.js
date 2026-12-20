@@ -42,7 +42,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.23 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.24 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -17940,9 +17940,17 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     }
     const legacySourceFull = legacyChunks.join('\n\n');
 
+    const missingSet = new Set(missingFields.map(normalized));
+    const emptySet = new Set(emptyFields.map(normalized));
     const schemaText = schema.length
         ? schema.map((a, idx) => {
             const metaParts = [];
+            const nk = normalized(a.name);
+            const canEdit = allowedToChange(a.name);
+            if (!canEdit) metaParts.push('только чтение — НЕ включать в ответ');
+            else if (missingSet.has(nk)) metaParts.push('ОТСУТСТВУЕТ — ЗАПОЛНИТЬ');
+            else if (emptySet.has(nk)) metaParts.push('ПУСТО — ЗАПОЛНИТЬ');
+            else metaParts.push('уже заполнено — возвращай только если нужно дополнить/исправить');
             if (a.type === 'number') metaParts.push(`числовая шкала ${a.min ?? 0}..${a.max ?? 10}`);
             if (a.hidden) metaParts.push('СКРЫТОЕ ПОЛЕ');
             if (a.group) metaParts.push(`раздел: ${a.group}`);
@@ -17955,18 +17963,18 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     const trackerNotesFull = (S.tracker_notes || []).map(n => '— '+(currentFormat?Format.instructions(n):n)).join('\n');
     const extraHint = String(opt.hint || '').trim();
 
-    const sys = 'Ты — точный редактор-архивариус карточек RPG. Твоя задача — ПЕРЕСОБРАТЬ И ОБНОВИТЬ ОДНУ карточку строго по схеме шаблона, правилам полей, законам мира и реальным событиям истории БЕЗ МАЛЕЙШЕЙ ПОТЕРИ УЖЕ ВНЕСЁННЫХ ДАННЫХ.\n'
+    const sys = 'Ты — точный редактор-архивариус карточек RPG. Твоя задача — ОБНОВИТЬ ОДНУ карточку строго по схеме шаблона, правилам полей, законам мира и реальным событиям истории БЕЗ ПОТЕРИ УЖЕ ВНЕСЁННЫХ ДАННЫХ и БЕЗ ПЕРЕПОЛНЕНИЯ ЛИМИТА ВЫВОДА.\n'
         + 'ЖЕЛЕЗНЫЕ ПРАВИЛА:\n'
-        + '1) НУЛЕВАЯ ПОТЕРЯ ДАННЫХ: 100% фактов, имён, дат, чисел, предметов, договоров, секретов, отношений, травм/беременности/физиологии и ВСЕ квадратные ярлыки [ТИП: Название — суть || Подробности] из текущей карточки ОБЯЗАНЫ сохраниться! Если какой-то факт раньше лежал не в том поле — перенеси его в правильное поле шаблона, не удаляя его.\n'
-        + '2) ОБЯЗАТЕЛЬНОЕ ЗАПОЛНЕНИЕ ПУСТЫХ ПОЛЕЙ СХЕМЫ: для КАЖДОГО поля из «ПУСТЫЕ ПОЛЯ ШАБЛОНА» и «ОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА» ОБЯЗАТЕЛЬНО верни актуальное заполненное значение в "attributes"! В первую очередь перенеси подходящие факты из блока «ИСХОДНЫЕ СТАРЫЕ ЗАПИСИ КАРТОЧКИ», текущей карточки, реестра, личной памяти (mem/knows), Memory_Chat, хроники и сообщений чата. Если по какому-то полю схемы особых событий ещё НЕ было, укажи краткий честный текущий базовый статус по правилу поля (например: «Здоров, травм нет», «Не беременна», «Особых предметов при себе нет», «Текущих поручений нет») — НЕ оставляй поля схемы пустыми и НЕ выдумывай несуществующих событий! Не создавай скрытые или удалённые поля.\n'
+        + '1) РЕЖИМ ДЕЛЬТЫ (ЭКОНОМИЯ ВЫВОДА): в объекте "attributes" возвращай ТОЛЬКО пустые/отсутствующие поля и те поля, которые реально нужно дополнить или исправить! НЕ переписывай в ответ поля, помеченные [только чтение] или уже полностью актуальные — движок автоматически сохранит 100% всех непереданных полей карточки без изменений. Если всё же обновляешь уже заполненное поле — сохрани в нём все прежние факты и квадратные ярлыки [ТИП: ...].\n'
+        + '2) ОБЯЗАТЕЛЬНОЕ ЗАПОЛНЕНИЕ ПУСТЫХ ПОЛЕЙ СХЕМЫ: для КАЖДОГО поля из «ПУСТЫЕ ПОЛЯ ШАБЛОНА» и «ОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА» ОБЯЗАТЕЛЬНО верни краткое, точное и актуальное значение в "attributes"! В первую очередь перенеси подходящие факты из блока «ИСХОДНЫЕ СТАРЫЕ ЗАПИСИ КАРТОЧКИ», текущей карточки, реестра, личной памяти (mem/knows), Memory_Chat, хроники и сообщений чата. Если по какому-то полю схемы особых событий ещё НЕ было, укажи краткий честный базовый статус по правилу поля (например: «Здоров, травм нет», «Не беременна», «Особых предметов при себе нет», «Текущих поручений нет») — НЕ оставляй поля схемы пустыми и НЕ выдумывай несуществующих событий! Не создавай скрытые или удалённые поля.\n'
         + '3) АКТУАЛИЗАЦИЯ ПО ИСТОРИИ: сверься с Memory_Chat, сводками, хроникой, активными эффектами fx и последними сообщениями чата — допиши пропущенные события, механики и изменения, которые уже произошли в игре.\n'
-        + '4) ЯРЛЫКИ, АВТОКЛАССИФИКАЦИЯ И ГРИМУАР: все вложенные способности, функции големов, влияния, внушения, установки, закладки, руны, печати, чары, био-свойства, физ-свойства и свойства материи, которые раньше были записаны обычным текстом без ярлыка — ОБЯЗАТЕЛЬНО классифицируй по подходящему Аспекту и подвкладке из «СХЕМЫ АСПЕКТОВ», перенеси/оформи полными ярлыками [ТИП: Название — краткая суть || Подробности] в «Установки и внушения» (или «Описание и свойства» для предметов) и при отсутствии в Гримуаре добавь в "grimoire_add".\n'
-        + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей.\n'
+        + '4) ЯРЛЫКИ И ГРИМУАР: для эффектов, которые УЖЕ есть в Гримуаре, используй компактный ярлык [ТИП: Название — краткая суть] (подробности || движок подставит сам). Новые, ещё не внесённые в Гримуар влияния/способности/руны/свойства оформи ярлыком и добавь в "grimoire_add".\n'
+        + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей. Пиши ёмко и без воды.\n'
         + (isPerson(ent)?rebuildGuide+(inferCharacterGender(ent)==='male'?' Персонаж мужского пола — НЕ добавляй женские поля (Сведения о цикле, Сведения о беременности, Сведения о лактации).':'')+'\n':'')
         + 'СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n' + grimoireClassificationGuide() + '\n'
-        + 'Верни строго ОДИН валидный JSON-объект:\n'
-        + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
-        + '(поля "grimoire_add", "npc_knows" и "fx" включай только если нужно добавить/синхронизировать). Никакого текста кроме JSON.';
+        + 'Верни строго ОДИН валидный JSON-объект (ТОЛЬКО изменённые и заполняемые пустые поля в attributes!):\n'
+        + '{"attributes":{"Точное название поля из шаблона":"ёмкое актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
+        + '(поля "grimoire_add", "npc_knows" и "fx" включай только если нужно добавить/синхронизировать). Никакого текста и рассуждений кроме JSON.';
 
     const cardLowForGrim = (curAttrsText + '\n' + legacySourceFull).toLowerCase();
     const buildRebuildPacket = (lvl = 0) => {
@@ -17993,11 +18001,17 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
             + (customRules ? `\n\n=== ПОСТОЯННЫЕ ЗАКОНЫ МИРА И МЕХАНИКИ ===\n${customRules}` : '')
             + (trackerNotes ? `\n\n=== ПРАВИЛА УЧЁТА СЦЕНАРИЯ ===\n${trackerNotes}` : '')
             + (historyCtx ? `\n\n=== ИСТОРИЯ, MEMORY_CHAT И АКТИВНЫЕ МЕХАНИКИ ПО ЭТОЙ КАРТОЧКЕ ===\n${historyCtx}` : '')
-            + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
+            + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '')
+            + (lvl >= 2
+                ? '\n\n=== СЖАТЫЙ ПОВТОР ПОСЛЕ ОБРЫВА ЛИМИТА ВЫВОДА ===\n'
+                    + ((missingFields.length || emptyFields.length)
+                        ? `Верни в "attributes" ТОЛЬКО эти пустые/отсутствующие поля: ${[...missingFields, ...emptyFields].join(', ')}. Пиши предельно кратко (1–3 предложения на поле). НЕ включай никакие уже заполненные поля и НЕ возвращай "grimoire_add"/"npc_knows"/"fx" без острой необходимости — движок сохранит всё остальное сам!`
+                        : 'Верни в "attributes" ТОЛЬКО 1–4 поля, которые реально требуют обновления, предельно кратко (1–3 предложения на поле). НЕ переписывай остальные поля и НЕ дублируй тексты.')
+                : '');
         return { system: sysFull, user: sub(userBody) };
     };
 
-    const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
+    const tokLim = Math.max(8192, Number(cfg().maxTokens) || 4800);
     const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlayFor(ent):[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
     const optional=extras.length?'\nДополнительные необязательные поля (добавляй только при наличии фактов): '+extras.map(a=>a.name).join(', '):'';
     const sysFull = (currentFormat?Format.instructions(sys):sys)+optional;
@@ -18013,8 +18027,14 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     const now=findState().state;
     if(crystalStamp(now,crystalOwner(now,entName))!==source)throw Error('Карточка изменилась. Пересборка остановлена.');
     const p = parsePatch(raw);
-    const rawAttrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
-    if (!rawAttrs||Array.isArray(rawAttrs)||!Object.keys(rawAttrs).length) throw new Error('модель не вернула поля карточки в attributes');
+    const rawAttrs = (p?.attributes && typeof p.attributes === 'object' && !Array.isArray(p.attributes)) ? p.attributes : null;
+    if (!rawAttrs) throw new Error('модель не вернула объект attributes');
+    if (!Object.keys(rawAttrs).length) {
+        if (!emptyFields.length && !missingFields.length) {
+            return { ok: true, fieldsUpdated: 0, addedFields: 0, restoredTags: 0, guardedFields: 0 };
+        }
+        throw new Error('модель не вернула заполнение пустых полей в attributes');
+    }
     const attrs = {};
     for (const [rawK, v] of Object.entries(rawAttrs)) {
         if (!['number', 'string'].includes(typeof v)) continue;
@@ -25675,7 +25695,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.23</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.24</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25695,7 +25715,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.23</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.24</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -25746,7 +25766,7 @@ function buildDom() {
               <textarea id='hw_powtrig' class='text_pole' rows='2'></textarea>
               <label class='checkbox_label'><input type='checkbox' id='hw_aside'> Сводки (/где, /таймер…) делать технической моделью</label>
               <div class='flex-container'>
-                <div class='flex1'><label for='hw_tokens'>Лимит токенов ответа техмодели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='16000' step='100'></div>
+                <div class='flex1'><label for='hw_tokens'>Лимит токенов ответа техмодели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='32000' step='100'></div>
                 <div class='flex1'><label for='hw_depth'>Глубина вставки карточек (1 = перед последним)</label><input type='number' id='hw_depth' class='text_pole' min='0' max='20'></div>
               </div>
               <details class="hw-fold"><summary>Лимиты API технической модели</summary>
@@ -25976,7 +25996,7 @@ function buildDom() {
         $(sel).on(kind === 'b' ? 'change' : 'input change', function () {
             let v = kind === 'b' ? this.checked : (kind === 'n' ? Number(this.value) : String(this.value));
             if (kind === 'n' && !Number.isFinite(v)) return;
-            if (key === 'maxTokens') v = clamp(Math.floor(v),500,16000);
+            if (key === 'maxTokens') v = clamp(Math.floor(v),500,32000);
             if(['techContext','techOutputCap'].includes(key))v=clamp(Math.round(v),0,10000000);
             if(['techContext','techOutputCap','maxTokens','profileId'].includes(key))budgetTech=null;
             if (key === 'depth' || key === 'keepMsgs') v = Math.max(0, Math.round(v));
@@ -26872,6 +26892,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.23 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.24 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
