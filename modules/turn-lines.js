@@ -193,13 +193,30 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
                 break;
             }
             case 'LEDGER':{
+                let rawJson=b.trim(), explicitKind='';
+                const splitKind=/^([a-z][a-z0-9_-]{1,20})\s*[|｜]\s*([\s\S]+)$/i.exec(rawJson);
+                if(splitKind&&!rawJson.startsWith('{')){
+                    explicitKind=splitKind[1].trim().toLowerCase();
+                    rawJson=splitKind[2].trim();
+                }
+                if(rawJson.startsWith('`')&&rawJson.endsWith('`')&&!rawJson.startsWith('``'))rawJson=rawJson.slice(1,-1).trim();
+                if(/\}\s*[|｜]\s*$/.test(rawJson))rawJson=rawJson.replace(/\s*[|｜]\s*$/,'');
                 let data;
-                try{data=JSON.parse(b);}catch{reject(r,'не удалось прочитать JSON записи реестра');break;}
-                if(!data||typeof data.kind!=='string'||typeof data.quote!=='string'||Object.hasOwn(data,'who')||
+                try{data=JSON.parse(rawJson);}catch{reject(r,'не удалось прочитать JSON записи реестра');break;}
+                if(!data||typeof data!=='object'||Array.isArray(data)){reject(r,'неверные поля записи реестра');break;}
+                if(explicitKind){
+                    if(data.kind==null||data.kind==='')data.kind=explicitKind;
+                    else if(typeof data.kind!=='string'||data.kind.trim().toLowerCase()!==explicitKind){reject(r,'конфликт типа записи реестра');break;}
+                }
+                if(Object.hasOwn(data,'who')){
+                    if(typeof data.who==='string'&&nameKey(data.who)===nameKey(a))delete data.who;
+                    else {reject(r,'неверные поля записи реестра');break;}
+                }
+                if(typeof data.kind!=='string'||!data.kind.trim()||typeof data.quote!=='string'||
                     Object.keys(data).some(forbidden)){reject(r,'неверные поля записи реестра');break;}
                 if((p.ledger?.length||0)>=24){reject(r,'превышено 24 записи реестра за ход');break;}
                 const who=resolve(a,r);
-                if(who)(p.ledger??=[]).push({...data,who});
+                if(who)(p.ledger??=[]).push({...data,kind:data.kind.trim().toLowerCase(),who});
                 break;
             }
             case 'KNOW':{
