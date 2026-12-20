@@ -42,7 +42,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.22 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.23 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -17784,7 +17784,10 @@ function entitySchemaStats(ent) {
     const missingFields = schema.filter(a => !curKeysLow.has(a.name.toLowerCase())).map(a => a.name);
     const emptyFields = schema.filter(a => {
         const exact = Object.keys(ent?.a || {}).find(k => k.toLowerCase() === a.name.toLowerCase());
-        return exact !== undefined && !String(ent.a[exact] ?? '').trim();
+        if (exact === undefined) return false;
+        const raw = ent.a[exact];
+        const active = currentFormat && typeof raw === 'string' ? Format.current(raw) : raw;
+        return !String(active ?? '').trim();
     }).map(a => a.name);
     return { schema, tplTitle: tpl?.title || '', missingFields, emptyFields, totalSchemaFields: schema.length };
 }
@@ -17851,6 +17854,10 @@ function gatherEntityRebuildHistory(st, ent, level = 0) {
         if (relDays.length) {
             parts.push('ИТОГИ ДНЕЙ:\n' + relDays.map(d => `• День ${d.day}: ${d.s.slice(0, level === 1 ? 200 : 320)}`).join('\n'));
         }
+        const relSums = (st.sum || []).filter(sm => mentionsEnt(sm?.s)).slice(-(level === 1 ? 2 : 4));
+        if (relSums.length) {
+            parts.push('СВОДКИ ПЕРИОДОВ:\n' + relSums.map(sm => `• ${stamp(sm.a)}—${stamp(sm.b)}: ${String(sm.s || '').slice(0, level === 1 ? 220 : 360)}`).join('\n'));
+        }
     }
     const logLim = level >= 2 ? 4 : (level === 1 ? 7 : 14);
     const relLogs = (st.log || []).filter(x => mentionsEnt(x.s) || (x.who || []).some(w => mentionsEnt(w))).slice(-logLim);
@@ -17895,15 +17902,44 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     const read=cardReader(ent);
     const normalized=k=>String(k).trim().toLowerCase().replace(/ё/g,'е');
     const oldKeys=new Map(Object.keys(ent.a||{}).map(k=>[normalized(k),k]));
+    const schemaByNorm=new Map(schema.map(a=>[normalized(a.name),a.name]));
     const pinnedFields=new Set(schema.filter(a=>a.type==='number').map(a=>normalized(a.name)));
     const allowedToChange=k=>{
-        const actual=oldKeys.get(normalized(k))||k,v=ent.a?.[actual];
-        if(!read(k)||!read(actual)||ent.m?.[actual]?.rule||Care.reference.test(String(v??''))||currentFormat&&!Format.writable(ent,actual,schema))return false;
-        return !String(v??'').trim()||!pinnedFields.has(normalized(actual))&&!Care.fixed(ent,actual,v);
+        const actual=oldKeys.get(normalized(k))||schemaByNorm.get(normalized(k))||k;
+        const v=ent.a?.[actual];
+        const activeVal=currentFormat&&typeof v==='string'?Format.current(v):v;
+        const isEmptyActive=!String(activeVal??'').trim();
+        if(!read(k)||!read(actual)||currentFormat&&!Format.writable(ent,actual,schema))return false;
+        if(!isEmptyActive&&(ent.m?.[actual]?.rule||Care.reference.test(String(v??''))))return false;
+        return isEmptyActive||!pinnedFields.has(normalized(actual))&&!Care.fixed(ent,actual,activeVal);
     };
     const source=crystalStamp(st0,ent);
     const context=Care.ledgerLines(st0,ent,read);
     const curAttrsText = Object.entries(readableCard(ent).a).map(([k, v]) => `### ${k}\n${stripLeakedRuleMeta(String(v ?? '')) || '(пусто)'}`).join('\n\n');
+
+    // Собираем исходные (замещённые) поля и хвосты «Старая запись» как источник фактов для заполнения пустых полей схемы
+    const legacyChunks = [];
+    if (currentFormat) {
+        for (const [k, v] of Object.entries(ent.a || {})) {
+            if (ent.m?.[k]?.hidden || Retired.retired(ent, k)) continue;
+            const sv = String(v ?? '').trim();
+            if (!sv) continue;
+            if (Format.replaced(ent, k)) {
+                legacyChunks.push(`### [Старое поле] ${k}\n${stripLeakedRuleMeta(sv).slice(0, 900)}`);
+            } else if (Care.reference.test(sv)) {
+                const act = Format.current(sv);
+                const tail = sv.slice(act.length).trim();
+                if (tail) legacyChunks.push(`### [Архив поля «${k}»]\n${stripLeakedRuleMeta(tail).slice(0, 900)}`);
+            }
+        }
+        for (const [k, v] of Object.entries(ent.hwSourceFields || {})) {
+            if (ent.m?.[k]?.hidden) continue;
+            const sv = String(v ?? '').trim();
+            if (sv) legacyChunks.push(`### [Исходник] ${k}\n${stripLeakedRuleMeta(sv).slice(0, 900)}`);
+        }
+    }
+    const legacySourceFull = legacyChunks.join('\n\n');
+
     const schemaText = schema.length
         ? schema.map((a, idx) => {
             const metaParts = [];
@@ -17922,8 +17958,8 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     const sys = 'Ты — точный редактор-архивариус карточек RPG. Твоя задача — ПЕРЕСОБРАТЬ И ОБНОВИТЬ ОДНУ карточку строго по схеме шаблона, правилам полей, законам мира и реальным событиям истории БЕЗ МАЛЕЙШЕЙ ПОТЕРИ УЖЕ ВНЕСЁННЫХ ДАННЫХ.\n'
         + 'ЖЕЛЕЗНЫЕ ПРАВИЛА:\n'
         + '1) НУЛЕВАЯ ПОТЕРЯ ДАННЫХ: 100% фактов, имён, дат, чисел, предметов, договоров, секретов, отношений, травм/беременности/физиологии и ВСЕ квадратные ярлыки [ТИП: Название — суть || Подробности] из текущей карточки ОБЯЗАНЫ сохраниться! Если какой-то факт раньше лежал не в том поле — перенеси его в правильное поле шаблона, не удаляя его.\n'
-        + '2) Следуй схеме. Дополняй только по явным фактам. Если данных нет, пропусти поле. Не создавай скрытые или удалённые поля. Не копируй справки из реестра.\n'
-        + '3) АКТУАЛИЗАЦИЯ ПО ИСТОРИИ: сверься с Memory_Chat, хроникой, активными эффектами fx и последними сообщениями чата — допиши пропущенные события, механики и изменения, которые уже произошли в игре. Если по какому-то полю событий ещё НЕ было (например, беременность не наступала), укажи честный текущий базовый статус по правилу поля (НЕ выдумывай несуществующих событий!).\n'
+        + '2) ОБЯЗАТЕЛЬНОЕ ЗАПОЛНЕНИЕ ПУСТЫХ ПОЛЕЙ СХЕМЫ: для КАЖДОГО поля из «ПУСТЫЕ ПОЛЯ ШАБЛОНА» и «ОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА» ОБЯЗАТЕЛЬНО верни актуальное заполненное значение в "attributes"! В первую очередь перенеси подходящие факты из блока «ИСХОДНЫЕ СТАРЫЕ ЗАПИСИ КАРТОЧКИ», текущей карточки, реестра, личной памяти (mem/knows), Memory_Chat, хроники и сообщений чата. Если по какому-то полю схемы особых событий ещё НЕ было, укажи краткий честный текущий базовый статус по правилу поля (например: «Здоров, травм нет», «Не беременна», «Особых предметов при себе нет», «Текущих поручений нет») — НЕ оставляй поля схемы пустыми и НЕ выдумывай несуществующих событий! Не создавай скрытые или удалённые поля.\n'
+        + '3) АКТУАЛИЗАЦИЯ ПО ИСТОРИИ: сверься с Memory_Chat, сводками, хроникой, активными эффектами fx и последними сообщениями чата — допиши пропущенные события, механики и изменения, которые уже произошли в игре.\n'
         + '4) ЯРЛЫКИ, АВТОКЛАССИФИКАЦИЯ И ГРИМУАР: все вложенные способности, функции големов, влияния, внушения, установки, закладки, руны, печати, чары, био-свойства, физ-свойства и свойства материи, которые раньше были записаны обычным текстом без ярлыка — ОБЯЗАТЕЛЬНО классифицируй по подходящему Аспекту и подвкладке из «СХЕМЫ АСПЕКТОВ», перенеси/оформи полными ярлыками [ТИП: Название — краткая суть || Подробности] в «Установки и внушения» (или «Описание и свойства» для предметов) и при отсутствии в Гримуаре добавь в "grimoire_add".\n'
         + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей.\n'
         + (isPerson(ent)?rebuildGuide+(inferCharacterGender(ent)==='male'?' Персонаж мужского пола — НЕ добавляй женские поля (Сведения о цикле, Сведения о беременности, Сведения о лактации).':'')+'\n':'')
@@ -17932,7 +17968,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
         + '(поля "grimoire_add", "npc_knows" и "fx" включай только если нужно добавить/синхронизировать). Никакого текста кроме JSON.';
 
-    const cardLowForGrim = curAttrsText.toLowerCase();
+    const cardLowForGrim = (curAttrsText + '\n' + legacySourceFull).toLowerCase();
     const buildRebuildPacket = (lvl = 0) => {
         const historyCtx = gatherEntityRebuildHistory(st0, ent, lvl);
         const relGrim = lvl >= 2
@@ -17944,12 +17980,15 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
             : `[${grimTagOf(g)}: ${g.name} — ${g.short} || ${g.full}]`).join('\n').slice(0, grimCap);
         const customRules = lvl >= 2 ? customRulesFull.slice(0, 1400) : (lvl === 1 ? customRulesFull.slice(0, 2600) : customRulesFull);
         const trackerNotes = lvl >= 2 ? '' : (lvl === 1 ? trackerNotesFull.slice(0, 1400) : trackerNotesFull);
+        const legacyCap = lvl >= 2 ? 2200 : (lvl === 1 ? 4500 : 8500);
+        const legacyBlock = legacySourceFull ? legacySourceFull.slice(0, legacyCap) : '';
         const userBody = `КАРТОЧКА: ${ent.n}${ent.p ? ' (герой игрока)' : ''} | Группа: ${ent.g} | Текущее время мира: ${st0.time} (День ${dayNo(st0.time)}), локация сцены: ${st0.loc || 'не задана'}`
-            + (missingFields.length ? `\nОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА: ${missingFields.join(', ')}` : '')
-            + (emptyFields.length ? `\nПУСТЫЕ ПОЛЯ ШАБЛОНА: ${emptyFields.join(', ')}` : '')
+            + (missingFields.length ? `\nОТСУТСТВУЮЩИЕ ПОЛЯ ШАБЛОНА (ЗАПОЛНИ ОБЯЗАТЕЛЬНО): ${missingFields.join(', ')}` : '')
+            + (emptyFields.length ? `\nПУСТЫЕ ПОЛЯ ШАБЛОНА (ЗАПОЛНИ ОБЯЗАТЕЛЬНО): ${emptyFields.join(', ')}` : '')
             + (extraHint ? `\n\n=== ОСОБОЕ УКАЗАНИЕ ИГРОКА ДЛЯ ЭТОЙ ПЕРЕСБОРКИ ===\n${extraHint}` : '')
             + `\n\n=== СХЕМА ШАБЛОНА И ПРАВИЛА КАЖДОГО ПОЛЯ ===\n${schemaText}`
             + `\n\n=== ТЕКУЩИЕ ДАННЫЕ КАРТОЧКИ (СОХРАНИТЬ 100% ФАКТОВ И ЯРЛЫКОВ!) ===\n${curAttrsText || '(пусто)'}`
+            + (legacyBlock ? `\n\n=== ИСХОДНЫЕ СТАРЫЕ ЗАПИСИ КАРТОЧКИ (ПЕРЕНЕСИ АКТУАЛЬНЫЕ ФАКТЫ ОТСЮДА В ПУСТЫЕ ПОЛЯ СХЕМЫ!) ===\n${legacyBlock}` : '')
             + (context.length?'\n\nРЕЕСТР · ТОЛЬКО ДЛЯ СВЕРКИ\n'+context.join('\n'):'')
             + (customRules ? `\n\n=== ПОСТОЯННЫЕ ЗАКОНЫ МИРА И МЕХАНИКИ ===\n${customRules}` : '')
             + (trackerNotes ? `\n\n=== ПРАВИЛА УЧЁТА СЦЕНАРИЯ ===\n${trackerNotes}` : '')
@@ -17960,7 +17999,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
 
     const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
     const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlayFor(ent):[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
-    const optional=extras.length?'\nОтдельно допускаются поля только по явному подтверждению, пустые пропусти: '+extras.map(a=>a.name).join(', '):'';
+    const optional=extras.length?'\nДополнительные необязательные поля (добавляй только при наличии фактов): '+extras.map(a=>a.name).join(', '):'';
     const sysFull = (currentFormat?Format.instructions(sys):sys)+optional;
     const initialPkt = buildRebuildPacket(0);
     const raw = await callTech(initialPkt.system, initialPkt.user, tokLim, 0.15,'',{
@@ -17974,16 +18013,29 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     const now=findState().state;
     if(crystalStamp(now,crystalOwner(now,entName))!==source)throw Error('Карточка изменилась. Пересборка остановлена.');
     const p = parsePatch(raw);
-    const attrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
-    if (!attrs||Array.isArray(attrs)||!Object.keys(attrs).length) throw new Error('модель не вернула поля карточки в attributes');
+    const rawAttrs = (p?.attributes && typeof p.attributes === 'object') ? p.attributes : null;
+    if (!rawAttrs||Array.isArray(rawAttrs)||!Object.keys(rawAttrs).length) throw new Error('модель не вернула поля карточки в attributes');
+    const attrs = {};
+    for (const [rawK, v] of Object.entries(rawAttrs)) {
+        if (!['number', 'string'].includes(typeof v)) continue;
+        let mappedK = schemaByNorm.get(normalized(rawK)) || oldKeys.get(normalized(rawK)) || rawK;
+        if (currentFormat && !schemaByNorm.has(normalized(mappedK))) {
+            const inc = Format.incoming(ent, mappedK, rawAttrs);
+            if (inc) mappedK = schemaByNorm.get(normalized(inc)) || inc;
+        }
+        if (mappedK in attrs && String(attrs[mappedK] ?? '').trim()) continue;
+        attrs[mappedK] = v;
+    }
+    const garbageValRe = /^(?:\s*|[-—–]+|null|undefined|n\/a|не\s+указано|нет\s+данных)[.!]?$/i;
+    const emptyOptValRe = /^(?:\s*|[-—–]+|нет(?: данных)?|неизвестно|отсутствует|null|undefined|n\/a|не\s+указано)[.!]?$/i;
     for(const [k,v] of Object.entries(attrs)){
         if(!allowedToChange(k)||!['number','string'].includes(typeof v)||fieldName(k)&&!allowedToChange(fieldName(k)))delete attrs[k];
     }
     for(const a of extras){
         if(!Object.hasOwn(attrs,a.name))continue;
         const v=attrs[a.name];
-        if(!['number','string'].includes(typeof v)||!String(v).trim()||!EP.fieldOK(a.name,v)||/^(нет|нет данных|неизвестно|—|-)$/i.test(String(v).trim()))delete attrs[a.name];
-        else schema.push(a);
+        if(!['number','string'].includes(typeof v)||!String(v).trim()||!EP.fieldOK(a.name,v)||emptyOptValRe.test(String(v).trim()))delete attrs[a.name];
+        else { schema.push(a); schemaByNorm.set(normalized(a.name), a.name); }
     }
     if(S.id==='pravo-vladyki')for(const [k,v] of Object.entries(attrs)){
         if(EP.extraField(ent,k)&&(!EP.fieldOK(k,v,ent.a[k])||ent.m?.[k]?.hidden))delete attrs[k];
@@ -17991,7 +18043,8 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     if(isPerson(ent)){
         for(const [k,v] of Object.entries(attrs)){
             if(!fieldName(k))continue;
-            if(typeof v!=='string'||/^(?:\s*|[-—–]|нет(?: данных)?|неизвестно|отсутствует|null|undefined|n\/a|не указано)[.!]?$/i.test(v.trim()))delete attrs[k];
+            const inSchema=schemaByNorm.has(normalized(k));
+            if(typeof v!=='string'||(inSchema?garbageValRe:emptyOptValRe).test(v.trim()))delete attrs[k];
         }
     }
 
@@ -18056,12 +18109,16 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
                     }
                 } else {
                     const candStr = stripLeakedRuleMeta(String(attrs[aiKey])).trim();
-                    const origStr = String(origVal ?? '').trim();
+                    const rawOrig = typeof origVal === 'string' ? origVal : String(origVal ?? '');
+                    const activeOrig = currentFormat ? Format.current(rawOrig) : rawOrig;
+                    const tailOrig = activeOrig !== rawOrig ? rawOrig.slice(activeOrig.length) : '';
+                    const origStr = activeOrig.trim();
                     if (!candStr && origStr) {
-                        nextA[a.name] = origStr;
+                        nextA[a.name] = tailOrig ? Format.joinCurrent(origStr, tailOrig) : origStr;
                         guardedFields++;
                     } else {
-                        nextA[a.name] = candStr || origStr || String(a.value ?? '');
+                        const finalCore = candStr || origStr || String(a.value ?? '');
+                        nextA[a.name] = (tailOrig && !Care.reference.test(finalCore)) ? Format.joinCurrent(finalCore, tailOrig) : finalCore;
                     }
                 }
             } else {
@@ -18100,7 +18157,11 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
                 const clean=stripLeakedRuleMeta(v).trim();
                 if(!clean)continue;
                 if(!Object.hasOwn(nextA,actual)&&!oldKey)addedFields++;
-                nextA[actual]=patchFacts(target,oldKey?oldA[oldKey]:'',clean);
+                const rawOld = oldKey ? String(oldA[oldKey] ?? '') : '';
+                const actOld = currentFormat ? Format.current(rawOld) : rawOld;
+                const tailOld = actOld !== rawOld ? rawOld.slice(actOld.length) : '';
+                const merged = patchFacts(target, actOld, clean);
+                nextA[actual] = (tailOld && !Care.reference.test(merged)) ? Format.joinCurrent(merged, tailOld) : merged;
             }
         }
 
@@ -25614,7 +25675,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.22</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.23</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25634,7 +25695,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.22</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.23</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26811,6 +26872,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.22 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.23 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
