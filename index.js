@@ -4,7 +4,7 @@ import * as Guard from './modules/context-guard.js';
 let budgetStory=null,budgetTech=null,budgetPacket=null;
 import * as EP from './modules/entity-profiles.js';
 import {developed,adult,activePregnancy,renameLinks,calendarEvents,person as ledgerPerson,rowsFor as ledgerRowsFor,status as ledgerRowStatus,summaryLine as ledgerSummaryLine,saveRow as ledgerSaveRow,findRow as ledgerFindRow,action as ledgerAction} from './modules/person-ledger.js';
-import {lifeField,lifeOverlay,lifeTopic,formerLife,lifeGuide,privateAttribute,emptyLegacy} from './modules/personal-data.js';
+import {lifeField,lifeOverlay,lifeOverlayFor,inferCharacterGender,isFemaleOnlyLifeField,FEMALE_ONLY_LIFE_FIELDS,lifeTopic,formerLife,lifeGuide,privateAttribute,emptyLegacy} from './modules/personal-data.js';
 import {migrationPlan as creationPlan,importRows as importCreation} from './modules/ledger-import.js';
 import {ledgerHint,trackerLedger,applyLedger,liveText} from './modules/ledger-turn.js';
 import {cardLedger,sheetDialog,syncPregnancyField} from './modules/ledger-ui.js';
@@ -41,7 +41,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.19 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.20 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -17624,7 +17624,7 @@ function getEffectiveSchemaForEnt(ent) {
     }
     if(S.id==='pravo-vladyki'){
         for(const a of EP.overlay(EP.profile(ent,itemCategoryOf)))if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
-        if(developed(ent))for(const a of lifeOverlay())if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
+        if(developed(ent))for(const a of lifeOverlayFor(ent))if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
     }
     // Если есть поле с тем же именем в шаблоне и стартовой карточке, дополняем пустое правило из шаблона
     if (tpl && Array.isArray(tpl.attributes)) {
@@ -17635,62 +17635,90 @@ function getEffectiveSchemaForEnt(ent) {
             }
         }
     }
-    return out.filter(a=>!inactiveField(ent,a.name));
+    const isMalePerson = isPerson(ent) && inferCharacterGender(ent) === 'male';
+    return out.filter(a=>!inactiveField(ent,a.name)&&(!isMalePerson||!isFemaleOnlyLifeField(a.name)||String(ent.a?.[a.name]??'').trim()));
 }
 async function fillMissingCharacterFieldsDialog(onlyName = '') {
     const c = C(), st0 = findState().state;
     const targets = (st0.ents || []).filter(e => e && isPerson(e) && (!onlyName || e.n === onlyName));
     if (!targets.length) { toast('info', 'Карточек персонажей не найдено'); return; }
-    const corePersonal = ['Ориентация', 'Особенности физиологии', 'Изменения физиологии', 'История близости', 'Сведения о цикле', 'Сведения о фертильности', 'Сведения о беременности'];
-    const planFor = (e, includePersonal) => {
+    const commonPersonal = ['Ориентация', 'Особенности физиологии', 'Изменения физиологии', 'История близости', 'Сведения о фертильности'];
+    const femalePersonal = ['Сведения о цикле', 'Сведения о беременности'];
+    const planFor = (e, includePersonal, cleanMaleFemaleFields) => {
+        const gender = inferCharacterGender(e);
+        const isMale = gender === 'male';
         const have = new Set(Object.keys(e.a || {}).map(k => k.trim().toLowerCase().replace(/ё/g, 'е')));
         const baseSchema = getEffectiveSchemaForEnt(e).map(a => a.name);
         const wanted = [...baseSchema];
         if (!e.p && !wanted.some(k => k.toLowerCase() === 'характер и мировоззрение')) wanted.push('Характер и мировоззрение');
         if (includePersonal) {
-            for (const pk of corePersonal) if (!wanted.some(k => k.toLowerCase() === pk.toLowerCase())) wanted.push(pk);
+            const pList = isMale ? commonPersonal : [...commonPersonal, ...femalePersonal];
+            for (const pk of pList) if (!wanted.some(k => k.toLowerCase() === pk.toLowerCase())) wanted.push(pk);
         }
-        return wanted.filter(k => {
+        const add = wanted.filter(k => {
             const low = k.trim().toLowerCase().replace(/ё/g, 'е');
+            if (isMale && isFemaleOnlyLifeField(k)) return false;
             return !have.has(low) && !inactiveField(e, k) && !e.m?.[k]?.hidden;
         });
+        const remove = (cleanMaleFemaleFields && isMale)
+            ? Object.keys(e.a || {}).filter(k => isFemaleOnlyLifeField(k) && !String(e.a[k] ?? '').trim())
+            : [];
+        return { gender, add, remove };
     };
     const root = document.createElement('div');
     root.className = 'hw-ed';
     root.innerHTML = `<h3><i class='fa-solid fa-list-check'></i> Дополнить недостающие характеристики</h3>`
-        + `<p class='hw-ed-note'>Добавляет пустые поля из актуального шаблона персонажам, у которых они отсутствуют (без вызова ИИ и без потери существующих данных).</p>`
-        + `<label class='checkbox_label'><input type='checkbox' data-fmf='life' checked> Также добавить базовые личные и физиологические поля (Ориентация, Особенности/Изменения физиологии, История близости, Цикл, Фертильность, Беременность)</label>`
+        + `<p class='hw-ed-note'>Добавляет пустые поля из актуального шаблона персонажам, у которых они отсутствуют (без вызова ИИ и без потери данных). Пол определяется автоматически: мужским персонажам не добавляются цикл, беременность и лактация.</p>`
+        + `<label class='checkbox_label'><input type='checkbox' data-fmf='life' checked> Также добавить базовые личные и физиологические поля (с учётом пола)</label>`
+        + `<label class='checkbox_label'><input type='checkbox' data-fmf='clean' checked> Убрать пустые женские поля (цикл, беременность, лактация) у мужских персонажей</label>`
         + `<div data-fmf='preview' style='margin-top:8px;max-height:46vh;overflow:auto'></div>`;
-    const cb = root.querySelector(`[data-fmf='life']`);
+    const cbLife = root.querySelector(`[data-fmf='life']`);
+    const cbClean = root.querySelector(`[data-fmf='clean']`);
     const prev = root.querySelector(`[data-fmf='preview']`);
     const renderPrev = () => {
-        const inc = !!cb.checked;
-        const rows = targets.map(e => ({ e, add: planFor(e, inc) })).filter(x => x.add.length);
+        const inc = !!cbLife.checked, clean = !!cbClean.checked;
+        const rows = targets.map(e => ({ e, ...planFor(e, inc, clean) })).filter(x => x.add.length || x.remove.length);
         if (!rows.length) {
-            prev.innerHTML = `<p class='hw-ed-note'>У всех проверенных персонажей уже есть полный комплект выбранных характеристик.</p>`;
+            prev.innerHTML = `<p class='hw-ed-note'>У всех проверенных персонажей уже полный и корректный комплект выбранных характеристик.</p>`;
             return;
         }
-        prev.innerHTML = rows.map(r => `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${esc(r.e.n)}</b><small>+${r.add.length} пол.</small></div><div class='hw-diff-row'><small>${esc(r.add.join(', '))}</small></div></div>`).join('');
+        const gLabel = g => g === 'male' ? 'М' : (g === 'female' ? 'Ж' : '?');
+        prev.innerHTML = rows.map(r => {
+            const tags = [r.add.length ? `+${r.add.length} пол.` : '', r.remove.length ? `−${r.remove.length} лишн.` : ''].filter(Boolean).join(' · ');
+            const lines = [
+                r.add.length ? `<b>Добавить:</b> ${esc(r.add.join(', '))}` : '',
+                r.remove.length ? `<span style='color:#ff9e9e'><b>Убрать пустые:</b> ${esc(r.remove.join(', '))}</span>` : '',
+            ].filter(Boolean).join('<br>');
+            return `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${esc(r.e.n)} <small style='opacity:.7'>(${gLabel(r.gender)})</small></b><small>${tags}</small></div><div class='hw-diff-row'><small>${lines}</small></div></div>`;
+        }).join('');
     };
-    cb.addEventListener('change', renderPrev);
+    cbLife.addEventListener('change', renderPrev);
+    cbClean.addEventListener('change', renderPrev);
     renderPrev();
-    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Добавить поля', cancelButton: 'Отмена' });
+    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Применить', cancelButton: 'Отмена' });
     if (!(ok === true || ok === 1)) return;
-    const inc = !!cb.checked;
-    let totalEnts = 0, totalFields = 0;
+    const inc = !!cbLife.checked, clean = !!cbClean.checked;
+    let totalEnts = 0, totalAdded = 0, totalRemoved = 0;
     await mutate(st => {
         for (const e of (st.ents || []).filter(x => x && isPerson(x) && (!onlyName || x.n === onlyName))) {
-            const add = planFor(e, inc);
-            if (!add.length) continue;
+            const { add, remove } = planFor(e, inc, clean);
+            if (!add.length && !remove.length) continue;
             e.a ??= {};
             for (const k of add) e.a[k] = '';
+            for (const k of remove) {
+                delete e.a[k];
+                if (e.m) delete e.m[k];
+            }
             totalEnts++;
-            totalFields += add.length;
+            totalAdded += add.length;
+            totalRemoved += remove.length;
         }
-        return totalFields > 0;
+        return totalAdded > 0 || totalRemoved > 0;
     });
-    if (totalFields) toast('success', `Дополнено карточек: ${totalEnts} (добавлено полей: ${totalFields})`);
-    else toast('info', 'Все поля уже присутствуют');
+    if (totalAdded || totalRemoved) {
+        const parts = [totalAdded ? `добавлено: ${totalAdded}` : '', totalRemoved ? `убрано лишних: ${totalRemoved}` : ''].filter(Boolean).join(', ');
+        toast('success', `Обновлено карточек: ${totalEnts} (${parts})`);
+    } else toast('info', 'Изменений не требуется');
 }
 function entitySchemaStats(ent) {
     const tpl = !ent?.p ? templateForEnt(ent) : null;
@@ -17832,7 +17860,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + '3) АКТУАЛИЗАЦИЯ ПО ИСТОРИИ: сверься с Memory_Chat, хроникой, активными эффектами fx и последними сообщениями чата — допиши пропущенные события, механики и изменения, которые уже произошли в игре. Если по какому-то полю событий ещё НЕ было (например, беременность не наступала), укажи честный текущий базовый статус по правилу поля (НЕ выдумывай несуществующих событий!).\n'
         + '4) ЯРЛЫКИ, АВТОКЛАССИФИКАЦИЯ И ГРИМУАР: все вложенные способности, функции големов, влияния, внушения, установки, закладки, руны, печати, чары, био-свойства, физ-свойства и свойства материи, которые раньше были записаны обычным текстом без ярлыка — ОБЯЗАТЕЛЬНО классифицируй по подходящему Аспекту и подвкладке из «СХЕМЫ АСПЕКТОВ», перенеси/оформи полными ярлыками [ТИП: Название — краткая суть || Подробности] в «Установки и внушения» (или «Описание и свойства» для предметов) и при отсутствии в Гримуаре добавь в "grimoire_add".\n'
         + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей.\n'
-        + (isPerson(ent)?rebuildGuide+'\n':'')
+        + (isPerson(ent)?rebuildGuide+(inferCharacterGender(ent)==='male'?' Персонаж мужского пола — НЕ добавляй женские поля (Сведения о цикле, Сведения о беременности, Сведения о лактации).':'')+'\n':'')
         + 'СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n' + grimoireClassificationGuide() + '\n'
         + 'Верни строго ОДИН валидный JSON-объект:\n'
         + '{"attributes":{"Точное название поля из шаблона":"полное актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
@@ -17851,7 +17879,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + (grimHint ? `\n\n=== КАТАЛОГ ГРИМУАРА (для точных ярлыков) ===\n${grimHint}` : '');
 
     const tokLim = Math.max(5200, Number(cfg().maxTokens) || 4800);
-    const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlay():[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
+    const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlayFor(ent):[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
     const optional=extras.length?'\nОтдельно допускаются поля только по явному подтверждению, пустые пропусти: '+extras.map(a=>a.name).join(', '):'';
     const raw = await callTech((currentFormat?Format.instructions(sys):sys)+optional, sub(usr), tokLim, 0.15,'',{valid,task:'Пересборка карточки'})
         .catch(error=>{requireCurrent();throw error;});
@@ -25497,7 +25525,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.19</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.20</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25517,7 +25545,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.19</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.20</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26694,6 +26722,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.19 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.20 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
