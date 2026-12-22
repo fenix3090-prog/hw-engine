@@ -42,7 +42,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v26.6.29 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v26.6.30 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -12633,7 +12633,7 @@ function recallText(list, stOverride = null, opt = {}) {
 async function consolidate(st) {
     const s = cfg();
     if (!s.memory) return [];
-    return await consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, validTime:t=>calendarDay(t)!=null, logMax: s.logMax, logPack: s.logPack, sumMax: s.sumMax, sumPack: s.sumPack, SUM_SYS });
+    return await consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, validTime:t=>calendarDay(t)!=null, logMax: s.logMax, logPack: s.logPack, sumMax: s.sumMax, sumPack: s.sumPack, SUM_SYS, maxTokens: Math.max(3200, Number(s.maxTokens) || 4800) });
 }
 function extractTags(str) {
     const out = [], re = sugRe();
@@ -22216,25 +22216,33 @@ async function memoryDialog(initTab = 'days') {
                 + (p.dropped?'<p class="hw-ed-note">При сборке запроса удалены точные повторы книги · '+p.dropped+'</p>':'')
                 + (p.chosen.map(r=>`<div class="hw-diff-card"><b>${labels[r.kind]}</b><div class="hw-diff-row">${esc(r.line)}</div></div>`).join('') || '<p class="hw-ed-note">Блок пуст. Проверьте лимит и включение хроники и архива.</p>');
         } else if (tab === 'days') {
+            const memOffBanner = !cfg().memory
+                ? `<div class='hw-diff-card' style='border-color:rgba(242,166,90,.45)'><div class='hw-diff-hd'><b>⚠ Хроника HW сейчас выключена</b><button type='button' class='menu_button hw-mb-primary' data-mact2='mem-enable'>Включить хронику HW</button></div><div class='hw-diff-row'><small>В настройках снята галочка «Вести хронику HW рядом с Memory Books», поэтому вкладки «Ходы» и «Дни и сводки» не пополняются автоматически (работает только Архив v3).</small></div></div>`
+                : '';
             const dHtml = (st.days || []).map(d => `<div class='hw-diff-card'><b>📅 День ${d.day} (${esc(d.date || '')})</b><div class='hw-diff-row'>${esc(sub(d.s))}</div></div>`).join('');
             const sHtml = (st.sum || []).map(x => `<div class='hw-diff-card'><b>◆ ${esc(stamp(x.a))} — ${esc(stamp(x.b))}</b><div class='hw-diff-row'>${esc(sub(x.s))}</div></div>`).join('');
-            body = (dHtml ? `<h4>Итоги завершённых дней (без двойного сжатия)</h4>${dHtml}` : '')
+            body = memOffBanner
+                + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='days-build' title='Собрать итоги всех завершённых прошлых дней из Хроники и Архива v3 через техмодель'><i class='fa-solid fa-calendar-check'></i> Собрать итоги дней</button></div>`
+                + (dHtml ? `<h4>Итоги завершённых дней (без двойного сжатия)</h4>${dHtml}` : '')
                 + (sHtml ? `<h4>Сводки периодов</h4>${sHtml}` : '')
-                + (!dHtml && !sHtml ? `<p class='hw-ed-note'>Сводки и итоги дней появятся автоматически при переходе на следующий игровой день или после накопления ходов.</p>` : '');
+                + (!dHtml && !sHtml ? `<p class='hw-ed-note'>Сводки и итоги дней появятся автоматически при переходе на следующий игровой день или по кнопке «Собрать итоги дней» выше.</p>` : '');
         } else if (tab === 'anchors') {
             const list = (st.anchors || []).map((a, idx) =>
                 `<div class='hw-diff-card'><div class='hw-diff-hd'><b>★ ${esc(stamp(a.t))}${a.who?.length ? ` · ${esc([...new Set(a.who.map(shortEntityLabel))].join(', '))}` : ''}</b><button type='button' class='hw-cmd-fill' data-mact2='anc-del' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></div><div class='hw-diff-row'>${esc(sub(a.s))}</div></div>`
-            ).join('') || `<p class='hw-ed-note'>Несгораемых якорей пока нет. Закрепляйте важные клятвы и переломные моменты звёздочкой ★ во вкладке «Ходы» или добавьте вручную.</p>`;
-            body = `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='anc-add'><i class='fa-solid fa-star'></i> Добавить якорь</button></div>${list}`;
+            ).join('') || `<p class='hw-ed-note'>Несгораемых якорей пока нет. Закрепляйте важные клятвы и переломные моменты звёздочкой ★ во вкладках «Ходы» / «Архив», подтяните важные из Архива или добавьте вручную.</p>`;
+            body = `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='anc-add'><i class='fa-solid fa-star'></i> Добавить якорь</button><button type='button' class='menu_button' data-mact2='anc-from-arc' title='Перенести в Якоря закреплённые (★) и самые важные (важн. 4–5) записи из Архива v3 без ИИ'><i class='fa-solid fa-file-import'></i> Важные из Архива (★ / 4–5)</button></div>${list}`;
         } else if (tab === 'lore') {
             const list = (st.lore || []).filter(f => !q || `${f.title} ${f.text} ${(f.keys || []).join(' ')}`.toLowerCase().includes(q)).map((f) =>
                 `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${f.always ? '📌 ' : ''}${esc(f.title)}</b><span class='hw-sv-btns'><button type='button' class='hw-cmd-fill' data-mact2='lore-always' data-id='${esc(f.id)}' title='Всегда в промпте / по ключевым словам'>${f.always ? 'Всегда' : 'По ключам'}</button><button type='button' class='hw-cmd-fill' data-mact2='lore-del' data-id='${esc(f.id)}'><i class='fa-solid fa-trash-can'></i></button></span></div><div class='hw-diff-row'>${esc(sub(f.text))}${f.keys?.length ? `<small style='display:block;color:var(--hw-dim)'>Ключи: ${esc(f.keys.join(', '))}</small>` : ''}</div></div>`
-            ).join('') || `<p class='hw-ed-note'>Канон мира пока пуст — трекер пополняет его автоматически, либо добавьте важные факты мироустройства вручную.</p>`;
+            ).join('') || `<p class='hw-ed-note'>Канон мира пока пуст — трекер пополняет его автоматически при появлении новых фактов мироустройства, либо добавьте важные законы мира вручную.</p>`;
             body = `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='lore-add'><i class='fa-solid fa-plus'></i> Добавить факт мира</button></div><input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Фильтр по канону мира…'>${list}`;
         } else if (tab === 'logs') {
+            const memOffBanner = !cfg().memory
+                ? `<div class='hw-diff-card' style='border-color:rgba(242,166,90,.45)'><div class='hw-diff-hd'><b>⚠ Хроника HW сейчас выключена</b><button type='button' class='menu_button hw-mb-primary' data-mact2='mem-enable'>Включить хронику HW</button></div><div class='hw-diff-row'><small>Пока хроника выключена, текущие ходы не накапливаются в этом списке (сохраняются только в Архиве v3). Включите её, чтобы работали «Ходы», «Дни и сводки» и ограничение хвоста «Оставить сообщений».</small></div></div>`
+                : '';
             const allLogs = (st.log || []).slice().reverse().filter(x => !q || String(x.s || '').toLowerCase().includes(q));
             const vis = allLogs.slice(0, pageLimit);
-            body = `<input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Поиск по текущим записям ходов…'>`
+            body = memOffBanner + `<input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Поиск по текущим записям ходов…'>`
                 + `<table>` + (vis.map(x => {
                     const realIdx = st.log.indexOf(x);
                     return `<tr><td style='white-space:nowrap'>${esc(stamp(x.t))}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${esc(sub(x.s))}${x.who?.length ? `<br><small style='color:#8ad3ff'>Свидетели: ${esc([...new Set(x.who.map(shortEntityLabel))].join(', '))}</small>` : ''}</td><td style='white-space:nowrap'><button type='button' class='hw-nmem-btn${x.pin ? ' on' : ''}' data-mact2='log-pin' data-i='${realIdx}' title='Закрепить в несгораемые якоря'>★</button></td></tr>`;
@@ -22362,15 +22370,115 @@ async function memoryDialog(initTab = 'days') {
                 else if (it.id) st.anchors=st.anchors.filter(a=>a.sourceId!==it.id || memoryKey(a.s)!==memoryKey(it.s));
             });
             draw();
+        } else if (act === 'mem-enable') {
+            cfg().memory = true;
+            saveCfg();
+            syncSettingsUi();
+            toast('success', 'Хроника HW включена — начиная со следующего хода будут заполняться «Ходы» и «Дни и сводки»');
+            draw();
+        } else if (act === 'days-build') {
+            b.disabled = true;
+            b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Собираю итоги…`;
+            try {
+                const stNow = ensureMemoryV2(findState().state);
+                const curDay = dayNo(stNow.time);
+                const sCfg = cfg();
+                const packTok = clamp(Math.max(3200, Number(sCfg.maxTokens) || 4800), 2400, 6000);
+                const locateFact = createArchiveSourceResolver(c.chat, stNow);
+                const live = x => activeArchiveEntry(x, c.chat, stNow, locateFact);
+                // 1. Сначала пробуем свернуть накопившиеся старые записи st.log
+                const hasOldLogs = (stNow.log || []).some(x => live(x) && calendarDay(x.t) != null && dayNo(x.t) < curDay);
+                let builtDays = 0;
+                if (hasOldLogs) {
+                    const beforeLen = (stNow.days || []).length;
+                    await mutate(async st2 => {
+                        const live2 = x => activeArchiveEntry(x, c.chat, st2, createArchiveSourceResolver(c.chat, st2));
+                        const staleLogs = st2.log.filter(x => !live2(x));
+                        const liveOnly = st2.log.filter(live2);
+                        st2.log = liveOnly;
+                        await consolidateByDaysV2(st2, { callTech, cleanText, sub, stamp, dayNo, validTime: t => calendarDay(t) != null, logMax: sCfg.logMax, logPack: sCfg.logPack, sumMax: sCfg.sumMax, sumPack: sCfg.sumPack, SUM_SYS, maxTokens: packTok, minOldLogs: 1 });
+                        if (staleLogs.length) st2.log = [...st2.log, ...staleLogs];
+                    });
+                    builtDays += Math.max(0, (findState().state.days || []).length - beforeLen);
+                }
+                // 2. Добираем завершённые прошлые дни, которых ещё нет в st.days, напрямую из Архива v3
+                const stAfter = ensureMemoryV2(findState().state);
+                const haveDays = new Set((stAfter.days || []).map(d => Number(d.day)));
+                const arcNow = getArchiveSync(c.chatMetadata);
+                const byDay = new Map();
+                for (const x of arcNow) {
+                    if (!x || !x.s || !live(x) || calendarDay(x.t) == null) continue;
+                    const d = dayNo(x.t);
+                    if (d >= curDay || haveDays.has(d)) continue;
+                    if (!byDay.has(d)) byDay.set(d, []);
+                    byDay.get(d).push(x);
+                }
+                const missingDays = [...byDay.entries()].sort((a, b2) => a[0] - b2[0]);
+                const newDigests = [];
+                for (const [dNum, entries] of missingDays) {
+                    if (!sameChat(c)) return;
+                    b.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> День ${dNum}…`;
+                    const meaningful = entries.filter(x => (x.imp ?? 2) >= 2 || x.pin);
+                    const src = (meaningful.length ? meaningful : entries).slice(0, 60);
+                    const bodyTxt = src.map(x => `${stamp(x.t)}${x.who?.length ? ` [${[...new Set(x.who.map(shortEntityLabel))].join(', ')}]` : ''} — ${x.s}`).join('\n');
+                    const txt = cleanText(await callTech(SUM_SYS, sub(`Записи за День ${dNum}:\n${bodyTxt}\n\nСожми строго по фактам: события, сдвиги отношений, полученные вещи/силы, обещания и незакрытые хвосты.`), packTok, 0.2, '', { task: `Итог Дня ${dNum}`, minOutput: 1200 }));
+                    if (txt.length > 30) {
+                        newDigests.push({ day: dNum, date: String(entries[0]?.t || '').slice(0, 10), s: txt });
+                    }
+                }
+                if (newDigests.length && sameChat(c)) {
+                    await mutate(st2 => {
+                        ensureMemoryV2(st2);
+                        for (const nd of newDigests) {
+                            if (!st2.days.some(dd => Number(dd.day) === nd.day)) st2.days.push(nd);
+                        }
+                        st2.days.sort((a, b2) => a.day - b2.day);
+                    });
+                    builtDays += newDigests.length;
+                }
+                if (builtDays > 0) toast('success', `Собрано итогов дней: ${builtDays}`);
+                else toast('info', 'Нет завершённых прошлых дней без итогов (текущий игровой день сворачивается после наступления следующего)');
+            } catch (e) {
+                toast('error', 'Не удалось собрать итоги дней: ' + (e?.message || e));
+            }
+            draw();
+        } else if (act === 'anc-from-arc') {
+            const stNow = ensureMemoryV2(findState().state);
+            const arcNow = getArchiveSync(c.chatMetadata);
+            const locateFact = createArchiveSourceResolver(c.chat, stNow);
+            const picks = arcNow.filter(x => x && x.s && (x.pin || (Number(x.imp) || 0) >= 4) && activeArchiveEntry(x, c.chat, stNow, locateFact));
+            if (!picks.length) {
+                toast('info', 'В Архиве v3 пока нет записей с ★ или важностью 4–5');
+            } else {
+                let added = 0;
+                await mutate(st2 => {
+                    ensureMemoryV2(st2);
+                    const before = st2.anchors.length;
+                    for (const it of picks) addAnchor(st2, it);
+                    added = st2.anchors.length - before;
+                    return added > 0;
+                });
+                if (added > 0) toast('success', `Добавлено якорей из Архива: ${added}`);
+                else toast('info', 'Все важные записи из Архива уже закреплены в Якорях');
+            }
+            draw();
         } else if (act === 'arc-pin' || act === 'arc-del') {
             const arc = getArchiveSync(c.chatMetadata);
             if (!arc[idx] || arc!==renderedArc) { draw(); return; }
+            const targetItem = arc[idx];
             const next=arc.slice();
-            if (act==='arc-pin') next[idx]={...arc[idx],pin:!arc[idx].pin};
+            if (act==='arc-pin') next[idx]={...targetItem,pin:!targetItem.pin};
             else next.splice(idx,1);
             try {
                 await archiveSaveAllV2(c.chatMetadata,next,arc,()=>sameChat(c));
                 if (!sameChat(c)) return;
+                if (act === 'arc-pin') {
+                    await mutate(st2 => {
+                        ensureMemoryV2(st2);
+                        if (next[idx].pin) addAnchor(st2, next[idx]);
+                        else st2.anchors = st2.anchors.filter(a => !(a.sourceId === targetItem.id && memoryKey(a.s) === memoryKey(targetItem.s)) && memoryKey(a.s) !== memoryKey(targetItem.s));
+                    });
+                }
                 _promptStatsCache.st=null;
                 semResults=null;
                 scheduleSaveMetadata(C);
@@ -25734,7 +25842,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.29</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v26.6.30</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -25754,7 +25862,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.29</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v26.6.30</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -26931,6 +27039,6 @@ jQuery(async () => {
         refreshAll();
         if(isActive()&&C().chatMetadata?.STMemoryBooks)refreshMemoryBookCache().catch(()=>{});
         globalThis.hwEngineDebug = () => ({ S, BASE, init: initialState(), names: activeNames(), want: wantedNames() });
-        console.log('[HW] HW Engine v26.6.29 готов:', S.title);
+        console.log('[HW] HW Engine v26.6.30 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
