@@ -38,7 +38,7 @@ function tokenize(text,row,offset){
     if(!size||!head){
         if(token==='TIME')throw rowError(r,'не указан разделитель времени');
         r.error=size?'нет разделителя после команды':'неизвестный формат строки';
-        r.continuation=!size&&!head&&!/^[\p{L}_-]+\s*[|｜:：]/u.test(s);
+        r.continuation=!size&&!head&&!/^[\p{L}_-]+\s*[|｜]/u.test(s);
         return r;
     }
     let rest=s.slice(head[0].length);
@@ -72,17 +72,43 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
     }
     const lines=body.split('\n');
     if(lines.length>512)throw rowError({row:513},'слишком много строк учёта');
-    let offset=start;
+    let offset=start,openRow=null,contCount=0;
+    const isClosedLedgerJson=raw=>{
+        const probe=String(raw||'').replace(/^[a-z][a-z0-9_-]{1,20}\s*[|｜]\s*/i,'').trim();
+        if(!probe.startsWith('{'))return false;
+        try{JSON.parse(probe);return true;}catch{return false;}
+    };
     for(let i=0;i<lines.length;i++){
         const line=lines[i],s=line.trim();
         if(i&&i<lines.length-1&&s){
             const r=tokenize(s,i+1,offset+line.indexOf(s));
-            // Перенос прозы на другую строку мог оборвать предыдущее значение.
-            // Нельзя переписывать полное поле его началом.
-            if(r.continuation&&['SET','KNOW','GRIM','TIMER','LEDGER'].includes(rows.at(-1)?.op))
-                reject(rows.at(-1),'возможен обрыв значения на следующей строке');
-            if(r.error)reject(r,r.error);
+            // Многострочные значения накопительных полей (SET/KNOW/GRIM/TIMER и незакрытый JSON LEDGER)
+            // склеиваем обратно через перенос строки вместо сброса всей команды.
+            if(r.continuation&&openRow&&contCount<24&&(openRow.op!=='LEDGER'||!isClosedLedgerJson(openRow.args.at(-1)))){
+                const lastIdx=openRow.args.length-1;
+                const cur=openRow.args[lastIdx]||'';
+                openRow.args[lastIdx]=cur?cur+'\n'+s:s;
+                if(openRow.invalid&&openRow.emptyLastVal){
+                    openRow.invalid=false;
+                    openRow.emptyLastVal=false;
+                    issues.delete(openRow.row);
+                }
+                contCount++;
+                offset+=line.length+1;
+                continue;
+            }
+            if(r.error){
+                if(r.op==='SET'&&r.args.length===3&&r.args[0]&&r.args[1]&&!r.args[2])r.emptyLastVal=true;
+                reject(r,r.error);
+            }
             rows.push(r);
+            if((!r.invalid&&['SET','KNOW','GRIM','TIMER','LEDGER'].includes(r.op))||r.emptyLastVal){
+                openRow=r;
+                contCount=0;
+            }else{
+                openRow=null;
+                contCount=0;
+            }
         }
         offset+=line.length+1;
     }
