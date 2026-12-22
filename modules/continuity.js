@@ -43,7 +43,7 @@ export function continuity(st,view,chat,query,archive,active=activeArchiveEntry)
     const evidence=(st.log||[]).filter(known);
     const present=relevant.map(e=>e.n);
     const ambiguous=new Set(present.filter(n=>st.ents.some(e=>e.n!==n && firstWord(e.n)===firstWord(n))));
-    let budget=950;
+    let budget=680;
     const add=(line,key)=>{
         const cost=estimateTokens(line);
         if(budget<cost || seen.has(key))return;

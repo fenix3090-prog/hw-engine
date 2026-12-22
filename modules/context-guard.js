@@ -112,8 +112,8 @@ export function trimNarrative(limits,state,mem,other,tail,scene){
     const newest=tail.slice(-2).reduce((n,m)=>n+cost(m.mes)+10,0);
     const external=Math.min(8192,Math.ceil(limits.inputLimit*.17));
     const room=Math.max(0,limits.inputLimit-external-fixed-Math.max(newest,Math.min(history,Math.ceil(limits.inputLimit*.4)))-32);
-    const cap=Math.min(room,Math.floor(limits.inputLimit*.43));
-    const stateCap=Math.max(0,cap-Math.min(cost(mem),Math.floor(cap*.23)));
+    const cap=Math.min(room,Math.floor(limits.inputLimit*.48));
+    const stateCap=Math.max(0,cap-Math.min(cost(mem),Math.floor(cap*.30)));
     const trimmed=wholeLines(state,stateCap,scene);
     const spare=cap-cost(trimmed);
     const memory=wholeLines(mem,spare,scene);

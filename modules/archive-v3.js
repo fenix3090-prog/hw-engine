@@ -721,17 +721,24 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
             if (eVec) vecSim = cosineInt16(qVec, eVec);
         }
 
-        const witnessMatch = hereKeys.size > 0 && Array.isArray(y.who) && y.who.some(w => hereKeys.has(entityKey(w)));
+        const matchedHere = hereKeys.size > 0 && Array.isArray(y.who)
+            ? y.who.map(w => entityKey(w)).filter(k => k && hereKeys.has(k))
+            : [];
+        const witnessMatch = matchedHere.length > 0;
         const locMatch = locStem.length >= 3 && y.loc && stem(y.loc) === locStem;
         const imp = clamp(Number(y.imp) || 2, 1, 5);
 
         const passesVec = qVec && vecSim >= (isManualSearch ? Math.max(0.24, ec.minSim - 0.1) : ec.minSim);
         const passesLex = (focusHits>0 && (isManualSearch || N<=6 || lexScore>=0.65)) || lexScore >= (isManualSearch ? 0.65 : 1.55) || (tagHits >= 1 && lexScore >= 0.9);
         const passesWitnessPin = !isManualSearch && witnessMatch && (y.pin || (imp >= 4 && (lexScore >= 0.5 || vecSim >= ec.minSim - 0.06)));
+        // Контур Б (память по присутствующим участникам): даже при нейтральной фразе «Привет, как ты?»
+        // подбираем значимые прошлые эпизоды с участием NPC из st.here.
+        const passesEntityWitness = !isManualSearch && witnessMatch && imp >= 2;
 
-        if (!passesVec && !passesLex && !passesWitnessPin && !dateMatch) continue;
+        if (!passesVec && !passesLex && !passesWitnessPin && !dateMatch && !passesEntityWitness) continue;
 
-        cands.push({ dateMatch, y, i, lexScore, vecSim, witnessMatch, locMatch, imp, tagHits, focusHits });
+        const entityOnly = !passesVec && !passesLex && !passesWitnessPin && !dateMatch;
+        cands.push({ dateMatch, y, i, lexScore, vecSim, witnessMatch, matchedHere, entityOnly, locMatch, imp, tagHits, focusHits });
     }
 
     if (!cands.length) return [];
@@ -745,34 +752,63 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
         const lr = lexRank.get(c);
         const vr = vecRank.get(c);
         let score = 0;
-        if (lr) score += 1.0 / (28 + lr);
-        if (vr && c.vecSim >= (isManualSearch ? Math.max(0.24,ec.minSim-0.1) : ec.minSim)) score += 1.85 / (22 + vr);
-        score += Math.min(c.focusHits,4)*0.018 + Math.min(c.tagHits,3)*0.007;
-        if (c.vecSim >= ec.minSim) score += (c.vecSim - ec.minSim) * 0.22;
-        if (c.witnessMatch) score += 0.016;
-        if (c.locMatch && c.imp >= 3) score += 0.008;
-        if (c.y.pin) score += 0.025;
-        else if (c.imp >= 4) score += 0.01;
-        c.finalScore = score+(c.dateMatch?0.12:0);
+        if (!c.entityOnly) {
+            if (lr) score += 1.0 / (28 + lr);
+            if (vr && c.vecSim >= (isManualSearch ? Math.max(0.24,ec.minSim-0.1) : ec.minSim)) score += 1.85 / (22 + vr);
+            score += Math.min(c.focusHits,4)*0.018 + Math.min(c.tagHits,3)*0.007;
+            if (c.vecSim >= ec.minSim) score += (c.vecSim - ec.minSim) * 0.22;
+            if (c.witnessMatch) score += 0.016;
+            if (c.locMatch && c.imp >= 3) score += 0.008;
+            if (c.y.pin) score += 0.025;
+            else if (c.imp >= 4) score += 0.01;
+            c.finalScore = score+(c.dateMatch?0.12:0);
+        } else {
+            // Контур Б: ниже прямых тематических совпадений, ранжируем по важности, закреплению и свежести
+            const recency = (c.i + 1) / N;
+            c.finalScore = 0.006 + (c.y.pin ? 0.012 : 0) + (c.imp * 0.0022) + (c.locMatch ? 0.003 : 0) + recency * 0.004;
+        }
     }
 
-    cands.sort((a, b2) => b2.finalScore - a.finalScore);
+    const topicCands = cands.filter(c => !c.entityOnly).sort((a, b2) => b2.finalScore - a.finalScore);
+    const entityCands = cands.filter(c => c.entityOnly).sort((a, b2) => b2.finalScore - a.finalScore);
 
     const maxChars = clamp(Number(cfgObj?.recallMax) || 2600, 400, 10000);
     const topK = isManualSearch ? Math.max(12, ec.topK) : ec.topK;
     const out = [];
     const seenSig = new Set();
+    const perEntityCount = new Map();
     let used = 0;
 
-    for (const c of cands) {
+    const tryPush = (c) => {
         const sig = memoryEventKey(c.y);
-        if (seenSig.has(sig)) continue;
+        if (seenSig.has(sig)) return false;
         const estLen = (c.y.s?.length || 0) + (c.y.q?.length || 0) + 52;
-        if (!deferBudget && !isManualSearch && out.length > 0 && (used + estLen) > maxChars) continue;
+        if (!deferBudget && !isManualSearch && out.length > 0 && (used + estLen) > maxChars) return false;
         seenSig.add(sig);
-        out.push({ ...c.y, _sim: c.vecSim, _lex: c.lexScore, _score: c.finalScore, _witnessMatch: c.witnessMatch });
+        for (const hk of c.matchedHere || []) perEntityCount.set(hk, (perEntityCount.get(hk) || 0) + 1);
+        out.push({ ...c.y, _sim: c.vecSim, _lex: c.lexScore, _score: c.finalScore, _witnessMatch: c.witnessMatch, _entityRecall: !!c.entityOnly });
         used += estLen;
+        return true;
+    };
+
+    // Контур А: сначала берём тематические/векторные/календарные совпадения (оставляя до 2 слотов для памяти участников, если она есть)
+    const entityReserve = (!isManualSearch && entityCands.length && topK >= 4) ? Math.min(2, hereKeys.size) : 0;
+    const topicLimit = Math.max(1, topK - entityReserve);
+    for (const c of topicCands) {
+        tryPush(c);
+        if (out.length >= topicLimit) break;
+    }
+    // Контур Б: гарантируем до 2 значимых прошлых эпизодов на каждого присутствующего NPC
+    for (const c of entityCands) {
         if (out.length >= topK) break;
+        const needsAny = (c.matchedHere || []).some(hk => (perEntityCount.get(hk) || 0) < 2);
+        if (!needsAny) continue;
+        tryPush(c);
+    }
+    // Если остались свободные слоты — добираем оставшиеся тематические совпадения
+    for (const c of topicCands) {
+        if (out.length >= topK) break;
+        tryPush(c);
     }
 
     return isManualSearch ? out : out.sort((a, b2) => (a.t < b2.t ? -1 : a.t > b2.t ? 1 : 0));
