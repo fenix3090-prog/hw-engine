@@ -452,7 +452,7 @@ export function recallListV2(chatMetadata, list, st, { stripNarr, sub, wordsOf, 
     return out.sort((x, z) => (x.t < z.t ? -1 : x.t > z.t ? 1 : 0));
 }
 
-export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, logMax, logPack, sumMax, sumPack, SUM_SYS, validTime }) {
+export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp, dayNo, logMax, logPack, sumMax, sumPack, SUM_SYS, validTime, maxTokens = 3200, minOldLogs = 4 }) {
     const arc = [];
     // Все запросы выполняются на черновике. При ошибке второго дня первый не пропадает.
     const dest = st;
@@ -461,11 +461,12 @@ export async function consolidateByDaysV2(st, { callTech, cleanText, sub, stamp,
     st.sum=st.sum.slice();
     st.days=st.days.map(d=>({...d}));
     const curDay = dayNo(st.time);
-    const pack = async (text, title) => cleanText(await callTech(SUM_SYS, sub(`${title}\n${text}\n\nСожми строго по фактам: события, сдвиги отношений, полученные вещи/силы, обещания и незакрытые хвосты.`), 950, 0.2));
+    const packTok = clamp(Number(maxTokens) || 3200, 2400, 6000);
+    const pack = async (text, title) => cleanText(await callTech(SUM_SYS, sub(`${title}\n${text}\n\nСожми строго по фактам: события, сдвиги отношений, полученные вещи/силы, обещания и незакрытые хвосты.`), packTok, 0.2, '', { task: 'Сводка хроники', minOutput: 1200 }));
 
     const dated=validTime||((t)=>t!=null&&String(t).trim()!=='');
     const oldDayLogs = (st.log || []).filter(x => dated(x.t)&&dayNo(x.t) < curDay);
-    if (oldDayLogs.length >= 4) {
+    if (oldDayLogs.length >= Math.max(1, Number(minOldLogs) || 4)) {
         const byDay = new Map();
         for (const x of oldDayLogs) {
             const d = dayNo(x.t);

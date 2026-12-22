@@ -277,7 +277,10 @@ export const trackerGuide=[
 // Активная ветка уже упорядочена от нового хода к старому. Копии журнала в чате нет.
 export function journeys(view){
     const places=new Map();
-    for(const raw of view.rows){
+    const ents=list(view?.entities);
+    const cards=new Map(ents.map(e=>[memoryKey(e.n),e]));
+    const cardsById=new Map(ents.filter(e=>e?.hwId).map(e=>[e.hwId,e]));
+    for(const raw of list(view?.rows)){
         const ownerCard=raw.whoId?cardsById.get(raw.whoId):cards.get(memoryKey(raw.who));
         const targetCard=raw.targetId?cardsById.get(raw.targetId):cards.get(memoryKey(raw.target));
         const r={...raw,...(ownerCard?{who:ownerCard.n}:{}),...(targetCard?{target:targetCard.n}:{})};
