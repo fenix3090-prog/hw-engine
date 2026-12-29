@@ -370,6 +370,74 @@ export function countVectorsInMem(entries, model) {
 }
 
 // ---------- OpenAI-compatible / NanoGPT Embeddings API ----------
+export function renameWitnessesInArchive(entries, renames, model = '') {
+    if (!Array.isArray(entries) || !entries.length || !Array.isArray(renames) || !renames.length) {
+        return { changed: false, entries: Array.isArray(entries) ? entries : [], vecCopies: [] };
+    }
+    const pairs = renames
+        .map(p => Array.isArray(p) ? [String(p[0] || '').trim(), String(p[1] || '').trim()] : null)
+        .filter(p => p && p[0] && p[1] && p[0].toLowerCase() !== p[1].toLowerCase())
+        .map(([from, to]) => ({
+            from,
+            to,
+            fromLow: from.toLowerCase().replace(/ё/g, 'е'),
+            fromKey: entityKey(from),
+        }));
+    if (!pairs.length) return { changed: false, entries, vecCopies: [] };
+
+    let changed = false;
+    const vecCopies = [];
+    const nextEntries = entries.map(entry => {
+        if (!entry || !Array.isArray(entry.who) || !entry.who.length) return entry;
+        let rowChanged = false;
+        const mappedWho = entry.who.map(w => {
+            const ws = String(w ?? '').trim();
+            if (!ws) return ws;
+            const wLow = ws.toLowerCase().replace(/ё/g, 'е');
+            const wKey = entityKey(ws);
+            for (const p of pairs) {
+                if (wLow === p.fromLow || (p.fromKey && wKey === p.fromKey) || sameEntityName(ws, p.from)) {
+                    rowChanged = true;
+                    return p.to;
+                }
+            }
+            return ws;
+        }).filter(Boolean);
+        if (!rowChanged) return entry;
+        const deduped = [];
+        const seenLow = new Set();
+        for (const w of mappedWho) {
+            const k = w.toLowerCase().replace(/ё/g, 'е');
+            if (!seenLow.has(k)) { seenLow.add(k); deduped.push(w); }
+        }
+        changed = true;
+        const oldVecKey = model ? vectorKeyForEntry(entry, model) : '';
+        const updated = { ...entry, who: deduped };
+        const newVecKey = model ? vectorKeyForEntry(updated, model) : '';
+        if (oldVecKey && newVecKey && oldVecKey !== newVecKey) {
+            vecCopies.push([oldVecKey, newVecKey]);
+        }
+        return updated;
+    });
+    return { changed, entries: changed ? nextEntries : entries, vecCopies };
+}
+
+export async function copyVectorsForRenamedKeys(vecCopies, model) {
+    if (!Array.isArray(vecCopies) || !vecCopies.length) return 0;
+    const m = String(model || DEFAULT_EMB_MODEL).trim();
+    await idbGetMany(vecCopies.map(([oldK]) => oldK));
+    const toPut = [];
+    for (const [oldK, newK] of vecCopies) {
+        if (!oldK || !newK || oldK === newK || _vecMem.has(newK)) continue;
+        const q = _vecMem.get(oldK);
+        if (q && q.length) {
+            toPut.push({ key: newK, model: m, q });
+        }
+    }
+    if (toPut.length) await idbPutMany(toPut);
+    return toPut.length;
+}
+
 export function resolveEmbConfig(cfgObj) {
     const enabled = cfgObj?.embEnabled !== false;
     const url = String(cfgObj?.embUrl || DEFAULT_EMB_URL).trim() || DEFAULT_EMB_URL;
@@ -674,18 +742,32 @@ function buildGivenTokenRegex(tok) {
     const endRe = t.length >= 4 ? '(?:а|я|у|ю|е|и|ы|о|ой|ей|ом|ем|ам|ям)?' : '(?:а|у|е|ом|ем)?';
     return new RegExp(`(?:^|[^a-zа-яё0-9])${escArchiveRe(base)}${endRe}(?=$|[^a-zа-яё0-9])`, 'i');
 }
-function buildHereAliasMatcher(hereList) {
+function buildHereAliasMatcher(hereList, stEnts = null) {
+    const entList = Array.isArray(stEnts) ? stEnts : [];
     const entries = (Array.isArray(hereList) ? hereList : [])
         .map(nm => {
             const key = entityKey(nm);
             if (!key || key.length < 2) return null;
+            const entObj = entList.find(x => x && (x.n === nm || entityKey(x.n) === key));
+            const aliasNames = Array.isArray(entObj?.aliases) ? entObj.aliases.map(a => String(a || '').trim()).filter(Boolean) : [];
+            const aliasKeys = new Set(aliasNames.map(a => entityKey(a)).filter(Boolean));
             const tokens = archiveNameTokens(nm);
-            const givenTokens = tokens.length >= 2 ? tokens.slice(0, -1) : tokens;
+            const quotedNicks = [...String(nm).matchAll(/[«"“]([^»"”]{2,28})[»"”]/g)]
+                .map(m => m[1].toLowerCase().replace(/ё/g, 'е').trim())
+                .filter(w => w.length >= 2 && !ARCHIVE_ROLE_STOP.has(w));
+            const baseGiven = tokens.length >= 2 ? tokens.slice(0, -1) : tokens;
+            const givenTokens = [...new Set([...baseGiven, ...quotedNicks])];
             const textRegexes = givenTokens.map(buildGivenTokenRegex).filter(Boolean);
-            return { name: nm, key, label: shortEntityLabel(nm), tokens, givenTokens, textRegexes };
+            return { name: nm, key, label: shortEntityLabel(nm), tokens, givenTokens, textRegexes, aliasNames, aliasKeys };
         })
         .filter(Boolean);
-    const byKey = new Map(entries.map(e => [e.key, e]));
+    const byKey = new Map();
+    for (const e of entries) {
+        byKey.set(e.key, e);
+        for (const ak of e.aliasKeys) {
+            if (!byKey.has(ak)) byKey.set(ak, e);
+        }
+    }
     const tokClose = (x, y) => x === y || (x.length >= 4 && y.length >= 4 && (x.startsWith(y) || y.startsWith(x)));
     const matchOne = (rawWho) => {
         const w = String(rawWho ?? '').trim();
@@ -764,7 +846,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
     if (!qStr) return [];
     const qToks = [...new Set(tokenizeRuV3(qStr))];
 
-    const hereMatcher = buildHereAliasMatcher(st?.here);
+    const hereMatcher = buildHereAliasMatcher(st?.here, st?.ents);
     const hereKeys = { size: hereMatcher.size };
     const locStem = stem(st?.loc || '');
 
@@ -919,7 +1001,7 @@ export function hybridRecallV3(arc, list, st, cfgObj, { stripNarr, sub, fullChat
 export function formatArchiveRecallForNarratorV3(items, st, { stamp, sub }) {
     if (!Array.isArray(items) || !items.length) return '';
     const hereList = Array.isArray(st?.here) ? st.here : [];
-    const hereMatcher = buildHereAliasMatcher(hereList);
+    const hereMatcher = buildHereAliasMatcher(hereList, st?.ents);
 
     const sharedLines = [];
     const heroOnlyLines = [];
