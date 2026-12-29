@@ -42,7 +42,7 @@ import {kingdomFrame,bringHome,departure,regionPosition,discoverLocation,regionI
 import {advanceWorld,localGuide} from './modules/life.js';
 import {same,links,path,pair,doorNames,senses,pin,pinned,unpin,addressMatch,labelOf,positionOf,legacyPositionFields} from './modules/atlas.js';
 import {district,studio,floorPlan,serialized,drawing,disconnected,sizeText,areaText} from './modules/drawing.js';
-// HW Engine v27.0.28 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
+// HW Engine v27.0.32 — адаптивный отыгрыш «По указаниям», сверка спорных ходов и чистка модулей.
 import {
     esc, unesc, clamp, escRe, clone, firstWord, shortEntityLabel, entityKey, parseEntityNameParts, sameEntityName, stem, hasName, isNegatedMention, ruStem,
     clampSentences, splitSugBody, splitTopLevelCommas, extractBalancedParen, splitSentencesBalanced,
@@ -88,7 +88,7 @@ import {alignPreset,heroMode,roleGuide,roleNames,behaviorFields} from './modules
 import {paces,rhythm,elapsedEvents,narrationGuide,nextBoundary,filterWitnesses,advanceDeadlines,localIntent,expandIntent,waitsForEvent} from './modules/play.js';
 import {playDialog,playStrip} from './modules/play-ui.js';
 import { selectMemory, memoryLimit, memoryKey } from './modules/memory-context.js';
-import { hashArchiveText, messageHash, activeArchiveEntry, createArchiveSourceResolver, DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI, upgradeLegacyArchiveEntries } from './modules/archive-v3.js';
+import { hashArchiveText, messageHash, activeArchiveEntry, createArchiveSourceResolver, DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI, upgradeLegacyArchiveEntries, renameWitnessesInArchive, copyVectorsForRenamedKeys } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, detachArchiveForTransfer, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
 import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
@@ -234,7 +234,7 @@ const ALL_SUG_TAGS = 'ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, Т
 const SCENE_GROUPS = [mindGroup, notesGroup, 'Characters', 'Предметы', 'Локации', 'Спутники и творения'];
 const PORTRAIT_GROUPS = ['Characters', 'Спутники и творения'];
 const LOOK_ATTRS = ['Описание и возраст', 'Внешность и параметры', 'Экипировка', 'Вид, происхождение и облик', 'Описание и свойства', 'Расположение и облик'];
-const PROMPT_KEYS = ['hw_rules', 'hw_state', 'hw_now', 'hw_cmd', 'hw_mem', 'hw_effects', 'hw_style', 'hw_realism', 'hw_nometa', 'hw_director', 'hw_ooc_brief', 'hw_fate', 'hw_notes', 'hw_antislop'];
+const PROMPT_KEYS = ['hw_rules', 'hw_state', 'hw_now', 'hw_cmd', 'hw_mem', 'hw_effects', 'hw_style', 'hw_realism', 'hw_phys', 'hw_nometa', 'hw_director', 'hw_ooc_brief', 'hw_fate', 'hw_notes', 'hw_antislop'];
 const GRIM_SCHEMA_PV = [{"id": "mind", "title": "Сознание", "icon": "fa-brain", "cls": "hw-tag-mind", "subs": [{"name": "Внушение", "tag": "ВНУШЕНИЕ", "desc": "Внушение — прямое воздействие Аспекта Сознания на мысли, желания, эмоции или восприятие цели. Может быть мягким импульсом, который цель принимает за собственную идею, либо жёстким сломом воли."}, {"name": "Установка", "tag": "УСТАНОВКА", "desc": "Установка — устойчивая ментальная программа, перестраивающая привычки, реакции, предпочтения, порог стыда или мировоззрение цели на постоянной основе."}, {"name": "Закладка", "tag": "ЗАКЛАДКА", "desc": "Закладка — многоступенчатый скрытый механизм в сознании (с условием активации, накопительными стадиями и прогрессией), который постепенно перестраивает цель от отрицания к принятию."}, {"name": "Триггер", "tag": "ТРИГГЕР", "desc": "Триггер — условный ментальный спусковой крючок: кодовое слово, жест, звук, запах или обращение, мгновенно запускающие заранее заданную реакцию или состояние."}, {"name": "Приказ", "tag": "ПРИКАЗ", "desc": "Приказ — прямое волевое повеление, отключающее сопротивление и принуждающее цель выполнить заданное действие или соблюдать установленное правило."}, {"name": "Запрет", "tag": "ЗАПРЕТ", "desc": "Запрет — ментальный блок, делающий невозможным конкретное действие, слово, мысль или раскрытие тайны: цель физически не может произнести, заметить или ослушаться."}]}, {"id": "ether", "title": "Эфир", "icon": "fa-wand-sparkles", "cls": "hw-tag-ether", "subs": [{"name": "Руна", "tag": "РУНА", "desc": "Руна — вычерченный или вплетённый в плоть, предмет или стену эфирный знак с устойчивым действием: связь, контроль, тишина, барьер или сохранность."}, {"name": "Зачарование", "tag": "ЗАЧАРОВАНИЕ", "desc": "Зачарование — длительное насыщение предмета, помещения или экипировки эфирной функцией, наделяющее объект особыми магическими возможностями."}, {"name": "Печать", "tag": "ПЕЧАТЬ", "desc": "Печать — жёсткий эфирный замок, клеймо или ограничитель, запирающий чужую магию, доступ, ауру или закрепляющий статус принадлежности."}, {"name": "Проклятие", "tag": "ПРОКЛЯТИЕ", "desc": "Проклятие — вредоносное или карательное эфирное воздействие, накладывающее слабость, неудачу, спазм или кару за нарушение условий."}, {"name": "Ритуал", "tag": "РИТУАЛ", "desc": "Ритуал — структурированная эфирная церемония или клятва, скрепляющая глубокие и долгосрочные изменения мира или связи между существами."}, {"name": "Чары", "tag": "ЧАРЫ", "desc": "Чары — прикладные эфирные эффекты на сцену или объект: отвод глаз, сенсорные контуры, иллюзии и очищение атмосферы."}]}, {"id": "life", "title": "Жизнь", "icon": "fa-heart-pulse", "cls": "hw-tag-life", "subs": [{"name": "Био-свойство", "tag": "БИО-СВОЙСТВО", "desc": "Био-свойство — постоянное изменение биологии, физиологии, тканей, жидкостей или чувствительности живого организма Аспектом Жизни и Плоти."}, {"name": "Плоть", "tag": "ПЛОТЬ", "desc": "Плоть — прямая скульптура тела: мгновенное исцеление, снятие шрамов, изменение пропорций, черт, омоложение или точная анатомическая перестройка."}, {"name": "Эффект", "tag": "ЭФФЕКТ", "desc": "Эффект — активное физиологическое состояние организма: прилив выносливости, внутренний жар, снятие боли или усиленный отклик тела."}, {"name": "Временно", "tag": "ВРЕМЕННО", "desc": "Временно — ограниченное по времени изменение тела или состояния, которое автоматически спадает по окончании срока (длительность задаётся в чате при применении)."}, {"name": "Метка", "tag": "МЕТКА", "desc": "Метка — телесный знак, феромонный маяк или биологический след, позволяющий ощущать носителя, отслеживать пульс или обозначать принадлежность."}]}, {"id": "matter", "title": "Материя", "icon": "fa-gem", "cls": "hw-tag-matter", "subs": [{"name": "Свойство", "tag": "СВОЙСТВО", "desc": "Свойство — постоянное физическое качество, вшитое в материал, предмет или вещество Аспектом Материи (самоочищение, прочность, память формы)."}, {"name": "Материя", "tag": "МАТЕРИЯ", "desc": "Материя — прямое преобразование формы, чистоты, целостности или структуры неживого вещества и объектов без инструментов и кузницы."}, {"name": "Физ-свойство", "tag": "ФИЗ-СВОЙСТВО", "desc": "Физ-свойство — точечная настройка механики и параметров вещи: идеальная посадка, температура металла, бесшумность, вес или гибкость."}, {"name": "Артефакт", "tag": "АРТЕФАКТ", "desc": "Артефакт — полноценное созданное изделие или особый предмет с заданным набором физических и служебных функций."}]}, {"id": "other", "title": "Прочие", "icon": "fa-eye", "cls": "hw-tag-other", "subs": [{"name": "Знания", "tag": "ЗНАНИЕ", "desc": "Знания — Аспект Знаний: скрытое считывание содержимого, свойств предметов, замков, рангов, болезней и тайн без физического вскрытия."}, {"name": "Тень", "tag": "ТЕНЬ", "desc": "Тень — Аспект Тени: сокрытие присутствия, запаха, следов и звука шагов, а также незаметное наблюдение из темноты."}, {"name": "Похищение", "tag": "ПОХИЩЕНИЕ", "desc": "Похищение — Аспект Похищения и развития свиты: изъятие чужих даров, ослабление таланта или передача потенциала и навыков выбранному носителю."}]}];
 const GRIM_SCHEMA_UNIV = [{"id": "combat", "title": "Бой и оружие", "icon": "fa-crosshairs", "cls": "hw-tag-ether", "subs": [{"name": "Стрелковое оружие", "tag": "НАВЫК", "desc": "Владение огнестрельным, луками, арбалетами, снайперской стрельбой и перезарядкой."}, {"name": "Ближний бой", "tag": "НАВЫК", "desc": "Ножевой бой, холодное оружие, рукопашный бой, борьба и обезоруживание."}, {"name": "Тактика и командование", "tag": "НАВЫК", "desc": "Командование отрядом, засады, штурм, оборона позиций и оценка угроз."}, {"name": "Вождение и техника", "tag": "НАВЫК", "desc": "Управление автомобилями, бронетехникой, катерами, пилотирование и манёвры."}]}, {"id": "super", "title": "Силы и магия", "icon": "fa-bolt", "cls": "hw-tag-mind", "subs": [{"name": "Суперспособность", "tag": "СПОСОБНОСТЬ", "desc": "Сверхъестественная сила, уникальный дар, суперспособность героя или NPC."}, {"name": "Магия и чары", "tag": "ЧАРЫ", "desc": "Заклинания, стихийная магия, телепортация, щиты и боевые чары."}, {"name": "Псионика и ментал", "tag": "ВНУШЕНИЕ", "desc": "Телепатия, чтение мыслей, гипноз, внушение, телекинез и ментальные барьеры."}, {"name": "Руны и ритуалы", "tag": "РУНА", "desc": "Начертание рун, печати, проклятия, обеты и длительные ритуалы."}, {"name": "Мутация и дар", "tag": "БИО-СВОЙСТВО", "desc": "Врождённая мутация, регенерация, звериное чутьё или расовая особенность."}]}, {"id": "survival", "title": "Выживание и скрытность", "icon": "fa-compass", "cls": "hw-tag-life", "subs": [{"name": "Выживание и охота", "tag": "НАВЫК", "desc": "Добыча пищи и воды, ориентирование, ночёвки, костёр, ловушки и выслеживание."}, {"name": "Скрытность и взлом", "tag": "ТЕНЬ", "desc": "Бесшумное передвижение, маскировка, отмычки, взлом замков и проникновение."}, {"name": "Разведка и наблюдение", "tag": "ЗНАНИЕ", "desc": "Наблюдательность, патрулирование, чтение следов и сбор разведданных."}, {"name": "Атлетика и паркур", "tag": "НАВЫК", "desc": "Бег, скалолазание, плавание, выносливость и акробатика."}]}, {"id": "science", "title": "Медицина, наука и крафт", "icon": "fa-kit-medical", "cls": "hw-tag-matter", "subs": [{"name": "Медицина и лечение", "tag": "ПЛОТЬ", "desc": "Первая помощь, хирургия, перевязки, травничество, фармакология и диагностика."}, {"name": "Инженерия и ремонт", "tag": "МАТЕРИЯ", "desc": "Починка техники, оружия, электроники, строительство укреплений и механика."}, {"name": "Крафт и алхимия", "tag": "МАТЕРИЯ", "desc": "Изготовление снаряжения, боеприпасов, зелий, химикатов и ловушек."}, {"name": "Хакинг и технологии", "tag": "ЗНАНИЕ", "desc": "Взлом систем, программирование, дроны, радиосвязь и кибернетика."}, {"name": "Знания и анализ", "tag": "ЗНАНИЕ", "desc": "Академические знания, языки, расследование, криминалистика и аналитика."}]}, {"id": "social", "title": "Социум и психология", "icon": "fa-comments", "cls": "hw-tag-mind", "subs": [{"name": "Убеждение и торговля", "tag": "НАВЫК", "desc": "Переговоры, дипломатия, харизма, торг и лидерство."}, {"name": "Запугивание и допрос", "tag": "ПРИКАЗ", "desc": "Давление, допрос, слом воли и выбивание информации."}, {"name": "Обман и актёрство", "tag": "ТЕНЬ", "desc": "Блеф, маскировка личности, интриги и манипуляции."}, {"name": "Привычка и принцип", "tag": "УСТАНОВКА", "desc": "Устойчивая черта, моральный принцип, клятва или выработанная привычка."}, {"name": "Травма и триггер", "tag": "ЗАКЛАДКА", "desc": "Психологическая травма, фобия, ПТСР, триггер или зависимость."}]}, {"id": "body", "title": "Тело и состояния", "icon": "fa-heart-pulse", "cls": "hw-tag-life", "subs": [{"name": "Особенность тела", "tag": "БИО-СВОЙСТВО", "desc": "Физиологическая особенность, сила, иммунитет или постоянное изменение тела."}, {"name": "Имплант / Биомод", "tag": "АРТЕФАКТ", "desc": "Киберимплант, протез, биомодификация или встроенный модуль."}, {"name": "Эффект состояния", "tag": "ЭФФЕКТ", "desc": "Адреналин, усталость, кровотечение, опьянение или действие препаратов."}, {"name": "Временный эффект", "tag": "ВРЕМЕННО", "desc": "Временное усиление, дебафф или состояние с ограниченным сроком."}, {"name": "Метка и примета", "tag": "МЕТКА", "desc": "Шрам, татуировка, клеймо или отличительный знак."}]}, {"id": "gear", "title": "Снаряжение и артефакты", "icon": "fa-toolbox", "cls": "hw-tag-matter", "subs": [{"name": "Свойство вещи", "tag": "СВОЙСТВО", "desc": "Особое качество оружия, брони, транспорта или инструмента."}, {"name": "Модификация / Обвес", "tag": "ФИЗ-СВОЙСТВО", "desc": "Прицелы, глушители, усиление брони, тюнинг техники и доработки."}, {"name": "Артефакт / Реликвия", "tag": "АРТЕФАКТ", "desc": "Уникальный артефакт, редкий прибор или сюжетный предмет с особыми свойствами."}]}, {"id": "other", "title": "Прочие", "icon": "fa-eye", "cls": "hw-tag-other", "subs": [{"name": "Ремесло и быт", "tag": "НАВЫК", "desc": "Готовка, шитьё, сельское хозяйство, торговля и мирные профессии."}, {"name": "Секрет / Связь", "tag": "РАЗНОЕ", "desc": "Влияние во фракции, тайные контакты, коды и особые сведения."}, {"name": "Разное", "tag": "РАЗНОЕ", "desc": "Прочие навыки, перки и особенности, не вошедшие в другие разделы."}]}];
 let GRIM_SCHEMA = GRIM_SCHEMA_UNIV;
@@ -320,7 +320,7 @@ const DEFAULTS = {
     confirmAutoCreate: true, autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
-    recall: true, recallMax: 4200, embEnabled: true, embUrl: DEFAULT_EMB_URL, embModel: DEFAULT_EMB_MODEL, embKey: '', embMinSim: 0.28, embTopK: 12, embAiTags: true, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: true, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: false, modSim: true, modBase: true, modTactical: false, modSecrets: true, modCells: false, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced', realismDirective: 'universal', customRules: '',
+    recall: true, recallMax: 4200, embEnabled: true, embUrl: DEFAULT_EMB_URL, embModel: DEFAULT_EMB_MODEL, embKey: '', embMinSim: 0.28, embTopK: 12, embAiTags: true, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: true, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: false, modSim: true, modBase: true, modTactical: false, modSecrets: true, modCells: false, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced', realismDirective: 'universal', physRealism: true, crueltyRealism: true, customRules: '',
     hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: false, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, наложить, наложил, вкладываю, вложить, вложил, вшиваю, вшить, вшил, вешаю, повесить, наделяю, наделить, наделил, закладываю, заложить, вплетаю, вплести, дарую, даровать, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способност, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, зачаровать, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
 };
@@ -1420,9 +1420,72 @@ function namesNotice() {
     nmWarned.add(id);
     toast('info', `Имена в настройках или имя персоны отличаются от имён этой игры (${Object.entries(d).map(([a, b]) => `${a} → ${b}`).join(', ')}). Чтобы переименовать: настройки HW Engine → «Имена» → «Применить имена к текущей игре».`);
 }
+function renameEntityWhoInState(st, oldName, newName) {
+    if (!st || !oldName || !newName || oldName === newName) return;
+    const oldLow = String(oldName).trim().toLowerCase().replace(/ё/g, 'е');
+    const oldKey = entityKey(oldName);
+    const fixWhoArr = (arr) => {
+        if (!Array.isArray(arr) || !arr.length) return arr;
+        let hit = false;
+        const mapped = arr.map(w => {
+            const ws = String(w ?? '').trim();
+            if (!ws) return ws;
+            const wLow = ws.toLowerCase().replace(/ё/g, 'е');
+            if (wLow === oldLow || (oldKey && entityKey(ws) === oldKey) || sameEntityName(ws, oldName)) {
+                hit = true;
+                return newName;
+            }
+            return ws;
+        }).filter(Boolean);
+        if (!hit) return arr;
+        const out = [], seen = new Set();
+        for (const w of mapped) {
+            const k = w.toLowerCase().replace(/ё/g, 'е');
+            if (!seen.has(k)) { seen.add(k); out.push(w); }
+        }
+        return out;
+    };
+    if (Array.isArray(st.log)) {
+        for (const row of st.log) if (row?.who) row.who = fixWhoArr(row.who);
+    }
+    if (Array.isArray(st.anchors)) {
+        for (const row of st.anchors) if (row?.who) row.who = fixWhoArr(row.who);
+    }
+}
+function recordEntityAlias(ent, prevName) {
+    const clean = String(prevName || '').trim();
+    if (!ent || !clean || clean.toLowerCase() === String(ent.n || '').trim().toLowerCase()) return;
+    ent.aliases = Array.isArray(ent.aliases) ? ent.aliases : [];
+    const low = clean.toLowerCase().replace(/ё/g, 'е');
+    if (!ent.aliases.some(x => String(x || '').trim().toLowerCase().replace(/ё/g, 'е') === low)) {
+        ent.aliases.push(clean);
+        if (ent.aliases.length > 8) ent.aliases = ent.aliases.slice(-8);
+    }
+}
+async function syncArchiveWitnessRenames(md, renames, guard = null) {
+    if (!md || !Array.isArray(renames) || !renames.length) return false;
+    try {
+        const curArc = await hydrateArchiveAsync(md);
+        if (!Array.isArray(curArc) || !curArc.length) return false;
+        const ec = resolveEmbConfig(cfg());
+        const res = renameWitnessesInArchive(curArc, renames, ec.model);
+        if (!res.changed) return false;
+        if (guard && !guard()) return false;
+        const saved = await archiveSaveAllV2(md, res.entries, curArc, guard);
+        if (saved && res.vecCopies.length) {
+            copyVectorsForRenamedKeys(res.vecCopies, ec.model).catch(() => {});
+        }
+        if (saved) scheduleSaveMetadata(C);
+        return !!saved;
+    } catch (e) {
+        console.warn('[HW] Не удалось обновить имена свидетелей в Архиве v3:', e);
+        return false;
+    }
+}
 function retitle(st, a, b) {
     if (!st || !Array.isArray(st.ents)) return;
-    for (const e of st.ents) if (e.n === a) e.n = b;
+    for (const e of st.ents) if (e.n === a) { e.n = b; recordEntityAlias(e, a); }
+    renameEntityWhoInState(st, a, b);
     renameLinks(st,a,b);
     for(const e of st.ents){
         if(e.holder===a)e.holder=b;
@@ -1454,7 +1517,7 @@ function retitle(st, a, b) {
     if (st.map?.pins && a in st.map.pins) { st.map.pins[b] = st.map.pins[a]; delete st.map.pins[a]; }
 }
 // замена имён в уже идущей игре: сообщения, снимки карточек, хроника, архив, картинки
-async function renameInChat(map,title){
+async function renameInChat(map,title,origPair=null){
     const c=C(),md=c.chatMetadata,r=compileNames(map),chat=c.chat,checked=watchWardrobe(c),rows=chat.slice();
     const text=rows.map(m=>m?.mes),swipes=rows.map(m=>m?.swipe_id);
     const valid=()=>checked()&&chat.length===rows.length&&rows.every((m,i)=>chat[i]===m&&m?.mes===text[i]&&m?.swipe_id===swipes[i]);
@@ -1549,13 +1612,27 @@ async function renameInChat(map,title){
     const init=fixState(md.hw_init),img=fix(md.hw_img),story=fix(md.hw_story);
     if(title&&img&&Object.hasOwn(img,title[0])){img[title[1]]=img[title[0]];delete img[title[0]];}
     if(story&&r.length)for(const n of Object.values(story.nodes||{})){if(n.hash)n.hash=remap(n.idx,n.hash);if(n.userHash)n.userHash=remap(n.userIdx,n.userHash);}
-    const newArchive=r.length?fix(archive):null;
+    let newArchive=r.length?fix(archive):null;
+    const witnessRenames=[];
+    if(origPair&&origPair[0]&&origPair[1]&&origPair[0]!==origPair[1])witnessRenames.push(origPair);
+    if(title&&title[0]&&title[1]&&title[0]!==title[1])witnessRenames.push(title);
+    let witnessVecCopies=[];
+    const ecRn=resolveEmbConfig(cfg());
+    if(witnessRenames.length&&Array.isArray(archive)&&archive.length){
+        const baseArc=newArchive||archive;
+        const wr=renameWitnessesInArchive(baseArc,witnessRenames,ecRn.model);
+        if(wr.changed){
+            newArchive=wr.entries;
+            witnessVecCopies=wr.vecCopies;
+        }
+    }
     if(newArchive)rehash(newArchive);
     const stillOwner=()=>sameChat(c)&&rows.length===chat.length&&rows.every((m,i)=>chat[i]===m&&m?.swipe_id===swipes[i]);
     let committed=false,archiveChanged=false,published=false;
     try{
         if(newArchive?.length){
             if(!await archiveSaveAllV2(md,newArchive,archive,valid))throw Error('Архив не изменён. Повтори переименование.');
+            if(witnessVecCopies.length)copyVectorsForRenamedKeys(witnessVecCopies,ecRn.model).catch(()=>{});
             archiveChanged=true;
         }
         if(!valid())throw Error('Чат изменился. Переименование не применено.');
@@ -1612,8 +1689,8 @@ async function renameEnt(entName) {
             if (nf === k) delete act[k]; else act[k] = nf;
         }
         const mid = rnWith(compileNames({ [of]: nf }), entName);
-        await renameInChat({ [of]: nf }, mid !== nn ? [mid, nn] : null);
-    } else await renameInChat({}, [entName, nn]);
+        await renameInChat({ [of]: nf }, mid !== nn ? [mid, nn] : null, [entName, nn]);
+    } else await renameInChat({}, [entName, nn], [entName, nn]);
     syncSettingsUi();
     toast('success', `Карточка переименована: ${nn}`);
 }
@@ -8790,9 +8867,10 @@ function classifyChars(st, chars) {
     return { now, recent: recent.map(x => x.e), old: old.map(x => x.e) };
 }
 function findEnt(st, name) {
-    const n = String(name ?? '').trim().toLowerCase();
+    const n = String(name ?? '').trim().toLowerCase().replace(/ё/g, 'е');
     if (!n || !Array.isArray(st?.ents)) return null;
-    return st.ents.find(e => e.n.toLowerCase() === n)
+    return st.ents.find(e => e.n.toLowerCase().replace(/ё/g, 'е') === n)
+        || st.ents.find(e => Array.isArray(e.aliases) && e.aliases.some(a => String(a || '').trim().toLowerCase().replace(/ё/g, 'е') === n))
         || st.ents.find(e => sameEntityName(e.n, n))
         || null;
 }
@@ -11639,22 +11717,41 @@ function staticNarratorRules() {
 function buildRealismDirectivePrompt() {
     const mode = String(cfg().realismDirective || 'universal').trim();
     if (mode === 'off') return '';
+    if (mode === 'cinematic') {
+        return sub('[ДИРЕКТИВА ЖАНРОВОГО РЕАЛИЗМА (depth 0):\n'
+            + '• Приоритет правил мира: законы текущего сеттинга, активные эффекты, магия/силы и тон жанра всегда главнее; реализм поддерживает их, не ломая атмосферу.\n'
+            + '• Характеры и телесность: NPC держат характер, манеру речи и границы из карточек без морализаторства и «детектора лжи»; пропорции тела, усталость и последствия действий ощутимы, но без лишнего хардкора.]');
+    }
     if (mode === 'gritty') {
-        return sub('[ДИРЕКТИВА ЖЁСТКОГО РЕАЛИЗМА (depth 0, универсально для любого жанра):\n'
-            + '• Причинность и цена действий: никакой сюжетной брони и «роялей в кустах». Ранения, кровопотеря, болевой шок, усталость, отдача, шум, темнота, погода и дефицит ресурсов реально ограничивают движения и решения. Любые сверхспособности, магия, системы или технологии действуют строго в рамках своих правил, лимитов и цены из карточек/лора.\n'
-            + '• Живая психология и сопротивление NPC: каждый персонаж действует из своих мотивов, характера, страха и ограниченных знаний. Запрещены «кукольная» покорность, мгновенная дружба, «детектор лжи» и шаблонные психотерапевтические исповеди. В стрессе, угрозе или плену люди могут паниковать, врать, торговаться, злиться, пытаться сбежать или ударить в ответ; доверие зарабатывается делами и временем, а теряется мгновенно.\n'
-            + '• Тактика и последствия: бой опасен, выстрелы и шум привлекают внимание, осмотр и лечение требуют времени и материалов; ошибки имеют ощутимую цену.]');
+        return sub('[ДИРЕКТИВА ЖЁСТКОГО РЕАЛИЗМА (depth 0, поверх законов любого сеттинга):\n'
+            + '• Приоритет механик: особые правила этого мира, активные эффекты, магия, импланты, способности и карточки всегда работают в полную силу — директива усиливает физическую и психологическую достоверность внутри них, не выдавливая и не отменяя их.\n'
+            + '• Тело, физиология и цена воздействий: никакой сюжетной брони и «резиновой» физики. Строение тела, разница габаритов и силы, раны, кровопотеря, болевой шок, удушение, усталость, отдача, шум и анатомия контакта дают немедленную и длительную телесную отдачу.\n'
+            + '• Характеры и реакции на жестокость: каждый NPC действует СТРОГО по своей карточке — жёсткие/циничные персонажи НЕ скатываются в мораль и жалость, а обычные люди и жертвы при угрозе, насилии или плену испытывают живой страх, ступор, панику, тошноту, гнев, торг или попытки бегства. Никакого морализаторства рассказчика, «детектора лжи» и шаблонных психотерапевтических речей.]');
     }
     return sub('[ДИРЕКТИВА УНИВЕРСАЛЬНОГО РЕАЛИЗМА (depth 0, для любого жанра и сеттинга):\n'
-        + '• Внутренняя логика мира и цена действий: без сюжетной брони и натянутых совпадений. Раны, усталость, шум, дистанция, время, погода и расход ресурсов (патронов, сил, маны, выносливости, припасов) реально влияют на исход. Магия, суперспособности, системы и технологии работают строго по своим правилам и ограничениям из карточек и лора.\n'
-        + '• Живая психология NPC: персонажи держат свой характер, убеждения и инстинкт самосохранения, не поддакивают {{user}}, не читают правду по глазам и не произносят шаблонных психотерапевтических монологов. Они могут сомневаться, ошибаться, хитрить, торговаться, бояться или сопротивляться в соответствии со своим положением и опытом.]');
+        + '• Приоритет механик: законы текущего мира, активные эффекты, магия, сверхспособности, импланты и карточки персонажей всегда первичны — реализм усиливает их последствия, не подавляя механики жанра.\n'
+        + '• Физика тела и причинность: без сюжетной брони и натянутых совпадений. Строение тела, пропорции, физиология, ранения, усталость, дистанция, шум и расход ресурсов (патронов, сил, маны, выносливости, припасов) реально влияют на ощущения и исход сцены.\n'
+        + '• Живые NPC без морализаторства: персонажи держат свой характер, мировоззрение и инстинкт самосохранения строго по карточкам (без внезапной «правильности» у циничных героев и без картонного спокойствия у обычных людей под угрозой/жестокостью), не поддакивают {{user}}, не читают правду по глазам и не произносят психотерапевтических монологов.]');
+}
+function buildScenePhysDepth0Prompt(st, list, liveText = '') {
+    const s = cfg();
+    const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
+    const actors = (st?.ents || []).filter(e => e && (e.p || (hereSet.size ? hereSet.has(e.n) : true) && ['Characters', 'Спутники и творения'].includes(e.g)));
+    const sceneTxt = `${liveText || ''}
+${recentText(2, list)}`;
+    return sub(physicalRealismPrompt(st, actors, sceneTxt, cardReader, {
+        mode: s.realismDirective || 'universal',
+        physRealism: s.physRealism !== false,
+        crueltyRealism: s.crueltyRealism !== false,
+        isPravoVladyki: S?.id === 'pravo-vladyki',
+    }));
 }
 function computePromptStats(st, force = false) {
     try {
         const s = cfg();
         const chatLen = (C().chat || []).length;
         const _obTxt = String(C().chatMetadata?.hw_ooc_brief?.text || '');
-        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}|${_obTxt.length}|${s.mindRead || 'off'}|${s.mindReadBarrier ? 1 : 0}|${s.ecoMode ? 1 : 0}${s.ecoStripDetails ? 1 : 0}|${s.antiParanoia ? 1 : 0}|${s.realismDirective || 'universal'}|${s.modMap ? 1 : 0}${s.modSim ? 1 : 0}${s.modBase ? 1 : 0}${s.modCells ? 1 : 0}${s.modLore ? 1 : 0}`;
+        const sig = `${st?.time || ''}|${st?.loc || ''}|${st?.ents?.length || 0}|${s.tokenBudget || 0}|${s.memory ? 1 : 0}|${s.keepMsgs}|${directorNote.text ? 1 : 0}|${_obTxt.length}|${s.mindRead || 'off'}|${s.mindReadBarrier ? 1 : 0}|${s.ecoMode ? 1 : 0}${s.ecoStripDetails ? 1 : 0}|${s.antiParanoia ? 1 : 0}|${s.realismDirective || 'universal'}|${s.physRealism !== false ? 1 : 0}${s.crueltyRealism !== false ? 1 : 0}|${s.modMap ? 1 : 0}${s.modSim ? 1 : 0}${s.modBase ? 1 : 0}${s.modCells ? 1 : 0}${s.modLore ? 1 : 0}`;
         if (!force && _promptStatsCache.st === st && _promptStatsCache.chatLen === chatLen && _promptStatsCache.sig === sig && _promptStatsCache.val) {
             return _promptStatsCache.val;
         }
@@ -11664,7 +11761,7 @@ function computePromptStats(st, force = false) {
         const stateTxt = narratorText(st, list);
         const styleTxt = povText(list, 'normal', st);
         const dirTxt = [directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '', oocBriefPromptForNarrator(C().chatMetadata), pendingFateRoll?.promptText || '', sub(notesPromptForNarrator(C().chatMetadata))].filter(Boolean).join('\n');
-        const extras=[dirTxt,buildRealismDirectivePrompt(),commandText(list),s.antiSlop ? buildAntiSlopPrompt(list,stripNarr) : ''].filter(Boolean).join('\n');
+        const extras=[dirTxt,buildRealismDirectivePrompt(),buildScenePhysDepth0Prompt(st,list,''),commandText(list),s.antiSlop ? buildAntiSlopPrompt(list,stripNarr) : ''].filter(Boolean).join('\n');
         const mem = planMemory(st,list,cut,stateTxt,[rules,styleTxt,extras]).text;
         const rT = estimateTokens(rules), mT = estimateTokens(mem), sT = estimateTokens(stateTxt), stT = estimateTokens(styleTxt), dT = estimateTokens(extras);
         const val = {
@@ -12237,7 +12334,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\n8) ПАМЯТЬ, АРХИВ v3 И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (только имена NPC, которые лично видели или слышали событие. Если свидетелей нет, укажи []. Простое упоминание не даёт знания), "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва)${s.embAiTags !== false ? ' и "log_tags" (3–6 смысловых тегов/синонимов в начальной форме для Архива v3 — ТОЛЬКО темы, предметы, силы, тайны и действия, например ["кинжал","клятва","подвал","сделка"]; СТРОГО БЕЗ имён персонажей и {{user}}, они уже в log_who!)' : ''}. Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
         + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '')
         + `\n9) ТОЧНОСТЬ ПОЛЕЙ, ШАБЛОНОВ И ДИНАМИКИ ШКАЛ (ОБЯЗАТЕЛЬНО): меняй и заполняй ТОЛЬКО точные названия полей из карточки/шаблона, строго соблюдая инструкцию в скобках каждого поля (формат, стиль, шкалы [min..max]). НЕ ДУБЛИРУЙ одни и те же предметы между полями («Экипировка» = только одежда, обувь, броня/разгрузка и рюкзак; «Оружие и боеприпасы» = только оружие, обвес и счётчик патронов/магазинов; «Инвентарь и припасы» = только приборы/рация/ПНВ/батареи, медицина, еда/вода, карты и расходники). Временные шкалы состояний (Возбуждение, Страх, Стыд, Гнев, Стресс, Паника, Боль, Опьянение) ОБЯЗАТЕЛЬНО СНИЖАЙ обратно к 0, когда сцена успокаивается, раздражитель исчезает или проходит время — не оставляй их зависшими на пике! При появлении или упоминании супругов, детей, родителей или близких спутников NPC ОБЯЗАТЕЛЬНО записывай их имена и статус (жив/рядом/где находится) прямо в карточку этого NPC (в «Описание и возраст» / «Описание и семья» / «Отношения»), чтобы рассказчик не забывал родственные связи! Для полей текущего состояния («Экипировка», «Оружие и боеприпасы», «Инвентарь и припасы», «Снаряжение и припасы», «Состояние и место», «Здоровье и раны», «Усталость и потребности», «Описание и возраст», «Внешность и параметры», «Отношение к герою») ВСЕГДА передавай ОДНУ актуальную итоговую строку целиком (пересчитывая числа на месте, напр. «209 патр.» вместо «210») — НИКОГДА не используй {"append":"..."} и НИКОГДА не пиши «см. прежнюю запись» или «минус 1 патрон»! В накопительных полях («Установки и внушения», «Установки и эффекты», «Навыки и способности», «Информированность», «Сознание и планы») добавляй новое через {"append":"..."} — НЕ перезаписывай и НЕ стирай старые записи!`
-        + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"), ПЕРЕИМЕНОВАНИЕ ("rename") И ЗАПРЕТ ДУБЛЕЙ: если появился действительно НОВЫЙ персонаж, локация или значимый предмет, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», создай его в "create". ЕСЛИ У УЖЕ СУЩЕСТВУЮЩЕГО ПЕРСОНАЖА БЕЗ ИМЕНИ (например, «Беременная жена Тайлера», «Незнакомец с ружьём», «Женщина на кухне») ВЫЯСНИЛОСЬ НАСТОЯЩЕЕ ИМЯ (например, «Кэрри») — КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО создавать новую карточку в "create"! Вместо этого переименуй старую карточку через "rename":{"Беременная жена Тайлера":"Кэрри"}, а её обновлённые поля передай в "set":{"Кэрри":{...}} (все прошлые характеристики и портрет сохранятся). То же самое при переходе в новую локацию или если рассказчик назвал знакомого персонажа по эпитету/роли («старик», «женщина», «фермер», «незнакомец») — СНАЧАЛА проверь «ТЕКУЩИЕ КАРТОЧКИ» и «ВНЕ СЦЕНЫ» (кто уже есть в этой локации) и обнови существующую карточку в "set", НИКОГДА не создавай дубль с именем «Старик»/«Мужчина»/«Женщина»!`
+        + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"), ПЕРЕИМЕНОВАНИЕ ("rename"), ПРОЗВИЩА В «...» И ЗАПРЕТ ДУБЛЕЙ: если появился действительно НОВЫЙ персонаж, локация или значимый предмет, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», создай его в "create". ЕСЛИ У УЖЕ СУЩЕСТВУЮЩЕЙ КАРТОЧКИ С ВРЕМЕННЫМ/РОЛЕВЫМ ИМЕНЕМ ИЛИ ПРОЗВИЩЕМ (например, «Девочка Хэррисон», «Плащ», «Мужик у пикапа», «Старшая дочь», «Беременная жена Тайлера», «Незнакомец с ружьём») ВЫЯСНИЛОСЬ НАСТОЯЩЕЕ ИМЯ, ФАМИЛИЯ ИЛИ ПОЛНАЯ ФОРМА — ОБЯЗАТЕЛЬНО И СРАЗУ переименуй старую карточку через "rename":{"Старое имя":"Новое имя"}, а её обновлённые поля передай в "set":{"Новое имя":{...}} (прошлые характеристики, портрет и свидетели в архиве обновятся автоматически). КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО оставлять временное имя или создавать вторую карточку в "create"! ПРОЗВИЩА И ПОЗЫВНЫЕ: если у персонажа есть устойчивое прозвище, кличка или позывной (напр. Плащ, Шрам, Док, Нейт, Джейк), ОБЯЗАТЕЛЬНО включай его в имя карточки в кавычках-ёлочках «...»: «Имя «Прозвище»» или «Имя «Прозвище» Фамилия» (напр. "rename":{"Плащ":"Маркус «Плащ»"} или "rename":{"Нейтан Сильвер":"Нейтан «Нейт» Сильвер"}). Если у уже именованного персонажа закрепилось прозвище — тоже обнови его имя через "rename". Если рассказчик назвал знакомого персонажа по эпитету («старик», «женщина», «фермер», «незнакомец») — СНАЧАЛА проверь «ТЕКУЩИЕ КАРТОЧКИ» и «ВНЕ СЦЕНЫ» и обнови существующую карточку в "set"!`
         + `\n11) КОНКРЕТИКА РЕСУРСОВ И ПАРАМЕТРОВ ТЕЛА (ОБЯЗАТЕЛЬНО): (а) В полях инвентаря, припасов, снаряжения, запасов и топлива (у персонажей, транспорта, баз и локаций) ВСЕГДА указывай точное количество И оценку автономности в скобках для КАЖДОГО расходника — на сколько дней/часов/км хватит (напр. «6 пайков MRE (~2 дн. на троих); вода 4 л (~1.5 дн.); 5 батарей к рации (~40 ч); 5 батарей к ПНВ (~25 ч); бензин 12 л (~90 км / ~1.5 ч); аптечка IFAK (3 дозы)»). КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО стирать уже записанные числа и оценки автономности при последующих ходах: нетронутые пункты переписывай с их числами и скобками, потраченные — пересчитывай. (б) В полях «Интимная физиология» / «Интимная физиология и опыт» СТРОГО ЗАПРЕЩЕНО писать пол, возраст (они уже в «Описании и возрасте») и заглушки («здоров», «анатомически нормальный», «обычный», «не раскрыто»). Заполняй конкретными реалистичными параметрами сразу при создании карточки и ПЕРЕПИСЫВАЙ любые найденные заглушки даже если персонаж одет: для мужчин — член (длина×диаметр см, обхват см, форма), растительность в паху, особенности; для женщин — грудь (размер, форма, упругость, ареолы и соски), влагалище/анал и чувствительность, растительность в паху, день цикла (X/28), беременность/лактация (если есть).`;
 
     const customWorldRules = String(s.customRules || '').trim();
@@ -12253,7 +12350,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     const notes=(S.tracker_notes||[]).filter(n=>!routine||!/^(?:Аспект Сознания|Аспект Жизни и Плоти|Знания, Материя, Эфир, Тень|Реликвия ошейников)/i.test(n));
     const minimal=[
         'Повседневный ход. Береги накопленные факты и ярлыки с ||. Без новых сил. Уход не удаляет карточку.',
-        '{"time":"ГГГГ-ММ-ДД ЧЧ:ММ","loc":"место героя","present":["только NPC в сцене"],"mood":"calm|tense|action|sad|mystery|romantic|joyful|horror","set":{"точное имя карточки":{"точное поле":"новое полное значение"}},"create":[{"name":"имя","template":"шаблон","group":"группа","attributes":{}}],"timers":{"set":[{"name":"срок","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"описание"}],"remove":[]},"log":"итог 1–2 предложения","log_who":[],"log_imp":2,"log_tags":[],"npc_knows":[{"who":"NPC","fact":"узнанный факт"}]}',
+        '{"time":"ГГГГ-ММ-ДД ЧЧ:ММ","loc":"место героя","present":["только NPC в сцене"],"mood":"calm|tense|action|sad|mystery|romantic|joyful|horror","rename":{"Старое временное имя":"Новое настоящее имя (прозвище в «...»)"},"set":{"точное имя карточки":{"точное поле":"новое полное значение"}},"create":[{"name":"имя","template":"шаблон","group":"группа","attributes":{}}],"timers":{"set":[{"name":"срок","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"описание"}],"remove":[]},"log":"итог 1–2 предложения","log_who":[],"log_imp":2,"log_tags":[],"npc_knows":[{"who":"NPC","fact":"узнанный факт"}]}',
         'Учитывай длительность действия. Если минута та же, оставь время. Не переводи часы назад. Обнови сроки, убери исполненные. log_who очевидцы или []. npc_knows важные исправления, соглашения и открытия. log_imp 1–5, log_tags 3–6 тем без имён.',
         'Вещи — «Предметы». Установки, руны и печати — эффекты Гримуара. Не дублируй карточки. Создай новых названных NPC, локации, спутников, важные вещи и документы. Предмету holder = носитель или locKey = локация||здание / комната. Не дополняй неизвестные данные. Шаблоны и поля',
         ...turnTemplates.map(t=>t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')),
@@ -12291,7 +12388,14 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     }
     const blocks=full.map(e=>entBlock(e,!tight,st,eco,text,tight?2:0,plan));
     const cards=plan?plan.render(blocks,lines):blocks.join('\n\n');
-    let user = '=== 1. ТЕКУЩИЕ КАРТОЧКИ ===\n'+cards;
+    const TEMP_NPC_NAME_RE = /(?:^(?:мужик|мужчина|женщина|девушка|девочка|мальчик|парень|старик|старуха|бабка|дед|незнакомец|незнакомка|старш(?:ий|ая)|младш(?:ий|ая)|средн(?:ий|яя)|дочь|сын|жена|муж|охранник|водитель|боец|стрелок|снайпер|фермер|хозяин|хозяйка|доктор|врач|медик|священник|солдат|бандит|марод[её]р|рейдер|выживш(?:ий|ая)|плащ|бородач|лысый|рыж(?:ий|ая)|блондин|брюнет|толстяк|худой|шрам|хромой|высокий|низкий|человек)\b|\b(?:у\s+пикапа|у\s+машины|у\s+ворот|у\s+двери|в\s+плаще|в\s+куртке|в\s+кепке|в\s+шляпе|в\s+очках|с\s+ружь[её]м|с\s+винтовкой|с\s+пистолетом|с\s+ножом|на\s+кухне|на\s+крыльце|без\s+имени)\b)/i;
+    const tempCardsInScene = full
+        .filter(e => e && !e.p && actorGroup(e.g) && TEMP_NPC_NAME_RE.test(String(e.n || '').trim()))
+        .map(e => e.n);
+    const tempRenameHint = tempCardsInScene.length
+        ? `\n\n[ВНИМАНИЕ — КАРТОЧКИ С ВРЕМЕННЫМИ ИМЕНАМИ/ЭПИТЕТАМИ: ${tempCardsInScene.map(n => `«${n}»`).join(', ')}. Если в этом ходе прозвучало настоящее имя, фамилия или прозвище любого из них — ОБЯЗАТЕЛЬНО переименуй через ${lines ? 'RENAME|Старое имя|Новое имя' : '"rename":{"Старое имя":"Новое имя"}'} (прозвище в «...», напр. «Маркус «Плащ»»), не оставляй старое прозвище без имени и не создавай дубль!]`
+        : '';
+    let user = '=== 1. ТЕКУЩИЕ КАРТОЧКИ ===\n'+cards + tempRenameHint;
     if(brief.length){
         const cap=tight?520:1600,shown=[];
         let size=0;
@@ -12770,7 +12874,8 @@ function actorNameScore(entName, queryName) {
 }
 function cardForPatch(st,name,group) {
     const normLow = String(name ?? '').trim().toLowerCase().replace(/ё/g, 'е');
-    const exact=st.ents.find(e=>e.n.trim().toLowerCase().replace(/ё/g, 'е')===normLow);
+    const exact=st.ents.find(e=>e.n.trim().toLowerCase().replace(/ё/g, 'е')===normLow)
+        || st.ents.find(e=>Array.isArray(e.aliases)&&e.aliases.some(a=>String(a||'').trim().toLowerCase().replace(/ё/g,'е')===normLow));
     if(exact)return exact;
     const source=st.hwGrimCards?.find(row=>row?.card?.n?.toLowerCase().replace(/ё/g, 'е')===normLow);
     if(source)return source.card;
@@ -12949,7 +13054,7 @@ function applyPatch(st, p, opt = {}) {
     const previousLoc=st.loc;
     const protect=(opt.sourceHash||opt.guardCumulative)&&!opt.allowBack&&playOpts().agency!=='off';
     const personalities=protect?personaSnapshot(st,currentFormat):null;
-    const info = { created: [], locChanged: false };
+    const info = { created: [], renamed: [], locChanged: false };
     if (!p || typeof p !== 'object') return info;
     invalidateNorm(st);
     norm(st, true);
@@ -13068,11 +13173,31 @@ function applyPatch(st, p, opt = {}) {
         const existingTarget = st.ents.find(x => x !== ent && x.n.trim().toLowerCase() === toName.toLowerCase());
         if (existingTarget) return existingTarget;
         ent.n = toName;
+        recordEntityAlias(ent, prevName);
+        info.renamed.push([prevName, toName]);
+        renameEntityWhoInState(st, prevName, toName);
+        renameLinks(st, prevName, toName);
         if (Array.isArray(st.here)) st.here = st.here.map(x => x === prevName ? toName : x);
         if (st.seen && prevName in st.seen) { st.seen[toName] = st.seen[prevName]; delete st.seen[prevName]; }
         if (st.seenChat && prevName in st.seenChat) { st.seenChat[toName] = st.seenChat[prevName]; delete st.seenChat[prevName]; }
-        if (Array.isArray(st.fx)) { for (const f of st.fx) if (f?.target === prevName) f.target = toName; }
-        for (const it of st.ents) { if (it?.holder === prevName) it.holder = toName; }
+        if (Array.isArray(st.fx)) {
+            for (const f of st.fx) {
+                if (f?.target === prevName) f.target = toName;
+                else if (f?.target?.startsWith?.(prevName + ' · ')) f.target = toName + f.target.slice(prevName.length);
+            }
+        }
+        for (const it of st.ents) {
+            if (it?.holder === prevName) it.holder = toName;
+            for (const lk of ['Хозяин', 'Создатель', 'Даритель', 'Связан с']) if (it?.a?.[lk] === prevName) it.a[lk] = toName;
+        }
+        if (st.cells && typeof st.cells === 'object') {
+            for (const cell of Object.values(st.cells)) {
+                if (Array.isArray(cell?.occupants)) cell.occupants = cell.occupants.map(x => x === prevName ? toName : x);
+            }
+        }
+        for (const cu of [...(st.hwCustody?.active || []), ...(st.hwCustody?.released || [])]) if (cu?.name === prevName) cu.name = toName;
+        if (st.map?.placements?.[prevName]) { st.map.placements[toName] = st.map.placements[prevName]; delete st.map.placements[prevName]; }
+        if (st.map?.pins && prevName in st.map.pins) { st.map.pins[toName] = st.map.pins[prevName]; delete st.map.pins[prevName]; }
         if (chg[prevName]) { chg[toName] = { ...(chg[toName] || {}), ...chg[prevName] }; delete chg[prevName]; }
         if (openEnts.has(prevName)) { openEnts.delete(prevName); openEnts.add(toName); }
         const md = C().chatMetadata;
@@ -13930,7 +14055,9 @@ async function doUpdate(idx) {
                             const title='Строка '+row+(op?' · '+op:'');
                             const end=raw.indexOf('\n',offset);
                             const line=raw.slice(offset,end<0?undefined:end).trimEnd();
-                            return issueSnapshot(line,{turnIndex:0,turnIssue:reason},title);
+                            const snap=issueSnapshot(line,{turnIndex:0,turnIssue:reason},title);
+                            snap.fullLine=line.slice(0,1200);
+                            return snap;
                         });},
                         narrative:stripNarr(msg.mes),onRecovery:(notes,meta)=>{recovery=notes;missingRetryLog=meta.missingLog;},
                         allowPowers:!cfg().strictPowers||hasPowerTrigger(userText),allowBack:isClockBootstrap}):parseTurnAccounting(raw,{st,parseT,currentFormat,acceptField,acceptCreate,allowBack:isClockBootstrap});
@@ -13983,6 +14110,9 @@ async function doUpdate(idx) {
         guardCumulative: true,
         hasExpired: prevPend.length > 0,
     });
+    if (info.renamed?.length) {
+        await syncArchiveWitnessRenames(c.chatMetadata, info.renamed, () => !stale() && base === msg.extra?.hw_state);
+    }
     if (isClockBootstrap && parseT(st.time)) {
         c.chatMetadata.hw_start_time = st.time;
         c.chatMetadata.hw_time_calibrated = true;
@@ -14337,12 +14467,8 @@ async function interceptor(chat, _ctxSize, _abort, type) {
             narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
             agencyPrompt(st,view,play.agency,list,stripNarr,currentFormat),povText(list,type,st)
         ].filter(Boolean).join('\n');
-        const physDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : (() => {
-            const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
-            const actors = (st?.ents || []).filter(e => e && (e.p || (hereSet.size ? hereSet.has(e.n) : true) && ['Characters', 'Спутники и творения'].includes(e.g)));
-            return sub(physicalRealismPrompt(st, actors, `${live}\n${recentText(2, list)}`, cardReader));
-        })();
-        const fxDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : [sceneActiveEffectsDepth0Prompt(st, list), physDepth0Txt].filter(Boolean).join('\n\n');
+        const physDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : buildScenePhysDepth0Prompt(st, list, live);
+        const fxDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : sceneActiveEffectsDepth0Prompt(st, list);
         const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
         const realismTxt = (type === 'quiet' || type === 'impersonate') ? '' : buildRealismDirectivePrompt();
         const dirTxt = type !== 'quiet' && directorNote.text.trim() ? sub(`[ОБЯЗАТЕЛЬНАЯ РЕЖИССЁРСКАЯ ДИРЕКТИВА НА ЭТОТ ХОД — выполни точно и органично, без цитирования и слома четвёртой стены:\n${directorNote.text.trim()}]`) : '';
@@ -14354,7 +14480,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         const nowTxt=type==='quiet'?'':[calendarNow(st,c),
             play.auto?sub(continuity(st,view,c.chat,live,cfg().recall?getArchiveSync(c.chatMetadata):[])):''].filter(Boolean).join('\n');
         const sceneDates=sceneIndex(view);
-        const other=[rulesTxt,nowTxt,styleTxt,realismTxt,fxDepth0Txt,nmTxt,dirTxt,oocBriefTxt,fateTxt,notesTxt,slopTxt,cmdTxt];
+        const other=[rulesTxt,nowTxt,styleTxt,realismTxt,physDepth0Txt,fxDepth0Txt,nmTxt,dirTxt,oocBriefTxt,fateTxt,notesTxt,slopTxt,cmdTxt];
         const limits=Guard.storyLimits(c,_ctxSize);
         const getPlan=start=>planMemory(st,list,start,stateTxt,other,
             {context:limits.inputLimit,queryText:sceneQuery,queryVec,intent,sceneDates});
@@ -14394,7 +14520,7 @@ async function interceptor(chat, _ctxSize, _abort, type) {
             c.setExtensionPrompt('hw_mem', memFull, 0, 0, false, 0);
         }
         c.setExtensionPrompt('hw_state', stateTxt, 1, stDepth, false, 0);
-        for (const [k,v] of Object.entries({hw_now:nowTxt,hw_cmd:cmdTxt,hw_effects:fxDepth0Txt,hw_style:styleTxt,hw_realism:realismTxt,hw_nometa:nmTxt,hw_director:dirTxt,
+        for (const [k,v] of Object.entries({hw_now:nowTxt,hw_cmd:cmdTxt,hw_effects:fxDepth0Txt,hw_style:styleTxt,hw_realism:realismTxt,hw_phys:physDepth0Txt,hw_nometa:nmTxt,hw_director:dirTxt,
             hw_ooc_brief:oocBriefTxt,hw_fate:fateTxt,hw_notes:notesTxt,hw_antislop:slopTxt})) c.setExtensionPrompt(k,v,1,0,false,0);
         if (cut>0) {
             const rawCutIdx=chat.indexOf(list[cut]);
@@ -17781,7 +17907,9 @@ function tokenStatsDialog() {
         hw_state: narratorText(st, list, 0, stateBreakdown),
         hw_mem: stats.mem.text || '',
         hw_style: povText(list),
+        hw_effects: sceneActiveEffectsDepth0Prompt(st, list),
         hw_realism: buildRealismDirectivePrompt(),
+        hw_phys: buildScenePhysDepth0Prompt(st, list, ''),
         hw_cmd: commandText(list),
         hw_director: directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '',
         hw_ooc_brief: oocBriefPromptForNarrator(c.chatMetadata),
@@ -24764,21 +24892,84 @@ function diagnosticDialog(){
     const snapshot=turnDiagnostics;
     if(!snapshot?.valid())return;
     const root=document.createElement('div');
-    const render=show=>{
+    root.style.textAlign='left';
+    const revealed=new Set();
+    let showAll=false;
+    const isRowShown=(idx)=>showAll||revealed.has(idx);
+    const rowText=(x,open)=>open?(x.fullLine||x.snippet||''):(x.masked||'');
+    const buildPlainReport=()=>snapshot.issues.map((x,idx)=>{
+        const body=x.masked?`\n${rowText(x,isRowShown(idx))}`:'';
+        return `${x.mode} · ${x.length} симв.\n${x.reason}${body}`;
+    }).join('\n\n');
+    const render=()=>{
         if(snapshot!==turnDiagnostics||!snapshot.valid()){root.textContent='Ход изменился.';return;}
-        const fragments=snapshot.issues.some(x=>x.masked);
-        root.innerHTML=(snapshot.partial?'<h3>Ход записан с пропусками</h3><p>Проверенные изменения сохранены. Ниже перечислены пропущенные строки резервного ответа. Отсчёт начинается с HW-TURN.</p>':'<h3>Проверка ответа учёта</h3>')+
-            snapshot.issues.map(x=>`<p><b>${esc(x.mode)}</b> · ${x.length} симв.<br>${esc(x.reason)}</p>`+
-                (x.masked?`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;text-align:left">${esc(show?x.snippet:x.masked)}</pre>`:'')).join('')+
-            (fragments?`<p>Стрелка стоит перед местом сбоя. ${show?'В отрывке может быть текст игры.':'Слова и числа скрыты.'}</p>
-                <button type="button" class="menu_button" data-fragment="1">${show?'Скрыть текст':'Показать фрагмент на этом устройстве'}</button>`:'')+
-            (snapshot.partial?'<p>Можно продолжить игру. «Пересчитать ход» заново запросит учёт всего последнего хода.</p>':
-                '<p>Из этого ответа ничего не записано. Закрой окно и нажми «Повторить», пока этот ход последний.</p>');
+        const prevScroll=root.querySelector('.hw-diag-list')?.scrollTop||0;
+        const total=snapshot.issues.length;
+        const fragments=snapshot.issues.some(x=>x.masked||x.fullLine||x.snippet);
+        const allOpen=showAll||(total>0&&revealed.size>=total);
+        const controlsHtml=fragments
+            ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 8px">`
+              + `<button type="button" class="menu_button" data-fragment="all" style="margin:0"><i class="fa-regular fa-eye${allOpen?'-slash':''}"></i> ${allOpen?'Скрыть все строки':`Раскрыть строки (${total})`}</button>`
+              + `<button type="button" class="menu_button" data-diag-copy="1" style="margin:0"><i class="fa-regular fa-copy"></i> Скопировать отчёт</button>`
+              + `<small style="opacity:.75">${allOpen?'Показан полный текст строк.':'Слова и числа скрыты — нажми «Раскрыть строки».'}</small>`
+              + `</div>`
+            : '';
+        const listHtml=snapshot.issues.map((x,idx)=>{
+            const hasFrag=!!(x.masked||x.fullLine||x.snippet);
+            const open=isRowShown(idx);
+            return `<div style="padding:7px 8px;margin-bottom:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:6px">`
+                + `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">`
+                + `<div><b>${esc(x.mode)}</b> · ${x.length} симв.<br><span style="opacity:.88">${esc(x.reason)}</span></div>`
+                + (hasFrag?`<button type="button" class="menu_button" data-row-frag="${idx}" style="margin:0;padding:2px 8px;font-size:12px;flex-shrink:0">${open?'Скрыть':'Раскрыть'}</button>`:'')
+                + `</div>`
+                + (hasFrag?`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;margin:6px 0 0;padding:6px;background:rgba(0,0,0,.22);border-radius:4px;font-size:12px">${esc(rowText(x,open))}</pre>`:'')
+                + `</div>`;
+        }).join('');
+        root.innerHTML=(snapshot.partial
+                ? `<h3 style="margin-top:0">Ход записан с пропусками (${total})</h3><p style="margin:4px 0">Проверенные изменения сохранены. Ниже перечислены пропущенные строки резервного ответа. Отсчёт начинается с HW-TURN.</p>`
+                : `<h3 style="margin-top:0">Проверка ответа учёта (${total})</h3>`)
+            + controlsHtml
+            + `<div class="hw-diag-list" style="max-height:56vh;overflow-y:auto;padding-right:6px;margin:6px 0;border-top:1px solid rgba(255,255,255,.12);border-bottom:1px solid rgba(255,255,255,.12);padding-top:8px">${listHtml}</div>`
+            + (snapshot.partial
+                ? '<p style="margin:6px 0 0;font-size:12px;opacity:.85">Можно продолжить игру. «Пересчитать ход» заново запросит учёт всего последнего хода.</p>'
+                : '<p style="margin:6px 0 0;font-size:12px;opacity:.85">Из этого ответа ничего не записано. Закрой окно и нажми «Повторить», пока этот ход последний.</p>');
+        const listEl=root.querySelector('.hw-diag-list');
+        if(listEl&&prevScroll)listEl.scrollTop=prevScroll;
     };
-    let shown=false;
-    root.addEventListener('click',e=>{if(e.target.closest('[data-fragment]'))render(shown=!shown);});
-    render(false);
-    return C().callGenericPopup(root,C().POPUP_TYPE.TEXT,'',{wide:true,okButton:'Закрыть'});
+    root.addEventListener('click',async e=>{
+        const allBtn=e.target.closest('[data-fragment]');
+        if(allBtn){
+            const total=snapshot.issues.length;
+            const allOpen=showAll||(total>0&&revealed.size>=total);
+            showAll=!allOpen;
+            revealed.clear();
+            render();
+            return;
+        }
+        const rowBtn=e.target.closest('[data-row-frag]');
+        if(rowBtn){
+            const i=Number(rowBtn.dataset.rowFrag);
+            if(Number.isInteger(i)){
+                if(showAll){
+                    showAll=false;
+                    snapshot.issues.forEach((_,k)=>{if(k!==i)revealed.add(k);});
+                }else if(revealed.has(i))revealed.delete(i);
+                else revealed.add(i);
+                render();
+            }
+            return;
+        }
+        if(e.target.closest('[data-diag-copy]')){
+            try{
+                await navigator.clipboard.writeText(buildPlainReport());
+                toast('success','Отчёт скопирован в буфер обмена');
+            }catch(_){
+                toast('warning','Браузер не дал доступ к буферу обмена — выдели текст вручную');
+            }
+        }
+    });
+    render();
+    return C().callGenericPopup(root,C().POPUP_TYPE.TEXT,'',{wide:true,large:true,allowVerticalScrolling:true,okButton:'Закрыть'});
 }
 
 function updateLast() {
@@ -24925,7 +25116,7 @@ const _oocUndoStack = [];
 const _oocPrefs = { ai: 'both', patch: true, autoApply: false, briefMode: 'once' };
 const OOC_SAFE_SETTINGS_KEYS = new Set([
     'customRules', 'mindRead', 'mindReadBarrier', 'strictPowers', 'powerTriggers',
-    'antiParanoia', 'antiSlop', 'canonGuard', 'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'realismDirective',
+    'antiParanoia', 'antiSlop', 'canonGuard', 'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'realismDirective', 'physRealism', 'crueltyRealism',
     'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'confirmAutoCreate', 'autoGrimoire',
     'autoUpdate', 'memory', 'recall', 'keepMsgs', 'recallMax', 'historyBudget', 'tokenBudget', 'maxTokens', 'techContext', 'techOutputCap',
     'depth', 'pov', 'heroAct', 'tense', 'len', 'style', 'genericWorld', 'showHidden',
@@ -25797,12 +25988,13 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
     enrichPatchWithGrimoireTags(p);
 
     // 4. Применяем правки состояния мира (карточки, переименования, переносы, таймеры, трекер fx, подвал, карта, база, тайны, тактика, память)
-    let createdNames = [];
+    let createdNames = [], renamedPairs = [];
     await mutate(st => {
         const info = applyPatch(st, p, { allowBack:true, forceDelete:true, manualFx:true,
             ...(p.log ? {logIdx:(c.chat||[]).filter(m=>!m.is_system).length} : {}) });
         if (info.logEntry) { info.logEntry.id='arc_note_'+Date.now().toString(36); info.logEntry.src='note'; }
         createdNames = info?.created || [];
+        renamedPairs = info?.renamed || [];
         for (const cn of createdNames) {
             const ce = findEnt(st, cn);
             if (ce) ce.manual = true;
@@ -25811,6 +26003,9 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
         processTimers(st, true);
     });
 
+    if (renamedPairs.length) {
+        await syncArchiveWitnessRenames(c.chatMetadata, renamedPairs, () => sameChat(c));
+    }
     // 5. Заметки игрока, режиссёрская заметка, макросы
     if (p.notes && typeof p.notes === 'object') {
         const nt = ensurePlayerNotes(c.chatMetadata);
@@ -27040,7 +27235,7 @@ async function onClick(ev) {
         case 'sync': queueUpdate(syncAllNow); break;
         case 'scene': return ev.shiftKey?showStudio({scene:-1}):queueSceneImage();
         case 'bg': return ev.shiftKey?showStudio({background:true}):queuePlaceImage();
-        case 'map': toast('info', 'Модуль карты отключён в HW Engine v27.0.28'); break;
+        case 'map': toast('info', 'Модуль карты отключён в HW Engine v27.0.32'); break;
         case 'memory': memoryDialog(); break;
         case 'settings': openSettings(); break;
         case 'help': helpDialog(); break;
@@ -27080,7 +27275,7 @@ const BINDS = [
     ['#hw_tech_ctx','techContext','n'],['#hw_tech_out','techOutputCap','n'],
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_confirmauto', 'confirmAutoCreate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
-    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_history_budget', 'historyBudget', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_dirmode', 'directiveMode', 's'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_realism_dir', 'realismDirective', 's'], ['#hw_rcustom', 'customRules', 's'],
+    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_history_budget', 'historyBudget', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_dirmode', 'directiveMode', 's'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_realism_dir', 'realismDirective', 's'], ['#hw_phys_real', 'physRealism', 'b'], ['#hw_cruelty_real', 'crueltyRealism', 'b'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_emben', 'embEnabled', 'b'], ['#hw_embaitags', 'embAiTags', 'b'], ['#hw_emburl', 'embUrl', 's'], ['#hw_embmodel', 'embModel', 's'], ['#hw_embkey', 'embKey', 's'], ['#hw_embminsim', 'embMinSim', 'n'], ['#hw_embtopk', 'embTopK', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
@@ -27164,7 +27359,7 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v27.0.28</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v27.0.32</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
         <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
@@ -27184,7 +27379,7 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v27.0.28</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v27.0.32</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
@@ -27292,12 +27487,15 @@ function buildDom() {
                 <div class='flex1'><label for='hw_rmagic'>Уровень магии мира</label><select id='hw_rmagic' class='text_pole'><option value='high'>Высокий</option><option value='medium'>Средний</option><option value='low'>Низкий</option></select></div>
                 <div class='flex1'><label for='hw_rreal'>Реализм последствий</label><select id='hw_rreal' class='text_pole'><option value='strict'>Строгий</option><option value='balanced'>Сбалансированный</option><option value='cinematic'>Киношный</option></select></div>
               </div>
-              <label for='hw_realism_dir'>Усиленные директивы реализма (depth 0 — работают даже в режиме «Только данные» и не конфликтуют с магией/силами других игр)</label>
+              <label for='hw_realism_dir'>Усиленные директивы реализма (depth 0 — уважают правила и механики любого жанра)</label>
               <select id='hw_realism_dir' class='text_pole'>
-                <option value='universal'>Универсальный реализм (логика последствий, живые NPC, цена действий — подходит для любой игры, включая World of the Truth)</option>
-                <option value='gritty'>Жёсткий реализм (суровый бой, травмы, дефицит, острое сопротивление и стресс NPC — идеально для TWD / хардкора)</option>
-                <option value='off'>Выкл (не добавлять блок реализма на depth 0)</option>
+                <option value='universal'>Универсальный реализм (причинность, телесность и живые NPC поверх правил любого сеттинга — фэнтези, Sci-Fi, современность)</option>
+                <option value='gritty'>Жёсткий реализм (суровая физиология, травмы, жестокость, острая психология без морализаторства — TWD / тёмное фэнтези / хардкор)</option>
+                <option value='cinematic'>Жанровый / мягкий (бережная логика и характеры без хардкорных травм — комедии, World of the Truth, лёгкие приключения)</option>
+                <option value='off'>Выкл (не добавлять директивы реализма и контекстную физику на depth 0)</option>
               </select>
+              <label class='checkbox_label'><input type='checkbox' id='hw_phys_real'> Контекстная физика тела, интима и травм (<code>hw_phys</code>, 0 токенов в спокойных сценах — строение, размеры, смазка, отдача, раны)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_cruelty_real'> Контекстные реакции на жестокость, угрозы и насилие (<code>hw_phys</code>, 0 токенов в мирных сценах — строго по карточкам, без морализаторства)</label>
               <label for='hw_rcustom'>Свои постоянные законы мира (добавляются в стабильный блок hw_rules)</label>
               <textarea id='hw_rcustom' class='text_pole' rows='3' placeholder='например: магия крови карается законом; в городе действует комендантский час после 22:00'></textarea>
             </section>
@@ -27502,7 +27700,7 @@ function buildDom() {
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
             else if (key === 'enabled') { $('#hw_enabled_mini').prop('checked', !!v); refreshAll(); }
             else if (key === 'genericWorld') { applyScenario(); refreshAll(); }
-            else if (['directiveMode','realismDirective','historyBudget','memory','keepMsgs','recall','recallMax','tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
+            else if (['directiveMode','realismDirective','physRealism','crueltyRealism','historyBudget','memory','keepMsgs','recall','recallMax','tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
             else if (key === 'imgCleanNonChar' || key === 'imgStyle') { renderStudioImgTypesPane(); }
             else if (key === 'optAutoFold') { if (v) { s.optOpen = false; saveCfg(); } renderOptions(); }
             else if (key === 'backGuard' || key === 'hideTopBar' || key === 'fsFloat') { syncMobileUi(); applyLayout(); refreshSoon(); }
@@ -27705,7 +27903,7 @@ function buildDom() {
         } else if (act === 'prof-exp-one') {
             const p = ensureUserProfiles(s0).find(x => x.id === pid);
             if (!p) return;
-            downloadProfileBackup(p.data || {}, { singleProfile: true, profileName: p.name, description: `Экспорт профиля игры «${p.name}» из HW Engine v27.0.28` });
+            downloadProfileBackup(p.data || {}, { singleProfile: true, profileName: p.name, description: `Экспорт профиля игры «${p.name}» из HW Engine v27.0.32` });
             toast('success', `Профиль «${p.name}» выгружен в .json (без API-ключей)`);
         } else if (act === 'prof-imp-list') {
             closeStudioModal();
@@ -28416,6 +28614,6 @@ jQuery(async () => {
                 return res;
             },
         });
-        console.log('[HW] HW Engine v27.0.28 готов:', S.title);
+        console.log('[HW] HW Engine v27.0.32 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });
