@@ -5,7 +5,7 @@ export const PROFILE_FIELDS = [
     'genericWorld', 'directiveMode', 'heroAct', 'autoUpdate', 'confirmAutoCreate', 'autoGrimoire', 'strictPowers', 'powerTriggers',
     'asideTech', 'maxTokens', 'techContext', 'techOutputCap', 'depth', 'pov', 'tense', 'len', 'style',
     'antiSlop', 'antiParanoia', 'canonGuard', 'mindRead', 'mindReadBarrier',
-    'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'realismDirective', 'customRules',
+    'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'realismDirective', 'physRealism', 'crueltyRealism', 'customRules',
     'memory', 'autoRecap', 'keepMsgs', 'recall', 'recallMax', 'embEnabled', 'embUrl', 'embModel', 'embMinSim', 'embTopK', 'embAiTags', 'historyBudget', 'tokenBudget',
     'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore',
     'autoPortrait', 'autoThing', 'autoBg', 'bgCache', 'webpCompress', 'imgLLM', 'imgAsk',
@@ -25,7 +25,7 @@ export const GAME_PRESETS = [
         desc: 'Отряд, патроны, топливо, еда/вода, раны, усталость, транспорт и жёсткий реализм без магии. Визуальный стиль: приземлённое кино 2010-х.',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: true, antiSlop: true, canonGuard: true,
-            ruleSycophancy: 'strict', ruleMagic: 'low', ruleRealism: 'strict', realismDirective: 'gritty', len: 'auto',
+            ruleSycophancy: 'strict', ruleMagic: 'low', ruleRealism: 'strict', realismDirective: 'gritty', physRealism: true, crueltyRealism: true, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: false, modLore: true,
             imgStyle: 'gritty realistic post-apocalyptic cinema still, 35mm film grain, overcast natural lighting, worn survival gear, muddy textures, 2010s TV drama aesthetic',
@@ -41,7 +41,7 @@ export const GAME_PRESETS = [
         desc: 'Ранги, навыки, инвентарь, гильдии, квесты, фракции, база и скрытые поля до Оценки. Для World of Aedros и классических RPG.',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: true, antiSlop: true, canonGuard: true,
-            ruleSycophancy: 'medium', ruleMagic: 'high', ruleRealism: 'balanced', len: 'auto',
+            ruleSycophancy: 'medium', ruleMagic: 'high', ruleRealism: 'balanced', realismDirective: 'universal', physRealism: true, crueltyRealism: true, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: false, modLore: true,
             imgStyle: 'high-detail painterly dark fantasy illustration, dramatic lighting, rich medieval fabrics and armor, atmospheric depth, semi-realistic digital oil painting',
@@ -57,7 +57,7 @@ export const GAME_PRESETS = [
         desc: 'Наличные/банк, жильё, карьера, слава, контакты, расписание и реалистичная повседневность (Life Narrator и аналоги).',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: true, antiSlop: true, canonGuard: true,
-            ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced', len: 'auto',
+            ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced', realismDirective: 'universal', physRealism: true, crueltyRealism: true, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: true, modBase: false, modTactical: false, modSecrets: true, modCells: false, modLore: true,
             imgStyle: 'candid modern photorealistic lifestyle photography, 50mm lens, natural daylight, authentic urban interiors and modern clothing, crisp skin texture',
@@ -73,7 +73,7 @@ export const GAME_PRESETS = [
         desc: 'Улики, журнал тайн, алиби, строгий информационный барьер (анти-метагейминг), репутация и жёсткие последствия ошибок.',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: true, antiSlop: true, canonGuard: true,
-            ruleSycophancy: 'strict', ruleMagic: 'low', ruleRealism: 'strict', len: 'auto',
+            ruleSycophancy: 'strict', ruleMagic: 'low', ruleRealism: 'strict', realismDirective: 'universal', physRealism: true, crueltyRealism: true, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: true, modBase: false, modTactical: true, modSecrets: true, modCells: false, modLore: true,
             imgStyle: 'moody neo-noir cinematic photography, rain-slick streets, warm tungsten interior shadows, high contrast, realistic film still',
@@ -89,7 +89,7 @@ export const GAME_PRESETS = [
         desc: 'Импланты, кредиты, снаряжение, корабль или убежище, корпорации, хакерство и тактика в неоновом или космическом сеттинге.',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: true, antiSlop: true, canonGuard: true,
-            ruleSycophancy: 'strict', ruleMagic: 'low', ruleRealism: 'strict', len: 'auto',
+            ruleSycophancy: 'strict', ruleMagic: 'low', ruleRealism: 'strict', realismDirective: 'universal', physRealism: true, crueltyRealism: true, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: true, modBase: true, modTactical: true, modSecrets: true, modCells: false, modLore: true,
             imgStyle: 'cinematic cyberpunk sci-fi concept art, photorealistic lighting, rain reflections, subtle cybernetic implants, sleek futuristic architecture, dark atmospheric palette',
@@ -105,7 +105,7 @@ export const GAME_PRESETS = [
         desc: 'Без привязки к Усадьбе, но с полным набором шкал состояний, физиологии, эффектов, таймеров, базы и строгих границ NPC.',
         patch: {
             genericWorld: true, directiveMode: 'full', strictPowers: true, antiParanoia: true, antiSlop: true, canonGuard: true,
-            ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', len: 'auto',
+            ruleSycophancy: 'strict', ruleMagic: 'high', ruleRealism: 'balanced', realismDirective: 'gritty', physRealism: true, crueltyRealism: true, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: true, modBase: true, modTactical: false, modSecrets: true, modCells: false, modLore: true,
             imgStyle: 'dark gothic fantasy oil and digital painting blend, dramatic chiaroscuro candlelight, detailed fabrics and anatomy, rich cinematic realism',
@@ -121,7 +121,7 @@ export const GAME_PRESETS = [
         desc: 'Минимум лишних вкладок (без базы, фракций и тактики), фокус на одежде по слоям, облике, эмоциях, телесной физике и подробных сценах.',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: true, antiSlop: true, canonGuard: false,
-            ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'cinematic', len: 'auto',
+            ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'cinematic', realismDirective: 'universal', physRealism: true, crueltyRealism: false, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: false, modBase: false, modTactical: false, modSecrets: false, modCells: false, modLore: false,
             imgStyle: 'intimate cinematic photorealistic portrait photography, soft warm ambient light, natural skin texture, expressive eyes, shallow depth of field, 85mm lens',
@@ -137,7 +137,7 @@ export const GAME_PRESETS = [
         desc: 'Лёгкий трекер фактов, одежды и событий без жёсткого недоверия NPC, сурового выживания и перегруженных RPG-систем.',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: false, antiSlop: true, canonGuard: false,
-            ruleSycophancy: 'soft', ruleMagic: 'low', ruleRealism: 'cinematic', len: 'auto',
+            ruleSycophancy: 'soft', ruleMagic: 'low', ruleRealism: 'cinematic', realismDirective: 'cinematic', physRealism: true, crueltyRealism: false, len: 'auto',
             ecoMode: true, ecoStripDetails: false, cacheFriendly: true, mindRead: 'off',
             modMap: false, modSim: false, modBase: false, modTactical: false, modSecrets: false, modCells: false, modLore: true,
             imgStyle: 'bright vibrant cinematic photography, expressive natural faces, crisp modern lighting, clean detailed environments',
@@ -153,7 +153,7 @@ export const GAME_PRESETS = [
         desc: 'Минимальный вес трекера (~400–900 токенов): только текущая сцена, одежда, раны и таймеры. Вся долгая память отдаётся Memory Books.',
         patch: {
             genericWorld: true, directiveMode: 'data_only', strictPowers: false, antiParanoia: true, antiSlop: false, canonGuard: false,
-            ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced', len: 'auto',
+            ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced', realismDirective: 'universal', physRealism: true, crueltyRealism: true, len: 'auto',
             ecoMode: true, ecoStripDetails: true, cacheFriendly: true, mindRead: 'off',
             memory: false, recall: true,
             modMap: false, modSim: false, modBase: false, modTactical: false, modSecrets: false, modCells: false, modLore: false,

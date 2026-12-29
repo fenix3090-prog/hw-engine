@@ -19,7 +19,22 @@ export function turnNames(cards,userName=''){
         addTo(exact,full,e);addTo(alias,base,e);
         if(full.includes(' — '))addTo(alias,full.replaceAll(' — ','-'),e);
         if(e.hero)for(const k of ['{{user}}','игрок','герой игрока','главный герой',nameKey(userName)])addTo(alias,k,e);
-        if(npc(e)&&/^[а-яa-z]{3,} [а-яa-z]{3,}$/i.test(base))addTo(alias,base.split(' ')[0],e);
+        if(Array.isArray(e.aliases)){
+            for(const al of e.aliases){
+                const ak=nameKey(al);
+                if(ak){addTo(alias,ak,e);addTo(alias,short(al),e);}
+            }
+        }
+        if(npc(e)){
+            const nicks=[...String(e.name??'').matchAll(/[«"“]([^»"”]{2,28})[»"”]/g)].map(m=>nameKey(m[1])).filter(Boolean);
+            for(const nk of nicks)addTo(alias,nk,e);
+            const stripped=nameKey(String(e.name??'').replace(/[«"“][^»"”]{1,28}[»"”]/g,' ').replace(/\s+/g,' '));
+            if(stripped&&stripped!==full){addTo(alias,stripped,e);addTo(alias,short(stripped),e);}
+            const firstTok=short(stripped||base).split(' ')[0];
+            if(firstTok&&/^[а-яa-z]{3,}$/i.test(firstTok)&&!/^(?:старик|старуха|мужчина|женщина|девушка|девочка|мальчик|парень|мужик|незнакомец|незнакомка|старш|младш|охранник|водитель|боец|стрелок|фермер|хозяин)/i.test(firstTok)){
+                addTo(alias,firstTok,e);
+            }
+        }
     }
     cards.forEach(add);
     function find(s,people=false){

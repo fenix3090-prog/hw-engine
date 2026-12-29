@@ -4,7 +4,7 @@ import {nameKey,turnNames} from './turn-names.js';
 import {isModernSnapshot,writable} from './current-format.js';
 import {selectItemTemplate} from './records.js';
 
-const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,LEDGER:2,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
+const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,LEDGER:2,RENAME:2,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
 // Одинаковая запись минут мира в JSON и в строках повтора. Секунды
 // допускаются только нулевые. Существование даты по-прежнему проверяет parseT.
 export function normalizeTurnClock(value){
@@ -15,6 +15,46 @@ export function normalizeTurnClock(value){
 const emptyValue=value=>/^(?:[-–—]|null)?$/i.test(value);
 const forbidden=k=>Object.hasOwn(Object.prototype,k);
 const plainName=k=>nameKey(k).split(' — ')[0];
+const CORE_TURN_GROUPS = new Set(['Characters', 'Спутники и творения', 'Предметы', 'Локации', 'Quests']);
+function cleanGroupToken(raw){
+    return String(raw??'').normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g,'').trim()
+        .replace(/^(?:\*\*([^*]+)\*\*|`([^`]+)`|«([^»]+)»|"([^"]+)"|“([^”]+)”|\[([^\[\]]+)\])$/u,'$1$2$3$4$5$6')
+        .trim();
+}
+function aliasGroupName(raw){
+    const g=cleanGroupToken(raw).toLowerCase().replace(/ё/g,'е').replace(/\s+/gu,' ');
+    if(!g)return '';
+    if(/^(?:characters?|персонаж[а-я]*|npc|нпс|геро[йи][а-я]*|люди|человек|выживш[а-я]*|боец|бойцы|союзник[а-я]*|враг[а-я]*)$/i.test(g))return 'Characters';
+    if(/^(?:спутники и творения|спутник[а-я]*|творени[а-я]*|существ[а-я]*|питом[а-я]*|фамильяр[а-я]*|голем[а-я]*|монстр[а-я]*|чудовищ[а-я]*|звер[а-я]*|животн[а-я]*|транспорт[а-я]*|техник[а-я]*|автомобил[а-я]*|машин[а-я]*|vehicles?|companions?|creatures?|pets?)$/i.test(g))return 'Спутники и творения';
+    if(/^(?:предмет[а-я]*|важн[а-я]* предмет[а-я]*|вещ[а-я]*|артефакт[а-я]*|оружи[а-я]*|инвентар[а-я]*|экипировк[а-я]*|снаряжени[а-я]*|одежд[а-я]*|ценност[а-я]*|книг[а-я]*|запис[а-я]*|документ[а-я]*|свиток|свитки|items?|objects?)$/i.test(g))return 'Предметы';
+    if(/^(?:локац[а-я]*|важн[а-я]* локац[а-я]*|мест[а-я]*|здани[а-я]*|баз[а-я]*|убежищ[а-я]*|комнат[а-я]*|поселени[а-я]*|лагер[а-я]*|дом|дома|locations?|places?)$/i.test(g))return 'Локации';
+    if(/^(?:quests?|задан[а-я]*|квест[а-я]*|цел[ьи]|мисси[а-я]*)$/i.test(g))return 'Quests';
+    return '';
+}
+function resolveTurnGroup(raw,templates,groups,currentFormat){
+    const cleaned=cleanGroupToken(raw);
+    if(!cleaned)return null;
+    if(groups.has(cleaned))return {group:cleaned,template:''};
+    const low=cleaned.toLowerCase().replace(/ё/g,'е');
+    for(const g of groups){
+        if(String(g).toLowerCase().replace(/ё/g,'е')===low)return {group:g,template:''};
+    }
+    // Совпадение по названию шаблона (например «Выживший / Боец», «Важный предмет», «Локация / База», «Транспорт / Существо»)
+    const byTitle=templates.find(t=>cleanGroupToken(t?.title).toLowerCase().replace(/ё/g,'е')===low);
+    if(byTitle&&byTitle.target_group)return {group:byTitle.target_group,template:byTitle.title||''};
+    const byPart=templates.filter(t=>String(t?.title||'').split('/').some(p=>cleanGroupToken(p).toLowerCase().replace(/ё/g,'е')===low));
+    const partGroups=new Set(byPart.map(t=>t.target_group).filter(Boolean));
+    if(partGroups.size===1)return {group:byPart[0].target_group,template:byPart[0].title||''};
+    // Русские/английские синонимы групп («Персонажи» → «Characters», «Локация» → «Локации», «Транспорт» → «Спутники и творения» и т.д.)
+    const mapped=aliasGroupName(cleaned);
+    if(!mapped)return null;
+    if(groups.has(mapped))return {group:mapped,template:''};
+    if(!currentFormat&&CORE_TURN_GROUPS.has(mapped))return {group:mapped,template:''};
+    if(mapped==='Спутники и творения'&&groups.has('Предметы')&&/транспорт|техник|автомобил|машин|vehicle/i.test(low))return {group:'Предметы',template:''};
+    if(mapped==='Спутники и творения'&&groups.has('Characters'))return {group:'Characters',template:''};
+    return null;
+}
+
 
 function rowError(r,reason){
     const text='Строка '+r.row+(r.op?' · '+r.op:'')+' · '+reason;
@@ -55,7 +95,16 @@ function tokenize(text,row,offset){
     }
     r.args.push(rest.trim());
     if(token==='TIME'&&/[|｜]/.test(rest))throw rowError(r,'несколько значений времени');
-    if(['HERE','WHO','NEW'].includes(token)&&/[|｜]/.test(rest))r.error='лишний разделитель';
+    if(['HERE','WHO','RENAME'].includes(token)&&/[|｜]/.test(rest))r.error='лишний разделитель';
+    if(token==='NEW'&&/[|｜]/.test(rest)){
+        const extra=rest.split(/[|｜]/).map(x=>x.trim()).filter(Boolean);
+        if(extra.length===2){
+            r.templateHint=extra[0];
+            r.args[1]=extra[1];
+        }else{
+            r.error='лишний разделитель';
+        }
+    }
     if(!['TIME','LOG'].includes(token)&&r.args.some(x=>!x)){
         r.error=token==='SET'?['не указана карточка','не указано поле','не указано значение поля'][r.args.indexOf('')]:'пустое значение';
     }
@@ -112,7 +161,7 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
         }
         offset+=line.length+1;
     }
-    const single=new Map(),declared=new Map(),timers=new Map(),edits=new Map();
+    const single=new Map(),declared=new Map(),renamed=new Map(),timers=new Map(),edits=new Map();
     function unique(map,k,r,value,critical=false){
         const prev=map.get(k);
         if(!prev){map.set(k,{r,value});return;}
@@ -127,16 +176,56 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
     }
     const validDate=v=>v&&parseT(v);
     const groups=new Set(templates.map(t=>t.target_group));
-    const index=turnNames(st.ents.map(e=>({name:e.n,group:e.g,hero:e.p})),userName);
+    let index=turnNames(st.ents.map(e=>({name:e.n,group:e.g,hero:e.p,aliases:e.aliases})),userName);
     // Объявления проверяем до связывания имён. Иначе SET после отклонённого
     // NEW может изменить старую карточку с таким же коротким именем.
+    const existingByName=new Map(st.ents.map(e=>[e.n,e]));
+    const renameMap=new Map();
+    const renameTargets=new Map();
+    for(const r of rows){
+        if(r.invalid||r.op!=='RENAME')continue;
+        const [fromRaw,toRaw]=r.args;
+        const hit=index.find(fromRaw,false);
+        if(!hit.name){reject(r,'карточка для переименования не найдена');continue;}
+        const ent=existingByName.get(hit.name);
+        if(!ent||ent.p||/^мир\s*\/\s*время$/i.test(ent.n)){reject(r,'эту карточку нельзя переименовать');continue;}
+        const toName=String(toRaw||'').trim();
+        if(!nameKey(toName)||forbidden(toName)){reject(r,'недопустимое новое имя');continue;}
+        if(nameKey(toName)===nameKey(ent.n)){r.repeat=true;continue;}
+        const conflict=st.ents.find(x=>x!==ent&&nameKey(x.n)===nameKey(toName));
+        if(conflict){reject(r,'карточка с новым именем уже существует');continue;}
+        r.oldName=ent.n;
+        r.newName=toName;
+        unique(renamed,nameKey(ent.n),r,toName);
+        if(!r.invalid&&!r.repeat)unique(renameTargets,nameKey(toName),r,ent.n);
+    }
+    for(const {r} of renamed.values()){
+        if(!r.invalid&&r.oldName&&r.newName)renameMap.set(r.oldName,r.newName);
+    }
+    if(renameMap.size){
+        index=turnNames(st.ents.map(e=>{
+            const nextN=renameMap.get(e.n);
+            return nextN
+                ? {name:nextN,group:e.g,hero:e.p,aliases:[...(e.aliases||[]),e.n]}
+                : {name:e.n,group:e.g,hero:e.p,aliases:e.aliases};
+        }),userName);
+    }
     for(const r of rows){
         const {op,args:[a,b,c]}=r;
         if(sizes.get(op)===1)unique(single,op,r,a,op==='TIME'||op==='LOG');
         if(op==='NEW'&&b){
-            if(!groups.has(a))reject(r,'группа отсутствует в шаблонах');
-            else if(!nameKey(b)||forbidden(b)||index.known(b))reject(r,'имя недопустимо или занято');
-            unique(declared,nameKey(b),r,a);
+            const resolvedGrp=resolveTurnGroup(a,templates,groups,currentFormat)
+                ||(r.templateHint?resolveTurnGroup(r.templateHint,templates,groups,currentFormat):null);
+            if(!resolvedGrp)reject(r,'группа отсутствует в шаблонах');
+            else {
+                r.args[0]=resolvedGrp.group;
+                if(resolvedGrp.template||r.templateHint){
+                    const tplMatch=r.templateHint&&templates.find(t=>cleanGroupToken(t?.title).toLowerCase().replace(/ё/g,'е')===cleanGroupToken(r.templateHint).toLowerCase().replace(/ё/g,'е'));
+                    r.resolvedTemplate=tplMatch?.title||resolvedGrp.template||'';
+                }
+                if(!nameKey(b)||forbidden(b)||index.known(b))reject(r,'имя недопустимо или занято');
+            }
+            unique(declared,nameKey(b),r,r.args[0]);
         }
         if(op==='TIMER'&&b)unique(timers,nameKey(b),r,JSON.stringify([a,c]));
     }
@@ -144,13 +233,20 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
     for(const {r} of declared.values()){
         const [group,name]=r.args;
         if(r.invalid){blocked.add(nameKey(name));blocked.add(plainName(name));continue;}
-        const entry={name,group,attributes:{}};
+        const entry={name,group,...(r.resolvedTemplate?{template:r.resolvedTemplate}:{}),attributes:{}};
         index.add(entry);
         created.set(name,entry);
     }
     function resolve(name,r){
         if(blocked.has(nameKey(name))){reject(r,'связь с отклонённой новой карточкой');return null;}
-        const result=index.find(name,!['SET','LEDGER'].includes(r.op));
+        let result=index.find(name,!['SET','LEDGER'].includes(r.op));
+        if(!result.name&&renameMap.size){
+            const k=nameKey(name);
+            for(const [oldN,newN] of renameMap){
+                if(nameKey(oldN)===k||nameKey(newN)===k){result={name:newN};break;}
+            }
+        }
+        if(result.name&&renameMap.has(result.name))result={name:renameMap.get(result.name)};
         if(result.name&&blocked.has(nameKey(result.name))){reject(r,'новая карточка не создана');return null;}
         if(result.name)return result.name;
         if(!onUnresolved)throw rowError(r,result.reason);
@@ -166,6 +262,7 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
         proposed.get(hit).set(k,v);
     }
     const existing=new Map(st.ents.map(e=>[e.n,e]));
+    for(const [oldN,newN] of renameMap){const orig=existing.get(oldN);if(orig)existing.set(newN,orig);}
     for(const r of rows){
         if(r.op!=='SET'||!r.args[0])continue;
         const [a,b,c]=r.args;
@@ -175,7 +272,7 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
         if(!nameKey(b)||forbidden(b)){reject(r,'недопустимое имя поля');continue;}
         if(currentFormat){
             const entry=created.get(name);
-            const e=entry?{g:entry.group,a:{}}:existing.get(name);
+            const e=entry?{g:entry.group,tpl:entry.template||'',a:{}}:existing.get(name);
             const choices=templates.filter(t=>t.target_group===e?.g);
             const template=choices.find(t=>t.title===e?.tpl)||(e?.g==='Предметы'?
                 selectItemTemplate(choices,name,entry?Object.fromEntries(proposed.get(name)||[]):e.a):choices[0]);
@@ -267,6 +364,7 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
         if(created.has(name))created.get(name).attributes=values;
         else changes.push([name,values]);
     }
+    if(renameMap.size)p.rename=Object.fromEntries(renameMap);
     if(changes.length)p.set=Object.fromEntries(changes);
     if(created.size)p.create=[...created.values()];
     const skipped=[...issues.values()].sort((a,b)=>a.row-b.row);
