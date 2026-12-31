@@ -1,3 +1,9 @@
+import {planOmissions,readOmissions,matchEvidence,applyOmissions} from './modules/omissions.js';
+import {coverage,coverageHtml,packetWitness,reviewQuoteConflicts,guardNewMemories} from './modules/field-coverage.js';
+let awaitingNarrator=null;
+import {observationPlan,guardProjection,qualifyMemories} from './modules/observations.js';
+import {narrativeConsistency,accountingConsistency,identityKey,identityBrief} from './modules/consistency.js';
+import {blocks as promptBlocks,cleanSections,templateProtocol,turnProtocol} from './modules/prompt-kit.js';
 import * as Care from './modules/card-care.js';
 import * as Crystal from './modules/crystal.js';
 import * as Guard from './modules/context-guard.js';
@@ -22,8 +28,8 @@ import {CHG_DOT_TTL_MS,isKeyUnread,visibleChgFor,dismissKeys,dismissAllCurrent,n
 import {KINDS,imageKind,visualSource,imageSrc,requestPicture,tavernPicture} from './modules/studio.js';
 import {latestSceneIndex,pickSceneText,sceneDescriptionRequest,readSceneDescription} from './modules/scene-image.js';
 import {referenceController,referenceForm,addPhotoItem,describeReferences} from './modules/references.js';
-import {isAmbrosia,intakeInScene,guardAutomaticFx,userRequestsAmbrosiaIntake} from './modules/phase-events.js';
-import {cardPlan,protectedValue,trackerHeader,usageHtml,usageNumbers,isStockHeroTalents} from './modules/tracker-economy.js';
+import {isDoseEffect,intakeInScene,guardAutomaticFx,userRequestsDoseEffectIntake} from './modules/phase-events.js';
+import {cardPlan,protectedValue,usageHtml,usageNumbers} from './modules/tracker-economy.js';
 import {prepareSpells,normalizeSpellText} from './modules/spell-tags.js';
 import {mainBook,bookStatus,repairBook} from './modules/book-progress.js';
 import {positionChoices,floorEquals,pickFloor,roomRole,basementArea,addressText as currentAddress} from './modules/positions.js';
@@ -33,7 +39,7 @@ import {retryPrompt,parseTurnRetry,parseTurnAccounting,issueSnapshot} from './mo
 import {turnNames} from './modules/turn-names.js';
 import {syncReview,syncBatches,combineSync} from './modules/sync-review.js';
 import {requestTech} from './modules/tech.js';
-import {isBookSchema,isDocumentTemplate,isDocumentRecord,importantTemplate,selectItemTemplate,actorGroup, classifyCard, mindGroup, notesGroup, recoverCard} from './modules/records.js';
+import {aliasGroupName,sameTemplateTitle,isBookSchema,isDocumentTemplate,isDocumentRecord,importantTemplate,selectItemTemplate,actorGroup, classifyCard, mindGroup, notesGroup, recoverCard} from './modules/records.js';
 import {confinement,syncCare,personCare,recordCare,custodyPrompt} from './modules/custody.js';
 import {agencyPrompt,checkBonds,guardPersona,personaSnapshot} from './modules/agency.js';
 import {mountSurvey} from './modules/survey.js';
@@ -91,14 +97,23 @@ import { selectMemory, memoryLimit, memoryKey } from './modules/memory-context.j
 import { hashArchiveText, messageHash, activeArchiveEntry, createArchiveSourceResolver, DEFAULT_EMB_URL, DEFAULT_EMB_MODEL, EMBEDDING_MODELS, isStoryMessageForArchive, buildCharacterNameMatcher, sanitizeArchiveTags, resolveEmbConfig, fetchEmbeddingModelsList, fetchEmbeddingsBatch, ensureEmbeddingsForEntries, hydrateVectorsForEntries, countVectorsInMem, clearVectorDb, getQueryEmbeddingCached, extractLiveQuoteFromTurn, buildSceneArchiveQuery, hybridRecallV3, formatArchiveRecallForNarratorV3, buildEntriesFromChatHistory, buildEntriesFromMemoryBook, enrichArchiveEntriesWithTechAI, upgradeLegacyArchiveEntries, renameWitnessesInArchive, copyVectorsForRenamedKeys } from './modules/archive-v3.js';
 import { ensureCodex, saveEntToCodex, renderCodexHtml, exportDossierHtml } from './modules/codex.js';
 import { collectExternalMetaKeys, detachArchiveForTransfer, buildVolumePackage, downloadVolumePackage, applyVolumePackage, optimizeChatStorage } from './modules/volume.js';
-import { BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
-import { SECRET_STATUSES, ensureSecrets, secretsPromptForNarrator, renderSecretsHtml } from './modules/secrets.js';
+import { skillPath, skillGroup } from './modules/skill-groups.js';
+import { baseUnit, BASE_ROLES, ensureBaseData, computeBaseDailyNet, applyBaseDailyTick, basePromptForNarrator } from './modules/base-roster.js';
+import {collectHistory,historyStamp} from './modules/chronicle-history.js';
+import { renderChronicle,previewHtml,bindHistoryPicker } from './modules/chronicle-view.js';
+import { SECRET_STATUSES, ensureSecrets, secretsPromptForNarrator } from './modules/secrets.js';
+import {sections as chronicleSections,fieldLabels,linkedAnchor,unlinkAnchor,removeByReference,chronicleGuide,chronicleHints,historyProposals,historyQuotes} from './modules/chronicle.js';
 import { TACTICAL_MODES, ensureTactical, initTacticalUnitsFromScene, advanceTacticalRound, tacticalPromptForNarrator, renderTacticalHudStrip } from './modules/tactical.js';
 import { checkCanonContradictions } from './modules/canon-guard.js';
 import { computeHoursBetween, buildWorldTickPrompt } from './modules/world-tick.js';
 import { evaluateRoadEncounter } from './modules/encounters.js';
-import { GAME_PRESETS, ensureUserProfiles, saveUserProfile, deleteUserProfile, applyProfileData, applyGamePreset, renderProfilesTabHtml } from './modules/profiles.js';
-import { NANOGPT_MODELS, DEFAULT_IMG_TYPES, IMG_STYLE_PRESETS, stripNonCharTags, ensureImgTypes, resolveImgTypeConfig, applyImgStylePreset, renderImgTypesEditorHtml } from './modules/img-prompts.js';
+import {
+    GAME_PRESETS, ensureUserProfiles, saveUserProfile, deleteUserProfile, applyGamePreset, renderProfilesTabHtml,
+    isGameKey, gameById, gameDefaults, extractProfileData, uniqueGameName, activateGame, initializeGames, syncActiveGame, gameTitle,
+} from './modules/profiles.js';
+import { hiddenField as visualHidden, current as currentVisual } from './modules/runtime-field.js';
+import { artRequest, artPreview, readArt, applyArt, artTags, detailRequest, detailText } from './modules/art-direction.js';
+import { IMG_TYPES, NANOGPT_MODELS, DEFAULT_IMG_TYPES, IMG_STYLE_PRESETS, stripNonCharTags, ensureImgTypes, resolveImgTypeConfig, applyImgStylePreset, renderImgTypesEditorHtml } from './modules/img-prompts.js';
 import { physicalRealismPrompt } from './modules/intimacy-physics.js';
 import { renderAiFillBox, bindAiFillBox } from './modules/ai-fill.js';
 
@@ -134,7 +149,12 @@ if (!globalThis._hwFetchPatched) {
     globalThis._hwFetchPatched = true;
     const fixApiBody = (raw) => {
         if (typeof raw !== 'string') return null;
-        try{const last=Guard.packet(raw);if(last)budgetPacket=last;}catch{}
+        try{
+            const last=Guard.packet(raw,messages=>{
+                if(awaitingNarrator&&awaitingNarrator(messages))awaitingNarrator=null;
+            });
+            if(last)budgetPacket=last;
+        }catch{}
         const hasKimi = /kimi-k3\.1-pro-abliterated/i.test(raw);
         const noSchemaRe = /deepseek-v4\.1-flash[^\s"'/]*(?:abliterated|uncensored)/i;
         const hasNoSchemaModel = noSchemaRe.test(raw);
@@ -187,7 +207,7 @@ const WORLDVIEW_ATTR = {
     type: 'text',
     group: 'Личность',
     value: '',
-    rule: 'Стойкие черты характера, моральные принципы, взгляд на жизнь и мир, отношение к чужакам, власти и семье, личные границы и причины недоверия. Меняется только после глубоких событий или прямого Аспекта Сознания — не смягчай характер без веской причины.',
+    rule: 'Стойкие черты характера, моральные принципы, взгляд на жизнь и мир, отношение к чужакам, власти и семье, личные границы и причины недоверия. Меняется только после глубоких событий или прямого воздействия из карточки — не смягчай характер без веской причины.',
 };
 const DEFAULT_CHARACTER_ATTRIBUTES = [
     { name: 'Описание и возраст', type: 'text', group: 'Профиль', value: '', rule: 'Кто это, происхождение/раса/тип создания, возраст, роль и статус.' },
@@ -200,48 +220,18 @@ const DEFAULT_CHARACTER_ATTRIBUTES = [
     { name: 'Экипировка', type: 'text', group: 'Динамика', value: '', rule: 'Только то, что надето сейчас. Вещи в сумке записывай в поле «При себе».' },
     { name: 'Здоровье', type: 'text', group: 'Тело и интим', value: 'Здоров, без травм.', rule: 'Раны, усталость, регенерация и физическое состояние.' },
 ];
-const FAMILY_WORLDVIEW = {
-    'альберт': 'Прямолинейный, дисциплинированный и жёсткий воин старой закалки. Верит в порядок, закон, честь службы и долг главы семьи; чужаков и просителей держит на дистанции, не терпит фальши, лести и нарушителей. За семью стоит горой, но строг и требователен.',
-    'лили': 'Заботливая, терпеливая, но внутренне твёрдая женщина с сильным чувством долга и семейной верности. Ценит спокойный быт, честность и скромность; к посторонним вежлива, но держит строгую дистанцию. Без воздействия закладок или внушений твёрдо придерживается морали, стыдливости и верности мужу.',
-    'роза': 'Тихая, застенчивая, впечатлительная и домашняя девушка. Боится грубости, чужих взглядов и резких людей; доверяет только самым близким и легко замыкается от давления. Привязана к семье, но обладает высокой природной стыдливостью и строгими семейными границами — без реального повода или влияния не переходит черту.',
-};
-const MANOR_ENTITY = {
-    name: 'Усадьба Сильверов',
-    group: 'Локации',
-    is_player: false,
-    image: '',
-    attributes: [
-        { name: 'Дом / 1-й этаж', type: 'text', value: 'Прихожая, чулан (ключи от ворот, калитки, склада и подвала на гвозде), общий зал с кухней, печью и столовой, спальня Альберта и Лили, внутренняя дверь в тёплую каменную купальню-пристройку.', rule: 'Обстановка, переделки, жильцы и чары 1-го этажа.' },
-        { name: 'Дом / 2-й этаж', type: 'text', value: 'Коридор, лестница на чердак и четыре комнаты: в одной спят {{user}} и Роза, три комнаты пустуют.', rule: 'Жильцы комнат 2-го этажа, обстановка и изменения.' },
-        { name: 'Дом / Купальня', type: 'text', value: 'Тёплая каменная пристройка со входом прямо из дома; большая деревянная бадья на 2–3 человек на подогреваемом песке, полная звукоизоляция.', rule: 'Состояние купальни, переделки и чары.' },
-        { name: 'Дом / Чердак', type: 'text', value: 'Тёплое уединённое помещение под крышей с окном, топчаном и старыми вещами купца.', rule: 'Состояние чердака и хранящиеся вещи.' },
-        { name: 'Подвал / Погреб и вход', type: 'text', value: 'Отдельный уличный спуск по каменным ступеням позади дома за окованной дверью с замком (живущие наверху ничего не слышат). Внутри: холодный погреб с припасами.', rule: 'Доступ, защита входа и припасы в погребе.' },
-        { name: 'Подвал / К1', type: 'text', value: 'Глухая железная комната К1 без окон: деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пуста.', rule: 'Кто находится/заперт в К1, состояние, замки, переделки и все наложенные чары/руны/печати/свойства строго в ярлыках [ТИП: ...].' },
-        { name: 'Подвал / К2', type: 'text', value: 'Глухая железная комната К2 без окон: деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пуста.', rule: 'Кто находится/заперт в К2, состояние, замки, переделки и все наложенные чары/руны/печати/свойства строго в ярлыках [ТИП: ...].' },
-        { name: 'Подвал / К3', type: 'text', value: 'Глухая железная комната К3 без окон: деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пуста.', rule: 'Кто находится/заперт в К3, состояние, замки, переделки и все наложенные чары/руны/печати/свойства строго в ярлыках [ТИП: ...].' },
-        { name: 'Подвал / К4', type: 'text', value: 'Глухая железная комната К4 без окон: деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пуста.', rule: 'Кто находится/заперт в К4, состояние, замки, переделки и все наложенные чары/руны/печати/свойства строго в ярлыках [ТИП: ...].' },
-        { name: 'Подвал / К5', type: 'text', value: 'Глухая железная комната К5 без окон: деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пуста.', rule: 'Кто находится/заперт в К5, состояние, замки, переделки и все наложенные чары/руны/печати/свойства строго в ярлыках [ТИП: ...].' },
-        { name: 'Подвал / К6', type: 'text', value: 'Глухая железная комната К6 без окон: деревянная койка, стол, вбитые в кладку кольца с цепями и оковами. Сейчас пуста.', rule: 'Кто находится/заперт в К6, состояние, замки, переделки и все наложенные чары/руны/печати/свойства строго в ярлыках [ТИП: ...].' },
-        { name: 'Двор / Ограда и территория', type: 'text', value: 'Большой двор за высоким глухим каменным забором (выше человеческого роста, с улицы не виден). С фасада — кованые железные ворота и калитка с засовом и замком. Усадьба на отшибе за пустырём, соседей нет, 100% звукоизоляция каменных стен.', rule: 'Защита периметра, ворота, чары двора и общий облик.' },
-        { name: 'Двор / Сарай и сад', type: 'text', value: 'Хозяйственный сарай (сено, дрова, инвентарь), грядки, сад и отхожее место.', rule: 'Состояние сарая, сада и хозяйственных построек.' },
-        { name: 'Мастерская', type: 'text', value: 'Рабочая зона в каменном здании купца: верстак, слесарный инструмент, алхимическая утварь (ступка, тигли, колбы), место под алхимию и сборку големов.', rule: 'Оборудование, порядок, проекты и наложенные руны.' },
-        { name: 'Склад', type: 'text', value: 'Полки в три яруса и три окованных ларя с запасами (мешковина, шерсть, соль, кожа, скрытый ларь купца).', rule: 'Запасы, лари, тайники и содержимое склада.' },
-        { name: 'Баня', type: 'text', value: 'Отдельная каменная субботняя баня в глубине двора с парной и предбанником.', rule: 'Состояние бани, запасы и изменения.' },
-        { name: 'Облик и устав', type: 'text', value: 'Крепкая двухэтажная каменная усадьба на отшибе. Устав дома: обычный семейный. Особые чары, руны и творения: нет.', rule: 'Общий статус усадьбы, правила дома и глобальные чары.' },
-    ],
-};
+
 const ALL_SUG_TAGS = 'ВНУШЕНИЕ, ЗАКЛАДКА, УСТАНОВКА, ТРИГГЕР, ПРИКАЗ, ЗАПРЕТ, РУНА, ЗАЧАРОВАНИЕ, ПЕЧАТЬ, ПРОКЛЯТИЕ, РИТУАЛ, ЧАРЫ, ЭФИР, БИО-СВОЙСТВО, БИО, ПЛОТЬ, ВРЕМЕННО, ЭФФЕКТ, МЕТКА, СВОЙСТВО, МАТЕРИЯ, ФИЗ-СВОЙСТВО, АРТЕФАКТ, ЗНАНИЕ, ТЕНЬ, ПОХИЩЕНИЕ';
 const SCENE_GROUPS = [mindGroup, notesGroup, 'Characters', 'Предметы', 'Локации', 'Спутники и творения'];
 const PORTRAIT_GROUPS = ['Characters', 'Спутники и творения'];
-const LOOK_ATTRS = ['Описание и возраст', 'Внешность и параметры', 'Экипировка', 'Вид, происхождение и облик', 'Описание и свойства', 'Расположение и облик'];
+
 const PROMPT_KEYS = ['hw_rules', 'hw_state', 'hw_now', 'hw_cmd', 'hw_mem', 'hw_effects', 'hw_style', 'hw_realism', 'hw_phys', 'hw_nometa', 'hw_director', 'hw_ooc_brief', 'hw_fate', 'hw_notes', 'hw_antislop'];
-const GRIM_SCHEMA_PV = [{"id": "mind", "title": "Сознание", "icon": "fa-brain", "cls": "hw-tag-mind", "subs": [{"name": "Внушение", "tag": "ВНУШЕНИЕ", "desc": "Внушение — прямое воздействие Аспекта Сознания на мысли, желания, эмоции или восприятие цели. Может быть мягким импульсом, который цель принимает за собственную идею, либо жёстким сломом воли."}, {"name": "Установка", "tag": "УСТАНОВКА", "desc": "Установка — устойчивая ментальная программа, перестраивающая привычки, реакции, предпочтения, порог стыда или мировоззрение цели на постоянной основе."}, {"name": "Закладка", "tag": "ЗАКЛАДКА", "desc": "Закладка — многоступенчатый скрытый механизм в сознании (с условием активации, накопительными стадиями и прогрессией), который постепенно перестраивает цель от отрицания к принятию."}, {"name": "Триггер", "tag": "ТРИГГЕР", "desc": "Триггер — условный ментальный спусковой крючок: кодовое слово, жест, звук, запах или обращение, мгновенно запускающие заранее заданную реакцию или состояние."}, {"name": "Приказ", "tag": "ПРИКАЗ", "desc": "Приказ — прямое волевое повеление, отключающее сопротивление и принуждающее цель выполнить заданное действие или соблюдать установленное правило."}, {"name": "Запрет", "tag": "ЗАПРЕТ", "desc": "Запрет — ментальный блок, делающий невозможным конкретное действие, слово, мысль или раскрытие тайны: цель физически не может произнести, заметить или ослушаться."}]}, {"id": "ether", "title": "Эфир", "icon": "fa-wand-sparkles", "cls": "hw-tag-ether", "subs": [{"name": "Руна", "tag": "РУНА", "desc": "Руна — вычерченный или вплетённый в плоть, предмет или стену эфирный знак с устойчивым действием: связь, контроль, тишина, барьер или сохранность."}, {"name": "Зачарование", "tag": "ЗАЧАРОВАНИЕ", "desc": "Зачарование — длительное насыщение предмета, помещения или экипировки эфирной функцией, наделяющее объект особыми магическими возможностями."}, {"name": "Печать", "tag": "ПЕЧАТЬ", "desc": "Печать — жёсткий эфирный замок, клеймо или ограничитель, запирающий чужую магию, доступ, ауру или закрепляющий статус принадлежности."}, {"name": "Проклятие", "tag": "ПРОКЛЯТИЕ", "desc": "Проклятие — вредоносное или карательное эфирное воздействие, накладывающее слабость, неудачу, спазм или кару за нарушение условий."}, {"name": "Ритуал", "tag": "РИТУАЛ", "desc": "Ритуал — структурированная эфирная церемония или клятва, скрепляющая глубокие и долгосрочные изменения мира или связи между существами."}, {"name": "Чары", "tag": "ЧАРЫ", "desc": "Чары — прикладные эфирные эффекты на сцену или объект: отвод глаз, сенсорные контуры, иллюзии и очищение атмосферы."}]}, {"id": "life", "title": "Жизнь", "icon": "fa-heart-pulse", "cls": "hw-tag-life", "subs": [{"name": "Био-свойство", "tag": "БИО-СВОЙСТВО", "desc": "Био-свойство — постоянное изменение биологии, физиологии, тканей, жидкостей или чувствительности живого организма Аспектом Жизни и Плоти."}, {"name": "Плоть", "tag": "ПЛОТЬ", "desc": "Плоть — прямая скульптура тела: мгновенное исцеление, снятие шрамов, изменение пропорций, черт, омоложение или точная анатомическая перестройка."}, {"name": "Эффект", "tag": "ЭФФЕКТ", "desc": "Эффект — активное физиологическое состояние организма: прилив выносливости, внутренний жар, снятие боли или усиленный отклик тела."}, {"name": "Временно", "tag": "ВРЕМЕННО", "desc": "Временно — ограниченное по времени изменение тела или состояния, которое автоматически спадает по окончании срока (длительность задаётся в чате при применении)."}, {"name": "Метка", "tag": "МЕТКА", "desc": "Метка — телесный знак, феромонный маяк или биологический след, позволяющий ощущать носителя, отслеживать пульс или обозначать принадлежность."}]}, {"id": "matter", "title": "Материя", "icon": "fa-gem", "cls": "hw-tag-matter", "subs": [{"name": "Свойство", "tag": "СВОЙСТВО", "desc": "Свойство — постоянное физическое качество, вшитое в материал, предмет или вещество Аспектом Материи (самоочищение, прочность, память формы)."}, {"name": "Материя", "tag": "МАТЕРИЯ", "desc": "Материя — прямое преобразование формы, чистоты, целостности или структуры неживого вещества и объектов без инструментов и кузницы."}, {"name": "Физ-свойство", "tag": "ФИЗ-СВОЙСТВО", "desc": "Физ-свойство — точечная настройка механики и параметров вещи: идеальная посадка, температура металла, бесшумность, вес или гибкость."}, {"name": "Артефакт", "tag": "АРТЕФАКТ", "desc": "Артефакт — полноценное созданное изделие или особый предмет с заданным набором физических и служебных функций."}]}, {"id": "other", "title": "Прочие", "icon": "fa-eye", "cls": "hw-tag-other", "subs": [{"name": "Знания", "tag": "ЗНАНИЕ", "desc": "Знания — Аспект Знаний: скрытое считывание содержимого, свойств предметов, замков, рангов, болезней и тайн без физического вскрытия."}, {"name": "Тень", "tag": "ТЕНЬ", "desc": "Тень — Аспект Тени: сокрытие присутствия, запаха, следов и звука шагов, а также незаметное наблюдение из темноты."}, {"name": "Похищение", "tag": "ПОХИЩЕНИЕ", "desc": "Похищение — Аспект Похищения и развития свиты: изъятие чужих даров, ослабление таланта или передача потенциала и навыков выбранному носителю."}]}];
+
 const GRIM_SCHEMA_UNIV = [{"id": "combat", "title": "Бой и оружие", "icon": "fa-crosshairs", "cls": "hw-tag-ether", "subs": [{"name": "Стрелковое оружие", "tag": "НАВЫК", "desc": "Владение огнестрельным, луками, арбалетами, снайперской стрельбой и перезарядкой."}, {"name": "Ближний бой", "tag": "НАВЫК", "desc": "Ножевой бой, холодное оружие, рукопашный бой, борьба и обезоруживание."}, {"name": "Тактика и командование", "tag": "НАВЫК", "desc": "Командование отрядом, засады, штурм, оборона позиций и оценка угроз."}, {"name": "Вождение и техника", "tag": "НАВЫК", "desc": "Управление автомобилями, бронетехникой, катерами, пилотирование и манёвры."}]}, {"id": "super", "title": "Силы и магия", "icon": "fa-bolt", "cls": "hw-tag-mind", "subs": [{"name": "Суперспособность", "tag": "СПОСОБНОСТЬ", "desc": "Сверхъестественная сила, уникальный дар, суперспособность героя или NPC."}, {"name": "Магия и чары", "tag": "ЧАРЫ", "desc": "Заклинания, стихийная магия, телепортация, щиты и боевые чары."}, {"name": "Псионика и ментал", "tag": "ВНУШЕНИЕ", "desc": "Телепатия, чтение мыслей, гипноз, внушение, телекинез и ментальные барьеры."}, {"name": "Руны и ритуалы", "tag": "РУНА", "desc": "Начертание рун, печати, проклятия, обеты и длительные ритуалы."}, {"name": "Мутация и дар", "tag": "БИО-СВОЙСТВО", "desc": "Врождённая мутация, регенерация, звериное чутьё или расовая особенность."}]}, {"id": "survival", "title": "Выживание и скрытность", "icon": "fa-compass", "cls": "hw-tag-life", "subs": [{"name": "Выживание и охота", "tag": "НАВЫК", "desc": "Добыча пищи и воды, ориентирование, ночёвки, костёр, ловушки и выслеживание."}, {"name": "Скрытность и взлом", "tag": "ТЕНЬ", "desc": "Бесшумное передвижение, маскировка, отмычки, взлом замков и проникновение."}, {"name": "Разведка и наблюдение", "tag": "ЗНАНИЕ", "desc": "Наблюдательность, патрулирование, чтение следов и сбор разведданных."}, {"name": "Атлетика и паркур", "tag": "НАВЫК", "desc": "Бег, скалолазание, плавание, выносливость и акробатика."}]}, {"id": "science", "title": "Медицина, наука и крафт", "icon": "fa-kit-medical", "cls": "hw-tag-matter", "subs": [{"name": "Медицина и лечение", "tag": "ПЛОТЬ", "desc": "Первая помощь, хирургия, перевязки, травничество, фармакология и диагностика."}, {"name": "Инженерия и ремонт", "tag": "МАТЕРИЯ", "desc": "Починка техники, оружия, электроники, строительство укреплений и механика."}, {"name": "Крафт и алхимия", "tag": "МАТЕРИЯ", "desc": "Изготовление снаряжения, боеприпасов, зелий, химикатов и ловушек."}, {"name": "Хакинг и технологии", "tag": "ЗНАНИЕ", "desc": "Взлом систем, программирование, дроны, радиосвязь и кибернетика."}, {"name": "Знания и анализ", "tag": "ЗНАНИЕ", "desc": "Академические знания, языки, расследование, криминалистика и аналитика."}]}, {"id": "social", "title": "Социум и психология", "icon": "fa-comments", "cls": "hw-tag-mind", "subs": [{"name": "Убеждение и торговля", "tag": "НАВЫК", "desc": "Переговоры, дипломатия, харизма, торг и лидерство."}, {"name": "Запугивание и допрос", "tag": "ПРИКАЗ", "desc": "Давление, допрос, слом воли и выбивание информации."}, {"name": "Обман и актёрство", "tag": "ТЕНЬ", "desc": "Блеф, маскировка личности, интриги и манипуляции."}, {"name": "Привычка и принцип", "tag": "УСТАНОВКА", "desc": "Устойчивая черта, моральный принцип, клятва или выработанная привычка."}, {"name": "Травма и триггер", "tag": "ЗАКЛАДКА", "desc": "Психологическая травма, фобия, ПТСР, триггер или зависимость."}]}, {"id": "body", "title": "Тело и состояния", "icon": "fa-heart-pulse", "cls": "hw-tag-life", "subs": [{"name": "Особенность тела", "tag": "БИО-СВОЙСТВО", "desc": "Физиологическая особенность, сила, иммунитет или постоянное изменение тела."}, {"name": "Имплант / Биомод", "tag": "АРТЕФАКТ", "desc": "Киберимплант, протез, биомодификация или встроенный модуль."}, {"name": "Эффект состояния", "tag": "ЭФФЕКТ", "desc": "Адреналин, усталость, кровотечение, опьянение или действие препаратов."}, {"name": "Временный эффект", "tag": "ВРЕМЕННО", "desc": "Временное усиление, дебафф или состояние с ограниченным сроком."}, {"name": "Метка и примета", "tag": "МЕТКА", "desc": "Шрам, татуировка, клеймо или отличительный знак."}]}, {"id": "gear", "title": "Снаряжение и артефакты", "icon": "fa-toolbox", "cls": "hw-tag-matter", "subs": [{"name": "Свойство вещи", "tag": "СВОЙСТВО", "desc": "Особое качество оружия, брони, транспорта или инструмента."}, {"name": "Модификация / Обвес", "tag": "ФИЗ-СВОЙСТВО", "desc": "Прицелы, глушители, усиление брони, тюнинг техники и доработки."}, {"name": "Артефакт / Реликвия", "tag": "АРТЕФАКТ", "desc": "Уникальный артефакт, редкий прибор или сюжетный предмет с особыми свойствами."}]}, {"id": "other", "title": "Прочие", "icon": "fa-eye", "cls": "hw-tag-other", "subs": [{"name": "Ремесло и быт", "tag": "НАВЫК", "desc": "Готовка, шитьё, сельское хозяйство, торговля и мирные профессии."}, {"name": "Секрет / Связь", "tag": "РАЗНОЕ", "desc": "Влияние во фракции, тайные контакты, коды и особые сведения."}, {"name": "Разное", "tag": "РАЗНОЕ", "desc": "Прочие навыки, перки и особенности, не вошедшие в другие разделы."}]}];
 let GRIM_SCHEMA = GRIM_SCHEMA_UNIV;
-const isPvWorld = () => S?.id === 'pravo-vladyki';
-const grimBookTitle = () => isPvWorld() ? 'Гримуар Владыки' : 'Навыки и эффекты';
-const grimBtnLabel = () => isPvWorld() ? 'Гримуар' : 'Навыки';
-const grimGroupLabel = () => isPvWorld() ? 'Аспект' : 'Категория';
+const grimBookTitle = () => 'Навыки и эффекты';
+const grimBtnLabel = () => 'Навыки';
+const grimGroupLabel = () => 'Категория';
 const GRIM_DEFAULTS = [];
 const ITEM_CATS = [
     { id: 'all', title: 'Все', icon: 'fa-border-all' },
@@ -317,20 +307,12 @@ const DEFAULTS = {
     pov: '3', heroAct: 'director', tense: 'auto', len: 'auto', style: '', directiveMode: 'data_only',
     stBindMode: 'off', stConnProfile: '', stPreset: '', stPersona: '', stBlockRules: {}, stTemp: '', stReasoning: '',
     stFallbackEnabled: true, stFallbackConn: '', stFallbackPreset: '', stFallbackBlocks: {}, stFallbackTemp: '', stFallbackReasoning: '',
-    confirmAutoCreate: true, autoPortrait: true, imgLLM: true, imgStyle: 'anime style illustration, fantasy, highly detailed, soft cinematic lighting', imgSizeP: '', imgSizeS: '',
+    confirmAutoCreate: true, autoPortrait: true, imgLLM: true, imgStyle: 'coherent visual design, detailed materials, natural lighting', imgSizeP: '', imgSizeS: '',
     autoBg: false, bgCache: true, imgBg: 'wide shot, detailed environment, atmospheric', imgSizeB: '', thoughtEm: false, bgDim: 0.55,
     autoThing: false, imgNeg: '', imgWish: '', imgPortrait: '', imgScene: '', imgAsk: false, nanoKey: '', nanoModel: 'chroma',
-    recall: true, recallMax: 4200, embEnabled: true, embUrl: DEFAULT_EMB_URL, embModel: DEFAULT_EMB_MODEL, embKey: '', embMinSim: 0.28, embTopK: 12, embAiTags: true, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', genericWorld: true, hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: false, modSim: true, modBase: true, modTactical: false, modSecrets: true, modCells: false, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'medium', ruleMagic: 'low', ruleRealism: 'balanced', realismDirective: 'universal', physRealism: true, crueltyRealism: true, customRules: '',
+    recall: true, recallMax: 4200, embEnabled: true, embUrl: DEFAULT_EMB_URL, embModel: DEFAULT_EMB_MODEL, embKey: '', embMinSim: 0.28, embTopK: 12, embAiTags: true, fallbackOpts: false, ambientRules: [], codex: [], canonGuard: true, roadEncounters: true, pruneKeep: 6, pruneStep: 40, tokenBudget: 0, theme: 'gold', hudHiddenBtns: [], ambient: false, ambientVol: 0.2, ambientUrl: '', customMusic: {}, scenarioPresets: [], webpCompress: true, autoRecap: true, macros: null, hudTabs: null, hudActiveTab: 'ht_main', userProfiles: [], activeUserProfile: '', activeGamePreset: '', imgProfileId: '', imgCleanNonChar: true, imgTypes: null, antiSlop: true, antiParanoia: true, ecoMode: true, ecoStripDetails: false, cacheFriendly: true, modMap: false, modSim: true, modBase: true, modTactical: false, modSecrets: true, modCells: false, modLore: true, mindRead: 'off', mindReadBarrier: true, ruleSycophancy: 'medium', ruleMagic: 'world', ruleRealism: 'balanced', realismDirective: 'universal', physRealism: true, crueltyRealism: true, customRules: '',
     hudPos: null, tgPos: null, grimPos: null, mapPos: null, mapSize: null, rightW: null, rightWide: false, hudMin: false, rightMin: false, showHidden: false, autoGrimoire: true, backGuard: true, hideTopBar: false, fsFloat: true, strictPowers: false, powerTriggers: 'применяю, применяет, использую, использует, активирую, накладываю, наложить, наложил, вкладываю, вложить, вложил, вшиваю, вшить, вшил, вешаю, повесить, наделяю, наделить, наделил, закладываю, заложить, вплетаю, вплести, дарую, даровать, ставлю руну, творю, кастую, колдую, аспект, силу, силой, способност, внушаю, внушение, установку, закладку, триггер, руну, зачарование, зачаровываю, зачаровать, проклятие, ритуал, чары, био-свойство, физ-свойство, артефакт, похищение, читаю мысли, исцеляю, перековываю, гримуар', grimoire: null, grimSorts: {}, grimCustomSubs: {}, grimState: null,
     colThought: '#7cc8ff', colSug: '#b98cff', sugFold: true, sugHover: true, sugTags: ALL_SUG_TAGS, itemCat: 'all', itemSort: 'recent', scn: null, names: {}, nameExtra: '',
-};
-const IMG_SYS = {
-    portrait: 'You convert a character sheet from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — species, apparent age (every character is an adult), build, hair, eyes, face, expression, the clothing listed in the sheet, a simple background. Framing: bust portrait, looking at the viewer. No names, no story, no explanations, no quotes.',
-    thing: 'You convert a card of an object, creature or place from a fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 60 words: comma-separated visual descriptors only — what it is, materials, colours, size, surroundings, light. No names, no story, no explanations, no quotes.',
-    creature: 'You convert a card of a creature from a fantasy RPG (a tamed beast, a monster, a golem or an animated object) into a prompt for an image generator. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — what kind of creature it is, what it is made of, size, body, colours, distinctive features, pose, a simple background. Framing: full body. No names, no story, no explanations, no quotes.',
-    location: 'You convert a location card from a fantasy RPG (such as a manor estate, village, castle, tower or settlement) into an architectural exterior prompt for an image generator. ALWAYS depict the FULL EXTERIOR establishing view of the entire estate/location from outside (main building, walls, gates, courtyard, outbuildings, surroundings) — NEVER zoom in on a single interior room like a bathhouse or bedroom. Reply with ONE English prompt of at most 80 words: comma-separated visual descriptors only — overall layout, architecture, roof, stone/timber materials, perimeter wall, outbuildings, surrounding landscape, lighting, atmosphere. Never mention people, characters, figures, silhouettes or skin. No names, no story, no explanations, no quotes.',
-    place: 'You convert the description of a place from a fantasy RPG into a prompt for an image generator. The picture is a background and must show the place completely empty. Reply with ONE English prompt of at most 70 words: comma-separated visual descriptors only — what kind of place it is (interior or exterior), architecture, materials, furniture and objects, time of day, light, weather, atmosphere. Never mention people, characters, creatures, figures, silhouettes or body parts, even if the source text describes them. No names, no story, no explanations, no quotes.',
-    scene: 'You convert a scene from an adult fantasy RPG into a prompt for an image generator. Reply with ONE English prompt of at most 90 words: comma-separated visual descriptors only — the place, time of day and light, who is visible (species, apparent age — every character is an adult, hair, build, clothing), their poses and what they are doing at this very moment, mood. No names, no dialogue, no explanations, no quotes.',
 };
 const SUM_SYS = 'Сохраняй дату каждого события и срок отдельно. В сводке используй игровые даты или дни от начала игры вместо «вчера», «сегодня», «завтра». Ты — архивариус текстовой RPG для взрослых. Сжимай записи хроники без потери важных фактов: кто что сделал, о чём договорились, что изменилось навсегда (тела, отношения, внушения, вещи, долги, обещания, тайны), кто где оказался. Пиши по-русски, сухо, по именам, без оценок и цензуры, одним абзацем до 160 слов. Выведи только текст сводки.';
 
@@ -353,7 +335,7 @@ function measureTech(name,input,attempt){
     };
 }
 let openL = false, openR = false, openGrim = false, _lastTgTapAt = 0;   // панели на узком экране и Гримуар
-let grimTab = 'fav', grimLastAspect = 'mind', grimFavFilter = 'all', grimSearch = '', grimLimit = 50, grimStateLoaded = false;
+let grimTab = 'fav', grimLastAspect = 'other', grimFavFilter = 'all', grimSearch = '', grimLimit = 50, grimStateLoaded = false;
 let itemSearch = '';
 const grimSub = { mind: 'Внушение', ether: 'Руна', life: 'Био-свойство', matter: 'Свойство', other: 'Знания' };
 const openGrimIds = new Set();
@@ -607,7 +589,7 @@ function syncGrimTags(updateUi = true, includeBase = false) {
     }
     if (updateUi) {
         const el = document.getElementById('hw_sugtags');
-        if (el && el.value !== s.sugTags) el.value = s.sugTags;
+        if (el && isLiveGame() && el.value !== s.sugTags) el.value = s.sugTags;
     }
     return changed;
 }
@@ -725,16 +707,9 @@ function inferAbilityClassFromText(title, desc = '', entGroup = '') {
     return { aspect: 'ether', sub: 'Зачарование', tag: 'ЗАЧАРОВАНИЕ', grim: null };
 }
 function grimoireClassificationGuide() {
-    const hints = {
-        mind: 'разум, воля, память, эмоции, приказы, программы поведения и запреты',
-        ether: 'руны, эфирные чары, барьеры, телепатия/связь, иллюзии, стихии, визоры и энергия',
-        life: 'живая биология, плоть, регенерация, исцеление, метки и временные состояния тела',
-        matter: 'физика неживой материи, вещи и конструкты/големы (прочность, броня, форма, бесшумность, самовосстановление металла/камня)',
-        other: 'скрытое считывание/сканирование/зрение (ЗНАНИЕ), скрытность/невидимость/тень (ТЕНЬ), изъятие/передача даров (ПОХИЩЕНИЕ)',
-    };
     return GRIM_SCHEMA.map(a => {
         const subs = grimSubsFor(a).map(s => `${s.name}→[${s.tag}]`).join(', ');
-        return `• ${a.title} (aspect="${a.id}"): ${subs} — ${hints[a.id] || ''}`;
+        return `• ${a.title} (aspect="${a.id}"): ${subs}`;
     }).join('\n');
 }
 function normalizeNaturalEffectsSegment(seg) {
@@ -774,7 +749,7 @@ function normalizeNaturalEffectsSegment(seg) {
     );
 
     // 3) Склоняемые формы с названием: «руна Уничтожения (отходы...)», «на руне Создания воды (...)», «печать сокрытия ауры (...)»
-    // Не превращаем в ярлык фразы без пояснения в скобках, если такого эффекта нет в Гримуаре (например «печать Сильверов»)
+    // Не превращаем в ярлык фразы без пояснения в скобках, если такого эффекта нет в Гримуаре (например «печать гильдии»)
     const rxInf = /(?<![А-ЯЁа-яёA-Za-z0-9_\[])(руна|руны|руне|руной|руну|рунах|печати|печать|печатью|зачарование|зачарования|зачарованием|проклятие|проклятием|ритуал|ритуалом|иллюзия|иллюзией)\s+([А-ЯЁ][а-яёA-Za-z0-9-]+(?:\s+[а-яёa-z0-9-]{2,20}){0,2}|[а-яёa-z]{3,20}(?:\s+[а-яёa-z]{2,20}){1,2})(?=\s*[\(\.,;:—–\)\]\n]|$)/g;
     let out = '', pos = 0;
     while (pos < s.length) {
@@ -1130,7 +1105,7 @@ function openSugModal(sg) {
     const sumHtml = (shortTxt && full && shortTxt !== full && !shortTxt.endsWith(full))
         ? `<div class='hw-mech-sum'><b>Краткая суть:</b> ${esc(shortTxt)}</div>` : '';
     const saveBar = !linkedGrim
-        ? `<div class='hw-mb-acts' style='margin-top:10px'><button type='button' class='menu_button hw-mb-primary' data-sug-savegrim='1'><i class='fa-solid fa-book-bookmark'></i> Сохранить в Гримуар</button></div>`
+        ? `<div class='hw-mb-acts' style='margin-top:10px'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-sug-savegrim='1'><i class='fa-solid fa-book-bookmark'></i> Сохранить в Гримуар</button></div>`
         : '';
     const popEl = document.createElement('div');
     popEl.className = 'hw-aside';
@@ -1177,7 +1152,7 @@ function bindLook() {
 // @pure-end
 let nmRules = [], scnKey = null, nmTimer = null;
 const nmWarned = new Set();
-function baseNames() { return (BASE?.entities || []).filter(e => e.group === 'Characters').map(e => ({ orig: firstWord(e.name), title: e.name, player: !!e.is_player })); }
+function baseNames(s=cfg()) { return (Array.isArray(s.scn?.entities) && s.scn.entities.length ? s.scn.entities : BASE?.entities || []).filter(e => e.group === 'Characters').map(e => ({ orig: firstWord(e.name), title: e.name, player: !!e.is_player })); }
 function wantedNames() {
     const s = cfg(), m = {};
     for (const b of baseNames()) {
@@ -1227,10 +1202,14 @@ function fieldOff(e,k){
     return !!(base&&Retired.omitted(retiredSchema,Retired.starterKey(base),k)||template&&Retired.omitted(retiredSchema,Retired.templateKey(template),k));
 }
 function formatForScenario(id,c){
-    if(id!=='pravo-vladyki')return false;
+
     const owner=c.chatMetadata?.hw_retired_templates;
     const alreadyConverted=Format.migrated(Retired.overrides(c.chatMetadata))||Array.isArray(owner)&&owner.length===0;
-    return campaignFormat(c,alreadyConverted)===MODERN_FORMAT;
+    return campaignFormat(c,alreadyConverted,false)===MODERN_FORMAT;
+}
+function extendedCards(){
+    return !!(currentFormat||retiredSchema.length||S?.creation_templates?.some(t=>
+        t.target_group==='Characters'&&t.attributes?.some(a=>/^(?:ранг и путь|таланты и способности|тип силы|специализация и навыки)$/i.test(a?.name))));
 }
 function characterDefaults(modern=currentFormat){
     if(!modern)return DEFAULT_CHARACTER_ATTRIBUTES;
@@ -1258,9 +1237,9 @@ function applyScenario() {
     if (Array.isArray(o?.entities) && o.entities.length) src.entities = clone(o.entities);
     if (!Array.isArray(src.creation_templates)) src.creation_templates = [];
     src.creation_templates = src.creation_templates.filter(t => t.target_group !== 'Механики');
-    const SACRED_ITEM_RULE = 'Также обязательно создавай карточку для любых памятных, особо значимых, важных, личных, символических или сакральных предметов для {{user}} или знакомых персонажей (семейные реликвии, дорогие подарки с историей, обереги, письма, знаки клятвы, ритуальные и священные вещи), даже если они не обладают магией. НЕ используй этот шаблон для персонажей, големов, конструктов, фамильяров, слуг и существ, созданных способностью/магией — для них используй шаблон персонажей (Characters)!';
-    const SACRED_LOC_RULE = 'Также обязательно создавай карточку для любых памятных, особо значимых, важных, тайных или сакральных мест для {{user}} или знакомых персонажей (святилища, алтари, родовые места, тайные убежища, памятные поляны, места клятв, важных встреч или переломных событий).';
-    const isGeneric = !!cfg().genericWorld,modern=formatForScenario(src.id,C());
+    const modern=formatForScenario(src.id,C());
+    const SACRED_ITEM_RULE='Сохраняй уникальные, памятные и сюжетные вещи.';
+    const SACRED_LOC_RULE='Учитывай значимые места и их отличительные признаки.';
 
     // Читаем и старые шаблоны, у которых по умолчанию сохранялась группа Characters.
     for(const t of src.creation_templates){
@@ -1268,38 +1247,24 @@ function applyScenario() {
             const label='Книги, записи и списки';
             t.title=src.creation_templates.some(x=>x.title===label)?label+' (старый шаблон)':label;
         }
-        if(src.id==='pravo-vladyki'&&(t.title===EP.petTemplate.title||t.attributes?.some(a=>a.name==='Вид, происхождение и облик')))t.target_group=EP.pets;
+        if((t.title===EP.petTemplate.title||t.attributes?.some(a=>a.name==='Вид, происхождение и облик')))t.target_group=EP.pets;
         else if(isDocumentTemplate(t)||importantTemplate(t))t.target_group='Предметы';
         else t.target_group=normalizeGroupName(t.target_group);
+    }
+    if(!src.creation_templates.some(t=>t.target_group==='Локации')){
+        const standard=BASE.creation_templates?.find(t=>t.target_group==='Локации');
+        if(standard)src.creation_templates.push(clone(standard));
     }
     if(!src.creation_templates.some(t=>t.target_group==='Предметы'&&!isDocumentTemplate(t))){
         const standard=BASE.creation_templates?.find(t=>t.target_group==='Предметы'&&importantTemplate(t));
         if(standard)src.creation_templates.push(clone(standard));
     }
-    const upgradeAttrList = (list) => {
-        if (!Array.isArray(list) || src.id === 'pravo-vladyki') return;
-        for (const a of list) {
-            const nm = String(a?.name || '').trim();
-            const curR = String(a?.rule || '').trim();
-            if (/^(?:интимная физиология(?:\s+и\s+опыт)?|особенности физиологии)$/i.test(nm) && !/без пола|обхват/i.test(curR)) {
-                a.rule = 'СТРОГО БЕЗ пола, возраста и заглушек («здоров», «анатомически нормальный»). Заполняй реалистичными параметрами сразу при создании карточки: М — член (длина×диаметр см, обхват см, форма), растительность в паху, особенности; Ж — грудь (размер, форма, упругость, ареолы/соски), влагалище/анал и чувствительность, растительность, цикл (день X/28), беременность/лактация (если есть).';
-            } else if (/(?:инвентар|снаряжен|припас|запас|топлив|ресурс|груз)/i.test(nm) && !/автономн|~дн\.|~ч(?![а-яё])/i.test(curR)) {
-                a.rule = 'ВСЕГДА указывай точное количество И оценку автономности в скобках для КАЖДОГО расходника: еда/пайки (шт. · ~дн.), вода (л · ~дн.), батареи к рации/ПНВ/фонарю (шт. · ~ч работы), топливо (л · ~км / ~ч), медикаменты (состав и дозы), инструменты. Не стирай числа и автономность при обновлении — пересчитывай остатки.';
-            }
-        }
-    };
-    for (const t of src.creation_templates) upgradeAttrList(t.attributes);
-    for (const e of (src.entities || [])) upgradeAttrList(e.attributes);
+
     for (const t of src.creation_templates) {
         if (t.target_group === 'Characters' && Array.isArray(t.attributes) && !t.attributes.some(a => a.name === WORLDVIEW_ATTR.name)) {
             t.attributes.splice(1, 0, clone(WORLDVIEW_ATTR));
         }
-        if (t.target_group === 'Предметы' && !isDocumentTemplate(t) && !/сакральн|памятн/i.test(String(t.trigger || ''))) {
-            t.trigger = (t.trigger ? String(t.trigger).trim().replace(/[.;]*$/, '. ') : '') + SACRED_ITEM_RULE;
-        }
-        if (t.target_group === 'Локации' && !/сакральн|памятн/i.test(String(t.trigger || ''))) {
-            t.trigger = (t.trigger ? String(t.trigger).trim().replace(/[.;]*$/, '. ') : '') + SACRED_LOC_RULE;
-        }
+
     }
     if (!src.creation_templates.some(t => normalizeGroupName(t.target_group) === 'Characters' && Array.isArray(t.attributes) && t.attributes.length >= 3)) {
         const sampleNpc = Array.isArray(src.entities)
@@ -1344,20 +1309,14 @@ function applyScenario() {
     if (Array.isArray(src.entities)) {
         for (const e of src.entities) {
             if (e.group === 'Characters' && !e.is_player && Array.isArray(e.attributes) && !e.attributes.some(a => a.name === WORLDVIEW_ATTR.name)) {
-                const fw = firstWord(e.name).toLowerCase();
                 const attr = clone(WORLDVIEW_ATTR);
-                if (!isGeneric && src.id === 'pravo-vladyki' && FAMILY_WORLDVIEW[fw]) attr.value = FAMILY_WORLDVIEW[fw];
                 e.attributes.splice(1, 0, attr);
             }
-            if (/^мир\s*\/\s*время$/i.test(e.name) && Array.isArray(e.attributes)) {
-                e.attributes = e.attributes.filter(a => !/^дом:/i.test(a.name) && !/^активные таймеры$/i.test(a.name));
-            }
+
         }
-        if (!isGeneric && src.id === 'pravo-vladyki' && !src.entities.some(e => e.group === 'Локации' && /усадьба/i.test(e.name))) {
-            src.entities.push(clone(MANOR_ENTITY));
-        }
+
     }
-    if(src.id==='pravo-vladyki'){
+    {
         if(!src.creation_templates.some(t=>t.target_group===EP.pets)){
             src.creation_templates.push(clone(BASE.creation_templates?.find(t=>t.target_group===EP.pets)||EP.petTemplate));
         }
@@ -1370,13 +1329,14 @@ function applyScenario() {
         }
     }
     S = deepRn(src, nmRules, false);
-    GRIM_SCHEMA = S.id === 'pravo-vladyki' ? GRIM_SCHEMA_PV : GRIM_SCHEMA_UNIV;
+    GRIM_SCHEMA = GRIM_SCHEMA_UNIV;
     const _gTg = document.getElementById('hw-tg-grim');
     if (_gTg) { _gTg.title = `${grimBookTitle()} (потяните, чтобы переместить)`; const _sp = _gTg.querySelector('span'); if (_sp) _sp.textContent = grimBtnLabel(); }
     retirementOwner=C().chatMetadata?.hw_retired_templates;
-    retiredSchema=S.id==='pravo-vladyki'?Retired.overrides(C().chatMetadata):[];
+    retiredSchema=Retired.overrides(C().chatMetadata);
     removedDefs=Retired.filterScenario(S,retiredSchema);
     currentFormat=modern;
+    installGameCommands?.();
 }
 function ensureScenario() {
     if (!BASE) return;
@@ -1387,9 +1347,7 @@ function ensureScenario() {
             const w=wantedNames();
             let changed=false;
             if(JSON.stringify(c.chatMetadata.hw_names??null)!==JSON.stringify(w)){c.chatMetadata.hw_names=w;changed=true;}
-            if(S?.id==='pravo-vladyki'&&c.chatMetadata[FRESH_FORMAT]!==MODERN_FORMAT&&isNewCampaign(c)){
-                c.chatMetadata[FRESH_FORMAT]=MODERN_FORMAT;changed=true;
-            }
+
             if(changed)c.saveMetadataDebounced?.();
         }
         if(JSON.stringify(activeNames())!==scnKey||c.chatMetadata?.hw_retired_templates!==retirementOwner||
@@ -1450,6 +1408,9 @@ function renameEntityWhoInState(st, oldName, newName) {
     }
     if (Array.isArray(st.anchors)) {
         for (const row of st.anchors) if (row?.who) row.who = fixWhoArr(row.who);
+    }
+    for(const secret of st.secrets||[])for(const field of ['knowers','suspects']){
+        if(Array.isArray(secret[field]))secret[field]=[...new Set(secret[field].map(n=>memoryKey(n)===memoryKey(oldName)?newName:n))];
     }
 }
 function recordEntityAlias(ent, prevName) {
@@ -1712,11 +1673,11 @@ function renderNamesNote() {
 function renderNames() {
     const box = document.getElementById('hw_names');
     if (!box) return;
-    const s = cfg(), n1 = String(C().name1 ?? '');
-    box.innerHTML = baseNames().map(b => `<div class='hw-nm-row'><span>${esc(b.title)}${b.player ? ' (герой)' : ''}</span><i class='fa-solid fa-arrow-right'></i>` + (b.player
+    const s = studioGame(), n1 = String(C().name1 ?? '');
+    box.innerHTML = baseNames(s).map(b => `<div class='hw-nm-row'><span>${esc(b.title)}${b.player ? ' (герой)' : ''}</span><i class='fa-solid fa-arrow-right'></i>` + (b.player
         ? `<input class='text_pole' disabled value='${esc(n1)}' title='Имя героя — это имя вашей персоны'>`
         : `<input class='text_pole' data-nm='${esc(b.orig)}' value='${esc(s.names?.[b.orig] || '')}' placeholder='${esc(b.orig)} — без изменений'>`) + '</div>').join('');
-    renderNamesNote();
+    if(isLiveGame())renderNamesNote();
 }
 
 function cfg() {
@@ -1748,7 +1709,7 @@ function cfg() {
     }
     return es[EXT];
 }
-function saveCfg() { C().saveSettingsDebounced(); }
+function saveCfg() { syncActiveGame(cfg()); C().saveSettingsDebounced(); }
 
 function isActive() {
     if (!S) return false;
@@ -1758,7 +1719,7 @@ function isActive() {
     if (!ch) return false;
     const forced = c.chatMetadata?.hw_force;
     if (forced !== undefined && forced !== null) return !!forced;
-    return !!ch.data?.extensions?.hw_engine;
+    return !!ch.data?.extensions?.hw_engine || !!(cfg().activeUserProfile && cfg().activeUserProfile === c.chatMetadata?.hw_profile_id);
 }
 
 // ---------- время ----------
@@ -2380,7 +2341,7 @@ function applyFxAction(st, raw, syncOnly=false) {
         }
     } else if (
         ['trigger', 'reset', 'restart', 'dose', 'intake', 'refresh', 'retrigger', 'phase0', 'start_phase0'].includes(act)
-        || (act === 'apply' && (raw.triggerNow===true || (existedBefore && raw.triggerNow===undefined && raw.stage === undefined && raw.count === undefined&&!isAmbrosia(fx,grim))))
+        || (act === 'apply' && (raw.triggerNow===true || (existedBefore && raw.triggerNow===undefined && raw.stage === undefined && raw.count === undefined&&!isDoseEffect(fx,grim))))
     ) {
         if (Number.isFinite(Number(raw.count)) && Number(raw.count) > (Number(fx.count) || 0)) {
             fx.count = Number(raw.count);
@@ -2563,7 +2524,7 @@ function activeFxPromptForNarrator(st, list, skipPresentDetails = false) {
         }
         if (mc?.rules) lines.push(`  Нерушимые правила: ${mc.rules}`);
         if (fx.note) lines.push(`  Особая заметка: ${fx.note}`);
-        if (isAmbrosia(fx, info.g)) lines.push('  Техническое примечание: НЕ выдумывай самовольный повторный приём дозы от обычной еды/напитков — но ОБЯЗАТЕЛЬНО ярко отыгрывай уже идущую стадию/фазу эффекта, указанную выше!' + (fx.manualTrigger ? ' Новый запуск вручную.' : ''));
+        if (isDoseEffect(fx, info.g)) lines.push('  Техническое примечание: НЕ выдумывай самовольный повторный приём дозы от обычной еды/напитков — но ОБЯЗАТЕЛЬНО ярко отыгрывай уже идущую стадию/фазу эффекта, указанную выше!' + (fx.manualTrigger ? ' Новый запуск вручную.' : ''));
         blocks.push(lines.join('\n'));
     }
     if (!blocks.length) return '';
@@ -2593,7 +2554,7 @@ function sceneActiveEffectsDepth0Prompt(st, list) {
         const lines = [];
         const coveredNames = new Set();
 
-        // 1. Активные многоступенчатые эффекты (Амброзия зависимости и др.) с ПОЛНОЙ текущей стадией/фазой!
+        // 1. Активные многоступенчатые эффекты (эффекты с накоплением и др.) с ПОЛНОЙ текущей стадией/фазой!
         for (const fx of activeFx) {
             const tLow = normLow(fx.target), tFw = fwOf(fx.target);
             const matched = tLow === eLow || (sameFwCnt <= 1 && tFw && tFw === eFw) || sameEntityName(fx.target, e.n);
@@ -2612,7 +2573,7 @@ function sceneActiveEffectsDepth0Prompt(st, list) {
                 lines.push(`    Счётчик (${mc?.counterName || 'Срабатывания'}): ${fx.count}`);
             }
             const lastUForFx = lastUserTextOf(list);
-            const liveIntakeP0 = !fx.inPhase0 && info.activeP0s.length && isAmbrosia(fx, info.g) && userRequestsAmbrosiaIntake(st, fx, info.g, lastUForFx);
+            const liveIntakeP0 = !fx.inPhase0 && info.activeP0s.length && isDoseEffect(fx, info.g) && userRequestsDoseEffectIntake(st, fx, info.g, lastUForFx);
             if (fx.inPhase0 && info.activeP0s.length) {
                 for (const { p0, ev } of info.activeP0s) {
                     const condLbl = ev.label ? `[${ev.label}] ` : '';
@@ -2678,7 +2639,7 @@ function sceneActiveEffectsDepth0Prompt(st, list) {
     if (!npcBlocks.length) return '';
     return sub(
         '[АКТИВНЫЕ ВНУШЕНИЯ И СТАДИИ ЭФФЕКТОВ В ЭТОЙ СЦЕНЕ (ВЫСШИЙ ПРИОРИТЕТ — ОБЯЗАТЕЛЬНО ОТЫГРАТЬ СЕЙЧАС)]\n'
-        + 'Эти действующие эффекты (включая текущую стадию/фазу Амброзии и внушения Аспекта Сознания) ИМЕЮТ ВЫСШИЙ ПРИОРИТЕТ над общими правилами сдержанности, холодности и сопротивления характера. '
+        + 'Эти действующие эффекты (включая текущую стадию эффекта и другие подтверждённые воздействия) ИМЕЮТ ВЫСШИЙ ПРИОРИТЕТ над общими правилами сдержанности, холодности и сопротивления характера. '
         + 'В ЭТОМ ОТВЕТЕ ОБЯЗАТЕЛЬНО ярко покажи симптомы указанной ниже стадии/фазы и действие внушений через ощущения тела, дыхание, взгляд, интонацию, поступки и мысли *«курсивом»*. '
         + 'НЕ сглаживай, НЕ игнорируй и НЕ ослабляй эффект — персонаж должен реагировать СТРОГО в соответствии со своей текущей стадией и условиями:\n'
         + npcBlocks.join('\n\n')
@@ -2701,7 +2662,7 @@ function activeFxPromptForTracker(st, includeCatalog = true) {
     } else {
         out += 'Сейчас активных многоступенчатых эффектов нет.';
     }
-    if(active.some(fx=>isAmbrosia(fx,findGrimForFx(fx))))out+='\nДля «Амброзии» движок сам учитывает новый приём. Не повторяй её фазу или счётчик в fx, log и карточках.';
+    if(active.some(fx=>isDoseEffect(fx,findGrimForFx(fx))))out+='\nДля эффекта с приёмом дозы движок сам учитывает новый приём. Не повторяй её фазу или счётчик в fx, log и карточках.';
     if (complexGrim.length) {
         out += '\nДоступные многоступенчатые механики в Гримуаре: ' + complexGrim.map(x => {
             const p0n = getMechPhase0s(x.mech).length;
@@ -2749,9 +2710,8 @@ function ensureCell(st, roomCode) {
 }
 function getManorEnt(st) {
     const locs=(st?.ents||[]).filter(e=>e.g==='Локации');
-    return locs.find(e=>same(e.n,MANOR_ENTITY.name))||
-        locs.find(e=>/усадьб[а-яё]*\s+сильвер/i.test(e.n))||
-        locs.find(e=>/^усадьба$/i.test(e.n.trim())&&Object.keys(e.a||{}).some(k=>/^(дом|подвал|двор) \/ /i.test(k)))||null;
+    const candidates=locs.filter(e=>Object.keys(e.a||{}).some(k=>/^(?:подвал\s*\/\s*)?(?:камера\s*|к)\d+(?!\d)/iu.test(k)));
+    return candidates.length===1?candidates[0]:null;
 }
 function getOccupiedCells(st) {
     const manor = getManorEnt(st);
@@ -2904,7 +2864,7 @@ function availableCells(st){
 }
 function assignResident(st,name,code,since,expected=''){
     const e=mapPeople(st).find(x=>x.n===name&&!x.p);
-    if(!e||!availableCells(st).includes(code))throw Error('Выбери существующую камеру подвала усадьбы.');
+    if(!e||!availableCells(st).includes(code))throw Error('Выбери существующую камеру подвала базы.');
     const current=getCharLocationInfo(st,e);
     if((current?.cellCode||'')!==expected)throw Error('Местоположение изменилось. Открой карточку ещё раз.');
     const time=parseT(since);
@@ -2935,7 +2895,7 @@ async function custodyDialog(name){
         return `<option value="${k}"${k===code?' selected':''}>${k} · ${count?'других в заточении '+count:'свободна'}</option>`;
     }).join('');
     root.innerHTML=`<h3>Заточение · ${esc(name)}</h3><p>${esc(pos?.label||'Место не указано')}</p>`+
-        `<label class="hw-track-field"><span>Камера подвала усадьбы</span><select data-custody-room>${code?'':'<option value="">Выбери камеру</option>'}${options}</select></label>`+
+        `<label class="hw-track-field"><span>Камера подвала базы</span><select data-custody-room>${code?'':'<option value="">Выбери камеру</option>'}${options}</select></label>`+
         `<label class="hw-track-field"><span>Начало заточения · игровое время</span><input type="text" class="text_pole" data-custody-since value="${esc(current?.since||st.time)}"></label>`+
         `<small>${code?'Перевод сохранит личную историю. Условия помещения зависят от выбранной камеры.':'Подтверждение переместит персонажа в камеру и включит учёт заточения. Для обычного визита используй «Местоположение».'}</small>`;
     const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{okButton:code?'Сохранить':'Подтвердить заточение',cancelButton:'Отмена'});
@@ -3022,9 +2982,9 @@ function renderCharCellMini(st, charEnt) {
         + `<span class='sev-${m.comfSev}'><i class='fa-solid fa-bed'></i> ${cell.comfort.score}/10</span>`
         + `</div>`;
 }
-function changeAmbrosia(st,id,changes){
+function changeDoseEffect(st,id,changes){
     const fx=st.fx?.find(x=>x.id===id);
-    if(!fx||!isAmbrosia(fx,findGrimForFx(fx)))return false;
+    if(!fx||!isDoseEffect(fx,findGrimForFx(fx)))return false;
     const count=Number(changes.count),stage=Number(changes.stage);
     if(String(changes.count).trim()===''||!Number.isSafeInteger(count)||count<0||!Number.isInteger(stage)||stage< -1)return false;
     const info=fxCurrentSummary(st,{...fx,count});
@@ -3043,7 +3003,7 @@ function changeAmbrosia(st,id,changes){
     if(st.chg)st.chg.__tm__={'*':''};
     return true;
 }
-async function editAmbrosia(id){
+async function editDoseEffect(id){
     const c=C(),original=findState(),st=original.state,fx=st.fx?.find(x=>x.id===id);
     if(!fx)return;
     const root=document.createElement('div');
@@ -3068,7 +3028,7 @@ async function editAmbrosia(id){
     if(!sameChat(c)||original.idx!==-2&&findState().state!==st||generating||updating)throw Error('Состояние изменилось. Открой настройку заново.');
     await mutate(next=>{
         markTurnEdit(next,'effects',id);
-        if(select.selectedIndex<0||!changeAmbrosia(next,id,{count:counter.value,stage:select.value,manual:root.querySelector('[data-manual]').checked}))
+        if(select.selectedIndex<0||!changeDoseEffect(next,id,{count:counter.value,stage:select.value,manual:root.querySelector('[data-manual]').checked}))
             throw Error('Проверь целое значение счётчика и выбери доступный этап.');
     });
 }
@@ -3117,7 +3077,7 @@ function renderActiveFxList(st, targetName = null) {
             + (isFolded ? '' : (
                 branchSel + modeHint + curDesc
                 + `<div class='hw-fx-btns'>`
-                + (isAmbrosia(fx,info.g)?`<button type='button' data-act='fx-fix' title='Исправить фазу и счётчик без нового срабатывания'><i class='fa-solid fa-sliders'></i> ${fx.manualTrigger?'Вручную':'Настроить'}</button>`:'')
+                + (isDoseEffect(fx,info.g)?`<button type='button' data-act='fx-fix' title='Исправить фазу и счётчик без нового срабатывания'><i class='fa-solid fa-sliders'></i> ${fx.manualTrigger?'Вручную':'Настроить'}</button>`:'')
                 + `<button type='button' data-act='fx-trig' title='Срабатывание триггера (+1 счётчик, Фаза 0 / Этап 1)'><i class='fa-solid fa-bolt'></i> +1 триггер</button>`
                 + (fx.inPhase0 ? `<button type='button' data-act='fx-p0done' class='go' title='Завершить Фазу 0 и перейти к Этапу 1'><i class='fa-solid fa-forward-step'></i> К этапу 1</button>` : '')
                 + (info.stages.length ? `<button type='button' data-act='fx-prev' title='Предыдущий этап'><i class='fa-solid fa-chevron-left'></i></button><button type='button' data-act='fx-next' title='Следующий этап'><i class='fa-solid fa-chevron-right'></i></button>` : '')
@@ -3152,7 +3112,7 @@ async function cellConfigDialog(code,who='') {
         + `<label><i class='fa-solid fa-wand-magic-sparkles'></i> Поле для ИИ — автозаполнение условий</label>`
         + `<textarea class='text_pole' rows='2' data-cl='ai-wish' placeholder='Напишите пожелание или описание (например: «уютная тёплая комната с мягкой постелью, не кормили 12 часов, дали кувшин воды» или «ледяной сырой камень, без еды и воды со вчера»)...'></textarea>`
         + `<div class='hw-gr-aibar'><small>ИИ сам заполнит еду, воду, температуру, удобство, сон и время по вашему описанию.</small>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-cl='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-cl='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
         + `<label>Время начала заточения (ГГГГ-ММ-ДД ЧЧ:ММ, сейчас: ${esc(st0.time)})</label><input class='text_pole' data-cl='since' value='${esc(cell.since)}'>`
         + `<div class='flex-container'><div class='flex1'><label class='checkbox_label'><input type='checkbox' data-cl='f-ever'${cell.food.ever ? ' checked' : ''}> Ели хотя бы раз</label>`
         + `<label>Последняя еда (время)</label><input class='text_pole' data-cl='f-at' value='${esc(cell.food.lastAt)}'>`
@@ -3457,64 +3417,10 @@ function applyMapViewLive() {
 function defaultKingdomSchematic() {
     return {
         v: 2,
-        title: 'Королевство',
+        title: 'Регион',
         theme: 'region',
         kind: 'region',
-        nodes: [
-            {
-                id: 'node_manor',
-                name: 'Усадьба Сильверов',
-                kind: 'manor',
-                x: 249, y: 244,
-                status: 'known',
-                drillId: 'manor',
-                locEntity: 'Усадьба Сильверов',
-                desc: 'Укреплённая каменная усадьба на отшибе за пустырём. Глухой каменный забор, двор, жилой дом в 2 этажа и тайный подвал.',
-            },
-            {
-                id: 'node_wasteland',
-                name: 'Пустырь и дорога',
-                kind: 'road',
-                x: 308, y: 188,
-                status: 'known',
-                drillId: '',
-                locEntity: '',
-                desc: 'Заросший пустырь и просёлочная колея, соединяющая усадьбу с ближайшей деревней.',
-            },
-            {
-                id: 'node_village',
-                name: 'Ближняя деревня',
-                kind: 'settlement',
-                x: 391, y: 232,
-                status: 'known',
-                drillId: 'loc:Ближняя деревня',
-                locEntity: 'Ближняя деревня',
-                desc: 'Местное поселение с площадью, лавками, трактиром и постом стражи.',
-            },
-            {
-                id: 'node_forest',
-                name: 'Старый лес',
-                kind: 'wild',
-                x: 155, y: 140,
-                status: 'rumored',
-                drillId: 'loc:Старый лес',
-                locEntity: 'Старый лес',
-                desc: 'Густой лес к северо-западу от усадьбы. В глубине могут скрываться поляны, руины, логова и аномальные очаги.',
-            },
-        ],
-        edges: [
-            { from: 'node_manor', to: 'node_wasteland', road: 'path', travel: '5 мин' },
-            { from: 'node_wasteland', to: 'node_village', road: 'road', travel: '10 мин' },
-            { from: 'node_manor', to: 'node_forest', road: 'path', travel: '20 мин' },
-        ],
-        fog: [
-            { id: 'fog_n', label: 'Северный тракт', dir: 'N', x: 350, y: 72, rx: 95, ry: 42 },
-            { id: 'fog_ne', label: 'Северо-восточные земли', dir: 'NE', x: 545, y: 88, rx: 82, ry: 44 },
-            { id: 'fog_e', label: 'Дальний тракт', dir: 'E', x: 575, y: 315, rx: 72, ry: 48 },
-            { id: 'fog_s', label: 'Южные холмы', dir: 'S', x: 335, y: 356, rx: 105, ry: 42 },
-            { id: 'fog_sw', label: 'Заречье и пустоши', dir: 'SW', x: 120, y: 332, rx: 86, ry: 46 },
-            { id: 'fog_w', label: 'Глухая чаща', dir: 'W', x: 82, y: 215, rx: 66, ry: 48 },
-        ],
+        nodes: [], fog: [],
     };
 }
 
@@ -3949,7 +3855,7 @@ function applyMapPatch(st, mp, ctx={}) {
     }
 }
 
-// Тактические top-down SVG-чертежи Усадьбы Сильверов (4 плана: двор, 1-й этаж, 2-й этаж, подвал К1–К6)
+// Тактические top-down SVG-чертежи базы (4 плана: двор, 1-й этаж, 2-й этаж, подвал К1–К6)
 const MANOR_RESERVED_TABS = new Set(['дом', 'подвал', 'двор', 'облик и устав', 'общее', 'описание']);
 const MANOR_BUILTIN_YARD_BLDS = new Set(['баня', 'склад', 'мастерская']);
 const DEFAULT_FLOOR_NAME = '1-й этаж';
@@ -4248,7 +4154,7 @@ function buildManorBlueprint(st, subKey) {
 
     if (String(subKey || '').startsWith('bld:')) {
         const bldPrefix = String(subKey).slice(4);
-        return buildLocationInteriorBlueprint(st, manor?.n || 'Усадьба Сильверов', bldPrefix, 'yard', 'Выход во двор');
+        return buildLocationInteriorBlueprint(st, manor?.n || 'База', bldPrefix, 'yard', 'Выход во двор');
     }
 
     if (subKey === 'yard') {
@@ -4292,7 +4198,7 @@ function buildManorBlueprint(st, subKey) {
             },
             {
                 id: 'y_house', name: 'Жилой дом (1–2 эт.)', x: 222, y: 126, w: 196, h: 128, jumpSub: 'house1',
-                attrKey: 'Облик и устав', desc: valOf('Облик и устав') || 'Двухэтажный каменный жилой дом семьи Сильверов.',
+                attrKey: 'Облик и устав', desc: valOf('Облик и устав') || 'Двухэтажный каменный жилой дом семьи гильдии.',
                 glyph: '⌂', portal: true, isHouse: true, roof: 'h',
             },
             {
@@ -4439,7 +4345,7 @@ function buildManorBlueprint(st, subKey) {
             { kind: 'crate', x: 58, y: 296, w: 36, h: 22 },
         ],
         rooms: [
-            { id: 'h1_parents', name: 'Спальня Альберта и Лили', x: 48, y: 46, w: 174, h: 170, attrKey: 'Дом / 1-й этаж', desc: 'Супружеская спальня Альберта и Лили на 1-м этаже.', glyph: '🛏' },
+            { id: 'h1_parents', name: 'Спальня хозяев', x: 48, y: 46, w: 174, h: 170, attrKey: 'Дом / 1-й этаж', desc: 'Супружеская спальня хозяев на 1-м этаже.', glyph: '🛏' },
             { id: 'h1_hall', name: 'Общий зал и кухня', x: 226, y: 46, w: 204, h: 328, attrKey: 'Дом / 1-й этаж', desc: valOf('Дом / 1-й этаж'), glyph: '🔥' },
             { id: 'h1_bath', name: 'Купальня', x: 434, y: 46, w: 158, h: 328, attrKey: 'Дом / Купальня', desc: valOf('Дом / Купальня'), glyph: '♨' },
             { id: 'h1_entry', name: 'Прихожая и чулан', x: 48, y: 220, w: 174, h: 154, attrKey: 'Дом / 1-й этаж', desc: 'Прихожая и чулан с ключами от ворот, калитки, склада и подвала.', glyph: '🗝' },
@@ -4658,9 +4564,9 @@ function matchManorRoomId(st, ch, subKey, rooms = [], known=null) {
         return '';
     }
     if (info?.attrKey === 'Дом / Купальня' || pin.includes('купальн')) return 'h1_bath';
-    if (info?.attrKey === 'Дом / 1-й этаж' || pin.includes('1-й этаж') || pin.includes('прихож') || pin.includes('общий зал') || pin.includes('спальня альберт')) {
+    if (info?.attrKey === 'Дом / 1-й этаж' || pin.includes('1-й этаж') || pin.includes('прихож') || pin.includes('общий зал') || pin.includes('главная спальня')) {
         if (/прихож|чулан|коридор/.test(rawText)) return 'h1_entry';
-        if (/спальн[а-яё]*\s+(?:альберт|лили|родител)|их\s+спальн/.test(rawText)) return 'h1_parents';
+        if (/спальн[а-яё]*\s+(?:хозяев|родител)|их\s+спальн/.test(rawText)) return 'h1_parents';
         return /зал|кухн|столов/.test(rawText)?'h1_hall':'';
     }
     return '';
@@ -4727,14 +4633,14 @@ async function aiRevealMapSpot(levelId, targetX, targetY, dirCode, fogLabel = ''
         const styleRule = isKingdom
             ? 'Это может быть город, деревня, аномальная зона/разлом, руины/подземелье, башня мага, лагерь, храм, застава или опасный участок диких земель — выбери органично для мира.'
             : (slotId ? `Придумай конкретную постройку или объект внутри локации «${lvl.title}» (${prof.label}). ${prof.aiPromptHint}` : prof.aiPromptHint);
-        const sys = 'Ты — картограф тёмной фэнтези RPG. Придумай органичный объект/постройку/сектор для карты.\n'
+        const sys = 'Ты — картограф текущего игрового мира. Придумай органичный объект/постройку/сектор для карты.\n'
             + `${styleRule}\n`
             + 'Отвечай строго ОДНИМ JSON-объектом:\n'
             + `{"name":"Короткое название (2–4 слова)","kind":"${allowedKinds}","travel":"${isKingdom ? '25 мин' : prof.defaultTravel}","road":"road|path|secret","isDrillable":true|false,"desc":"Атмосферное описание в 2–3 предложениях без спойлеров"}`;
         const usr = `Уровень карты: ${lvl.title || 'Королевство'} (${isKingdom ? 'карта Королевства' : `внутренний план: ${prof.label}`}).\n`
             + `Область: ${fogLabel || (slotId ? 'постройка вдоль улицы' : dirTitle)} (направление: ${dirTitle}).\n`
-            + `Уже открытые точки рядом:\n${known || 'Усадьба Сильверов'}\n`
-            + `Текущая локация героя: ${st0.loc || 'Усадьба Сильверов'}.\nВерни только JSON.`;
+            + `Уже открытые точки рядом:\n${known || 'База'}\n`
+            + `Текущая локация героя: ${st0.loc || 'База'}.\nВерни только JSON.`;
         const raw = await callTech(sys, usr, 650, 0.55);
         const p = parsePatch(raw);
         const cleanName = String(p.name || '').trim().slice(0, 60);
@@ -4789,7 +4695,7 @@ async function aiPopulateLocation(levelId) {
     try {
         const known = (lvl.nodes || []).map(n => `• ${n.name} (${n.kind}): ${n.desc || ''}`).join('\n');
         const parentNode = (st0.map?.levels?.kingdom?.nodes || []).find(n => n.drillId === levelId || n.name.toLowerCase() === locName.toLowerCase());
-        const sys = `Ты — картограф тёмной фэнтези RPG. ${prof.aiPromptHint} Не повторяй уже существующие точки.\n`
+        const sys = `Ты — картограф текущего игрового мира. ${prof.aiPromptHint} Не повторяй уже существующие точки.\n`
             + 'Отвечай строго ОДНИМ JSON-объектом:\n'
             + `{"places":[{"name":"Название","kind":"${prof.aiSubKinds}","dir":"N|NE|E|SE|S|SW|W|NW","travel":"${prof.defaultTravel}","road":"${prof.edgeRoad}","desc":"1–2 предложения"}]}`;
         const usr = `Локация: ${locName} (тип: ${prof.label}).\n`
@@ -4945,7 +4851,7 @@ async function editMapEdgesDialog(levelId) {
             + `<div class='flex1'><label>Куда</label><select class='text_pole' data-ef='to'>${opts}</select></div></div>`
             + `<div class='flex-container'><div class='flex1'><label>Тип пути</label><select class='text_pole' data-ef='road'><option value='road'>Дорога / тракт</option><option value='path'>Тропа / просёлок</option><option value='secret'>Тайный ход / аномалия</option></select></div>`
             + `<div class='flex1'><label>Время в пути</label><input class='text_pole' data-ef='travel' placeholder='например: 15 мин'></div></div>`
-            + `<div style='margin:8px 0'><button type='button' class='menu_button hw-mb-primary' data-eadd='1'><i class='fa-solid fa-plus'></i> Проложить / обновить связь</button></div>`
+            + `<div style='margin:8px 0'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-eadd='1'><i class='fa-solid fa-plus'></i> Проложить / обновить связь</button></div>`
             + `<h4>Существующие пути (${edges.length})</h4>`
             + `<div class='hw-edge-list'>${listHtml}</div>`;
         const toSel = root.querySelector(`[data-ef='to']`);
@@ -5154,7 +5060,7 @@ function renderManorSvg(st, subKey, occMap, bpOverride = null, viewKeyOverride =
 
     const wallsSvg = (bp.walls || []).map(w => {
         let wallDeco = `<rect x='${w.x}' y='${w.y}' width='${w.w}' height='${w.h}' rx='8' class='hw-bp-wall ${w.cls || ''}'/>`;
-        // Каменные контрфорсы / башенки по углам и стенам усадьбы
+        // Каменные контрфорсы / башенки по углам и стенам базы
         const pts = [[w.x, w.y], [w.x + w.w, w.y], [w.x, w.y + w.h], [w.x + w.w, w.y + w.h], [Math.round(w.x + w.w / 2), w.y], [w.x, Math.round(w.y + w.h / 2)], [w.x + w.w, Math.round(w.y + w.h / 2)]];
         wallDeco += pts.map(([px, py]) => `<rect x='${px - 5}' y='${py - 5}' width='10' height='10' rx='2' class='hw-bp-buttress' pointer-events='none'/>`).join('');
         return wallDeco;
@@ -5650,7 +5556,7 @@ function buildMapSideHtml(st, cur, isManor, curLvlObj, occMap, bp = null) {
     if ((isManor || cur.id.startsWith('int:')) && bp) {
         const expectedLvlId = isManor ? 'manor' : cur.id;
         const expectedSub = isManor ? mapSubTab : '';
-        const targetLocName = bp.locName || getManorEnt(st)?.n || 'Усадьба Сильверов';
+        const targetLocName = bp.locName || getManorEnt(st)?.n || 'База';
         if (mapSel && mapSel.levelId === expectedLvlId && mapSel.sub === expectedSub) {
             if (mapSel.kind === 'portal' && Array.isArray(bp.portals)) {
                 const pt = bp.portals.find(x => x.id === mapSel.id)||
@@ -5916,7 +5822,7 @@ function renderMapModal() {
     let subBarHtml = '';
     if (isManor) {
         const manorEnt = getManorEnt(st);
-        const manorName = manorEnt?.n || 'Усадьба Сильверов';
+        const manorName = manorEnt?.n || 'База';
         const dynTabs = getManorInteriorBuildings(st);
         let activeBldPrefix = '';
         let activeFloorName = DEFAULT_FLOOR_NAME;
@@ -6296,7 +6202,7 @@ async function renovateBuildingDialog(locName, bldSpecRaw) {
     const st0 = findState().state;
     const { bldPrefix, floorName } = parseBldFloorSpec(bldSpecRaw);
     const locEnt = (st0.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === String(locName || '').toLowerCase()) || null;
-    const resolvedLocName = locEnt?.n || locName || 'Усадьба Сильверов';
+    const resolvedLocName = locEnt?.n || locName || 'База';
     const allBldFloors = getBuildingFloorsFromEnt(locEnt, bldPrefix);
     const existingRooms = getBuildingRoomsFromEnt(locEnt, bldPrefix, floorName);
     const isGroundFloor = firstStorey(floorName);
@@ -6356,14 +6262,14 @@ async function renovateBuildingDialog(locName, bldSpecRaw) {
         + `<label>Спроектировать планировку через ИИ (можно указать и расположение комнат!)</label>`
         + `<div class='flex-container' style='gap:6px;align-items:flex-end'>`
         + `<input type='text' class='text_pole flex1' data-rv='wish' placeholder='Напр.: общий зал сверху на всю ширину, от него вертикальный коридор с 4 комнатами слева и 4 справа'>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-rv='ai' style='margin:0 0 4px'><i class='fa-solid fa-wand-magic-sparkles'></i> Спроектировать (ИИ)</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-rv='ai' style='margin:0 0 4px'><i class='fa-solid fa-wand-magic-sparkles'></i> Спроектировать (ИИ)</button>`
         + `</div></div>`
         + `<div class='flex-container' style='gap:8px;align-items:flex-end;flex-wrap:wrap;margin-bottom:6px'>`
         + `<div class='flex1' style='min-width:220px'><label>Схема планировки</label><select class='text_pole' data-rv='layout'>`
         + INTERIOR_LAYOUT_PRESETS.map(p => `<option value='${esc(p.id)}'${p.id === layoutMode ? ' selected' : ''}>${esc(p.label)}</option>`).join('')
         + `</select></div>`
         + `<div style='min-width:190px' data-rv='tophall-wrap'><label>Верхний зал (для Т-плана)</label><select class='text_pole' data-rv='tophall'></select></div>`
-        + `<button type='button' class='menu_button' data-rv='to-custom' style='margin:0 0 4px' title='Перевести текущую схему в ручной редактор сетки 12×N и подвигать/растянуть комнаты'><i class='fa-solid fa-up-down-left-right'></i> Редактировать на сетке</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-rv='to-custom' style='margin:0 0 4px' title='Перевести текущую схему в ручной редактор сетки 12×N и подвигать/растянуть комнаты'><i class='fa-solid fa-up-down-left-right'></i> Редактировать на сетке</button>`
         + `</div>`
         + `<div class='hw-rv-prevbox'>`
         + `<div class='hw-rv-prevsvg' data-rv='preview'></div>`
@@ -6636,7 +6542,7 @@ async function renovateBuildingDialog(locName, bldSpecRaw) {
         aiBtn.innerHTML = `<i class='fa-solid fa-spinner fa-spin'></i> Проектирую…`;
         try {
             const curRoomsList = getRoomsDraft().map(r => `• ${r.name}: ${r.desc}`).join('\n');
-            const sys = 'Ты — архитектор баз и интерьеров в тёмной фэнтези RPG. Спроектируй планировку здания СТРОГО по геометрическому пожеланию игрока.\n'
+            const sys = 'Ты — архитектор баз и интерьеров в текущего игрового мира. Спроектируй планировку здания СТРОГО по геометрическому пожеланию игрока.\n'
                 + 'Доступные схемы "layout":\n'
                 + '- "t_corridor": Т-план — один широкий зал сверху на всю ширину ("zone":"top"), под ним вертикальный коридор по центру ("zone":"corridor"), а по бокам слева ("zone":"left") и справа ("zone":"right") комнаты с дверьми в коридор, выход снизу коридора.\n'
                 + '- "v_corridor": вертикальный центральный коридор с двумя крыльями слева/справа без верхнего общего зала.\n'
@@ -6779,7 +6685,7 @@ async function buildNewStructureDialog(mode = 'manor', opt = {}) {
     const builderBase=findState(),st0=builderBase.state;
     const isManorMode = mode === 'manor';
     const targetLevelId = opt.levelId || 'manor';
-    const targetLocName = isManorMode ? (getManorEnt(st0)?.n || 'Усадьба Сильверов') : (opt.locName || targetLevelId.slice(4));
+    const targetLocName = isManorMode ? (getManorEnt(st0)?.n || 'База') : (opt.locName || targetLevelId.slice(4));
 
     const existingCustom = isManorMode ? getManorCustomBuildings(st0) : [];
     const usedPlots = new Set(existingCustom.map(b => b.plotId).filter(Boolean));
@@ -6811,7 +6717,7 @@ async function buildNewStructureDialog(mode = 'manor', opt = {}) {
         + `<textarea class='text_pole' rows='2' data-nb='desc' placeholder='Материал стен, этажность, назначение, защитные чары…'></textarea>`
         + `<div class='flex-container' style='align-items:center;justify-content:space-between;margin-top:6px'>`
         + `<label style='margin:0'>Внутренние комнаты (необязательно; по 1 на строку: <code>Название — описание</code>)</label>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-nb='ai' style='margin:0'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать комнаты (ИИ)</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-nb='ai' style='margin:0'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать комнаты (ИИ)</button>`
         + `</div>`
         + `<textarea class='text_pole' rows='5' data-nb='rooms' placeholder='Оставьте пустым, если здание однокомнатное, либо перечислите комнаты:\nКоридор — входная зона\nСпальня 1 — кровать, стол, сундук\nСпальня 2 — кровать, стол, сундук'></textarea>`;
 
@@ -6968,7 +6874,7 @@ async function placeCardOnManorDialog(preselectEntName = '', preselectPlotId = '
     const c = C();
     const st0 = findState().state;
     const manor = getManorEnt(st0);
-    if (!manor) { toast('warning', 'Карточка Усадьбы Сильверов не найдена'); return; }
+    if (!manor) { toast('warning', 'Карточка базы не найдена'); return; }
 
     const existingCustom = getManorCustomBuildings(st0);
     const usedPlots = new Set(existingCustom.map(b => b.plotId).filter(Boolean));
@@ -7190,7 +7096,7 @@ async function addBuildingFloorDialog(locName, bldPrefix, curFloorName = DEFAULT
     const c = C();
     const st0 = findState().state;
     const locEnt = (st0.ents || []).find(e => e.g === 'Локации' && e.n.toLowerCase() === String(locName || '').toLowerCase()) || null;
-    const resolvedLocName = locEnt?.n || locName || 'Усадьба Сильверов';
+    const resolvedLocName = locEnt?.n || locName || 'База';
     const curFloors = getBuildingFloorsFromEnt(locEnt, bldPrefix);
     const existingNamesLow = new Set(curFloors.map(f => f.name.toLowerCase()));
     const suggestions = ['2-й этаж', '3-й этаж', 'Чердак', 'Подвал', '4-й этаж'];
@@ -7210,7 +7116,7 @@ async function addBuildingFloorDialog(locName, bldPrefix, curFloorName = DEFAULT
         + `</div>`
         + `<div class='flex-container' style='align-items:center;justify-content:space-between;margin-top:4px'>`
         + `<label style='margin:0'>Комнаты на новом этаже (по 1 на строку: <code>Название — описание</code>)</label>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-nf='ai' style='margin:0'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать комнаты (ИИ)</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-nf='ai' style='margin:0'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать комнаты (ИИ)</button>`
         + `</div>`
         + `<textarea class='text_pole' rows='5' data-nf='rooms'>Коридор — общий проход этажа\nКомната 1 — жилое помещение с кроватью и столом\nКомната 2 — жилое помещение с кроватью и столом</textarea>`
         + `<label class='checkbox_label'><input type='checkbox' data-nf='stairs' checked> Автоматически добавить накладную лестницу между «${esc(curFloorName)}» и новым этажом</label>`;
@@ -7614,7 +7520,7 @@ function onMapClick(ev) {
         case 'del-bld-room': {
             if(mapPeople(findState().state).some(e=>{const a=getCharLocationInfo(findState().state,e);return a?.attrKey===btn.dataset.attr && same(a.locName,btn.dataset.loc);}))return toast('warning','В комнате есть жильцы.');
 
-            const locNm = btn.dataset.loc || 'Усадьба Сильверов';
+            const locNm = btn.dataset.loc || 'База';
             const bldPref = btn.dataset.bld || '';
             const flNm = btn.dataset.floor || DEFAULT_FLOOR_NAME;
             const attrK = btn.dataset.attr || '';
@@ -7642,7 +7548,7 @@ function onMapClick(ev) {
             break;
         }
         case 'add-bld-room': {
-            const locNm = btn.dataset.loc || 'Усадьба Сильверов';
+            const locNm = btn.dataset.loc || 'База';
             const { bldPrefix: bldPref, floorName: flNm } = parseBldFloorSpec(btn.dataset.bld || '');
             if (!bldPref) break;
             ask(`Название новой комнаты в «${esc(bldPref)}» (${esc(flNm)}):`, '', 1).then(async rn => {
@@ -7663,7 +7569,7 @@ function onMapClick(ev) {
             break;
         }
         case 'edit-room-desc': {
-            const locNm = btn.dataset.loc || 'Усадьба Сильверов';
+            const locNm = btn.dataset.loc || 'База';
             const attrK = btn.dataset.attr || '';
             if (!attrK) break;
             editAttr(locNm, attrK).then(() => renderMapModal());
@@ -7761,7 +7667,7 @@ function onMapClick(ev) {
             break;
         }
         case 'open-card': {
-            const loc = btn.dataset.loc || 'Усадьба Сильверов';
+            const loc = btn.dataset.loc || 'База';
             const attr = btn.dataset.attr || '';
             const parts = attr ? attr.split(/\s+\/\s+/) : [];
             openMap = false;
@@ -8153,42 +8059,7 @@ function norm(st, force = false) {
     st.seenChat = (st.seenChat && typeof st.seenChat === 'object') ? st.seenChat : {};
     if(st.hwGrimCards!=null)st.hwGrimCards=Array.isArray(st.hwGrimCards)?st.hwGrimCards.filter(row=>row?.card?.n&&row?.card?.a&&row.sub&&row.name):[];
     if (Array.isArray(st.ents)) {
-        for (const e of st.ents) {
-            if (e.g === 'Characters' && !e.p && e.a && !(WORLDVIEW_ATTR.name in e.a) && !fieldOff(e,WORLDVIEW_ATTR.name)) {
-                const fw = firstWord(e.n).toLowerCase();
-                if (FAMILY_WORLDVIEW[fw]) e.a[WORLDVIEW_ATTR.name] = FAMILY_WORLDVIEW[fw];
-            }
-        }
-        let manor = getManorEnt(st);
-        if (!manor && !cfg().genericWorld) {
-            manor = { n: MANOR_ENTITY.name, g: 'Локации', p: false, img: '', a: Object.fromEntries(MANOR_ENTITY.attributes.map(a => [a.name, a.value])) };
-            st.ents.push(manor);
-        } else if (manor && manor.a && !Object.keys(manor.a).some(k => /\s+\/\s+/.test(k))) {
-            // мягкий перенос плоской карточки Усадьбы из v6/v6.1 во вкладки/подвкладки без потери правок
-            const oldA = manor.a;
-            const nextA = Object.fromEntries(MANOR_ENTITY.attributes.map(a => [a.name, a.value]));
-            const extraNotes = [];
-            for (const [k, v] of Object.entries(oldA)) {
-                const sv = String(v ?? '').trim();
-                if (!sv) continue;
-                if (k === 'Устав и состояние') {
-                    if (/\[[^\]]+\]/.test(sv)||!/^обычный семейный устав\.\s*дом ухожен/i.test(sv)) extraNotes.push(sv);
-                } else if (/\[[^\]]+\]|зачарова|руна|руны|печать|печати|свойств|оберег|эффект/i.test(sv)){
-                    nextA[k]=sv;
-                } else if (!['Расположение и облик', 'Двор и постройки', 'Жилой дом (1–2 этажи и чердак)', 'Тайный подвал (К1–К6)'].includes(k)) {
-                    nextA[k] = sv;
-                } else if (/перенесено из|к1|к2|руна|чар|голем|ошейник/i.test(sv) && sv.length > 260) {
-                    extraNotes.push(`${k}: ${sv}`);
-                }
-            }
-            if (extraNotes.length) nextA['Облик и устав'] = extraNotes.join('\n');
-            manor.a = nextA;
-        }
-        if (manor) {
-            migrateManorRooms(manor);
-            // У части старых усадеб на чертеже был коридор без раздела в карточке.
-            if(manor.a&&!Object.hasOwn(manor.a,'Подвал / Общее и коридор'))manor.a['Подвал / Общее и коридор']='';
-        }
+
         for (const ent of st.ents) {
             if (!ent?.a || typeof ent.a !== 'object') continue;
             repairRecord(ent);
@@ -8213,15 +8084,7 @@ function norm(st, force = false) {
         if (mw && mw.a) {
             for (const k of Object.keys(mw.a)) {
                 if (/^активные таймеры$/i.test(k)) { delete mw.a[k]; continue; }
-                if (!/^дом:/i.test(k)) continue;
-                const rawDom = String(mw.a[k] ?? '').trim();
-                if (manor && rawDom.length > 90 && !/^основной дом:\s*см\./i.test(rawDom)) {
-                    const prev = String(manor.a['Облик и устав'] || '');
-                    if (!prev.includes(rawDom.slice(0, 40))) {
-                        manor.a['Облик и устав'] = (prev ? prev + '\n' : '') + `Перенесено из «Мир / Время»: ${rawDom}`;
-                    }
-                }
-                delete mw.a[k];
+
             }
         }
     }
@@ -8743,7 +8606,7 @@ function mergeAttrMeta(ent, attrName, baseMeta) {
     const ov = (ent?.m && typeof ent.m === 'object') ? ent.m[attrName] : null;
     const m = { ...(tplMeta || {}), ...(baseMeta || {}), ...(ov && typeof ov === 'object' ? ov : {}) };
     if (!m.group) {
-        const dg = (isPerson(ent)&&lifeField(attrName)&&'Личные данные')||(isPerson(ent)&&memoryGroup(attrName))||(S.id==='pravo-vladyki'&&EP.extraMeta(ent,attrName))||defaultAttrGroup(ent, attrName);
+        const dg = (isPerson(ent)&&lifeField(attrName)&&'Личные данные')||(isPerson(ent)&&memoryGroup(attrName))||(extendedCards()&&EP.extraMeta(ent,attrName))||defaultAttrGroup(ent, attrName);
         if (dg) m.group = dg;
     }
     m.hidden = !!m.hidden;
@@ -8926,12 +8789,10 @@ function safeUrl(u) {
 }
 
 
-// ---------- Гримуар Владыки v12: 5 вкладок, свои подвкладки, глобальный поиск, конструктор каста, комбо, входящие ИИ, бэкап ----------
+// ---------- Навыки и эффекты v12: категории, свои подгруппы, глобальный поиск, конструктор каста, комбо, входящие ИИ, бэкап ----------
 function grimAspectOf(raw) {
-    const v = String(raw ?? '').trim().toLowerCase();
-    if (!v) return GRIM_SCHEMA[0];
-    if (/^(?:знани|тен|похищ|прочи|other)/.test(v)) return GRIM_SCHEMA.find(a => a.id === 'other') || GRIM_SCHEMA[0];
-    return GRIM_SCHEMA.find(a => a.id === v || a.title.toLowerCase() === v || v.includes(a.title.toLowerCase())) || null;
+    const v=skillGroup(raw);
+    return GRIM_SCHEMA.find(a=>a.id===v||a.title.toLowerCase()===v||v.includes(a.title.toLowerCase()))||null;
 }
 function grimSubsFor(aspectObj) {
     if (!aspectObj) return [];
@@ -8966,6 +8827,8 @@ function grimFindSubAcross(rawSub) {
     return null;
 }
 function grimTagOf(item) {
+    const path=skillPath(item);
+    if(path!==item&&item?.sub)return mapRussianEffectKind(item.sub);
     const a = grimAspectOf(item?.aspect) || GRIM_SCHEMA[0];
     const s = grimSubOf(a, item?.sub) || grimSubsFor(a)[0];
     return s.tag;
@@ -9018,7 +8881,7 @@ async function moveRecordToGrimoire(name){
     const owner=C(),source=findState().state;
     const from=source.ents.find(e=>e.n===name);
     if(!from||from.p)return;
-    const hint=identifyEffect(from,true);
+    const hint=skillPath(identifyEffect(from,true));
     const types=GRIM_SCHEMA.flatMap(a=>grimSubsFor(a).map(s=>({aspect:a.id,sub:s.name,title:a.title+' · '+s.name})));
     const def=types.findIndex(t=>t.aspect===hint?.aspect&&t.sub===hint?.sub);
     const index=await ask(`В какой раздел Гримуара перенести «${esc(name)}»? Эффект не будет наложен.<br>`+
@@ -9072,8 +8935,9 @@ function saveEffectToGrimoire({ aspect, sub, name, short, full, src = 'user', me
         }
         return { added: false, entry: existing };
     }
-    const aObj = grimAspectOf(aspect) || GRIM_SCHEMA[0];
-    const sObj = grimSubOf(aObj, sub) || grimSubsFor(aObj)[0];
+    const route=skillPath({aspect,sub});
+    const aObj = grimAspectOf(route.aspect) || grimAspectOf('other');
+    const sObj = grimSubOf(aObj,route.sub) || grimSubsFor(aObj)[0];
     const sh = String(short || '').trim() || clampSentences(String(full || ''), 1, 140) || cleanName;
     const fl = String(full || '').trim() || sh;
     const entry = {
@@ -9099,7 +8963,7 @@ function saveEffectToGrimoire({ aspect, sub, name, short, full, src = 'user', me
 let _unsavedMagicCache = new Map();
 function collectUnsavedActiveMagic(st) {
     _unsavedMagicCache = new Map();
-    const all = ensureGrimoire();
+    const all = ensureGrimoire().map(skillPath);
     const confirmed = all.filter(x => !x.pending);
     const pendingItems = all.filter(x => !!x.pending);
     const found = [];
@@ -9124,8 +8988,9 @@ function collectUnsavedActiveMagic(st) {
                 return ex;
             }
         }
-        const aObj = grimAspectOf(aspectId) || GRIM_SCHEMA[0];
-        const sObj = grimSubOf(aObj, subName) || grimSubsFor(aObj)[0];
+        const route=skillPath({aspect:aspectId,sub:subName});
+        const aObj = grimAspectOf(route.aspect)||grimAspectOf('other');
+        const sObj = grimSubOf(aObj,route.sub)||grimSubsFor(aObj)[0];
         const sh = String(shortTxt || '').trim() || clampSentences(String(fullTxt || ''), 1, 140) || cleanName;
         const fl = String(fullTxt || '').trim() || sh;
         const uid = pendingId ? `pend:${pendingId}` : `uns_${found.length}_${normKey.slice(0, 24)}`;
@@ -9246,7 +9111,7 @@ function enrichTextWithGrimoireTags(rawText, fieldName = '') {
     }
 
     // 2. Явные упоминания «способность «Название» — описание» / «умение «Название» — описание» в ЛЮБОМ поле карточки
-    //    автоматически классифицируются по Аспекту/Гримуару в кликабельный ярлык [ТИП: ...]
+    //    автоматически классифицируются по категории/Гримуару в кликабельный ярлык [ТИП: ...]
     const partsByBracket = txt.split(/(\[[^\[\]\n]*\])/g);
     txt = partsByBracket.map((seg, idx) => {
         if (idx % 2 === 1) return seg;
@@ -9660,7 +9525,7 @@ function referencedGrimoireText(list, extraText = '', st = null, forTracker = fa
             if (explicitRe.test(hay)) exactOnly.push(it);
         }
         if (!exactOnly.length) return '';
-        return '[ГРИМУАР ВЛАДЫКИ — справка по упомянутым эффектам:\n'
+        return '[НАВЫКИ И ЭФФЕКТЫ — справка по упомянутым эффектам:\n'
             + exactOnly.slice(0, 4).map(it => formatGrimLineForAI(it, forTracker)).join('\n')
             + ']';
     }
@@ -9670,20 +9535,20 @@ function referencedGrimoireText(list, extraText = '', st = null, forTracker = fa
     if (found.length) {
         const lines = found.map(x => formatGrimLineForAI(x.it, forTracker)).join('\n');
         if (forTracker) {
-            return '[ГРИМУАР ВЛАДЫКИ — похожие эффекты из библиотеки по запросу игрока.\n'
+            return '[НАВЫКИ И ЭФФЕКТЫ — похожие эффекты из библиотеки по запросу игрока.\n'
                 + '1) Если задумка игрока соответствует одному из этих эффектов — используй ИМЕННО его название и тег (не дублируй в "grimoire_add"). Для сложной механики обязательно верни команду в "fx".\n'
                 + '2) Если ни один не подходит — оформи новый эффект в карточке и добавь чистое описание в "grimoire_add".\n'
                 + lines + ']';
         }
-        return '[ГРИМУАР ВЛАДЫКИ — подбор эффектов по запросу игрока.\n'
+        return '[НАВЫКИ И ЭФФЕКТЫ — подбор эффектов по запросу игрока.\n'
             + '1) Если подходит эффект из списка — ПРИМЕНИ ИМЕННО ЕГО по описанию (если есть Фаза 0 — начни строго с неё!).\n'
             + '2) Если ни один не подходит — отыграй новый эффект точно по задумке игрока.\n'
             + lines + ']';
     }
     if (forTracker) {
-        return '[ГРИМУАР ВЛАДЫКИ — совпадений не найдено. Если игрок описал новый многоразовый эффект, верни его чистое описание (без имён жертв и сроков) в "grimoire_add".]';
+        return '[НАВЫКИ И ЭФФЕКТЫ — совпадений не найдено. Если игрок описал новый многоразовый эффект, верни его чистое описание (без имён жертв и сроков) в "grimoire_add".]';
     }
-    return '[ГРИМУАР ВЛАДЫКИ — совпадений не найдено. Отыграй новую способность точно по задумке и условиям игрока.]';
+    return '[НАВЫКИ И ЭФФЕКТЫ — совпадений не найдено. Отыграй новую способность точно по задумке и условиям игрока.]';
 }
 function shouldPromptGrimoireAdd(userText, narr) {
     if (cfg().strictPowers && !hasPowerTrigger(userText)) return false;
@@ -9691,10 +9556,9 @@ function shouldPromptGrimoireAdd(userText, narr) {
     if (!combined.trim()) return false;
     if (/\[[А-ЯЁA-Z-]{3,20}\s*:/i.test(combined)) return true;
     if (hasPowerTrigger(userText)) return true;
-    if (!isPvWorld()) {
+
         return /(?:навык|умени|способност|суперспособн|сверхспособн|суперсил|дар|перк|имплант|мутац|талант|маги[яию]|заклинан|стрельб|рукопашн|медицин|хирург|взлом|хакинг|крафт|тактик|вождени|выживани|скрытност|разведк|допрос|убеждени)/i.test(combined);
-    }
-    return false;
+
 }
 function filterUnauthorizedPowers(st, patch) {
     if (!patch || typeof patch !== 'object') return 0;
@@ -9772,12 +9636,12 @@ function filterUnauthorizedPowers(st, patch) {
     return blocked;
 }
 async function generateGrimEffectAI(wish, current) {
-    const schemaHint = GRIM_SCHEMA.map(a => `${a.title}: ${grimSubsFor(a).map(s => s.name).join(', ')}`).join('\n');
-    const sys = 'Ты — редактор Гримуара Владыки для тёмной фэнтези RPG. '
+    const schemaHint = GRIM_SCHEMA.map(a => `${a.id} · ${a.title}: ${grimSubsFor(a).map(s => s.name).join(', ')}`).join('\n');
+    const sys = 'Ты — редактор каталога навыков и эффектов текущей игры. '
         + 'По пожеланию или черновому тексту игрока ты создаёшь ЧИСТУЮ, структурированную и предельно понятную для ИИ карточку эффекта.\n'
         + 'СТРОГИЕ ПРАВИЛА:\n'
         + '1. Отвечай строго ОДНИМ валидным JSON-объектом без текста до и после (проверяй запятые между элементами массивов и НЕ используй двойные кавычки " внутри строковых значений — для цитат и названий используй только «ёлочки»):\n'
-        + '{"aspect":"Сознание|Эфир|Жизнь|Материя|Прочие", "sub":"точная подвкладка", "name":"короткое название (2–4 слова)", "short":"краткая суть в 6–14 слов", "full":"краткая сводка в 2–3 предложениях (НЕ дублируй здесь стадии из mech)", "isComplex":true|false, "mech":{"trigger":"условие запуска/срабатывания","counterName":"название счётчика","counterThreshold":0,"beforeThreshold":"общее поведение до порога","afterThreshold":"общее поведение после порога","rules":"нерушимые правила","phase0s":[{"name":"Фаза 0: название","when":"always|before|after|counter|trigger|custom","cond":"уточнение для counter (напр. 1-3, >=4), trigger или custom","desc":"мгновенная реакция до этапа 1","nextStage":""}],"branches":[{"id":"br_1","name":"Основная ветка","when":"default|before|after|counter|custom","cond":"уточнение для counter/custom","stages":[{"name":"название этапа","dur":"30м / 1.5ч / 2ч / до условия","vars":"параметры этапа","desc":"общее состояние на этапе","variants":[{"when":"with_hero|no_hero|before|after|counter|refusal|captive|always|custom","cond":"уточнение для counter/custom","desc":"поведение при этом условии"}]}]}]}}\n'
+        + '{"aspect":"точный id категории", "sub":"точная подвкладка", "name":"короткое название (2–4 слова)", "short":"краткая суть в 6–14 слов", "full":"краткая сводка в 2–3 предложениях (НЕ дублируй здесь стадии из mech)", "isComplex":true|false, "mech":{"trigger":"условие запуска/срабатывания","counterName":"название счётчика","counterThreshold":0,"beforeThreshold":"общее поведение до порога","afterThreshold":"общее поведение после порога","rules":"нерушимые правила","phase0s":[{"name":"Фаза 0: название","when":"always|before|after|counter|trigger|custom","cond":"уточнение для counter (напр. 1-3, >=4), trigger или custom","desc":"мгновенная реакция до этапа 1","nextStage":""}],"branches":[{"id":"br_1","name":"Основная ветка","when":"default|before|after|counter|custom","cond":"уточнение для counter/custom","stages":[{"name":"название этапа","dur":"30м / 1.5ч / 2ч / до условия","vars":"параметры этапа","desc":"общее состояние на этапе","variants":[{"when":"with_hero|no_hero|before|after|counter|refusal|captive|always|custom","cond":"уточнение для counter/custom","desc":"поведение при этом условии"}]}]}]}}\n'
         + '2. Если эффект простой (обычная руна, свойство, разовое внушение без этапов и счётчиков) — ставь "isComplex": false и "mech": null.\n'
         + '3. Если игрок описал сложную механику (стадии, фазу 0, несколько фаз 0, счётчик/порог, разные ветки или реакции «при герое / без героя / при отказе / до порога / после порога») — ставь "isComplex": true и максимально точно разложи ВСЁ:\n'
         + '   • Несколько вариантов Фазы 0 или разные стартовые реакции → отдельные объекты в "phase0s" с точным "when" ("always", "before", "after", "counter", "trigger", "custom").\n'
@@ -9786,7 +9650,7 @@ async function generateGrimEffectAI(wish, current) {
         + '   • НЕ пропускай и НЕ сокращай ни одну стадию и ни одну Фазу 0 из инструкции игрока, но формулируй каждый пункт ёмко и без воды, чтобы весь JSON гарантированно уместился в ответ.\n'
         + '4. Не вписывай имена конкретных жертв (заменяй на «цель» / «носитель» / «{{user}}»). Выбирай "aspect" и "sub" строго из списка:\n' + schemaHint;
     const curCtx = current && (current.name || current.short || current.full || current.mech)
-        ? `ТЕКУЩИЕ ПОЛЯ (доработай по пожеланию игрока):\nАспект: ${current.aspectTitle}\nПодвкладка: ${current.sub}\nНазвание: ${current.name || '(не задано)'}\nКратко: ${current.short || '(пусто)'}\nПолно: ${current.full || '(пусто)'}`
+        ? `ТЕКУЩИЕ ПОЛЯ (доработай по пожеланию игрока):\nКатегория: ${current.aspectTitle}\nПодвкладка: ${current.sub}\nНазвание: ${current.name || '(не задано)'}\nКратко: ${current.short || '(пусто)'}\nПолно: ${current.full || '(пусто)'}`
             + (current.mech ? `\nТекущая механика (JSON): ${JSON.stringify(current.mech).slice(0, 2600)}` : '') + '\n\n'
         : '';
     const usr = `${curCtx}ПОЖЕЛАНИЕ / ИНСТРУКЦИЯ ИГРОКА:\n${wish || `Придумай или улучши подробное чистое описание эффекта «${current?.name || 'Новый эффект'}» для выбранной категории.`}\n\nВерни только компактный валидный JSON без пояснений.`;
@@ -9854,16 +9718,13 @@ function ingestGrimoireFromPatch(arr, opt = {}) {
         const full = String(raw.full ?? raw.description ?? raw.details ?? raw.effect ?? '').trim().slice(0, 1400);
         if (!name || (!short && !full)) continue;
         const auto=identifyEffect({n:name,a:{Тип:raw.sub||'',Описание:full||short},g:'Гримуар'},true);
-        const exact=grimFindSubAcross(raw.sub)||grimFindSubAcross(auto?.sub);
-        let aObj = exact?.aspect || grimAspectOf(raw.aspect||auto?.aspect);
-        let sObj = exact?.sub || (aObj ? grimSubOf(aObj, raw.sub||auto?.sub) : null);
-        if (!aObj) {
-            const across = grimFindSubAcross(raw.sub);
-            if (across) { aObj = across.aspect; sObj = across.sub; }
-            else { aObj = GRIM_SCHEMA[0]; sObj = grimSubsFor(aObj)[0]; }
-        }
+        const route=skillPath({aspect:raw.aspect||auto?.aspect,sub:raw.sub||auto?.sub});
+        const exact=grimFindSubAcross(route.sub);
+        const explicit=grimAspectOf(route.aspect);
+        const aObj=explicit||exact?.aspect||grimAspectOf('other');
+        const sObj=grimSubOf(aObj,route.sub||(aObj.id==='other'?'Разное':''));
         const identity=effectIdentity({name,aspect:aObj.id,sub:sObj.name});
-        if(list.some(x=>effectIdentity(x)===identity))continue;
+        if(list.some(x=>effectIdentity(skillPath(x))===identity))continue;
         const entry = {
             id: 'gai_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6),
             aspect: aObj.id,
@@ -10239,7 +10100,7 @@ async function grimAssignToCardDialog(items, fromCombo = false) {
     toast(added || updated || mechActivated ? 'success' : 'info',
         msgBits.length ? `Карточка обновлена (${msgBits.join(', ')})` : 'Изменений не внесено (запись уже есть в карточке)');
 }
-async function grimEditDialog(existing = null, defAspectId = 'mind', defSubName = '', asDuplicate = false) {
+async function grimEditDialog(existing = null, defAspectId = 'other', defSubName = '', asDuplicate = false) {
     const c = C();
     const isNew = !existing || asDuplicate || !existing.id;
     const initA = grimAspectOf(existing ? existing.aspect : defAspectId) || GRIM_SCHEMA[0];
@@ -10364,8 +10225,8 @@ async function grimEditDialog(existing = null, defAspectId = 'mind', defSubName 
         + `<div class='hw-gr-aibox'>`
         + `<label><i class='fa-solid fa-wand-magic-sparkles'></i> Поле для ИИ — автозаполнение всех полей, фаз, веток и условий</label>`
         + `<textarea class='text_pole' rows='3' data-gk='ai-wish' placeholder='Напишите пожелание своими словами ИЛИ вставьте полную инструкцию с Фазами 0, ветками, счётчиком, стадиями и условиями («при герое / без героя / при отказе / до и после порога»)…'></textarea>`
-        + `<div class='hw-gr-aibar'><small>ИИ сам разложит механику по Аспекту, Фазам 0, веткам, этапам и условным вариантам внутри каждого этапа.</small>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-gk='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить поля (ИИ)</button></div></div>`
+        + `<div class='hw-gr-aibar'><small>ИИ сам разложит механику по категории, Фазам 0, веткам, этапам и условным вариантам внутри каждого этапа.</small>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-gk='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить поля (ИИ)</button></div></div>`
         + `<div class='flex-container'><div class='flex1'><label>${esc(grimGroupLabel())}</label><select class='text_pole' data-gk='aspect'>${GRIM_SCHEMA.map(a => `<option value='${a.id}'${a.id === initA.id ? ' selected' : ''}>${esc(a.title)}</option>`).join('')}</select></div>`
         + `<div class='flex1'><label>Подвкладка (вид эффекта)</label><select class='text_pole' data-gk='sub'>${subOpts(initA.id, initS.name)}</select></div></div>`
         + `<label>Название эффекта</label><input class='text_pole' data-gk='name' value='${esc(initName)}' placeholder='например: Руна Тишины или Закладка Привязанности'>`
@@ -10380,9 +10241,9 @@ async function grimEditDialog(existing = null, defAspectId = 'mind', defSubName 
         + `<div class='flex-container'><div class='flex1'><label>Общий режим ДО порога</label><textarea class='text_pole' rows='2' data-gk='m-before' placeholder='например: цель отрицает тягу, рационализирует, сопротивляется'>${esc(initMech?.beforeThreshold ?? '')}</textarea></div>`
         + `<div class='flex1'><label>Общий режим ПОСЛЕ порога</label><textarea class='text_pole' rows='2' data-gk='m-after' placeholder='например: полное принятие, закрепляется постоянное свойство'>${esc(initMech?.afterThreshold ?? '')}</textarea></div></div>`
         + `<label>Особые правила и запреты для ИИ</label><textarea class='text_pole' rows='2' data-gk='m-rules' placeholder='Нерушимые условия, которые ИИ обязан учитывать на всех стадиях'>${esc(initMech?.rules ?? '')}</textarea>`
-        + `<div class='hw-gr-stgs-head'><b>⚡ Стартовые фазы (Фаза 0 — до Этапа 1)</b><button type='button' class='menu_button' data-gk='p0-add'><i class='fa-solid fa-plus'></i> + Фаза 0</button></div>`
+        + `<div class='hw-gr-stgs-head'><b>⚡ Стартовые фазы (Фаза 0 — до Этапа 1)</b><button type='button' class='menu_button hw-text-action' data-gk='p0-add'><i class='fa-solid fa-plus'></i> + Фаза 0</button></div>`
         + `<div data-gk='p0-box'></div>`
-        + `<div class='hw-gr-stgs-head'><b>Ветки и этапы прогрессии</b><button type='button' class='menu_button' data-gk='stg-add'><i class='fa-solid fa-plus'></i> + Этап</button></div>`
+        + `<div class='hw-gr-stgs-head'><b>Ветки и этапы прогрессии</b><button type='button' class='menu_button hw-text-action' data-gk='stg-add'><i class='fa-solid fa-plus'></i> + Этап</button></div>`
         + `<div class='hw-gr-brtabs' data-gk='br-tabs'></div>`
         + `<div class='hw-gr-brmeta' data-gk='br-meta'></div>`
         + `<div data-gk='stages-box'></div>`
@@ -10722,7 +10583,7 @@ async function grimImportFromCardsDialog() {
         return ['other', 'Разное'];
     };
     const SKILL_FIELD_RE = /(?:навык|умени|способност|суперсил|талант|перк|имплант|особые\s+силы|боев\w*\s+подготовк|маги\w*\s+дар|сверхспособн)/i;
-    if (!isPvWorld()) {
+    {
         for (const e of st.ents.filter(x => x.p || x.g === 'Characters' || x.g === 'Спутники и творения')) {
             for (const { name: attrName, value: rawVal } of modelFields(e)) {
                 if (!SKILL_FIELD_RE.test(String(attrName || '').trim())) continue;
@@ -10895,12 +10756,12 @@ async function grimToolsDialog() {
     root.innerHTML = `<h3>Бэкап и инструменты Гримуара</h3>`
         + `<p class='hw-ed-note'>Управляйте резервными копиями эффектов, собирайте забытые способности из текущих карточек или догружайте базовые эффекты без потери своих.</p>`
         + `<div class='hw-gr-tools-grid'>`
-        + `<button type='button' class='menu_button' data-gt='dl'><i class='fa-solid fa-download'></i> Скачать бэкап (.json)</button>`
-        + `<button type='button' class='menu_button' data-gt='up-merge'><i class='fa-solid fa-file-import'></i> Загрузить .json (добавить новые)</button>`
-        + `<button type='button' class='menu_button' data-gt='up-rep'><i class='fa-solid fa-upload'></i> Загрузить .json (заменить всё)</button>`
-        + `<button type='button' class='menu_button' data-gt='cards'><i class='fa-solid fa-wand-magic-sparkles'></i> Собрать из карточек текущей игры</button>`
-        + `<button type='button' class='menu_button' data-gt='defaults'><i class='fa-solid fa-rotate-left'></i> Догрузить недостающие базовые</button>`
-        + `<button type='button' class='menu_button' data-gt='json'><i class='fa-solid fa-code'></i> Редактировать JSON вручную</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-gt='dl'><i class='fa-solid fa-download'></i> Скачать бэкап (.json)</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-gt='up-merge'><i class='fa-solid fa-file-import'></i> Загрузить .json (добавить новые)</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-gt='up-rep'><i class='fa-solid fa-upload'></i> Загрузить .json (заменить всё)</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-gt='cards'><i class='fa-solid fa-wand-magic-sparkles'></i> Собрать из карточек текущей игры</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-gt='defaults'><i class='fa-solid fa-rotate-left'></i> Догрузить недостающие базовые</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-gt='json'><i class='fa-solid fa-code'></i> Редактировать JSON вручную</button>`
         + `</div>`;
     let picked = '';
     root.addEventListener('click', (ev) => {
@@ -10918,7 +10779,7 @@ async function grimToolsDialog() {
     else if (picked === 'json') grimJsonDialog();
 }
 function grimVisibleItems() {
-    const all = ensureGrimoire();
+    const all = ensureGrimoire().map(skillPath);
     const q = String(grimSearch || '').trim().toLowerCase();
     const isGlobal = q.length >= 2;
     let list;
@@ -10983,12 +10844,12 @@ function renderGrimRowsHtml(carriersMap) {
     const isFavTab = grimTab === 'fav';
     const showBadge = isFavTab || isGlobal;
     const cMap = carriersMap || (isActive() ? grimActiveCarriersMap(findState().state) : new Map());
-    let headNote = isGlobal ? `<div class='hw-gr-gsearch-note'><i class='fa-solid fa-earth-americas'></i> Глобальный поиск по всем Аспектам: найдено <b>${items.length}</b></div>` : '';
+    let headNote = isGlobal ? `<div class='hw-gr-gsearch-note'><i class='fa-solid fa-earth-americas'></i> Поиск во всех категориях · найдено <b>${items.length}</b></div>` : '';
     if (!items.length) {
         const msg = grimSearch
             ? 'По вашему запросу во всём Гримуаре ничего не найдено.'
             : (isFavTab
-                ? 'В «Избранном» пока пусто. Откройте любой Аспект и нажмите на звёздочку ☆ слева от нужного эффекта.'
+                ? 'В «Избранном» пока пусто. Откройте любую категорию и нажмите на звёздочку ☆ слева от нужного эффекта.'
                 : 'В этой подвкладке пока нет эффектов. Нажмите «+ Эффект», чтобы создать новый.');
         return headNote + `<div class='hw-gr-empty'>${esc(msg)}</div>`;
     }
@@ -10996,7 +10857,7 @@ function renderGrimRowsHtml(carriersMap) {
     const linkedCards=isActive()?findState().state.hwGrimCards||[]:[];
     const comboSet = new Set(grimCombo);
     const visible = items.slice(0, grimLimit);
-    const moreHtml = items.length > grimLimit ? `<button type='button' class='menu_button hw-gr-more' data-gact='more-rows'>Показать ещё (${items.length - grimLimit})</button>` : '';
+    const moreHtml = items.length > grimLimit ? `<button type='button' class='menu_button hw-text-action hw-gr-more' data-gact='more-rows'>Показать ещё (${items.length - grimLimit})</button>` : '';
     return headNote + visible.map(it => {
         const aObj = grimAspectOf(it.aspect) || GRIM_SCHEMA[0];
         const sObj = grimSubOf(aObj, it.sub) || grimSubsFor(aObj)[0];
@@ -11034,7 +10895,7 @@ function renderGrimRowsHtml(carriersMap) {
             + (isOpen
                 ? `<div class='hw-gr-full'>`
                 + `<div class='hw-gr-full-txt'>${esc(it.full || it.short)}</div>`
-                + linkedCards.filter(r=>r.link===it.id).map(r=>`<details class="hw-group"><summary>Исходная карточка · ${esc(r.card.n)}</summary><div class="hw-gr-full-txt">${esc(describeEffect(r.card))}</div><button type="button" class="menu_button" data-gact="recover-card" data-card="${esc(r.card.n)}">Вернуть копию в предметы</button></details>`).join('')
+                + linkedCards.filter(r=>r.link===it.id).map(r=>`<details class="hw-group"><summary>Исходная карточка · ${esc(r.card.n)}</summary><div class="hw-gr-full-txt">${esc(describeEffect(r.card))}</div><button type="button" class="menu_button hw-text-action" data-gact="recover-card" data-card="${esc(r.card.n)}">Вернуть копию в предметы</button></details>`).join('')
                 + (isMx ? `<div class='hw-gr-mx-box'>`
                     + (it.mech.trigger ? `<div><b>Триггер:</b> ${esc(it.mech.trigger)}</div>` : '')
                     + (mxP0s.length ? `<div><b>⚡ Фазы 0 (${mxP0s.length}):</b> ${mxP0s.map(p => `${esc(p.name)} <i>[${esc(condShortLabel(p.when, p.cond))}]</i>`).join(' · ')}</div>` : '')
@@ -11065,7 +10926,7 @@ function renderGrim() {
     if (!el) return;
     if (!isActive() || !openGrim) { el.classList.remove('open'); return; }
     grimLoadState();
-    const all = ensureGrimoire();
+    const all = ensureGrimoire().map(skillPath);
     updateGrimBadge();
     const favCnt = all.filter(x => x.fav).length;
     const pendingList = all.filter(x => x.pending);
@@ -11160,7 +11021,7 @@ function renderGrim() {
         : '';
 
     const lastAObj = grimAspectOf(grimLastAspect) || GRIM_SCHEMA[0];
-    const fabHtml = `<button type='button' class='hw-gr-fab${isFavTab ? ' in-fav' : ''}${comboItems.length ? ' raised' : ''}' data-gact='fab-fav' title='${isFavTab ? `Вернуться к Аспекту «${esc(lastAObj.title)}»` : `Быстрый переход в «Избранное» (${favCnt})`}'>`
+    const fabHtml = `<button type='button' class='hw-gr-fab${isFavTab ? ' in-fav' : ''}${comboItems.length ? ' raised' : ''}' data-gact='fab-fav' title='${isFavTab ? `Вернуться к категории «${esc(lastAObj.title)}»` : `Быстрый переход в «Избранное» (${favCnt})`}'>`
         + `<i class='fa-solid ${isFavTab ? 'fa-rotate-left' : 'fa-star'}'></i>`
         + (!isFavTab && favCnt > 0 ? `<span class='hw-gr-fab-cnt'>${favCnt}</span>` : '')
         + `</button>`;
@@ -11295,7 +11156,7 @@ function onGrimClick(ev) {
         }
         case 'tab': grimTab = btn.dataset.gtab; grimSearch = ''; grimPersistState(); renderGrim(); break;
         case 'fab-fav':
-            if (grimTab === 'fav') grimTab = grimLastAspect || 'mind';
+            if (grimTab === 'fav') grimTab = grimLastAspect || 'other';
             else { grimLastAspect = grimTab; grimTab = 'fav'; }
             grimSearch = '';
             grimPersistState();
@@ -11327,7 +11188,7 @@ function onGrimClick(ev) {
         case 'clr-search': grimSearch = ''; grimLimit = 50; renderGrim(); break;
         case 'more-rows': grimLimit += 50; renderGrim(); break;
         case 'add': {
-            const defA = grimTab === 'fav' ? (grimFavFilter !== 'all' ? grimFavFilter : grimLastAspect || 'mind') : grimTab;
+            const defA = grimTab === 'fav' ? (grimFavFilter !== 'all' ? grimFavFilter : grimLastAspect || 'other') : grimTab;
             grimEditDialog(null, defA, grimSub[defA]);
             break;
         }
@@ -11520,7 +11381,8 @@ function renderStashedGearHtml(e, st) {
     }
     return html;
 }
-function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactLevel = 0, plan = null) {
+function cardHeading(e){return `### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n`;}
+function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactLevel = 0, plan = null, rulesSent = null, complete = false) {
     const read=cardReader(e),view=Care.view(e,read,{currentOnly:currentFormat});
     let allAttrs=modelFields(e,read);
     const words=isPerson(e)&&!withRules&&!plan?topic(sceneHint):null;
@@ -11530,21 +11392,16 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         const factCap=isPresent
             ?(eco?(compactLevel>=3?520:compactLevel>=2?850:1400):2200)
             :(eco?(compactLevel>=2?340:650):1150);
-        allAttrs=focusFacts(modelFields({...e,a:copy},read),sceneHint,factCap);
-        if(eco&&S.id==='pravo-vladyki'&&compactLevel>=3&&!e.p&&st?.here?.length>5&&!personallyNamed(e,sceneHint,st)&&playOpts().smartBudget!==false){
+        const candidates=modelFields({...e,a:copy},read);
+        allAttrs=complete?candidates:focusFacts(candidates,sceneHint,factCap);
+        if(eco&&compactLevel>=3&&!e.p&&st?.here?.length>5&&!personallyNamed(e,sceneHint,st)&&playOpts().smartBudget!==false){
             allAttrs=crowdFields(allAttrs,sceneHint);
         }
     }
     if(st && /^мир\s*\/\s*время$/i.test(e.n) && parseT(st.time)){
         for(const [i,a] of allAttrs.entries())if(/^текущее время$/i.test(a.name.trim()))allAttrs[i]={...a,value:stamp(st.time)};
     }
-    if(!withRules&&!plan&&eco&&e.p&&S.id==='pravo-vladyki'&&playOpts().leanContext!==false&&
-        !/маги|эфир|заклин|рун[ауеы]|чар[аы]|аспект|знан|талант|сверх|похищ|краж|матери|физиолог|способнос|исцеле|плот[иь]|тело|близост|невидим|замок|взлом|внуш|владык|сила|ранг|бессмерт|мысл|секс|интим|\[[^:\]]+:/i.test(sceneHint)){
-        for(const [i,a] of allAttrs.entries()){
-            if(a.name==='Таланты и способности'&&isStockHeroTalents(a.value))
-                allAttrs[i]={...a,value:'Семь аспектов Владыки — Сознание, Жизнь и Плоть, Эфир, Знания, Материя, Тень, Похищение. Заимствованных навыков нет.'};
-        }
-    }
+
     // Ограничение проверки возраста 18+ отключено: личные поля доступны всем персонажам.
     let picked = allAttrs;
     let omitted = [];
@@ -11556,7 +11413,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         picked = [];
         for (const a of allAttrs) {
             const kLow = a.name.toLowerCase();
-            const isCore = /^(?:облик\s+и\s+устав|общее|описание)$/i.test(a.name.trim());
+            const isCore = /^(?:облик\s+и\s+устав|расположение и облик|обитатели и опасность|запасы и статус|общее|описание)$/i.test(a.name.trim());
             const segs = kLow.split(/\s+\/\s+/).map(x => x.trim()).filter(x => x.length >= 2);
             const hit = isCore || (hay && segs.some(seg => seg.length >= 3 && hay.includes(seg)));
             if (hit) picked.push(a);
@@ -11565,7 +11422,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         if(picked.length>4){
             const pos=mapPlace(st,st?.loc);
             const score=a=>same(e.n,pos?.locName)&&same(a.name,pos?.attrKey)?50:
-                /^(?:облик и устав|общее|описание)$/i.test(a.name)?20:
+                /^(?:облик и устав|расположение и облик|обитатели и опасность|запасы и статус|общее|описание)$/i.test(a.name)?20:
                 (matchesWordExact(hay,a.name.split(' / ').at(-1))?10:0);
             picked.sort((a,b)=>score(b)-score(a));
             if(withRules&&eco&&picked.length>8)omitted.push(...picked.splice(8).map(x=>x.name));
@@ -11577,13 +11434,13 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         if (!picked.length) picked = allAttrs.slice(0, 3);
     }
     const stripDetails = !plan && !withRules && cfg().ecoStripDetails;
-    const fieldLimit = plan || withRules ? 0 : (compactLevel >= 3 ? 360 : (compactLevel === 2 ? 520 : (compactLevel === 1 ? 760 : (eco ? 950 : 1400))));
+    const fieldLimit = complete || plan || withRules ? 0 : (compactLevel >= 3 ? 360 : (compactLevel === 2 ? 520 : (compactLevel === 1 ? 760 : (eco ? 950 : 1400))));
     const ruleHints = [];
     const fixed=st&&!e.p&&actorGroup(e.g)?pinned(st,e):null;
     const lines = picked.map(a => {
         let val = stripLeakedRuleMeta(String(a.value ?? ''));
         if((!withRules&&!plan||lifeField(a.name))&&developed(e))val=liveText(st,e,a.name,val);
-        if(S.id==='pravo-vladyki'&&[EP.pets,EP.items].includes(e.g)){
+        if(extendedCards()&&[EP.pets,EP.items].includes(e.g)){
             const projected=EP.currentText(view,a.name,val);
             if(projected!==val&&plan){
                 if(!plan.partial.has(e))plan.partial.set(e,new Set());
@@ -11603,7 +11460,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         if (stripDetails && val.includes('||')) {
             val = val.replace(/\s*\|\|[^\]\n]+(?=\])/g, '');
         }
-        if(eco&&S.id==='pravo-vladyki'&&!withRules&&!plan&&val.length>150&&playOpts().smartBudget!==false&&!val.includes('[')){
+        if(eco&&!withRules&&!plan&&val.length>150&&playOpts().smartBudget!==false&&!val.includes('[')){
             // Одинаковые законченные предложения из повторных обновлений только в представлении для модели.
             const seen=new Set();
             val=val.split(/(?<=[.!?])\s+/).filter(t=>{
@@ -11615,13 +11472,10 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         if (fieldLimit > 0 && val.length > fieldLimit) {
             val = trimFieldPreservingTags(val, fieldLimit, words);
         }
-        if (withRules) {
-            if (a.meta.rule) {
-                const rClean = a.name==='Экипировка'&&isPerson(e)&&S.id==='pravo-vladyki'&&!e.m?.[a.name]?.rule?
-                    'Только надетое сейчас, замени полностью при смене. Что несёт — При себе, где оставил — Оставлено.':
-                    String(a.meta.rule).replace(/\s+/g, ' ').trim();
-                const keepFullRule = /(?:инвентар|снаряжен|припас|запас|топлив|ресурс|физиолог|внешност)/i.test(a.name);
-                ruleHints.push(`${a.name}: ${(eco && !keepFullRule && !e.m?.[a.name]?.rule) ? rClean.slice(0, 220) : rClean}`);
+        if (withRules || plan) {
+            if (a.meta.rule && !rulesSent?.has(JSON.stringify([e.g,a.name,String(a.meta.rule).replace(/\s+/g,' ').trim()]))) {
+                const rClean=String(a.meta.rule).replace(/\s+/g,' ').trim();
+                ruleHints.push(`${a.name}: ${rClean}`);
             }
             if (a.meta.type === 'number' && a.meta.max != null) {
                 ruleHints.push(`${a.name} [число ${a.meta.min ?? 0}..${a.meta.max}]`);
@@ -11629,7 +11483,7 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         }
         return plan?plan.field(e,a,val):`- ${a.name}: ${val}`;
     });
-    if(st&&S.id==='pravo-vladyki'&&(!plan||e.g===EP.items)){
+    if(st&&extendedCards()&&(!plan||e.g===EP.items)){
         const note=EP.profileHint(st,view,sceneHint,dayNo(st.time));
         if(note)lines.unshift(note);
     }
@@ -11649,11 +11503,16 @@ function entBlock(e, withRules, st = null, eco = false, sceneHint = '', compactL
         const pos=getCharLocationInfo(st,e);
         if(pos?.locName&&(pos.floor||pos.cellCode||pinned(st,e))&&pos.label&&!lines.some(x=>(typeof x==='function'?x():x).includes(pos.label)))lines.unshift('Текущий адрес · '+pos.label+(pos.isCaptive?' · в заточении':''));
     }
-    const head=`### ${e.n}${e.p ? ' (игрок)' : ''} [${GROUP_TITLES[e.g] || e.g}]\n`;
+    const head=cardHeading(e);
     return plan?()=>head+lines.map(v=>typeof v==='function'?v():v).join('\n'):head+lines.join('\n');
 }
 function briefOf(e) {
     const vis = modelFields(e);
+    if(isPerson(e)){
+        const identity=identityBrief(vis,95);
+        const status=vis.find(a=>/^(?:Состояние и место|Адрес|Местоположение|Локация)$/i.test(a.name));
+        if(identity)return [identity,String(status?.value??'').trim().slice(0,78)].filter(Boolean).join(' · ');
+    }
     const pref = ['Состояние и место', 'Владелец и место', 'Облик и устав', 'Расположение и облик'];
     for (const k of pref) {
         const hit = vis.find(a => a.name === k && String(a.value ?? '').trim());
@@ -11685,6 +11544,8 @@ function staticNarratorRules() {
         soft: '3) Психология NPC — персонажи отыгрывают характеры и принципы из карточек, сохраняя самостоятельность.',
     };
     const magicMap = {
+        world: '5) Возможности героев, технологии и законы мира определяет только текущая игра. Без подтверждения не добавляй сверхъестественное.',
+        none: '5) Законы мира исключают магию. Учитывай доступные технологии и реальные навыки.',
         high: '5) МАГИЯ И АРТЕФАКТЫ МИРА — мир насыщен магией (руны, чары, зелья, артефакты встречаются естественно).',
         medium: '5) МАГИЯ МИРА — магия и артефакты редки и ценны, встречаются у сильных магов, знати и в тайниках.',
         low: '5) РЕАЛИСТИЧНЫЙ МИР — магия крайне редка или скрыта от обывателей.',
@@ -11702,7 +11563,7 @@ function staticNarratorRules() {
         + (sycoMap[s.ruleSycophancy] || sycoMap.strict) + '\n'
         + (s.antiParanoia ? '3а) ЗАПРЕТ БЕСПОЧВЕННЫХ ПОДОЗРЕНИЙ — NPC не догадываются о тайной магии и скрытых делах {{user}} без прямых улик (но могут свободно сомневаться в его устных словах и осуждать открытые поступки).\n' : '')
         + '3б) ОЧЕЛОВЕЧИВАНИЕ И ЖИВОЙ ДИАЛОГ — (1) Подтекст вместо «языка психотерапии»: без исповедей «ты нарушил мои границы / мне нужно осмыслить»; передавай чувства через подтекст, защиту, колкость, паузы и *«мысли»*. (2) Право ошибаться: NPC судят предвзято и могут держаться ошибочных догадок. (3) Асимметрия диалога: NPC может соврать, перебить, проигнорировать неудобный вопрос или уйти.\n'
-        + (s.strictPowers ? '4) Активные силы героя (Аспекты, руны, установки) применяй только по явной команде игрока.\n' : '')
+        + (s.strictPowers ? '4) Особые способности героя применяй только по явной команде игрока.\n' : '')
         + (s.mindRead && s.mindRead !== 'off'
             ? (s.mindRead === 'deep'
                     ? '4а) ПАССИВНОЕ ГЛУБОКОЕ ЧТЕНИЕ МЫСЛЕЙ — {{user}} незаметно слышит глубокие мысли, страхи и скрытые мотивы NPC в сцене: в каждом ответе с NPC показывай 1–3 мысли в формате *«текст мысли»* по их карточкам и эффектам.'
@@ -11710,7 +11571,7 @@ function staticNarratorRules() {
                 + (s.mindReadBarrier ? ' При [РУНА: Ментальный барьер] или защите разума мысли закрыты (тишина/стена).' : '') + '\n'
             : 'Пассивное чтение мыслей выключено: показывай мысли NPC только по команде игрока.\n')
         + 'Одежда и облик — строго отражай реальный крой, длину и открытость одежды из карточки в движениях и позах. Изменения без [СВОЙСТВО] или «навсегда» временны.\n'
-        + (magicMap[s.ruleMagic] || magicMap.high) + '\n'
+        + (magicMap[s.ruleMagic] || magicMap.world) + '\n'
         + (realMap[s.ruleRealism] || realMap.balanced)
         + (custom ? `\n7) ПОЛЬЗОВАТЕЛЬСКИЕ ЗАКОНЫ МИРА:\n${custom}` : '') + ']');
 }
@@ -11743,7 +11604,7 @@ ${recentText(2, list)}`;
         mode: s.realismDirective || 'universal',
         physRealism: s.physRealism !== false,
         crueltyRealism: s.crueltyRealism !== false,
-        isPravoVladyki: S?.id === 'pravo-vladyki',
+
     }));
 }
 function computePromptStats(st, force = false) {
@@ -11757,7 +11618,7 @@ function computePromptStats(st, force = false) {
         }
         const list = (C().chat || []).filter(m => m && !m.is_system);
         const cut = cutPoint(list.length);
-        const rules = staticNarratorRules();
+        const rules = promptBlocks(staticNarratorRules(),narrativeConsistency);
         const stateTxt = narratorText(st, list);
         const styleTxt = povText(list, 'normal', st);
         const dirTxt = [directorNote.text ? `[РЕЖИССЁРСКАЯ ЗАМЕТКА: ${directorNote.text}]` : '', oocBriefPromptForNarrator(C().chatMetadata), pendingFateRoll?.promptText || '', sub(notesPromptForNarrator(C().chatMetadata))].filter(Boolean).join('\n');
@@ -11897,7 +11758,7 @@ function sceneBehaviorAnchorPrompt(st, fullEnts) {
     if (!rows.length) return '';
     const hdr = compactDedup
         ? '[ЯКОРЯ ОБЛИКА И ПОВЕДЕНИЯ NPC В СЦЕНЕ (одежда, характер и границы):]\n'
-        : '[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: если у NPC указаны «активные влияния и эффекты» (Амброзия, [ВНУШЕНИЕ], [УСТАНОВКА], [ЗАКЛАДКА], [ПРИКАЗ], [ЭФФЕКТ], [РУНА]), они ОБЯЗАТЕЛЬНО ярко проявляются в теле, мыслях и поступках поверх обычного сопротивления; без них удерживай характер, принципы, личные границы и несогласие каждого NPC]\n';
+        : '[АКТИВНЫЕ ЯКОРЯ ПОВЕДЕНИЯ ПЕРСОНАЖЕЙ В СЦЕНЕ — соблюдай строго в этом ответе: если у NPC указаны «активные влияния и эффекты» ([ВНУШЕНИЕ], [УСТАНОВКА], [ЗАКЛАДКА], [ПРИКАЗ], [ЭФФЕКТ], [РУНА]), они ОБЯЗАТЕЛЬНО ярко проявляются в теле, мыслях и поступках поверх обычного сопротивления; без них удерживай характер, принципы, личные границы и несогласие каждого NPC]\n';
     return sub(hdr + rows.join('\n'));
 }
 function recentLogPromptForNarrator(st, logs) {
@@ -11958,11 +11819,12 @@ function itemExplicitlyInScene(e, textLast2, st, hereSet) {
     return false;
 }
 
-function partitionEntitiesForNarrator(st, list, text, compactLevel) {
+function partitionEntitiesForNarrator(st, list, text, compactLevel, complete=false) {
     const hereSet = new Set(Array.isArray(st?.here) ? st.here : []);
     const lastU = lastUserTextOf(list) || '';
     const last2 = recentText(2, list);
     const locLow = String(st?.loc || '').toLowerCase();
+    const currentPlace = locLow ? mapPlace(st,st.loc) : null;
     const full = [];
     const mentionedBrief = [];
     const distantBrief = [];
@@ -11973,13 +11835,13 @@ function partitionEntitiesForNarrator(st, list, text, compactLevel) {
         // 1. Герой игрока — всегда полностью
         if (e.p) { full.push(e); continue; }
 
-        // 2. Персонажи и спутники: ПОЛНАЯ карточка для присутствующих (st.here) и до 2 NPC,
+        // 2. Полные карточки присутствующих и названных NPC (в сжатом режиме до двух вне сцены),
         //    к которым игрок прямо обращается/идёт в текущем ходе (lastU), чтобы при входе в комнату
         //    модель сразу видела актуальную одежду, внешность и возраст, не отсекая карточку по прошлому адресу.
         if (e.g === 'Characters' || e.g === 'Спутники и творения') {
             if (hereSet.has(e.n)) {
                 full.push(e);
-            } else if (compactLevel < 2 && extraDirect < 2 && lastU && hasName(lastU, e.n)) {
+            } else if (compactLevel < 2 && (complete || extraDirect < 2) && lastU && hasName(lastU, e.n)) {
                 full.push(e);
                 extraDirect++;
             } else if (compactLevel === 0 && hasName(last2, e.n) && !isClearlyElsewhere(e, st)) {
@@ -11994,10 +11856,7 @@ function partitionEntitiesForNarrator(st, list, text, compactLevel) {
 
         // 3. Локации: в full — только ТЕКУЩАЯ локация (по st.loc); остальные упомянутые — кратко
         if (e.g === 'Локации') {
-            const isCurLoc = !!(locLow && (
-                hasName(locLow, e.n)
-                || (/усадьб|сильвер/i.test(e.n) && /(?:усадьб|сильвер|поместь|дом\s+прислуг|1-?й\s+этаж|2-?й\s+этаж|подвал|купальн|мастерск|склад|чердак)/i.test(locLow))
-            ));
+            const isCurLoc=!!locLow&&(currentPlace?.locName?same(currentPlace.locName,e.n):hasName(locLow,e.n));
             if (isCurLoc) full.push(e);
             else if (hasName(text, e.n)) mentionedBrief.push(e);
             else distantBrief.push(e);
@@ -12043,7 +11902,7 @@ function partitionEntitiesForNarrator(st, list, text, compactLevel) {
     }
 
     // Ограничиваем число не-ключевых предметов в full, если у героя накоплен огромный инвентарь
-    const maxFullItems = compactLevel >= 1 ? 4 : 8;
+    const maxFullItems = complete ? Infinity : compactLevel >= 1 ? 4 : 8;
     let itemCnt = 0;
     const finalFull = [];
     for (const e of full) {
@@ -12058,11 +11917,11 @@ function partitionEntitiesForNarrator(st, list, text, compactLevel) {
 
 let _lastAutoCompactNoticeAt = 0;
 
-function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=storyView(st), extraQuery='') {
+function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=storyView(st), extraQuery='', complete=compactLevel===0, fitCap=Infinity) {
     const s = cfg();
     const eco = !!s.ecoMode;
     const text = recentText(eco ? 3 : 5, list);
-    const { full, mentionedBrief, distantBrief } = partitionEntitiesForNarrator(st, list, text, compactLevel);
+    const { full, mentionedBrief, distantBrief } = partitionEntitiesForNarrator(st, list, text, compactLevel,complete);
 
     const sections = [];
     const pushSec = (label, content) => {
@@ -12077,7 +11936,7 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     const cardQuery = `${text}\n${sceneQuery}`.trim();
     pushSec('Заголовок и время', `[ПАМЯТЬ МИРА — состояние на ${humanDate(st.time)}, ${clock(st.time)} (День ${dayNo(st.time)})]`);
     for (const e of full) {
-        const blk = entBlock(e, false, st, eco || compactLevel >= 1, cardQuery, compactLevel);
+        const blk = entBlock(e, false, st, eco || compactLevel >= 1, cardQuery, compactLevel,null,null,complete);
         pushSec(`Карточка: ${e.n} [${GROUP_TITLES[e.g] || e.g}]`, blk);
     }
     if (mentionedBrief.length) {
@@ -12087,8 +11946,9 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     if (distantBrief.length && compactLevel < 3) {
         const distItems = distantBrief.map(e => {
             if (!e.p && ['Characters', 'Спутники и творения'].includes(e.g) && e.a) {
-                const descBit = String(e.a['Описание и возраст'] || e.a['Описание и роль'] || e.a['Описание и прошлое'] || e.a['Внешность и параметры'] || e.a['Внешность и приметы'] || '').split(/[.;\n]/)[0].trim().slice(0, 36);
-                const locBit = String(e.a['Состояние и место'] || '').split('|')[0].trim().slice(0, 34);
+                const visible=modelFields(e);
+                const descBit=identityBrief(visible,54);
+                const locBit=String(visible.find(x=>x.name==='Состояние и место')?.value??'').split('|')[0].trim().slice(0,34);
                 const hint = [descBit, locBit].filter(Boolean).join(', ');
                 if (hint) return `${e.n} (${hint})`;
             }
@@ -12119,9 +11979,9 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
         if(r.t&&st.time&&computeHoursBetween(r.t,st.time,parseT)>48)return false;
         return true;
     }).map(r=>{
-        const e=correctionReaders.get(r.name),a=e&&metaFor(e).find(d=>d.name===r.key);
-        if(!e||!a||a.hidden||e.m?.[r.key]?.hidden||typeof e.a?.[r.key]!=='string')return '';
-        const curVal=String(currentFormat?Format.current(e.a[r.key]):e.a[r.key]).trim();
+        const e=correctionReaders.get(r.name);
+        if(!e||!cardReader(e)(r.key))return '';
+        const curVal=String(Format.current(e.a?.[r.key])??'').trim();
         return curVal?e.n+' · '+r.key+': '+curVal.slice(0,260):'';
     }).filter(Boolean).slice(-[6,4,3,2][compactLevel]);
     if(relevantCorrections.length)pushSec('Ручные исправления', '[При расхождении старых реплик и карточек с ручным исправлением действует этот факт:]\n'+relevantCorrections.join('\n'));
@@ -12191,6 +12051,10 @@ function narratorText(st, list, compactLevel = 0, breakdownOut = null, view=stor
     const safeCap = effectiveHwStateTokenCap();
     const curEst = estimateTokens(finalOut);
 
+    if(complete&&(curEst>safeCap||Guard.cost(finalOut)>fitCap)){
+        if(Array.isArray(breakdownOut))breakdownOut.length=0;
+        return narratorText(st,list,0,breakdownOut,view,extraQuery,false,fitCap);
+    }
     if (curEst > safeCap && compactLevel < 3) {
         if (Array.isArray(breakdownOut)) breakdownOut.length = 0;
         return narratorText(st, list, compactLevel + 1, breakdownOut,view,extraQuery);
@@ -12300,75 +12164,26 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
     const forced = forceFullNames instanceof Set ? forceFullNames : null;
     for (const e of st.ents) ((isImport || (forced && forced.has(e.n)) || inScene(e, text, st)) ? full : brief).push(e);
 
-    // Статичную часть (шаблоны + протокол JSON) выносим в system, чтобы техмодель (DeepSeek/Claude/OpenAI) кэшировала префикс!
-    // Включаем правила полей и диапазоны шкал ВСЕГДА (даже в ecoMode), чтобы техмодель строго соблюдала инструкции заполнения!
-    const turnTemplates=S.creation_templates.map(gameplayTemplate).filter(t=>isImport||!eco||t.title!==EP.bookTemplate.title||
-        /книг|текст|дневник|прочита|запис[кьи]|свиток|страниц|документ|грамот|письм|спис[ко]/i.test(text));
-    const tpl = turnTemplates.map(t => {
-        const fieldsSpec = (t.attributes || []).map(a => {
-            const parts = [];
-            if (a.type === 'number' && a.max != null) parts.push(`шкала ${a.min ?? 0}..${a.max}`);
-            if (a.rule) parts.push(String(a.rule).replace(/\s+/g, ' ').trim());
-            return parts.length ? `${a.name} (${parts.join('; ')})` : a.name;
-        }).join('; ');
-        return `• «${t.title}» → группа «${t.target_group}»${t.name_source ? ` (имя: ${t.name_source})` : ''}\n`
-            + `  Создавать: ${t.trigger || 'при появлении новой сущности этого типа'}\n`
-            + (t.delete_trigger ? `  Удалять: ${t.delete_trigger}\n` : '')
-            + `  Поля: ${fieldsSpec}`;
-    }).join('\n');
-
-    const staticProtocol = `\n\n=== ШАБЛОНЫ НОВЫХ СУЩНОСТЕЙ И ПРАВИЛА ПОЛЕЙ ===\n${tpl}`
-        + `\n\n=== ПРОТОКОЛ JSON-ОТВЕТА (СТРОГО) ===`
-        + `\nКлючи: {"time":"ГГГГ-ММ-ДД ЧЧ:ММ", "loc":"...", "mood":"calm|tense|action|sad|mystery|romantic|joyful|horror", "present":["Имя1"], "rename":{"Старое имя карточки":"Новое настоящее имя"}, "set":{"Карточка":{"Поле":"значение"}}, "create":[{"name":"...","template":"...","group":"...","attributes":{}}], "delete":[], "timers":{"set":[{"name":"...","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"..."}],"remove":[]}, "fx":[], "cells":{}, "map":{}, "grimoire_add":[], "npc_knows":[{"who":"Имя NPC","fact":"что узнал/принял"}], "log":"1–2 предл. итога", "log_who":[], "log_imp":2, "log_tags":["тег1","тег2","тег3"]}. log_imp от 1 до 5. Пустые блоки пропускай.`
-        + (clockBootstrapCtx !== null ? `\n1) ВРЕМЯ ("time"): на ЭТОМ ходе часы калибруются под сеттинг и текущую сцену — определи реальный год, дату и время суток из карточки/лорбука (допускается смена года и перевод времени в любую сторону).` : `\n1) ВРЕМЯ ("time"): учти длительность сцены. Если минута не сменилась, оставь то же время. Часы назад не переводи.`)
-        + `\n2) ПРИСУТСТВУЮЩИЕ ("present"): ТОЛЬКО NPC, физически находящиеся в одной комнате/сцене с {{user}} (один = []).`
-        + `\n3) ТАЙМЕРЫ ("timers"): ставь в "set" для [ВРЕМЕННО]/[ЭФФЕКТ], договорённостей, встреч и возвращений (утро=08:00, день=13:00, вечер=19:00, ночь=23:00). НЕ дублируй этапы из "fx". На КАЖДОМ ходе проверяй АКТИВНЫЕ ТАЙМЕРЫ: если событие уже произошло раньше срока, отменено или перенесено — ОБЯЗАТЕЛЬНО убери старый таймер через "timers":{"remove":["Название"]}.`
-        + `\n4) ГРУППЫ И УДАЛЕНИЕ: «Предметы» — ТОЛЬКО неодушевлённые вещи, артефакты, книги, записки, списки и памятные предметы; для надетых/носимых передавай "holder":"Имя носителя" и "locKey":"", а "locKey":"Дом / 2-й этаж" ТОЛЬКО если вещь лежит отдельно. ЛЮБОЙ голем, гуманоид, конструкт, фамильяр, прислужник или существо, созданное способностью/магией персонажа — это НЕ предмет: создавай его в «Characters» (если гуманоид/персонаж) или «Спутники и творения», НИКОГДА не в «Предметы»! Объект {"append":"...","remove":"..."} используй ТОЛЬКО для накопительных списков («Установки и эффекты», «Установки и внушения», «Навыки и способности», «Информированность», «Сознание и планы»). «Локации» — разделы через « / ». В «Механики» карточки не создавай. В "delete" передавай карточку ТОЛЬКО если в ЭТОМ ХОДЕ предмет/персонаж был прямо уничтожен, выброшен или навсегда потерян — НИКОГДА не удаляй записки, списки, книги и предметы только потому, что о них не упоминали в последнем сообщении!`
-        + `\nМагические эффекты, руны и установки — grimoire_add, носителю только действующие метки. Предметом бывает физический носитель.`
-        + `\n5) ЯРЛЫКИ И АВТОКЛАССИФИКАЦИЯ СПОСОБНОСТЕЙ (КРИТИЧНО):`
-        + `\n   • ВСЕ вложенные способности, умения, функции, усиления, влияния, руны, чары и свойства в персонажах, големах, существах, предметах и локациях оформляй СТРОГО полным ярлыком [ТИП: Название — краткая суть || Подробности].`
-        + `\n   • Даже если игрок НЕ назвал Аспект и категорию (просто написал «вложить способность ... в голема» / «наделить ...» / «вшить функцию ...») — ТЫ ОБЯЗАН САМ выбрать наиболее подходящий Аспект, подвкладку и [ТИП] из таблицы ниже, записать способность ярлыком в поле «Установки и внушения» (для персонажей/големов, через {"append":"..."}) или «Описание и свойства» (для предметов) — НИКОГДА не оставляй вложенную способность обычным текстом без ярлыка в «Описании и возрасте»! Если такого эффекта ещё нет в Гримуаре — обязательно добавь его в "grimoire_add".`
-        + `\n   СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n${grimoireClassificationGuide()}`
-        + `\n6) ПОСТОЯННОЕ vs ВРЕМЕННОЕ: постоянные свойства/установки — только при прямом указании игрока; ограниченные по сроку — [ВРЕМЕННО: ...] + таймер.`
-        + (s.modSim !== false ? `\n7) СИМУЛЯЦИЯ (только при изменениях): "weather", "eco", "factions", "rumors", "quests":[{"name":"точное имя задания","status":"active|done|failed","addStep":"новый шаг","doneStep":"точный текст сделанного шага","due":"ГГГГ-ММ-ДД ЧЧ:ММ"}]. Не заполняй неизменённые ключи. Не открывай завершённое задание повторно без явного повода.` : '')
-        + `\n8) ПАМЯТЬ, АРХИВ v3 И ЗНАНИЯ NPC (КРИТИЧНО): к "log" добавляй "log_who" (только имена NPC, которые лично видели или слышали событие. Если свидетелей нет, укажи []. Простое упоминание не даёт знания), "log_imp" (1=быт, 2=обычно, 3=значимо/важный разговор, 4=важно, 5=перелом/клятва)${s.embAiTags !== false ? ' и "log_tags" (3–6 смысловых тегов/синонимов в начальной форме для Архива v3 — ТОЛЬКО темы, предметы, силы, тайны и действия, например ["кинжал","клятва","подвал","сделка"]; СТРОГО БЕЗ имён персонажей и {{user}}, они уже в log_who!)' : ''}. Если NPC в ходе СКАЗАЛИ, УТОЧНИЛИ или ПОПРАВИЛИ важный факт (например, кто знает о способностях {{user}}, общие планы, договоры, секреты) — ОБЯЗАТЕЛЬНО запиши его в "npc_knows":[{"who":"Имя NPC","fact":"короткий факт, который он теперь знает и принял"}] (и при необходимости обнови поле «Информированность»/«Сознание и планы»), чтобы персонаж не забывал это на следующих ходах!`
-        + (s.modLore !== false ? ` Новые факты мироустройства записывай в "lore_add":[{"title":"...","text":"...","keys":[...]}].` : '')
-        + `\n9) ТОЧНОСТЬ ПОЛЕЙ, ШАБЛОНОВ И ДИНАМИКИ ШКАЛ (ОБЯЗАТЕЛЬНО): меняй и заполняй ТОЛЬКО точные названия полей из карточки/шаблона, строго соблюдая инструкцию в скобках каждого поля (формат, стиль, шкалы [min..max]). НЕ ДУБЛИРУЙ одни и те же предметы между полями («Экипировка» = только одежда, обувь, броня/разгрузка и рюкзак; «Оружие и боеприпасы» = только оружие, обвес и счётчик патронов/магазинов; «Инвентарь и припасы» = только приборы/рация/ПНВ/батареи, медицина, еда/вода, карты и расходники). Временные шкалы состояний (Возбуждение, Страх, Стыд, Гнев, Стресс, Паника, Боль, Опьянение) ОБЯЗАТЕЛЬНО СНИЖАЙ обратно к 0, когда сцена успокаивается, раздражитель исчезает или проходит время — не оставляй их зависшими на пике! При появлении или упоминании супругов, детей, родителей или близких спутников NPC ОБЯЗАТЕЛЬНО записывай их имена и статус (жив/рядом/где находится) прямо в карточку этого NPC (в «Описание и возраст» / «Описание и семья» / «Отношения»), чтобы рассказчик не забывал родственные связи! Для полей текущего состояния («Экипировка», «Оружие и боеприпасы», «Инвентарь и припасы», «Снаряжение и припасы», «Состояние и место», «Здоровье и раны», «Усталость и потребности», «Описание и возраст», «Внешность и параметры», «Отношение к герою») ВСЕГДА передавай ОДНУ актуальную итоговую строку целиком (пересчитывая числа на месте, напр. «209 патр.» вместо «210») — НИКОГДА не используй {"append":"..."} и НИКОГДА не пиши «см. прежнюю запись» или «минус 1 патрон»! В накопительных полях («Установки и внушения», «Установки и эффекты», «Навыки и способности», «Информированность», «Сознание и планы») добавляй новое через {"append":"..."} — НЕ перезаписывай и НЕ стирай старые записи!`
-        + `\n10) АВТОСОЗДАНИЕ ПО ШАБЛОНАМ ("create"), ПЕРЕИМЕНОВАНИЕ ("rename"), ПРОЗВИЩА В «...» И ЗАПРЕТ ДУБЛЕЙ: если появился действительно НОВЫЙ персонаж, локация или значимый предмет, которого ещё нет в «ТЕКУЩИХ КАРТОЧКАХ», создай его в "create". ЕСЛИ У УЖЕ СУЩЕСТВУЮЩЕЙ КАРТОЧКИ С ВРЕМЕННЫМ/РОЛЕВЫМ ИМЕНЕМ ИЛИ ПРОЗВИЩЕМ (например, «Девочка Хэррисон», «Плащ», «Мужик у пикапа», «Старшая дочь», «Беременная жена Тайлера», «Незнакомец с ружьём») ВЫЯСНИЛОСЬ НАСТОЯЩЕЕ ИМЯ, ФАМИЛИЯ ИЛИ ПОЛНАЯ ФОРМА — ОБЯЗАТЕЛЬНО И СРАЗУ переименуй старую карточку через "rename":{"Старое имя":"Новое имя"}, а её обновлённые поля передай в "set":{"Новое имя":{...}} (прошлые характеристики, портрет и свидетели в архиве обновятся автоматически). КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО оставлять временное имя или создавать вторую карточку в "create"! ПРОЗВИЩА И ПОЗЫВНЫЕ: если у персонажа есть устойчивое прозвище, кличка или позывной (напр. Плащ, Шрам, Док, Нейт, Джейк), ОБЯЗАТЕЛЬНО включай его в имя карточки в кавычках-ёлочках «...»: «Имя «Прозвище»» или «Имя «Прозвище» Фамилия» (напр. "rename":{"Плащ":"Маркус «Плащ»"} или "rename":{"Нейтан Сильвер":"Нейтан «Нейт» Сильвер"}). Если у уже именованного персонажа закрепилось прозвище — тоже обнови его имя через "rename". Если рассказчик назвал знакомого персонажа по эпитету («старик», «женщина», «фермер», «незнакомец») — СНАЧАЛА проверь «ТЕКУЩИЕ КАРТОЧКИ» и «ВНЕ СЦЕНЫ» и обнови существующую карточку в "set"!`
-        + `\n11) КОНКРЕТИКА РЕСУРСОВ И ПАРАМЕТРОВ ТЕЛА (ОБЯЗАТЕЛЬНО): (а) В полях инвентаря, припасов, снаряжения, запасов и топлива (у персонажей, транспорта, баз и локаций) ВСЕГДА указывай точное количество И оценку автономности в скобках для КАЖДОГО расходника — на сколько дней/часов/км хватит (напр. «6 пайков MRE (~2 дн. на троих); вода 4 л (~1.5 дн.); 5 батарей к рации (~40 ч); 5 батарей к ПНВ (~25 ч); бензин 12 л (~90 км / ~1.5 ч); аптечка IFAK (3 дозы)»). КАТЕГОРИЧЕСКИ ЗАПРЕЩЕНО стирать уже записанные числа и оценки автономности при последующих ходах: нетронутые пункты переписывай с их числами и скобками, потраченные — пересчитывай. (б) В полях «Интимная физиология» / «Интимная физиология и опыт» СТРОГО ЗАПРЕЩЕНО писать пол, возраст (они уже в «Описании и возрасте») и заглушки («здоров», «анатомически нормальный», «обычный», «не раскрыто»). Заполняй конкретными реалистичными параметрами сразу при создании карточки и ПЕРЕПИСЫВАЙ любые найденные заглушки даже если персонаж одет: для мужчин — член (длина×диаметр см, обхват см, форма), растительность в паху, особенности; для женщин — грудь (размер, форма, упругость, ареолы и соски), влагалище/анал и чувствительность, растительность в паху, день цикла (X/28), беременность/лактация (если есть).`;
-
-    const customWorldRules = String(s.customRules || '').trim();
-    const customRulesBlock = customWorldRules ? `\n\n=== ПОСТОЯННЫЕ ЗАКОНЫ МИРА И ПРАВИЛА ИГРОКА (УЧИТЫВАЙ ПРИ ОБНОВЛЕНИИ КАРТОЧЕК И МЕХАНИК) ===\n${customWorldRules}` : '';
+    const turnTemplates=S.creation_templates.map(gameplayTemplate);
+    const prefs=playOpts(),lean=eco&&prefs.leanContext!==false,smart=lean&&prefs.smartBudget!==false;
     const activeFx=(st.fx||[]).filter(f=>f&&f.active!==false);
-    const smart=eco&&playOpts().smartBudget!==false&&playOpts().leanContext!==false&&S.id==='pravo-vladyki';
-    const passive=smart&&activeFx.length&&activeFx.every(f=>!f.inPhase0&&isAmbrosia(f,findGrimForFx(f)))&&
-        !/амброз|глот|выпи|выпь|принял|доз[ауые]|стадии|триггер|сработ|фаз[ауые]|отмен/i.test(userText+' '+narr);
-    const routine=eco && playOpts().leanTracker!==false && S.id==='pravo-vladyki'&&!prevPend.length&&
-        (!activeFx.length||passive)&&!st.tac?.active&&
-        !hasPowerTrigger(userText)&&!hasPowerTrigger(narr)&&
-        !/магич|маги[яию]|заклин|аспект|владык|сверхсил|реликви|накладыва|внуш|влияни|ментал|сверхъест|эффект|эфир|плот[иь]|ошейник|подвал|камер[аеуы]|[кk][1-6]|голем|гримуар|творени|трансформ|способност|печать|зачаров|чары|проклят|ритуал|артефакт|руна|телепат|[[][^[]+:/i.test([userText,narr,st.loc].join(' '));
-    const notes=(S.tracker_notes||[]).filter(n=>!routine||!/^(?:Аспект Сознания|Аспект Жизни и Плоти|Знания, Материя, Эфир, Тень|Реликвия ошейников)/i.test(n));
-    const minimal=[
-        'Повседневный ход. Береги накопленные факты и ярлыки с ||. Без новых сил. Уход не удаляет карточку.',
-        '{"time":"ГГГГ-ММ-ДД ЧЧ:ММ","loc":"место героя","present":["только NPC в сцене"],"mood":"calm|tense|action|sad|mystery|romantic|joyful|horror","rename":{"Старое временное имя":"Новое настоящее имя (прозвище в «...»)"},"set":{"точное имя карточки":{"точное поле":"новое полное значение"}},"create":[{"name":"имя","template":"шаблон","group":"группа","attributes":{}}],"timers":{"set":[{"name":"срок","until":"ГГГГ-ММ-ДД ЧЧ:ММ","note":"описание"}],"remove":[]},"log":"итог 1–2 предложения","log_who":[],"log_imp":2,"log_tags":[],"npc_knows":[{"who":"NPC","fact":"узнанный факт"}]}',
-        'Учитывай длительность действия. Если минута та же, оставь время. Не переводи часы назад. Обнови сроки, убери исполненные. log_who очевидцы или []. npc_knows важные исправления, соглашения и открытия. log_imp 1–5, log_tags 3–6 тем без имён.',
-        'Вещи — «Предметы». Установки, руны и печати — эффекты Гримуара. Не дублируй карточки. Создай новых названных NPC, локации, спутников, важные вещи и документы. Предмету holder = носитель или locKey = локация||здание / комната. Не дополняй неизвестные данные. Шаблоны и поля',
-        ...turnTemplates.map(t=>t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')),
-        s.modSim!==false?'По факту изменений weather, eco, factions, rumors, quests:[{name,status:"active|done|failed",addStep,doneStep,due}].':'',
-        s.modLore!==false?'Новый лор lore_add:[{title,text,keys}].':''
-    ].join('\n');
-    const prefs=playOpts(), lean=eco && prefs.leanContext!==false && S.id==='pravo-vladyki';
-    const rawTrackerSys = clockBootstrapCtx !== null ? String(S.tracker_system || '').replace(/Время никогда не идёт назад\.?/gi, 'На этом ходе часы калибруются под сеттинг и сцену (допускается смена года и времени суток).') : S.tracker_system;
-    const prefix=lean?trackerHeader(S,notes,routine,text+" "+(st.fx||[]).filter(f=>f.active!==false).map(f=>f.name).join(" "),currentFormat):rawTrackerSys + '\n\nДОПОЛНИТЕЛЬНЫЕ ПРАВИЛА УЧЁТА:\n' + notes.map(n=> '— '+n).join('\n');
-    // Compare the unfiltered defaults only to choose the compact protocol. The prompt still uses turnTemplates.
-    const defaults=lean&&removedDefs.length?Retired.globalScenario({templates:S.creation_templates},removedDefs).templates:S.creation_templates;
-    const stockTpl=lean&&hashArchiveText(JSON.stringify(defaults.filter(t=>JSON.stringify(t)!==JSON.stringify(EP.bookTemplate))))==='1368cdx_1jwi2x9';
-    const shortTpl=stockTpl?turnTemplates.map(t=>'• '+t.title+' → '+t.target_group+' · '+t.attributes.map(a=>a.name+(a.max!=null?' '+(a.min??0)+'..'+a.max:'')).join(', ')).join('\n')+
-        '\nКарточки именных значимых NPC, уникальных вещей, важных мест, питомцев и творений. Игнорируй массовку и расходники. Без явного необратимого события ничего не удаляй.':null;
-    const migratedGuide=currentFormat?' '+Format.guide:retiredSchema.length?' При создании и изменениях по фактам используй Связи с другими, Мысли и мотивы, Самочувствие и лечение. Силы через ledger.':'';
-    const fullGuide=(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))&&(lifeTopic.test(text)||/новый персонаж|новая знакомая|незнаком[еак]/i.test(text))?' '+lifeGuide:'';
-    const protocol=routine?'\n'+minimal:stockTpl?staticProtocol.replace(tpl,()=>shortTpl):staticProtocol;
-    const system = (currentFormat?Format.instructions(prefix):prefix) + customRulesBlock + (S.id==='pravo-vladyki'?'\n'+guideForScene(text)+EP.extraGuide(userText+' '+narr)+migratedGuide+fullGuide:'') + (currentFormat?Format.instructions(protocol):protocol);
+    const skillEvent=hasPowerTrigger(userText)||shouldPromptGrimoireAdd(userText,narr)||
+        /(?:изучил|получил|освоил|утратил)[аи]?\s+(?:нов\p{L}*\s+)?(?:навык|перк|умение|заклинание|имплант)/iu.test(userText+' '+narr);
+    const routine=eco&&prefs.leanTracker!==false&&!skillEvent&&!prevPend.length&&!activeFx.length;
+    const catalog=templateProtocol(turnTemplates,BASE.creation_templates||[],tight||routine);
+    const clock=clockBootstrapCtx!==null;
+    const stockSource=hashArchiveText(S.tracker_system||'')==='1htijq4_12qsmf3';
+    const rawTrackerSys=stockSource?BASE.tracker_system:String(S.tracker_system||'');
+    const notes=(S.tracker_notes||[]).filter(n=>!['m4qkvw_66laej','ip6i70_1hlml4r'].includes(hashArchiveText(String(n))));
+    const customWorldRules=promptBlocks(String(s.customRules||'').trim());
+    const prefix=promptBlocks(clock?rawTrackerSys.replace(/Время никогда не идёт назад\.?/gi,''):rawTrackerSys,notes);
+    const expanded=extendedCards();
+    const skillGuide=!isImport&&!skillEvent?'':'Навыки и эффекты · сохраняй только подтверждённые свойства. Ярлык [ТИП: Название — действие || условия и ограничения]. Временные эффекты свяжи со сроком.';
+    const protocol=turnProtocol({s,templates:catalog.text,clock,chronicle:chronicleGuide(s),skills:skillGuide,
+        mechanics:expanded?promptBlocks(guideForScene(text),EP.extraGuide(userText+' '+narr),currentFormat?Format.guide:'',
+            currentFormat&&lifeTopic.test(text)?lifeGuide:''):'',
+        extra:isImport?'':prefs.auto?trackerGuide:''});
+    const system=promptBlocks(currentFormat?Format.instructions(prefix):prefix,customWorldRules,accountingConsistency,currentFormat?Format.instructions(protocol):protocol);
     const plan=(lean||tight)?cardPlan(prefs.trackerBudget,tight,text,smart):null;
     const excluded=[];
     if(plan&&!isImport&&full.length>(tight?10:28)){
@@ -12386,7 +12201,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         brief.unshift(...excluded);
         for(const e of excluded)plan.partial.set(e,new Set(['*']));
     }
-    const blocks=full.map(e=>entBlock(e,!tight,st,eco,text,tight?2:0,plan));
+    const blocks=full.map(e=>entBlock(e,!tight,st,eco,text,tight?2:0,plan,catalog.rules));
     const cards=plan?plan.render(blocks,lines):blocks.join('\n\n');
     const TEMP_NPC_NAME_RE = /(?:^(?:мужик|мужчина|женщина|девушка|девочка|мальчик|парень|старик|старуха|бабка|дед|незнакомец|незнакомка|старш(?:ий|ая)|младш(?:ий|ая)|средн(?:ий|яя)|дочь|сын|жена|муж|охранник|водитель|боец|стрелок|снайпер|фермер|хозяин|хозяйка|доктор|врач|медик|священник|солдат|бандит|марод[её]р|рейдер|выживш(?:ий|ая)|плащ|бородач|лысый|рыж(?:ий|ая)|блондин|брюнет|толстяк|худой|шрам|хромой|высокий|низкий|человек)\b|\b(?:у\s+пикапа|у\s+машины|у\s+ворот|у\s+двери|в\s+плаще|в\s+куртке|в\s+кепке|в\s+шляпе|в\s+очках|с\s+ружь[её]м|с\s+винтовкой|с\s+пистолетом|с\s+ножом|на\s+кухне|на\s+крыльце|без\s+имени)\b)/i;
     const tempCardsInScene = full
@@ -12396,14 +12211,18 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         ? `\n\n[ВНИМАНИЕ — КАРТОЧКИ С ВРЕМЕННЫМИ ИМЕНАМИ/ЭПИТЕТАМИ: ${tempCardsInScene.map(n => `«${n}»`).join(', ')}. Если в этом ходе прозвучало настоящее имя, фамилия или прозвище любого из них — ОБЯЗАТЕЛЬНО переименуй через ${lines ? 'RENAME|Старое имя|Новое имя' : '"rename":{"Старое имя":"Новое имя"}'} (прозвище в «...», напр. «Маркус «Плащ»»), не оставляй старое прозвище без имени и не создавай дубль!]`
         : '';
     let user = '=== 1. ТЕКУЩИЕ КАРТОЧКИ ===\n'+cards + tempRenameHint;
+    const manual=(Array.isArray(st.hwCorrections)?st.hwCorrections:[]).filter(r=>r&&full.some(e=>e.n===r.name&&cardReader(e)(r.key)&&Object.hasOwn(e.a,r.key))&&
+        (!r.t||!st.time||computeHoursBetween(r.t,st.time,parseT)<=48));
+    if(manual.length)user+='\nРучные правки имеют приоритет над пересказами и догадками · '+manual.map(r=>r.name+' / '+r.key).join(', ');
     if(brief.length){
         const cap=tight?520:1600,shown=[];
         let size=0;
         for(const e of brief){
             let label = e.n;
             if (!e.p && ['Characters', 'Спутники и творения'].includes(e.g) && e.a) {
-                const descBit = String(e.a['Описание и возраст'] || e.a['Внешность и параметры'] || '').split(/[.;\n]/)[0].trim().slice(0, 42);
-                const locBit = String(e.a['Состояние и место'] || '').split('|')[0].trim().slice(0, 36);
+                const visible=modelFields(e);
+                const descBit=identityBrief(visible,54);
+                const locBit=String(visible.find(x=>x.name==='Состояние и место')?.value??'').split('|')[0].trim().slice(0,34);
                 const hint = [descBit, locBit].filter(Boolean).join(', ');
                 if (hint) label = `${e.n} (${hint})`;
             }
@@ -12414,9 +12233,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
             (shown.length<brief.length?' · ещё '+(brief.length-shown.length)+' без подробностей':'');
     }
 
-    const locFormatRule = S.id === 'pravo-vladyki'
-        ? 'При смене места NPC пиши «Состояние и место» в формате «Локация · здание · этаж · комната | состояние». Только известные части. У флигеля свои этажи. Заточение только в К1–К6 подвала усадьбы.'
-        : 'При смене места NPC пиши «Состояние и место» в формате «Локация · место | состояние». Только известные части.';
+    const locFormatRule='Если NPC переместился, укажи только известные части адреса в поле места его карточки (локация · здание · этаж · помещение | состояние).';
     const timeLine = clockBootstrapCtx !== null
         ? `ТЕКУЩЕЕ ВРЕМЯ: НЕ ОТКАЛИБРОВАНО (заглушка ${st.time}) — ОБЯЗАТЕЛЬНО задай реальную дату и время сцены из контекста мира и лорбука ниже!`
         : `ТЕКУЩЕЕ ВРЕМЯ: ${st.time} (День ${dayNo(st.time)} с ${chatStartTime().slice(0, 10)}, сквозной для всех томов)`;
@@ -12428,55 +12245,26 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         + `\nАКТИВНЫЕ ТАЙМЕРЫ (timers):\n${timersText(st) || 'нет'}`
         + (clockBootstrapCtx !== null ? buildBootstrapClockHint(clockBootstrapCtx) : '');
 
-    if (!isImport && S.id !== 'pravo-vladyki') {
-        const fixHints = [];
-        const CONSUMABLE_GROUPS = [
-            /(?:пайк|mre|еда|еды|провиз|консерв|сухпа)/i,
-            /(?:^|[^а-яё])вод[аыу](?![а-яё])/i,
-            /(?:батар|аккум)/i,
-            /(?:бензин|топлив|дизел|соляр|канистр|бак(?:а|е)?)/i,
-            /(?:аптеч|ifak|медикамент|бинт|антибиотик|обезбол)/i,
-        ];
-        const AUTONOMY_RE = /(?:~\s*\d|хватит\s+на|\d+\s*(?:дн\.|дней|дня|сут(?:\.|ок|ки)?|час(?:а|ов)?|ч\.?(?![а-яё])|км(?![а-яё])|миль|доз[аы]?))/gi;
-        for (const e of full) {
-            if (!e?.a) continue;
-            for (const [k, rawV] of Object.entries(e.a)) {
-                const v = String(rawV ?? '').trim();
-                const kTrim = k.trim();
-                if (isPerson(e) && /^(?:интимная физиология(?:\s+и\s+опыт)?|особенности физиологии)$/i.test(kTrim)) {
-                    const badPlaceholder = !v
-                        || /(?:анатомически\s+нормальн|нормальн(?:ый|ая)|здоров[а]?|обычн(?:ый|ая)|стандартн|не\s+раскрыт|мужчина[,\s]+\d|женщина[,\s]+\d|(?:^|[^а-яё0-9])\d{1,2}\s*(?:год[а]?|лет)(?![а-яё]))/i.test(v)
-                        || !/(?:см|груд|ареол|соск|член|влагалищ|цикл|обхват)/i.test(v);
-                    if (badPlaceholder) {
-                        fixHints.push(`• ${e.n} → «${k}»: ПЕРЕПИШИ (убери пол, возраст и заглушку «нормальный/здоров») — укажи конкретные параметры по полу (М: член Д×Т см, обхват см, форма, растительность в паху; Ж: грудь размер/форма/упругость/ареолы/соски, влагалище/анал, растительность, цикл X/28)`);
-                    }
-                }
-                const isResField = /(?:инвентар|снаряжен|припас|топлив|запас|ресурс|груз|состояние и заряд)/i.test(kTrim);
-                if (isResField && v) {
-                    const cCount = CONSUMABLE_GROUPS.reduce((acc, re) => acc + (re.test(v) ? 1 : 0), 0);
-                    const aMatches = v.match(AUTONOMY_RE) || [];
-                    const hasUnnumberedConsumable = /(?:^|[,;\n]\s*)(?:пайки|mre|вода|еда|консервы|батареи|бензин|топливо|аптечка|медикаменты)\b/i.test(v.replace(/\d+/g, '9')) && !/\d+\s*(?:пайк|mre|л(?![а-яё])|бутыл|фляг|батар|шт|банк|доз)/i.test(v);
-                    if (cCount > 0 && (aMatches.length < cCount || hasUnnumberedConsumable)) {
-                        fixHints.push(`• ${e.n} → «${k}»: ОБЯЗАТЕЛЬНО укажи точное количество (шт./л/дозы) И запас автономности в скобках для КАЖДОГО расходника (пайки: X шт. (~Y дн.), вода: X л (~Y дн.), батареи: X шт. (~Y ч работы), топливо: X л (~Y км / ~Z ч), аптечка: состав и дозы)`);
-                    }
-                }
-            }
-        }
-        if (fixHints.length) {
-            user += `\n\n=== ОБЯЗАТЕЛЬНАЯ ДОЗАПОЛНЕННОСТЬ КАРТОЧЕК (ОБЯЗАТЕЛЬНО ОБНОВИ В "set" / "SET" НА ЭТОМ ХОДЕ, ДАЖЕ ЕСЛИ В СЦЕНЕ ЭТО НЕ ОБСУЖДАЛОСЬ) ===\n` + fixHints.slice(0, 12).join('\n');
-        }
-    }
 
     if (Array.isArray(prevPend) && prevPend.length) {
         user += `\n\nСРАБОТАВШИЕ СРОКИ К ЭТОМУ ХОДУ (обнови карточки, убери истёкшие [ВРЕМЕННО]/[ЭФФЕКТ]):\n`
             + prevPend.map(p => `• ${p.t}: ${p.d}`).join('\n');
     }
-    if((!lines||currentFormat)&&!isImport&&S.id==='pravo-vladyki'){
+    if((!lines||currentFormat)&&!isImport&&extendedCards()){
         const hints=trackerLedger(st,full,userText+'\n'+narr,cardReader);
         user+=lines?hints.replace('в массиве ledger','в строках LEDGER'):hints;
     }
+    if(!isImport)user+=chronicleHints(st,s,userText+' '+narr);
+    if(!lines&&s.modSim!==false){
+        if(st.eco?.unit)user+='\nБаланс героя · '+(Number(st.eco.balance)||0)+' '+st.eco.unit+'. Если сумма определена и изменилась, верни "eco":{"balance":число} как новый остаток.';
+        else if(st.eco?.gold||st.eco?.silver||st.eco?.copper)user+='\nМонеты · '+economySummaryLine(st)+'. При изменениях укажи остатки в eco по полям gold, silver, copper.';
+    }
     if(lines){
-        const prompt=retryPrompt({cards:user,templates:turnTemplates,rules:customWorldRules+(currentFormat?"\n"+Format.guide:""),ledger:currentFormat,
+        if(activeFx.length)user+='\nДействующие эффекты. Сохрани их условия и длительность.\n'+activeFx.map(f=>{
+            const details=fxCurrentSummary(st,f);
+            return [f.name,f.target,details.phaseStr,details.mc?.trigger,details.mc?.rules].filter(Boolean).join(' · ');
+        }).join('\n');
+        const prompt=retryPrompt({cards:user,canon:!!s.canonGuard,chronicle:chronicleGuide(s,true),templates:turnTemplates,catalog:currentFormat?Format.instructions(catalog.text):catalog.text,rules:promptBlocks(stockSource||rawTrackerSys===BASE.tracker_system?'':rawTrackerSys,notes,customWorldRules,accountingConsistency)+(currentFormat?"\n"+Format.guide:""),ledger:currentFormat,
             allowPowers:!s.strictPowers||hasPowerTrigger(userText),action:userText,narrative:narr,allowBack:clockBootstrapCtx!==null});
         return {system:sub(prompt.system),user:sub(prompt.user),partial:plan?.partial};
     }
@@ -12499,7 +12287,7 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
             if(threads)trackerMemLines.push(threads);
         }
         if (trackerMemLines.length) {
-            user += `\n\n=== КОНТЕКСТ НЕДАВНИХ ХОДОВ И ПАМЯТИ (для сверки знаний и планов) ===\n` + trackerMemLines.join('\n');
+            user += `\n\n=== КОНТЕКСТ НЕДАВНИХ ХОДОВ И ПАМЯТИ (для сверки знаний и планов) ===\n` + Array.from(new Set(trackerMemLines)).join('\n');
         }
     }
     // В экономном режиме не дублируем buildSyncLedger (все карточки в сцене и их ярлыки уже переданы выше!)
@@ -12508,41 +12296,30 @@ function buildUpdatePrompt(st, userText, narr, isImport, prevPend = [], forceFul
         if (ledger) user += `\n\nАКТИВНЫЕ ЯРЛЫКИ (для сверки):\n${ledger}`;
     }
     const powerAllowedPre = isImport || !s.strictPowers || hasPowerTrigger(userText);
-    if(routine&&passive){
-        user+=activeFxPromptForTracker(st,false).split('Команды в поле "fx"')[0];
-    }else if (!routine && (powerAllowedPre || activeFx.length)) {
+    if (activeFx.length||isImport||powerAllowedPre&&skillEvent) {
         user += activeFxPromptForTracker(st, powerAllowedPre);
     }
     if(s.modCells!==false&&(/подвал|камер[ауе]|плен|заточ|освобо|узни|под страж|[кk][1-6]/i.test([userText,narr,st.loc].join(' '))||st.hwCustody?.active?.some(x=>hasName(narr,x.name))))user+=cellsPromptForTracker(st);
     if (!tight && s.modMap !== false) user += mapPromptForTracker(st, isImport ? '' : `${userText}\n${narr}`);
 
     const powerAllowed = isImport || !cfg().strictPowers || hasPowerTrigger(userText);
-    if(!routine && !powerAllowed) {
+    if((skillEvent||activeFx.length)&&!powerAllowed) {
         user += `\n\n[БЛОКИРОВКА НОВЫХ СИЛ НА ЭТОТ ХОД: запрещено накладывать НОВЫЕ способности/ярлыки {{user}} ("action":"apply" на новый эффект) и возвращать "grimoire_add". `
             + `ОБЯЗАТЕЛЬНОЕ ИСКЛЮЧЕНИЕ — УЖЕ АКТИВНЫЕ ЭФФЕКТЫ ИЗ СПИСКА «Сейчас действуют» НЕ БЛОКИРУЮТСЯ: если в этом ходе сработал триггер активной закладки/зависимости (например, новая доза, глоток, разрядка, кодовое слово, контакт) — ты ОБЯЗАН передать "fx":[{"action":"trigger","effect":"Название","target":"Имя"}] для count + 1 и сброса ступени!]`;
-    } else if(!routine) {
+    } else if(skillEvent||isImport) {
         const grimRef = referencedGrimoireText(null, `${userText}\n${narr}`, st, true);
         if (grimRef) user += `\n\n${grimRef}`;
-        if (!isImport && cfg().autoGrimoire && shouldPromptGrimoireAdd(userText, narr)) {
+        if (!isImport && cfg().autoGrimoire && skillEvent) {
             const aspectIds = GRIM_SCHEMA.map(a => a.id).join('|');
-            if (isPvWorld()) {
-                user += `\nЕсли магия задана свободно и состоялась, сам назови заклинание и опиши результат. grimoire_add:[{"aspect":"ether","sub":"Чары","name":"название","short":"суть","full":"действие, условия, ограничения"}]. Для продолжающегося эффекта укажи в той же записи applied:true,target и field точно из карточки носителя, в поле [ЧАРЫ: название — суть || полное описание]. Не создавай вещь вместо заклинания.`;
-                user += `\n\nПОПОЛНЕНИЕ ГРИМУАРА ("grimoire_add"):`
-                    + `\n— Если игрок применил, вложил или вшил НОВУЮ способность/свойство/эффект без совпадения выше — САМ подбери подходящие "aspect" и "sub" из «СХЕМЫ АСПЕКТОВ» и добавь в "grimoire_add": [{"aspect":"${aspectIds}","sub":"Точная подвкладка из схемы","name":"Короткое название","short":"суть 5–12 слов","full":"чистое описание БЕЗ имён целей и одноразовых сроков"}], а в карточку цели запиши его полным ярлыком [ТИП: Название — суть || Подробности]!`
-                    + `\n— Уже в Гримуаре (не дублируй): ${grimoireCatalogNames().slice(0, 2200)}`;
-            } else {
-                user += `\n\nПОПОЛНЕНИЕ КАТАЛОГА «НАВЫКИ И ЭФФЕКТЫ» ("grimoire_add"):`
-                    + `\n— Если в этом ходе у героя или NPC раскрылись, применились или были созданы НОВЫЕ значимые навыки (стрельба, ближний бой, медицина, тактика, вождение, скрытность, крафт, взлом, убеждение и др.), суперспособности, импланты, магия или устойчивые эффекты, которых ещё нет в списке ниже — добавь их в "grimoire_add": [{"aspect":"${aspectIds}","sub":"Точная подвкладка из схемы","name":"Короткое название навыка/способности","short":"суть 5–12 слов","full":"описание применения, условий и особенностей"}].`
-                    + `\n— Уже в каталоге (не дублируй): ${grimoireCatalogNames().slice(0, 2200)}`;
-            }
+
+            user+=`\nНовый навык или эффект → "grimoire_add":[{"aspect":"один из ${aspectIds}","sub":"подтип","name":"название","short":"суть","full":"действие, условия и ограничения"}]. Без дублей.\n${grimoireClassificationGuide()}\nУже известны · ${grimoireCatalogNames().slice(0,1200)}`;
         }
     }
     if (isImport) user += `\n\n=== 5. ДАННЫЕ ПЕРЕНОСА / СВЕРКИ ===\n${narr}\n\nПриведи карточки в соответствие и верни только JSON.`;
     else user += `\n\n=== 5. ТЕКУЩИЙ ХОД ===\nХОД ИГРОКА:\n${userText || '(нет)'}\n\nОТВЕТ РАССКАЗЧИКА:\n${narr}\n\nВерни только корректный JSON.`;
     if(!isImport&&playOpts().agency!=='off')user+='\nСохрани характер. Благодарность и уступка не дают доверия. Рост bond требует цитаты рассказчика с действующим лицом и поступком.';
-    if(tight)user+='\nСокращённая сверка. Меняй только явно изменившиеся поля. Ничего не удаляй. Неизвестные данные пропускай.';
-    if(lean&&!plan?.reduced)user+='\nДополняй длинные поля в set через {"append":"новая деталь"}.';
-    return { partial:plan?.partial, system: sub(system+(!isImport && playOpts().auto?'\n'+trackerGuide:'')), user: sub(user) };
+    if(tight)user+='\nБез удаления. Пропусти неизвестное.';
+    return { partial:plan?.partial, system: sub(system), user: sub(user) };
 }
 
 // ---------- вызов технической модели ----------
@@ -12568,10 +12345,10 @@ function profileHint(){
     return 'Учёт закреплён за выбранным профилем. При сбое рассказчик не подключается.';
 }
 async function callTech(system, user, maxTokens, temperature, profileOverride = '', options={}) {
-    const c=C(), s=cfg(), token=taskAbortToken;
+    const c=C(), s=options.game || cfg(), token=taskAbortToken;
     const controller=new AbortController();
     const id=profileOverride||s.profileId||'';
-    const nr=!options.probe && isActive()?nameRules():[];
+    const nr=!options.probe && s===cfg() && isActive()?nameRules():[];
     const messages=(sys,usr)=>[{role:'system',content:rnWith(nr,sys)},{role:'user',content:rnWith(nr,usr)}];
     const valid=()=>token===taskAbortToken && sameChat(c)
         && (profileOverride || String(cfg().profileId||'')===String(id))
@@ -12590,7 +12367,7 @@ async function callTech(system, user, maxTokens, temperature, profileOverride = 
                 track:info=>{budgetTech={...info,route:(options.task||'HW')+' · '+(attempt?'повтор · ':'')+info.route};}
             }),
             measure:(input,a)=>measureTech(options.task||(options.probe?'Проверка':'Другое HW'),input,a),
-            parse:options.parse,probe:!!options.probe,
+            parse:options.parse,probe:!!options.probe||!!options.singleAttempt,timeoutMs:options.timeoutMs,
             messages:messages(system,user),limit:Math.max(1,Math.floor(Number(maxTokens||s.maxTokens)||4800)),temperature:temperature??0.2});
     } finally {options.signal?.removeEventListener('abort',abortLocal);techControllers.delete(controller);}
 }
@@ -12836,7 +12613,10 @@ function templateKind(title) {
     return normalizeGroupName(t?.target_group) || (/предмет|артефакт|инвентар/i.test(title) ? 'Предметы' : '');
 }
 function patchGroup(raw) {
-    const group=normalizeGroupName(raw.group), templateGroup=templateKind(raw.template);
+    const groups=(S?.creation_templates||[]).map(t=>t.target_group);
+    const named=groups.find(g=>sameTemplateTitle(g,raw.group));
+    const templateGroup=templateKind(raw.template);
+    const group=named||aliasGroupName(raw.group)||templateKind(raw.group)||templateGroup||normalizeGroupName(raw.group);
     const declaredCreature=templateGroup===EP.pets||!currentFormat&&Object.keys(raw.attributes||{}).some(k=>/^(?:Вид, происхождение и облик|Ранг, способности и свойства|Привязка и приказы|Целостность и здоровье)$/i.test(k));
     if(declaredCreature&&(!group||group==='Characters'||group===EP.pets))return EP.pets;
     const inferred=classifyCard({...raw,group,templateGroup},false,currentFormat);
@@ -12862,7 +12642,7 @@ function actorNameScore(entName, queryName) {
     else if (givenB.some(wb => wb.length >= 3 && givenA.some(wa => wa.length >= 3 && tokClose(wa, wb)))) primary = 32;
     else if (ta.length === 1 && tb.length >= 2 && givenB.some(wb => tokClose(ta[0], wb))) primary = 30;
     else if (tb.length === 1 && ta.length >= 2 && givenA.some(wa => tokClose(wa, tb[0]))) primary = 30;
-    // КРИТИЧНО: совпадение ТОЛЬКО по общей фамилии (например «Отец Сильвер» и «Нейтан Сильвер») ЗАПРЕЩЕНО!
+    // КРИТИЧНО: совпадение ТОЛЬКО по общей фамилии (например «Отец Иванов» и «Николай Иванов») ЗАПРЕЩЕНО!
     if (primary === 0) return 0;
     let shared = 0;
     for (const w of tb) {
@@ -12933,7 +12713,7 @@ function filterPresence(st) {
 function findTemplateForGroup(targetGroup, targetTplTitle = '') {
     const normGrp = normalizeGroupName(targetGroup);
     if (targetTplTitle && Array.isArray(S?.creation_templates)) {
-        const byTitle = S.creation_templates.find(t => t.title === targetTplTitle);
+        const byTitle = S.creation_templates.find(t => sameTemplateTitle(t.title,targetTplTitle) && (!normGrp || normalizeGroupName(t.target_group)===normGrp));
         if (byTitle && (!normGrp || normalizeGroupName(byTitle.target_group) === normGrp)) return byTitle;
     }
     if (normGrp && Array.isArray(S?.creation_templates)) {
@@ -13059,6 +12839,8 @@ function applyPatch(st, p, opt = {}) {
     invalidateNorm(st);
     norm(st, true);
     const chg = st.chg;
+    const checkScene=!!opt.narrative&&!opt.isImport&&!opt.syncOnly;
+    const sceneObservations=checkScene?observationPlan(st,opt.narrative,modelFields):new Map();
     const touched=new Map();
     function touch(e,k){
         if(!isPerson(e))return;
@@ -13071,10 +12853,10 @@ function applyPatch(st, p, opt = {}) {
     if (MOODS.includes(p.mood)) st.mood = p.mood;
     const _prevTimeForTick = ot ? fmtT(ot) : st.time;
     advanceWeatherIfNewDay(st);
-    const _baseTick = applyBaseDailyTick(st, ensureEconomy);
+    const _baseTick = cfg().modBase===false?null:applyBaseDailyTick(st, ensureEconomy);
     if (_baseTick && _baseTick.net !== 0) {
         st.pend = Array.isArray(st.pend) ? st.pend : [];
-        st.pend.push({ t: `Баланс базы (${st.base?.name || 'База'})`, d: `Суточный итог: доход ${_baseTick.income} сер., содержание ${_baseTick.upkeep} сер. (итог ${_baseTick.net >= 0 ? `+${_baseTick.net}` : _baseTick.net} сер.).` });
+        st.pend.push({ t: `Баланс базы (${st.base?.name || 'База'})`, d: `Суточный итог: доход ${_baseTick.income} ${baseUnit(st)}, содержание ${_baseTick.upkeep} ${baseUnit(st)} (итог ${_baseTick.net >= 0 ? `+${_baseTick.net}` : _baseTick.net} ${baseUnit(st)}).` });
     }
     info.hoursSkipped = computeHoursBetween(_prevTimeForTick, st.time, parseT);
     const turnTxtLow = String(opt.turnText || recentText(6) || '').toLowerCase();
@@ -13101,7 +12883,7 @@ function applyPatch(st, p, opt = {}) {
         }
         const profileKey=isPerson(ent)&&['Возраст','Описание и возраст','Описание и семья'].find(k=>k.toLowerCase()===key);
         return profileKey||
-            (S.id==='pravo-vladyki'&&EP.extraField(ent,raw))||(isPerson(ent)&&(lifeField(raw)||fieldName(raw)))||raw;
+            (extendedCards()&&EP.extraField(ent,raw))||(isPerson(ent)&&(lifeField(raw)||fieldName(raw)))||raw;
     }
     const GEAR_FIELD_RE = /(?:одежд|экипиров|снаряжен|инвентар|припас|оружи|наряд)/i;
     const UNDRESSED_STRONG_RE = /(?:обнаж|раздет|гол[аоы]|без\s+одежд|нижн\w+\s+бель|трус[аы]|пижам|халат|в\s+одной\s+футболк|в\s+одном\s+бель|без\s+экипиров|нет\s+экипиров|без\s+снаряж|без\s+оружи|безоруж|нет\s+оружи|пусто|ничего\s+нет)/i;
@@ -13121,12 +12903,29 @@ function applyPatch(st, p, opt = {}) {
     };
     const effectiveTurnLoc = resolveEffectiveTurnLoc();
     function writePatch(ent,k,v,guard){
+        if(opt.fieldConflicts?.some(r=>r.key===k&&(r.name===ent.n||info.renamed.some(([from,to])=>from===r.name&&to===ent.n))))return;
         const write=()=>{
             const isGear = isPerson(ent) && GEAR_FIELD_RE.test(String(k || ''));
             const prevGearVal = isGear ? String(ent.a?.[k] ?? '').trim() : '';
             touch(ent,k);
             const exact=Array.isArray(v?.replace);
-            setAttr(ent,k,protectedValue(opt.partial,ent,k,v),fresh.has(ent)?null:chg,
+            const old=ent.a[k],proposal=protectedValue(opt.partial,ent,k,v);
+            let next=proposal;
+            if(opt.syncOnly&&st.hwCorrections?.some?.(r=>r?.name===ent.n&&r.key===k))return;
+            if(identityKey(k)&&ent.g==='Characters'&&!ent.p){
+                if(checkScene&&fresh.has(ent)&&!sceneObservations.has(ent)&&!checkedFresh.has(ent)){
+                    checkedFresh.add(ent);
+                    const record=observationPlan(st,opt.narrative,modelFields).get(ent);
+                    if(record)sceneObservations.set(ent,record);
+                }
+                const hit=sceneObservations.get(ent);
+                if(hit){
+                    if(!cardReader(ent)(k))return;
+                    next=guardProjection(hit,k,old,proposal);
+                    if(next===undefined||next===Format.current(old))return;
+                }
+            }
+            setAttr(ent,k,next,fresh.has(ent)?null:chg,
                 exact?{...guard,exactFact:true,preserveSource:true}:guard);
             if (isGear) {
                 const nextGearVal = String(ent.a?.[k] ?? '').trim();
@@ -13219,13 +13018,22 @@ function applyPatch(st, p, opt = {}) {
             : Object.entries(p.rename);
         for (const [oldN, newN] of pairs) renameEntityInState(oldN, newN);
     }
-    const fresh = new Set();
-    const make = (name, tplName, group) => { const e = createEnt(st, name, tplName, group); fresh.add(e); info.created.push(e.n); chg[e.n] = { '*': '' }; return e; };
+    const fresh = new Set(), blockedCreates=new Set(), checkedFresh=new Set();
+    const make = (name,tplName,group) => {
+        const e=createEnt(st,name,tplName,group);
+        fresh.add(e);
+        info.created.push(e.n);
+        chg[e.n]={'*':''};
+        return e;
+    };
     for (const cr of Array.isArray(p.create) ? p.create : []) {
         if (cr?.replaces || cr?.renameFrom) renameEntityInState(cr.replaces || cr.renameFrom, cr.name);
         if (!cr?.name) continue;
-        const crGrp = patchGroup({...cr,attributes:{...p.set?.[cr.name],...cr.attributes}});
-        const title=crGrp==='Предметы'?selectItemTemplate(templatesForGroup(crGrp),cr.name,cr.attributes,cr.template)?.title:cr.template;
+        const attributes={...p.set?.[cr.name],...cr.attributes};
+        const crGrp = patchGroup({...cr,attributes});
+        const proposed=cr.template||findTemplateForGroup('',cr.group)?.title;
+        const docHint=/^(?:documents?|books?|документ[а-я]*|книг[аи])$/i.test(cr.group||'');
+        const title=crGrp==='Предметы'?selectItemTemplate(templatesForGroup(crGrp),cr.name,attributes,proposed||(docHint?templatesForGroup(crGrp).find(isDocumentTemplate)?.title:''))?.title:proposed;
         let matchedEnt = cardForPatch(st, cr.name, crGrp);
         if (matchedEnt?.p && !sameEntityName(matchedEnt.n, cr.name)) matchedEnt = null;
         if (!matchedEnt && actorGroup(crGrp)) {
@@ -13242,8 +13050,16 @@ function applyPatch(st, p, opt = {}) {
                 }
             }
         }
+        // Entity names are shared by all groups. Never apply a colliding creation or its SET to the wrong entity.
+        if(matchedEnt && matchedEnt.g!==crGrp && !(actorGroup(crGrp)&&actorGroup(matchedEnt.g)) &&
+            !(matchedEnt.g===notesGroup&&!matchedEnt.p&&!matchedEnt.manual&&!matchedEnt.groupLocked) &&
+            !(matchedEnt.g==='Characters'&&crGrp==='Предметы'&&recoverCard(matchedEnt,templateKind(matchedEnt.tpl))==='Предметы'&&!matchedEnt.manual&&!S?.entities?.some(x=>x.name===matchedEnt.n))){
+            blockedCreates.add(cr.name);
+            (info.issues??=[]).push('Имя занято другой карточкой · '+cr.name+' · '+matchedEnt.g+' / '+crGrp);
+            continue;
+        }
         const ent = matchedEnt || make(cr.name, title, crGrp);
-        if(fresh.has(ent)&&S.id==='pravo-vladyki')EP.explicitProfile(ent,cr.group,cr.template);
+        if(fresh.has(ent)&&extendedCards())EP.explicitProfile(ent,cr.group,cr.template);
         if (!ent.p && !ent.manual && !ent.groupLocked && ent.g===notesGroup && crGrp!==notesGroup) migrateEntityToGroup(ent,crGrp,title);
         if (!fresh.has(ent) && !ent.p && !ent.manual && !ent.groupLocked && ent.g==='Characters' &&
             crGrp==='Предметы' && !S?.entities?.some(x=>x.name===ent.n) &&
@@ -13251,24 +13067,21 @@ function applyPatch(st, p, opt = {}) {
         if (cr.holder !== undefined && ent.g === 'Предметы') setAttr(ent, 'holder', cr.holder, fresh.has(ent) ? null : chg);
         if (cr.locKey !== undefined && ent.g === 'Предметы') setAttr(ent, 'locKey', cr.locKey, fresh.has(ent) ? null : chg);
         const entKeys = Object.keys(ent.a || {});
-        const fallbackField = entKeys.find(k => /^(?:описание|внешност|общее)/i.test(k)) || entKeys[0];
         for (const [rawK, v] of Object.entries(cr.attributes || {})) {
             const key=currentFormat?Format.incoming(ent,rawK,cr.attributes):rawK;
             if(!key||Object.hasOwn(Object.prototype,key))continue;
             const exactK=patchKey(ent,entKeys,key);
             if(!exactK||inactiveField(ent,exactK)||currentFormat&&v===null)continue;
-            if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK&&(!currentFormat||a.type==='number'))){
+            if(extendedCards()&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK&&(!currentFormat||a.type==='number'))){
                 (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
             }
-            if (currentFormat || S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)||isPerson(ent)&&(memoryGroup(exactK)||privateAttribute(exactK)||['Возраст','Описание и возраст','Описание и семья'].includes(exactK)) || exactK in ent.a || !entKeys.length || ['Локации',mindGroup,notesGroup].includes(ent.g)) {
-                writePatch(ent,exactK,v);
-            } else if (!currentFormat && fallbackField && String(v ?? '').trim()) {
-                setAttr(ent, fallbackField, { append: `${rawK}: ${String(v).trim()}` }, fresh.has(ent) ? null : chg);
-            }
+            // CREATE and SET use the same validated field names. Keep custom fields separate.
+            writePatch(ent,exactK,v);
         }
     }
     for (const [name, attrs] of Object.entries(p.set || {})) {
         if (!attrs || typeof attrs !== 'object') continue;
+        if(blockedCreates.has(name)||[...blockedCreates].some(k=>sameTemplateTitle(k,name)))continue;
         const kind=patchGroup({name,attributes:attrs});
         let ent=cardForPatch(st,name,kind);
         if(!ent&&currentFormat){(info.issues??=[]).push('Изменение без карточки · '+name);continue;}
@@ -13285,16 +13098,31 @@ function applyPatch(st, p, opt = {}) {
                 ent.m?.[exactK]?.type==='number'||typeof ent.a[exactK]==='number'||/^(?:Возраст|Текущее время|Заряд|Количество|Дозы|Целостность|Прочность|Запас сил|Страницы|Прочитано страниц|До какого дня)$/i.test(exactK)||
                 st.hwTurnEdits?.profileFields?.includes(JSON.stringify([ent.n,exactK]))))continue;
             if(!exactK||inactiveField(ent,exactK)||currentFormat&&v===null)continue;
-            if(S.id==='pravo-vladyki'&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK&&(!currentFormat||a.type==='number'))){
+            if(extendedCards()&&EP.extraField(ent,exactK)&&!EP.checkChange(ent,exactK,v,opt)&&ent.m?.[exactK]?.type!=='number'&&!metaFor(ent).some(a=>a.name===exactK&&(!currentFormat||a.type==='number'))){
                 (info.issues??=[]).push('Проверь значение · '+ent.n+' · '+exactK);continue;
             }
             writePatch(ent,exactK,v,fresh.has(ent)?null:attrGuard);
         }
     }
     for(const write of personalUpdates)write();
+    if(checkScene&&(sceneObservations.size||fresh.size||info.renamed.length)){
+        // Re-evaluate the *current* field: a full model update can contain other useful changes.
+        // Leave hidden, retired, hand-edited and already resolved fields alone.
+        const finalObservations=observationPlan(st,opt.narrative,modelFields);
+        for(const [ent,hit] of finalObservations){
+            for(const [key,edit] of hit.edits){
+                if(opt.fieldConflicts?.some(r=>r.name===ent.n&&r.key===key))continue;
+                setAttr(ent,key,edit.after,fresh.has(ent)?null:chg,{exactFact:true,preserveSource:true});
+                if(Format.current(ent.a[key])===edit.after){
+                    (info.autoDescriptions??=[]).push({name:ent.n,key,after:edit.after,quote:hit.quote});
+                }
+            }
+        }
+        qualifyMemories(p,finalObservations);
+    }
     for(const entity of st.ents) if(fresh.has(entity)||chg[entity.n]){
         repairRecord(entity);
-        if(S.id==='pravo-vladyki'&&isPerson(entity)){
+        if(extendedCards()&&isPerson(entity)){
             const keys=touched.get(entity);
             if(keys){
                 const prior={...entity.a};
@@ -13402,12 +13230,12 @@ function applyPatch(st, p, opt = {}) {
         const acceptedFx=[];
         for (const fxCmd of p.fx) {
             const cmd=opt.manualFx?fxCmd:guardAutomaticFx(st,fxCmd,findGrimForFx,grimNameSimilar,{
-                narrative:opt.narrative,userText:opt.userText||'',allowNew:!!opt.createAmbrosia,allowRemove:!!opt.removeAmbrosia
+                narrative:opt.narrative,userText:opt.userText||'',allowRemove:!!opt.removeDoseEffect
             });
             if(!cmd)continue;
             const res=applyFxAction(st,cmd,opt.syncOnly);
             if(res)acceptedFx.push(cmd);
-            if (typeof res === 'string'&&!(cmd.action==='apply'&&!cmd.triggerNow&&isAmbrosia(cmd))) info.touchedFxIds.add(res);
+            if (typeof res === 'string'&&!(cmd.action==='apply'&&!cmd.triggerNow&&isDoseEffect(cmd))) info.touchedFxIds.add(res);
         }
         p.fx=acceptedFx;
     }
@@ -13459,6 +13287,18 @@ function applyPatch(st, p, opt = {}) {
             }
         }
     }
+    // A quest explicitly accepted on this turn may have no CREATE row. A status update alone
+    // must not resurrect a completed, failed or deleted quest.
+    if(cfg().modSim!==false&&Array.isArray(p.quests)){
+        for(const q of p.quests){
+            const name=typeof q?.name==='string'?q.name.trim():'';
+            if(!name||name.length>140||Object.hasOwn(Object.prototype,name)||q.status!=='active'||findEnt(st,name))continue;
+            if(![q.addStep,q.description,q.due].some(v=>typeof v==='string'&&v.trim()))continue;
+            const ent=make(name,'','Quests');
+            ent.qStatus='active';ent.qDue='';ent.qSteps=[];
+            if(typeof q.description==='string'&&q.description.trim())ent.a['Описание']=q.description.trim();
+        }
+    }
     applySimulationPatch(st, p, { findEnt, parseT, fmtT });
     const mapTurn={created:info.created,previous:previousLoc,text:opt.turnText||p.log||''};
     if(p.map)applyMapPatch(st,p.map,mapTurn);
@@ -13480,9 +13320,12 @@ function applyPatch(st, p, opt = {}) {
     }
     if(personalities){
         const blocked=guardPersona(st,personalities,playOpts().agency);
-        if(blocked.length)info.issues=[...(info.issues||[]),...blocked];
+        if(blocked.length){
+            info.issues=[...(info.issues||[]),...blocked];
+            info.protectedTraits=blocked;
+        }
     }
-    if(S.id==='pravo-vladyki'){
+    if(extendedCards()){
         const count=applyLedger(st,p,opt,_prevTimeForTick,currentFormat);
         if(count)info.issues=[...(info.issues||[]),'Реестр · не подтверждено изменений '+count];
     }
@@ -13520,7 +13363,8 @@ function applyPatch(st, p, opt = {}) {
             }
         }
     }
-    info.logEntry = ingestLogEntryV2(st, p, opt, { findEnt, cardForPatch });
+    const memoryText=guardNewMemories(p,opt.narrative,opt.fieldConflicts);
+    info.logEntry = ingestLogEntryV2(st, p, {...opt,narrative:memoryText,chronicleSettings:cfg()}, { findEnt, cardForPatch });
     return info;
 }
 const hashOf = m=>'v2:'+messageHash(m);
@@ -13786,7 +13630,7 @@ async function confirmAutoCreatedEntitiesDialog(createdNames) {
         toast('success', removed ? `Подтверждено карточек: ${kept}, удалено лишних: ${removed}` : `Подтверждено карточек: ${kept}`);
     }
 }
-const FX_FLUID_TRIGGER_HINT_RE = /(?:сперм|семя|семени|глот|доз[ауеы]|поглощ|выпи|разрядк|слиз|облиз|амброз)/i;
+const FX_FLUID_TRIGGER_HINT_RE = /(?:сперм|семя|семени|глот|доз[ауеы]|поглощ|выпи|разрядк|слиз|облиз)/i;
 const FX_FLUID_EVENT_RE = /(?:проглотил[аои]?|глота[ею]т|глотнул[аои]?|выпил[аои]?|слизал[аои]?|слизыва\w*|облизал[аои]?|облизыва\w*|впитал[аои]?|принял[аои]?\s+(?:в\s+себя|дозу|порцию|семя|сперм)|кончил[ао]?\s+(?:в\s+(?:неё|нее|рот|горло|лоно|нутро|тело|киску|попу)|ей\s+в|на\s+(?:её|ее|язык|губы|лицо|грудь))|излил(?:ся|ась)?\s+(?:в\s+(?:неё|нее|рот|лоно|нутро|горло)|семя|сперм)|разрядил(?:ся)?\s+(?:в\s+(?:неё|нее|рот|лоно|нутро|горло)|ей\s+в)|получил[аои]?\s+(?:дозу|порцию|семя|сперм)|наполнил\s+(?:её|ее|рот|лоно|нутро|горло)\s+(?:семен|сперм|горяч)|(?:горяч\w*\s+|густ\w*\s+|тёпл\w*\s+|тепл\w*\s+)?(?:семен[ием]|сперм[ауеой])\s+[^.,;\n]{0,30}(?:во\s+рту|в\s+рот|в\s+горл|внутри|на\s+язык|стекал|проглот|поглот))/i;
 const FX_FLUID_NEG_RE = /(?:не\s+(?:получил[аои]?|глотал[аои]?|проглотил[аои]?|выпил[аои]?|дал[аои]?|кончил|излил)|без\s+(?:дозы|семени|спермы)|мечта\w*\s+о|вспомина\w*\s+о|хотел[ао]?\s+бы|если\s+бы|ждал[ао]?\s+дозу|отказал[ао]?сь\s+(?:глотать|пить|принимать))/i;
 
@@ -13822,7 +13666,7 @@ function autoDetectActiveFxTriggers(st, patch, userText, narrText, touchedFxIds)
         const targetName = String(fx.target || '').trim();
         if (!targetName) continue;
 
-        if(isAmbrosia(fx,g)){
+        if(isDoseEffect(fx,g)){
             if(!intakeInScene(st,fx,g,narrText,userText))continue;
             const done=applyFxAction(st,{id:fx.id,action:'trigger',effect:fx.name,target:fx.target});
             if(done){
@@ -13866,7 +13710,7 @@ function autoDetectActiveFxTriggers(st, patch, userText, narrText, touchedFxIds)
             const trigSpec = `${fx.name} ${mc.trigger || ''} ${mc.rules || ''}`;
             const targetCtx = extractTargetSnippet(turnText, targetName, onlyNpcInScene);
             if (targetCtx) {
-                // 2а) Триггеры приёма дозы/семени (как «Амброзия»)
+                // 2а) Триггеры приёма дозы/семени
                 if (FX_FLUID_TRIGGER_HINT_RE.test(trigSpec)) {
                     const mEv = FX_FLUID_EVENT_RE.exec(targetCtx);
                     if (mEv) {
@@ -14025,13 +13869,22 @@ async function doUpdate(idx) {
     let userText = '';
     for (let i = idx - 1; i >= 0; i--) { const m = c.chat[i]; if (m.is_system) continue; if (m.is_user) {userIdx=i;userText = m.mes || '';} break; }
     const sourceUser=userIdx>=0?messageHash(c.chat[userIdx]):'';
-    const isClockBootstrap = S.id !== 'pravo-vladyki' && !c.chatMetadata?.hw_time_calibrated && (baselineTurn.idx < 0 || /^2026-01-01\b/.test(String(st.time || '')));
+    const sameResponse=base&&sourceMatches(msg,msg.extra?.hw_src)&&
+        (!msg.extra.hw_user_src||sourceUser===msg.extra.hw_user_src);
+    if(sameResponse){
+        for(const k of chronicleSections)if(Array.isArray(base[k]))st[k]=clone(base[k]);
+    }
+    // Только начальные часы универсальной игры можно заменить более ранней датой.
+    // Первый ход импортированного тома продолжает уже идущую игру.
+    const isClockBootstrap = !c.chatMetadata?.hw_time_calibrated
+        && !parseT(c.chatMetadata?.hw_start_time) && !(Number(c.chatMetadata?.hw_volume) > 1)
+        && chatStartTime(c) === '2026-01-01 09:00' && String(st.time).slice(0,16) === chatStartTime(c);
     let clockBootstrapCtx = null;
     if (isClockBootstrap) {
         try { clockBootstrapCtx = await collectClockContext(c, mbFetchBook); } catch (_) { clockBootstrapCtx = ''; }
     }
     const pr = buildUpdatePrompt(st, userText, stripNarr(msg.mes), false, prevPend, carriedNames, false, false, clockBootstrapCtx);
-    let patch, tight=false, lineMode=false, partial=pr.partial, unresolved=[], recovery=[], missingRetryLog=false, skippedRows=[];
+    let patch, tight=false, lineMode=false, partial=pr.partial, unresolved=[], recovery=[], missingRetryLog=false, missingRetryTime=false, skippedRows=[];
     function smaller(lines){tight=true;lineMode=lines;const next=buildUpdatePrompt(st,userText,stripNarr(msg.mes),false,prevPend,carriedNames,true,lines,clockBootstrapCtx);partial=next.partial;return next;}
     const issues=[];
     function acceptField(name,k,v,attrs){
@@ -14059,7 +13912,7 @@ async function doUpdate(idx) {
                             snap.fullLine=line.slice(0,1200);
                             return snap;
                         });},
-                        narrative:stripNarr(msg.mes),onRecovery:(notes,meta)=>{recovery=notes;missingRetryLog=meta.missingLog;},
+                        narrative:stripNarr(msg.mes),onRecovery:(notes,meta)=>{recovery=notes;missingRetryLog=meta.missingLog;missingRetryTime=meta.missingTime;},
                         allowPowers:!cfg().strictPowers||hasPowerTrigger(userText),allowBack:isClockBootstrap}):parseTurnAccounting(raw,{st,parseT,currentFormat,acceptField,acceptCreate,allowBack:isClockBootstrap});
                 }catch(err){
                     issues.push(issueSnapshot(raw,err,lineMode?'Повторная сверка':'Разбор JSON'));
@@ -14079,6 +13932,42 @@ async function doUpdate(idx) {
     if(tight)delete patch.delete;
     else if(Array.isArray(patch.delete)&&partial)patch.delete=patch.delete.filter(n=>!partial.get(findEnt(st,n))?.has('*'));
     if (stale() || base!==msg.extra?.hw_state) return;
+    // Only literal evidence can be returned from the independent reader.
+    const extraCheck=o.omissionReview===true&&idx===lastNarrIdx();
+    const omissionCandidates=[];
+    let auditNote='',pendingAudit=false;
+    const auditToken=taskAbortToken;
+    const stillCurrent=()=>!stale()&&base===msg.extra?.hw_state&&auditToken===taskAbortToken;
+    try{
+        const submitted=new Map();
+        for(const [name,attrs] of Object.entries(patch.set||{})){
+            const ent=cardForPatch(st,name,patchGroup({name,attributes:attrs}));
+            if(!ent)continue;
+            const keys=submitted.get(ent)||new Set();
+            for(const [k,v] of Object.entries(attrs||{})){
+                if(v!=null&&v!==Format.current(ent.a?.[k]))keys.add(k.trim().toLowerCase());
+            }
+            submitted.set(ent,keys);
+        }
+        const check=planOmissions(st,stripNarr(msg.mes),modelFields,extraCheck,(e,k)=>
+            submitted.get(e)?.has(k.trim().toLowerCase())||edits?.profileFields?.includes(JSON.stringify([e.n,k])));
+        omissionCandidates.push(...check.local);
+        if(extraCheck&&check.rows.length){
+            pendingAudit=true;
+            const raw=await callTech(check.system,check.user,1100,0,'',{
+                valid:stillCurrent,task:'Проверка пропусков',singleAttempt:true,timeoutMs:35000,minOutput:256
+            });
+            if(!stillCurrent())return;
+            if(playOpts().omissionReview===true){
+                omissionCandidates.push(...readOmissions(check,raw));
+                auditNote='ИИ получил фраз · '+check.lines.length+', полей · '+check.rows.length+'.'+(check.limited?' Вошла часть данных.':'');
+            }
+        }else if(extraCheck)auditNote='Нет подходящих фраз и полей для проверки с ИИ. Дополнительного запроса не было.';
+    }catch(error){
+        if(!stillCurrent())return;
+        auditNote=pendingAudit?'Вторую проверку не удалось завершить. Основной учёт сохранён.':'Проверка пропусков недоступна. Основной учёт сохранён.';
+    }
+    if(!stillCurrent())return;
     const powerAllowed = !cfg().strictPowers || hasPowerTrigger(userText);
     let newlyAddedGrim = [];
     if (!powerAllowed) {
@@ -14091,20 +13980,21 @@ async function doUpdate(idx) {
         }
         enrichPatchWithGrimoireTags(patch, newlyAddedGrim);
     }
-    const warnings=o.auto && cfg().canonGuard ? checkCanonContradictions(previous,stripNarr(msg.mes),{readableCard,
+    const fieldConflicts=cfg().canonGuard?reviewQuoteConflicts(st,patch,stripNarr(msg.mes),modelFields):[];
+    const warnings=cfg().canonGuard ? checkCanonContradictions(previous,stripNarr(msg.mes),{readableCard,
         getCharLocationInfo,getItemHolders,strictPowers:cfg().strictPowers,antiParanoia:cfg().antiParanoia,ruleSycophancy:cfg().ruleSycophancy,hasPowerTrigger,lastUserText:userText}) : [];
+    warnings.push(...fieldConflicts);
     if(o.pace==='event' && waitsForEvent(userText)){
         const until=nextBoundary(previous,S,storyView(previous));
         if(until && parseT(until) && parseT(patch.time)>parseT(until))patch.time=until;
     }
     const coreIdx = c.chat.slice(0, idx).filter(m => !m.is_system).length;
     const info = applyPatch(st, patch, {
-        powerAllowed,volume:c.chatMetadata.hw_volume||1,
+        powerAllowed,fieldConflicts,volume:c.chatMetadata.hw_volume||1,
         allowBack: isClockBootstrap,
         narrative:stripNarr(msg.mes),
         userText,
-        createAmbrosia:/амбрози|ambrosia/i.test(userText),
-        removeAmbrosia:/амбрози|ambrosia/i.test(userText)&&/(?:снимаю|удаляю|отменяю|снять|развеять|убираю|развеиваю)/i.test(userText),
+        removeDoseEffect:/(?:снимаю|удаляю|отменяю|снять|развеять|убираю|развеиваю)/i.test(userText),
         partial, previousHere:previous.here, logIdx: coreIdx, chatIdx:idx, sourceHash:signature,turnId,userIdx,userHash:userIdx<0?'':messageHash(c.chat[userIdx]),
         turnText: `${userText}\n${stripNarr(msg.mes)}`,
         guardCumulative: true,
@@ -14113,14 +14003,8 @@ async function doUpdate(idx) {
     if (info.renamed?.length) {
         await syncArchiveWitnessRenames(c.chatMetadata, info.renamed, () => !stale() && base === msg.extra?.hw_state);
     }
-    if (isClockBootstrap && parseT(st.time)) {
-        c.chatMetadata.hw_start_time = st.time;
-        c.chatMetadata.hw_time_calibrated = true;
-        info.hoursSkipped = 0;
-        syncWorldClock(st);
-        scheduleSaveMetadata(C);
-        toast('info', `Часы откалиброваны по контексту игры: ${humanDate(st.time)}, ${clock(st.time)}`);
-    }
+    const calibrate = isClockBootstrap && !missingRetryTime && !!parseT(patch.time) && st.time === patch.time;
+    if (calibrate) info.hoursSkipped = 0;
     const missed=unresolved.map(x=>'Строка '+x.row+' · '+x.op+' · '+x.name+' · '+x.reason);
     const skipped=skippedRows.map(x=>x.mode+' · '+x.reason);
     if(missed.length||recovery.length||skipped.length)
@@ -14133,6 +14017,30 @@ async function doUpdate(idx) {
     processEvents(st, true);
     processTimers(st, true);
     restoreTurnEdits(st,base,edits);
+    if(sameResponse&&edits){
+        for(const k of edits.chronicle||[])if(chronicleSections.includes(k))st[k]=clone(base[k]||[]);
+        for(const id of edits.pins||[]){
+            const row=st.log?.find(x=>x.id===id),old=base.log?.find(x=>x.id===id);
+            if(row&&old)row.pin=!!old.pin;
+        }
+    }
+    let omissionResult=null;
+    try{
+        const candidates=omissionCandidates.filter(row=>!fieldConflicts.some(x=>x.name===row.name&&x.key===row.key)
+            &&!info.renamed?.some(([from,to])=>row.name===from||row.name===to));
+        const matched=applyOmissions(st,candidates,modelFields,(ent,k,value)=>{
+            setAttr(ent,k,value,st.chg,{exactFact:true,preserveSource:true});
+        });
+        for(const row of info.autoDescriptions||[]){
+            const ent=st.ents.find(e=>e.n===row.name);
+            if(ent&&Format.current(ent.a[row.key])===row.after)matched.filled.push(row);
+        }
+        if(matched.review.length||matched.filled.length||auditNote||info.protectedTraits?.length){
+            omissionResult={...matched,protectedTraits:info.protectedTraits||[],idx,md:c.chatMetadata,msg,source:editSource(c.chat,idx),draftId,status:auditNote};
+        }
+    }catch{
+        recovery.push('Проверка пропусков не завершена.');
+    }
     if(o.rules)advanceDeadlines(previous,st,S,dayNo,parseT);
     const prepared=o.auto?prepareNode(previous,st,patch,c,idx,userIdx,info.logEntry,
         [...(info.issues||[]),...warnings.map(x=>x.title)],{modern:currentFormat,readCard:readableCard}):null;
@@ -14188,6 +14096,12 @@ async function doUpdate(idx) {
         }
     }
     if (stale() || base!==msg.extra?.hw_state) return;
+    if (calibrate) {
+        c.chatMetadata.hw_start_time = st.time;
+        c.chatMetadata.hw_time_calibrated = true;
+        syncWorldClock(st);
+        toast('info', `Часы откалиброваны по контексту игры: ${humanDate(st.time)}, ${clock(st.time)}`);
+    }
     if(prepared){
         checkBonds(prepared,st,storyView(previous),stripNarr(msg.mes),o.agency);
         rememberClarification(prepared,st,userText,stripNarr(msg.mes));
@@ -14196,7 +14110,7 @@ async function doUpdate(idx) {
     const currentView=storyView(st);
     try{
         advanceWorld(previous,st,currentView,{...o,economy:o.economy&&cfg().modSim!==false},
-            {calm:S.id==='pravo-vladyki'&&dayNo(st.time)<4,modern:currentFormat,place:e=>getCharLocationInfo(st,e),plan:a=>planAt(st,a)});
+            {calm:false,modern:currentFormat,place:e=>getCharLocationInfo(st,e),plan:a=>planAt(st,a)});
     }catch(error){
         delete st.hwLife;
         console.warn('[HW] Расчёт фоновых событий пропущен',error);
@@ -14230,6 +14144,12 @@ async function doUpdate(idx) {
     if(!valid())return;
     return rememberWrite(msg,valid,()=>scheduleSaveChat(C,true,valid),()=>{
         if(deviceDraft)localTurnDrafts.remove(draftDeviceKey,draftId);
+        if(valid()&&idx===lastNarrIdx()){
+            lastOmissions=omissionResult;
+            if(omissionResult?.review.length)toast('info','Возможные пропуски · '+omissionResult.review.length+'. Открой «Хроника → Ходы» для сверки.');
+            if(auditNote.includes('Основной учёт сохранён'))toast('warning',auditNote);
+        }
+        if(valid()&&idx===lastNarrIdx()&&cfg().canonGuard)lastCanonWarnings={mesId:idx,list:warnings};
         if(msg.extra.hw_state===st)publishCurrentEffects(st);
         if((missed.length||recovery.length||skipped.length)&&valid()){
             if(skipped.length){
@@ -14289,7 +14209,17 @@ async function syncAllNow(opts = {}) {
     const settings=cfg(),profile=settings.profileId||'';
     const limit=Math.max(Number(settings.maxTokens)||4800,5000);
     const {inputLimit}=Guard.techLimits(owner,settings,profile,limit);
-    const recent=recentText(14).slice(-5000);
+    const recentTurns=owner.chat.filter((m,i)=>m&&!m.is_system&&isStoryMessageForArchive(m)&&
+        !st.hwSkippedTurns?.some?.(([start,end])=>i>=start&&i<=end)).slice(-14);
+    const labelled=[];
+    let used=0;
+    for(const m of recentTurns.reverse()){
+        const body=stripNarr(m.mes||'').trim().replace(/\s+/gu,' ');
+        const line=(m.is_user?'Игрок (заявка)':'Рассказчик')+' · '+(body.length>1900?'…'+body.slice(-1900):body);
+        if(used+line.length>5200)break;
+        labelled.unshift(line);used+=line.length+1;
+    }
+    const recent=labelled.join('\n');
     const chron=chronicleText(st,-1).slice(-5000);
     let focusExcerpt='';
     const rawIdxs=Array.isArray(opts?.focusIdxs)&&opts.focusIdxs.length?opts.focusIdxs:(Number.isInteger(opts?.focusIdx)?[opts.focusIdx]:[]);
@@ -14317,6 +14247,8 @@ async function syncAllNow(opts = {}) {
         'Верни только JSON {"set":{"точное полное имя":{"точное поле":"полное значение"}}}. Если изменений нет, верни {}.',
         'Проверяй только карточки и поля из этого пакета. Не создавай и не удаляй карточки. Не меняй время, реестр, числовые показатели и состав сцены. Не переноси факты между персонажами.',
         'Сохрани все действующие факты, личные особенности, источники знаний, детали и ярлыки [ТИП: Имя — суть || Подробности]. Убирай временные метки только по истечении срока. Изменения отношений и местоположения требуют прямого подтверждения.',
+        accountingConsistency,
+        'Сверяй все поля по порядку сцен. Уточняй только по прямому свидетельству. Не подменяй сведения о разных сущностях или предметах.',
         currentFormat?Format.guide:'',
         String(settings.customRules||'').trim()
     ].filter(Boolean).join('\n'));
@@ -14339,7 +14271,7 @@ async function syncAllNow(opts = {}) {
             let v=stripLeakedRuleMeta(String(value??''));
             if(developed(e))v=liveText(st,e,name,v);
             if([EP.pets,EP.items].includes(e.g))v=EP.currentText(view,name,v);
-            return [name,sub(JSON.stringify(name)+' '+JSON.stringify(v)+(meta.type==='number'?' (только чтение)':''))];
+            return [name,sub(JSON.stringify(name)+' '+JSON.stringify(v)+(meta.type==='number'||e.m?.[name]?.rule||name==='Возраст'||st.hwCorrections?.some?.(r=>r?.name===e.n&&r.key===name)?' (только чтение)':meta.rule?' · '+meta.rule:''))];
         });
         return {name:e.n,heading,fields};
     });
@@ -14461,12 +14393,12 @@ async function interceptor(chat, _ctxSize, _abort, type) {
             }
         }
         if (!sameChat(c) || !isActive()) return;
-        const rulesTxt = staticNarratorRules();
-        let stateTxt = narratorText(st, list,0,null,view,intent);
-        const styleTxt = type==='quiet'||type==='impersonate'?'':[
+        const rulesTxt = promptBlocks(staticNarratorRules(),narrativeConsistency);
+
+        const styleTxt = type==='quiet'||type==='impersonate'?'':promptBlocks(
             narrationGuide(st,view,play,S,list,stripNarr,dayNo(st.time)),
             agencyPrompt(st,view,play.agency,list,stripNarr,currentFormat),povText(list,type,st)
-        ].filter(Boolean).join('\n');
+        );
         const physDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : buildScenePhysDepth0Prompt(st, list, live);
         const fxDepth0Txt = (type === 'quiet' || type === 'impersonate') ? '' : sceneActiveEffectsDepth0Prompt(st, list);
         const nmTxt = (type !== 'quiet' && pendingNoMeta && Date.now() < pendingNoMeta.expires) ? buildNoMetaPrompt(st, pendingNoMeta.note) : '';
@@ -14482,6 +14414,8 @@ async function interceptor(chat, _ctxSize, _abort, type) {
         const sceneDates=sceneIndex(view);
         const other=[rulesTxt,nowTxt,styleTxt,realismTxt,physDepth0Txt,fxDepth0Txt,nmTxt,dirTxt,oocBriefTxt,fateTxt,notesTxt,slopTxt,cmdTxt];
         const limits=Guard.storyLimits(c,_ctxSize);
+        const stateRoom=Guard.narrativeCapacity(limits,other,list.slice(cut)).cap;
+        let stateTxt=cleanSections(narratorText(st,list,0,null,view,intent,true,stateRoom));
         const getPlan=start=>planMemory(st,list,start,stateTxt,other,
             {context:limits.inputLimit,queryText:sceneQuery,queryVec,intent,sceneDates});
         const trim=(start,plan)=>Guard.trimNarrative(limits,stateTxt,plan.text,other,list.slice(start),live);
@@ -14530,7 +14464,24 @@ async function interceptor(chat, _ctxSize, _abort, type) {
                 else chat.splice(0,rawCutIdx);
             }
         }
-        if (type!=='quiet') lastMemoryPlan={...plan,nowTxt,sceneDates,worldTime:st.time,skipped:st.hwSkippedTurns||[],md:c.chatMetadata,semantic:!!queryVec,cut,stDepth,memDepth};
+        if(type!=='quiet'){
+            lastMemoryPlan={...plan,nowTxt,sceneDates,worldTime:st.time,skipped:st.hwSkippedTurns||[],md:c.chatMetadata,semantic:!!queryVec,cut,stDepth,memDepth};
+            // Reporting is read-only. A malformed custom title must not disable play.
+            awaitingNarrator=null;
+            try{
+                const activeCards=partitionEntitiesForNarrator(st,list,recentText(cfg().ecoMode?3:5,list),0,true);
+                const cards=[...activeCards.full,...activeCards.mentionedBrief].map(e=>({
+                    title:e.n,head:cardHeading(e),fields:modelFields(e)
+                }));
+                lastMemoryPlan.coverage=coverage(stateTxt,cards,sub);
+                awaitingNarrator=packetWitness(lastMemoryPlan.coverage,stateTxt,{
+                    'правила игры':rulesTxt,'отыгрыш':styleTxt,'механики':fxDepth0Txt,'хроника':memFull,
+                    'часы и непрерывность':nowTxt,'реализм':realismTxt,'команда':cmdTxt,'режиссура':dirTxt,
+                    'состояние':physDepth0Txt,'пометки':notesTxt,'поручение':oocBriefTxt,
+                    'исправление':nmTxt,'исход':fateTxt,'повторы':slopTxt
+                });
+            }catch{lastMemoryPlan.coverage=null;}
+        }
     } catch (e) {
         if (sameChat(c)) for (const k of PROMPT_KEYS) c.setExtensionPrompt(k,'',1,0);
         console.error('[HW] interceptor', e);
@@ -14661,9 +14612,9 @@ async function quickUploadEntImage(imgKey, displayTitle) {
 async function sdGenerate(prompt, size, extraNeg, valid=mediaOwner().valid, modelOverride='') {
     requireMediaTarget(valid);
     const s = cfg();
-    const clean = String(prompt).replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 2200);
+    const clean = String(prompt).replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 3600);
     const m = /^(\d{2,4})\s*[xх×*]\s*(\d{2,4})$/i.exec(String(size || '').trim());
-    const neg = [extraNeg, s.imgNeg].map(v => String(v || '').trim()).filter(Boolean).join(', ')
+    const neg = artTags(extraNeg)
         .replace(/[|{}=\\"`]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 500);
 
     // Прямой запрос в NanoGPT: поддерживает новый api.nano-gpt.com и прежние endpoints
@@ -14743,73 +14694,33 @@ async function sdGenerate(prompt, size, extraNeg, valid=mediaOwner().valid, mode
     if (!url) throw new Error('генератор не вернул картинку — проверьте расширение Image Generation (модель, размер 1024x1024, пустые поля промптов)');
     return url;
 }
-async function buildImgPrompt(kind, src, fallback, valid) {
-    if(valid&&!valid())return '';
-    const s = cfg();
-    const one = (v) => String(v || '').replace(/\s+/g, ' ').trim();
-    const eff = resolveImgTypeConfig(s, kind);
-    const isEnv = (kind === 'place' || kind === 'location');
-    const wish = one(eff.wish), neg = one(eff.neg);
-    let body = '';
-    if (s.imgLLM) {
-        let sys = IMG_SYS[kind] || IMG_SYS.thing;
-        if (wish) sys += `\n\nRequirements from the player for this image type (may be written in Russian; follow them, they override the defaults above): ${wish}`;
-        if (neg) sys += `\n\nNever put into the prompt anything from this list of things the player does not want to see: ${neg}`;
-        try {
-            body = cleanText(await callTech(sys, sub(src), 500, 0.4, s.imgProfileId || '',{valid,task:'Подготовка картинки'}))
-                .replace(/\s+/g, ' ').replace(/^["'«]+|["'»]+$/g, '').slice(0, 900);
-        } catch (e) { console.warn('[HW] запрос для картинки не составлен моделью', e); }
-    }
-    if(valid&&!valid())return '';
-    if (!body) body = sub(fallback).replace(/\s+/g, ' ').slice(0, 700);
-    if (s.imgCleanNonChar !== false && ['place', 'location', 'thing'].includes(kind)) {
-        body = stripNonCharTags(body);
-    }
-    const envHint = (kind === 'scene' || isEnv) ? weatherImgHint(findState().state) : '';
-    return [one(eff.style), isEnv ? PLACE_POS : '', body, envHint, one(eff.extra)].filter(Boolean).join(', ');
+function artWorld(){
+    const game=gameTitle(cfg(),cfg().activeUserProfile||'');
+    return [game, S?.id==='universal'?C().name2:S?.title].filter(Boolean).join(' · ');
 }
-const lookSource = (e, kind = '', focusLoc = '') => {
-    const attrs=currentFormat&&e?readableCard(e).a:e?.a||{};
-    if (kind === 'location' || (e?.g === 'Локации' && kind !== 'place')) {
-        // Для карточки локации (Усадьба Сильверов и др.) берём общий внешний облик и двор, а не случайную баню/комнату!
-        const picked = [];
-        const extKeys = ['Облик и устав', 'Расположение и облик', 'Двор / Ограда и территория', 'Двор / Сарай и сад'];
-        for (const k of extKeys) {
-            if (String(attrs[k] ?? '').trim()) picked.push(`${k}: ${String(attrs[k]).trim().slice(0, 420)}`);
-        }
-        const topZones = [...new Set(Object.keys(attrs).filter(k => !/^облик\s+и\s+устав$/i.test(k)).map(k => k.split(/\s+\/\s+/)[0].trim()))];
-        if (topZones.length) picked.push(`Основные постройки и зоны комплекса (вид снаружи): ${topZones.join(', ')}`);
-        if (!picked.length) {
-            for (const [k, v] of Object.entries(attrs)) {
-                if (String(v ?? '').trim()) picked.push(`${k}: ${String(v).slice(0, 320)}`);
-                if (picked.length >= 3) break;
-            }
-        }
-        return `${e.n} (ОБЩИЙ ВНЕШНИЙ ВИД ЛОКАЦИИ СНАРУЖИ)\n` + picked.join('\n');
+async function prepareVisualDetails(kind,source,config,valid,signal){
+    const prefs=cfg(),profile=prefs.imgProfileId||'';
+    if(!valid()||signal?.aborted)throw Error('Карточка изменилась.');
+    const {system,user}=detailRequest(kind,source,config,artWorld());
+    const raw=await callTech(system,user,710,0.25,profile,{valid,signal,probe:true,task:'Детали изображения'});
+    if(!valid()||signal?.aborted)throw Error('Подготовка описания остановлена.');
+    return detailText(cleanText(raw));
+}
+async function buildImgPrompt(kind, src, fallback, valid=()=>true) {
+    if(!valid())return '';
+    const s=cfg(),eff=resolveImgTypeConfig(s,kind);
+    const isEnv=['place','location','room'].includes(kind);
+    let body='';
+    if(s.imgLLM){
+        try{body=await prepareVisualDetails(kind,sub(src),eff,valid);}
+        catch(e){if(valid())console.warn('[HW] Использованы видимые сведения из карточки.',e);}
     }
-    if (kind === 'place' && e?.g === 'Локации' && focusLoc) {
-        // Для фона текущей комнаты/места берём именно совпадающий раздел локации!
-        const locLow = String(focusLoc).toLowerCase();
-        const matched = [];
-        for (const [k, v] of Object.entries(attrs)) {
-            const sv = String(v ?? '').trim();
-            if (!sv) continue;
-            const segs = k.toLowerCase().split(/\s+\/\s+/).map(x => x.trim()).filter(x => x.length >= 2);
-            if (segs.some(seg => locLow.includes(seg) || (seg.length >= 4 && locLow.includes(seg.slice(0, 4))))) {
-                matched.push(`${k}: ${sv.slice(0, 500)}`);
-            }
-        }
-        if (matched.length) return `${e.n} — ${focusLoc}\n` + matched.slice(0, 2).join('\n');
-    }
-    const picked = LOOK_ATTRS.filter(k => attrs[k]).map(k => `${k}: ${attrs[k]}`);
-    if (!picked.length) {
-        for (const [k, v] of Object.entries(attrs)) {
-            if (String(v ?? '').trim()) picked.push(`${k}: ${v}`);
-            if (picked.length >= 4) break;
-        }
-    }
-    return `${e.n}\n` + picked.join('\n');
-};
+    if(!valid())return '';
+    if(!body)body=[sub(fallback).replace(/\s+/g,' ').slice(0,2100),eff.wish].filter(Boolean).join('. ');
+    if(s.imgCleanNonChar!==false&&(isEnv||kind==='thing'))body=stripNonCharTags(body);
+    const envHint=kind==='place'||kind==='scene'?weatherImgHint(findState().state):'';
+    return [body,artTags(eff.style,eff.extra,isEnv?PLACE_POS:'',envHint)].filter(Boolean).join(', ');
+}
 function imgHistOf(name) {
     const list = C().chatMetadata?.hw_img_hist?.[name];
     return Array.isArray(list) ? list.filter(Boolean) : [];
@@ -14882,8 +14793,9 @@ async function genPortrait(name, manual, outfitId='',owner=mediaOwner()) {
     const find=()=>findState().state.ents.find(x=>x.n===name);
     const e=find();
     if(!e)return;
-    const kind=imageKind(e);
-    const source=x=>currentFormat&&kind!=='location'?visualSource(readableCard(x),kind,true):lookSource(x,kind);
+    const kind=outfitId?'outfit':imageKind(e);
+    const source=x=>[visualSource(currentFormat?readableCard(x):x,kind,currentFormat),
+        outfitId&&x.outfits?.find(o=>o.id===outfitId)?.cloth].filter(Boolean).join('\n');
     const srcText=source(e),original=imgOf(e),look=e.activeOutfit;
     const valid=()=>{
         if(!owner.valid())return false;
@@ -14902,7 +14814,7 @@ async function genPortrait(name, manual, outfitId='',owner=mediaOwner()) {
         prompt=v;
     }
     const extraNeg=(kind==='location'||kind==='thing')?[PLACE_NEG,eff.neg].filter(Boolean).join(', '):eff.neg;
-    const url=await sdGenerate(prompt,eff.size,extraNeg,valid);
+    const url=await sdGenerate(prompt,eff.size,extraNeg,valid,eff.studioModel);
     if(!valid())return;
     if(outfitId&&!/^data:/i.test(url)){
         await mutate(st=>{
@@ -15010,10 +14922,10 @@ function buildSceneVisualContext(targetIdx) {
     try {
         const c = C();
         const rawChat = c.chat || [];
-        const st = (Number.isInteger(targetIdx) && targetIdx >= 0 ? stateIn(rawChat, targetIdx)?.state : null) || findState().state;
+        const st = Number.isInteger(targetIdx)&&targetIdx>=0?stateIn(rawChat,targetIdx)?.state:findState().state;
         if (!st) return null;
         const ctx = {};
-        const worldTitle = String(S?.title || S?.name || '').trim();
+        const worldTitle = artWorld();
         if (worldTitle) ctx.setting = worldTitle.slice(0, 120);
         if (st.loc) ctx.location = String(st.loc).trim().slice(0, 180);
         if (st.time) ctx.time = `${humanDate(st.time)}, ${clock(st.time)}`;
@@ -15025,16 +14937,15 @@ function buildSceneVisualContext(targetIdx) {
         }
         const hereList = Array.isArray(st.here) ? st.here : [];
         const actors = (st.ents || []).filter(e => e && (e.p || (hereList.length && actorGroup(e.g) && hereList.some(hn => hn === e.n || sameEntityName(e.n, hn)))));
-        const chars = [];
-        for (const e of actors.slice(0, 8)) {
-            const a = e.a || {};
-            const look = String(a['Внешность и параметры'] || a['Внешность и приметы'] || a['Внешность'] || a['Описание и возраст'] || a['Описание и роль'] || a['Описание и прошлое'] || '').replace(/\s+/g, ' ').trim().slice(0, 180);
-            const outfit = String(a['Одежда'] || a['Одежда и снаряжение'] || a['Экипировка'] || '').replace(/\s+/g, ' ').trim().slice(0, 140);
-            const age = String(a['Возраст'] || '').trim().slice(0, 24);
-            const bits = [age ? `возраст: ${age}` : '', look, outfit ? `одежда: ${outfit}` : ''].filter(Boolean);
-            if (bits.length) chars.push(`${e.n}${e.p ? ' (главный герой)' : ''}: ${bits.join('; ')}`);
-        }
-        if (chars.length) ctx.characters_in_scene = chars;
+        const visual=(e,kind)=>visualSource(currentFormat?readableCard(e):e,kind,currentFormat);
+        const turn=String(rawChat[targetIdx]?.mes||'').toLowerCase();
+        const mentioned=e=>!!e.n&&turn.includes(e.n.toLowerCase());
+        const cast=actors.sort((a,b)=>Number(mentioned(b))-Number(mentioned(a))).slice(0,8);
+        if(cast.length)ctx.characters_in_scene=cast.map(e=>({role:e.p?'герой':'участник',details:visual(e,imageKind(e)).slice(0,930)}));
+        const surroundings=st.loc&&backgroundSource(st,st.loc);
+        if(surroundings&&surroundings!==st.loc)ctx.surroundings=surroundings.slice(String(st.loc).length).trim().slice(0,850);
+        const props=(st.ents||[]).filter(e=>e.g==='Предметы'&&mentioned(e)).slice(0,4);
+        if(props.length)ctx.objects_mentioned=props.map(e=>visual(e,'thing').slice(0,360));
         return Object.keys(ctx).length ? ctx : null;
     } catch (_) {
         return null;
@@ -15046,7 +14957,7 @@ async function prepareSceneDescription(snapshot,valid,signal,targetIdx=null){
     if(!valid()||signal?.aborted)throw Error('Сцена изменилась. Открой её заново.');
     const config=resolveImgTypeConfig(s,'scene'),profile=s.imgProfileId||'';
     const context = buildSceneVisualContext(targetIdx);
-    const {system,user}=sceneDescriptionRequest(snapshot,{wish:config.wish,negative:config.neg,context});
+    const {system,user}=sceneDescriptionRequest(snapshot,{wish:config.wish,negative:config.neg,style:config.style,context});
     let raw;
     try{
         raw=await callTech(system,user,900,0.25,profile,{valid,signal,probe:true,task:'Описание сцены'});
@@ -15064,26 +14975,14 @@ async function sceneImage(targetIdx=null,replaceImgIdx=null,snapshot=null){
     const valid=()=>sameChat(c)&&C().getCurrentChatId()===chatId&&scene.valid();
     const scEff=resolveImgTypeConfig(s,'scene');
     const description=await prepareSceneDescription(scene,valid,undefined,idx);
-    let prompt=[description,scEff.style,scEff.extra].filter(Boolean).join(', ');
+    let prompt=[description,artTags(scEff.style,scEff.extra)].filter(Boolean).join(', ');
     if (s.imgAsk) {
         const v = await ask('Запрос для картинки сцены. Можно отредактировать перед генерацией:', prompt, 6);
         if (!v || !String(v).trim()) return;
         prompt = String(v);
     }
     if(!valid())throw Error('Сцена изменилась. Картинка не запрашивалась.');
-    let url;
-    try {
-        url = await sdGenerate(prompt, scEff.size, scEff.neg, valid);
-    } catch (e) {
-        const msg = String(e?.message || e || '');
-        const isFlagged = /flagged|sensitive|safety|policy|content/i.test(msg);
-        if (!isFlagged || s.imgLLM === false || !valid()) throw e;
-        toast('info', 'Фильтр NanoGPT отклонил формулировку — смягчаю промпт и повторяю…');
-        const rwSys = 'Rewrite this English image generation prompt so it passes strict safety filters while keeping the exact same scene, camera angle, characters, outfits, poses, lighting, and atmosphere. Replace any trigger words (underage/age words, pregnancy, gore, explicit violence, bondage) with safe cinematic visual descriptions. Return ONLY JSON {"description":"rewritten English prompt"}.';
-        const rwRaw = await callTech(rwSys, JSON.stringify({ prompt }), 900, 0.2, s.imgProfileId || '', { valid, probe: true, task: 'Смягчение промпта сцены' });
-        const safePrompt = readSceneDescription(rwRaw);
-        url = await sdGenerate(safePrompt, scEff.size, scEff.neg, valid);
-    }
+    const url=await sdGenerate(prompt,scEff.size,scEff.neg,valid,scEff.studioModel);
     if(valid())await attachImage(idx,url,replaceImgIdx);
     else if(sameChat(c)&&C().getCurrentChatId()===chatId)c.callGenericPopup(`<img src='${esc(safeUrl(url))}' style='max-width:100%'>`, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, okButton: 'Закрыть' });
 }
@@ -15105,7 +15004,7 @@ function backgroundSource(st,loc){
     const address=exactSite?at.slice(1):at;
     const possible=[];
     for(const e of exactSite?[exactSite]:candidates){
-        const attrs=currentFormat?readableCard(e).a:e.a||{};
+        const attrs=Object.fromEntries(Object.entries((currentFormat?readableCard(e):e).a||{}).filter(([k])=>!visualHidden(e,k)).map(([k,v])=>[k,currentVisual(v)]));
         if(exactSite&&!address.length){
             const ext=['Облик и устав','Расположение и облик','Фасад'].map(k=>attrs[k]).filter(v=>typeof v==='string'&&v.trim());
             return [loc,...ext].join('\n').slice(0,1100);
@@ -15442,7 +15341,7 @@ function renderEntityAttrs(e, attrs, cm, st = null) {
     } else {
         html = visible.map(a => attrCard(a, cm?.[a.name], e.n)).join('');
     }
-    if(isPerson(e)&&S.id==='pravo-vladyki'){
+    if(isPerson(e)&&extendedCards()){
         const projection=personFields(e,undefined,lockedMemory(e));
         const keys=Object.keys(projection).filter(k=>memoryGroup(k)&&projection[k]!==e.a[k]);
         if(keys.length)html+=`<details class="hw-fold"><summary>Разделить записи · ${keys.length}</summary>
@@ -15481,7 +15380,7 @@ function hasCharMention(text, charEnt) {
     const raw = String(text);
     const low = raw.toLowerCase();
     if (charEnt.p) {
-        if (/\{\{user\}\}|геро[йяюе]|владык[аиеу]|на\s+себе|у\s+себя/i.test(low)) return true;
+        if (/\{\{user\}\}|геро[йяюе]|на\s+себе|у\s+себя/i.test(low)) return true;
         const pName = String(C().name1 ?? '').trim();
         if (pName && hasName(raw, pName)) return true;
     }
@@ -15525,13 +15424,13 @@ function matchLocSectionInText(st, text) {
     const manor = getManorEnt(st);
     const isManorEnt = e=>!!e&&!!manor&&same(e.n,manor.n);
 
-    const explicitManorMention = /(?:усадьб[а-яё]*|сильвер[а-яё]*|поместь[а-яё]*)/i.test(rawLow);
+    const explicitManorMention = /(?:усадьб[а-яё]*|поместь[а-яё]*)/i.test(rawLow);
 
-    // Явный уход за пределы усадьбы
+    // Явный уход за пределы базы
     const leftManorRe = /(?:вне\s+(?:усадьб[а-яё]*|дома|поместь[а-яё]*)|за\s+пределами\s+(?:усадьб[а-яё]*|дома)|покинул[а-яё]*\s+(?:усадьб[а-яё]*|дом)|уш[ёе]л[а-яё]*\s+(?:с\s+|со\s+|из\s+усадьб[а-яё]*|из\s+дома|через\s+калитку|через\s+ворота|в\s+сторону|в\s+деревн[а-яё]*|в\s+город[а-яё]*)|выш[ёе]?л[а-яё]*\s+(?:из\s+усадьб[а-яё]*|из\s+дома|за\s+ворота|за\s+калитку)|в\s+сторону\s+(?:деревн[а-яё]*|город[а-яё]*|леса|тракт[а-яё]*)|на\s+пути\s+в|по\s+дороге\s+в)/i;
 
     // Явные внешние ориентиры / чужие постройки (рынок, лавка, деревня, окраина, околица, овраг, чужой дом/сарай/двор)
-    const externalPlaceRe = /(?:(?:^|[^а-яё])лавк[аеиуой](?![а-яё])|за\s+прилавк[а-яё]*|(?:у|на|возле|около|рядом\s+с)\s+рынк[а-яё]*|на\s+базар[а-яё]*|на\s+окраин[а-яё]*|за\s+околиц[а-яё]*|(?:у|возле|за|в)\s+овраг[а-яё]*|(?:в|на|по)\s+деревн[а-яё]*|(?:в|по|из)\s+город[а-яё]*|в\s+столиц[а-яё]*|в\s+квартал[а-яё]*|на\s+площад[а-яё]*|на\s+тракт[а-яё]*|в\s+таверн[а-яё]*|в\s+трактир[а-яё]*|в\s+гильди[а-яё]*|в\s+храм[а-яё]*|в\s+лесу(?![а-яё])|на\s+посту|на\s+застав[а-яё]*|(?:караванн|прачечн|постоял|гостин|скотн|церковн|купеческ|рыночн|городск)[а-яё]*\s+двор[а-яё]*|(?:своего|сво[её]м|у\s+себя|чуж[а-яё]*|их|его|е[её])\s+дом[аеу]?(?![а-яё])|(?:стар[а-яё]*|заброшенн[а-яё]*|чуж[а-яё]*|ветх[а-яё]*|дальн[а-яё]*)\s+сара[йяею]|сара[йяею]\s+(?!усадьб|сильвер)[а-яё]{4,})/i;
+    const externalPlaceRe = /(?:(?:^|[^а-яё])лавк[аеиуой](?![а-яё])|за\s+прилавк[а-яё]*|(?:у|на|возле|около|рядом\s+с)\s+рынк[а-яё]*|на\s+базар[а-яё]*|на\s+окраин[а-яё]*|за\s+околиц[а-яё]*|(?:у|возле|за|в)\s+овраг[а-яё]*|(?:в|на|по)\s+деревн[а-яё]*|(?:в|по|из)\s+город[а-яё]*|в\s+столиц[а-яё]*|в\s+квартал[а-яё]*|на\s+площад[а-яё]*|на\s+тракт[а-яё]*|в\s+таверн[а-яё]*|в\s+трактир[а-яё]*|в\s+гильди[а-яё]*|в\s+храм[а-яё]*|в\s+лесу(?![а-яё])|на\s+посту|на\s+застав[а-яё]*|(?:караванн|прачечн|постоял|гостин|скотн|церковн|купеческ|рыночн|городск)[а-яё]*\s+двор[а-яё]*|(?:своего|сво[её]м|у\s+себя|чуж[а-яё]*|их|его|е[её])\s+дом[аеу]?(?![а-яё])|(?:стар[а-яё]*|заброшенн[а-яё]*|чуж[а-яё]*|ветх[а-яё]*|дальн[а-яё]*)\s+сара[йяею]|сара[йяею]\s+(?!усадьб)[а-яё]{4,})/i;
 
     const outsideManor = leftManorRe.test(rawLow) || (!explicitManorMention && externalPlaceRe.test(rawLow));
     const transitYard = /(?:уш[ёе]л|выш[ёе]?л|прош[ёе]?л|беж|идёт|направля)[а-яё]*\s+(?:через|по)\s+(?:двор|калитк|ворот)/i.test(low);
@@ -15576,10 +15475,10 @@ function matchLocSectionInText(st, text) {
     const reF1Explicit = /(?:^|[^0-9])(?:1(?:-(?:й|м|ом|го|му|е))?|перв(?:ый|ом|ого|ому|ым|ой))\s+этаж[а-яё]*/i;
     const reF2Explicit = /(?:^|[^0-9])(?:2(?:-(?:й|м|ом|го|му|е))?|втор(?:ой|ом|ого|ому|ым))\s+этаж[а-яё]*/i;
     // «внизу»/«наверху» не должны срабатывать на «внизу своего дома» / «внизу оврага» / «внизу улицы»
-    const reF1Room = /общ[а-яё]*\s+зал[а-яё]*|кухн[а-яё]*|столов[а-яё]*|прихож[а-яё]*|чулан[а-яё]*|(?:спальн[а-яё]*|комнат[а-яё]*)\s+(?:альберт|лили|родител)|(?:^|[^а-яё])внизу(?!\s+(?:своего|его|е[её]|их|чуж|овраг|улиц|склон|холм|деревн|город|рынк))(?![а-яё])/i;
-    const reF2Room = new RegExp(`спальн[а-яё]*(?!\\s+(?:альберт|лили|родител))|комнат[а-яё]*\\s+(?:геро|роз|\\{\\{user\\}\\}|наш[а-яё]*|сво[а-яё]*|гостев[а-яё]*|пуст[а-яё]*${heroPat})|гостев[а-яё]*\\s+комнат[а-яё]*|(?:^|[^а-яё])наверху(?!\\s+(?:своего|его|е[её]|их|чуж|холм|улиц|башн))(?![а-яё])`, 'i');
+    const reF1Room = /общ[а-яё]*\s+зал[а-яё]*|кухн[а-яё]*|столов[а-яё]*|прихож[а-яё]*|чулан[а-яё]*|(?:спальн[а-яё]*|комнат[а-яё]*)\s+(?:хозяев|родител)|(?:^|[^а-яё])внизу(?!\s+(?:своего|его|е[её]|их|чуж|овраг|улиц|склон|холм|деревн|город|рынк))(?![а-яё])/i;
+    const reF2Room = new RegExp(`спальн[а-яё]*(?!\\s+(?:хозяев|родител))|комнат[а-яё]*\\s+(?:геро|роз|\\{\\{user\\}\\}|наш[а-яё]*|сво[а-яё]*|гостев[а-яё]*|пуст[а-яё]*${heroPat})|гостев[а-яё]*\\s+комнат[а-яё]*|(?:^|[^а-яё])наверху(?!\\s+(?:своего|его|е[её]|их|чуж|холм|улиц|башн))(?![а-яё])`, 'i');
 
-    // Убираем составные внешние дворы при поиске двора усадьбы
+    // Убираем составные внешние дворы при поиске двора базы
     const manorYardText = low.replace(/(?:караванн|прачечн|постоял|гостин|скотн|церковн|купеческ|рыночн|городск)[а-яё]*\s+двор[а-яё]*/gi, ' ');
     const lastHitPosIn = (str, rx) => {
         let m, pos = -1;
@@ -15592,7 +15491,7 @@ function matchLocSectionInText(st, text) {
     let best = null, bestScore = 0, bestPos = -1;
     for (const loc of locs) {
         if (outsideManor && isManorEnt(loc)) continue;
-        const rawMention = hasName(low, loc.n) || (isManorEnt(loc) && /(?:усадьб|сильвер|поместь)/i.test(low));
+        const rawMention = hasName(low, loc.n) || (isManorEnt(loc) && /(?:усадьб|поместь)/i.test(low));
         const stwLoc = stem(loc.n);
         const awayFromLoc = stwLoc && new RegExp(`(?:вне|из|от|мимо|в\\s+сторону|на\\s+пути\\s+в|по\\s+дороге\\s+в)\\s+[^.,;\\n]{0,22}${escRe(stwLoc)}`, 'i').test(low);
         const locMention = rawMention && !awayFromLoc && !isNegatedMention(low, loc.n);
@@ -15636,7 +15535,7 @@ function matchLocSectionInText(st, text) {
                         if (pos >= 0) score = 7;
                     }
                 } else if (isManorCoreTab && tabLow === 'двор' && /сарай|сад/i.test(subN)) {
-                    const manorShedText = low.replace(/(?:(?:стар[а-яё]*|заброшенн[а-яё]*|чуж[а-яё]*|ветх[а-яё]*)\s+сара[йяею]|сара[йяею]\s+(?!усадьб|сильвер)[а-яё]{4,}|(?:к|от|у)\s+сара[яею])/gi, ' ');
+                    const manorShedText = low.replace(/(?:(?:стар[а-яё]*|заброшенн[а-яё]*|чуж[а-яё]*|ветх[а-яё]*)\s+сара[йяею]|сара[йяею]\s+(?!усадьб)[а-яё]{4,}|(?:к|от|у)\s+сара[яею])/gi, ' ');
                     pos = lastHitPosIn(manorShedText, /(?:^|[^а-яё])сара[йяею](?![а-яё])|(?:^|[^а-яё])сад[уае]?(?![а-яё])|грядк|стойк[еу]/i);
                     if (pos >= 0) score = 9;
                 } else {
@@ -15692,7 +15591,7 @@ function extractShortPlacePhrase(raw) {
     if (/^вне\s+усадьб[а-яё]*/i.test(out)) {
         const destM = /(?:в\s+сторону\s+([а-яёa-z\s-]{3,24})|в\s+(деревн[а-яё]*|город[а-яё]*)|к\s+([а-яёa-z\s-]{3,24}))/i.exec(clean);
         const dest = (destM?.[1] || destM?.[2] || destM?.[3] || '').trim();
-        out = dest ? `Вне усадьбы (${dest})` : 'Вне усадьбы';
+        out = dest ? `Вне базы (${dest})` : 'Вне базы';
     }
     if (out.length > 38) out = out.slice(0, 37).replace(/\s+\S*$/, '').trimEnd() + '…';
     return out;
@@ -15856,7 +15755,7 @@ function isItemLeftInLocation(rawText, strict = false) {
     const cleaned = stripNonCurrentLocClauses(rawText);
     const low = cleaned.toLowerCase();
     if (!low) return false;
-    const strongPlaceRe = /(?:оставлен[а-яё]*|лежит|лежат|хранит[а-яё]*|убран[а-яё]*|висит|висят|стоит|стоят|снят[а-яё]*|не\s+(?:на|о)дет[а-яё]*|не\s+взят[а-яё]*|не\s+с\s+собой|не\s+при\s+себе|спрятан[а-яё]*|положен[а-яё]*|сложен[а-яё]*|заперт[а-яё]*|забыт[а-яё]*|брошен[а-яё]*|находит[а-яё]*\s+(?:в|во|на)|в\s+другом\s+месте|на\s+(?:1|2|перв[а-яё]*|втор[а-яё]*)(?:-(?:й|м|ом|го|му|е))?\s+этаж[а-яё]*|на\s+стол[а-яё]*|на\s+полк[а-яё]*|на\s+тумб[а-яё]*|на\s+кроват[а-яё]*|на\s+койк[а-яё]*|на\s+лежанк[а-яё]*|на\s+гвозд[а-яё]*|на\s+вешалк[а-яё]*|на\s+крючк[а-яё]*|на\s+подоконник[а-яё]*|на\s+верстак[а-яё]*|на\s+алтар[а-яё]*|на\s+чердак[а-яё]*|на\s+склад[а-яё]*|на\s+стойк[а-яё]*|на\s+стен[а-яё]*|в\s+стойк[а-яё]*|в\s+сундук[а-яё]*|в\s+лар[еь]|в\s+шкаф[а-яё]*|в\s+шкатулк[а-яё]*|в\s+комод[а-яё]*|в\s+тумбочк[а-яё]*|в\s+гардероб[а-яё]*|в\s+корзин[а-яё]*|в\s+чулан[а-яё]*|в\s+кладов[а-яё]*|в\s+погреб[а-яё]*|в\s+ящик[а-яё]*|в\s+обойм[а-яё]*|в\s+оружейн[а-яё]*|в\s+углу|у\s+стен[а-яё]*|под\s+кроват[а-яё]*|под\s+подушк[а-яё]*|усадьба\s+сильверов\s*\/)/i;
+    const strongPlaceRe = /(?:оставлен[а-яё]*|лежит|лежат|хранит[а-яё]*|убран[а-яё]*|висит|висят|стоит|стоят|снят[а-яё]*|не\s+(?:на|о)дет[а-яё]*|не\s+взят[а-яё]*|не\s+с\s+собой|не\s+при\s+себе|спрятан[а-яё]*|положен[а-яё]*|сложен[а-яё]*|заперт[а-яё]*|забыт[а-яё]*|брошен[а-яё]*|находит[а-яё]*\s+(?:в|во|на)|в\s+другом\s+месте|на\s+(?:1|2|перв[а-яё]*|втор[а-яё]*)(?:-(?:й|м|ом|го|му|е))?\s+этаж[а-яё]*|на\s+стол[а-яё]*|на\s+полк[а-яё]*|на\s+тумб[а-яё]*|на\s+кроват[а-яё]*|на\s+койк[а-яё]*|на\s+лежанк[а-яё]*|на\s+гвозд[а-яё]*|на\s+вешалк[а-яё]*|на\s+крючк[а-яё]*|на\s+подоконник[а-яё]*|на\s+верстак[а-яё]*|на\s+алтар[а-яё]*|на\s+чердак[а-яё]*|на\s+склад[а-яё]*|на\s+стойк[а-яё]*|на\s+стен[а-яё]*|в\s+стойк[а-яё]*|в\s+сундук[а-яё]*|в\s+лар[еь]|в\s+шкаф[а-яё]*|в\s+шкатулк[а-яё]*|в\s+комод[а-яё]*|в\s+тумбочк[а-яё]*|в\s+гардероб[а-яё]*|в\s+корзин[а-яё]*|в\s+чулан[а-яё]*|в\s+кладов[а-яё]*|в\s+погреб[а-яё]*|в\s+ящик[а-яё]*|в\s+обойм[а-яё]*|в\s+оружейн[а-яё]*|в\s+углу|у\s+стен[а-яё]*|под\s+кроват[а-яё]*|под\s+подушк[а-яё]*|база\s*\/)/i;
     if (strongPlaceRe.test(low)) return true;
     if (strict) return false;
     const roomRe = /(?:наверху|внизу|в\s+комнат[а-яё]*|в\s+подвал[а-яё]*|в\s+мастерск[а-яё]*|в\s+спальн[а-яё]*|в\s+купальн[а-яё]*|в\s+бан[еи]|в\s+сара[ею]|в\s+дом[еу]|в\s+общем\s+зале|на\s+кухн[а-яё]*|в\s+прихож[а-яё]*|во\s+двор[а-яё]*)/i;
@@ -15869,7 +15768,7 @@ function findExplicitItemWearer(chars, rawText) {
     cleaned = cleaned.replace(/(?:снят|вынут|извлеч[ёе]н|вытащен|сорван)[а-яё]*\s+(?:с|со|из)\s+[^.,;()\n]+/gi, ' ').replace(/\s+/g, ' ').trim();
     if (!cleaned) return null;
     const pName = String(C().name1 ?? '').trim();
-    // Сначала проверяем НЕ-героев (если написано «Хозяин: герой, вставлено в соски Розы», побеждает Роза), затем героя
+    // Сначала проверяем НЕ-героев (если написано «Хозяин: герой, вставлено в соски Розы», выбран носитель), затем героя
     const ordered = [...chars.filter(c => !c.p), ...chars.filter(c => c.p)];
     const bodyPart = '(?:ше[еию]|рук(?:е|и|ах|у)?|пальц(?:е|ах|ы|у|ев)|запясть[еия]х?|пояс[еуа]?|голов[еуы]|тел[еуа]|груд[иья]|тали[ию]|ног(?:е|и|у|а|ах)?|лодыжк[еиуа]х?|плеч(?:е|ах|а|у)?|уш(?:ах|ей|и|ам)|ух[еоа]|мочк[еиуа]х?|соск(?:ах|ех|и|а|у|ов)|клитор[еау]?(?:ом)?|кожиц[еуы]\\s+над\\s+клитор[а-яё]*|капюшон[еау]?\\s+клитор[а-яё]*|пупк[еау]|губ(?:е|у|ах|ы)?|язык[еау]|нос[уеа]?|бров[иьей]х?|кож[еу]|лон[еоа]|влагалищ[еау]|анус[еау]?|рту|рот|б[ёе]др(?:ах|а|е|у)?|живот[еау]|спин[еуы]|волос(?:ах|ы)?|кармане|карманах|сумк[еиу])';
     const wearVerb = '(?:(?:на|о)дет[а-яё]*|натянут[а-яё]*|заст[ёе]гнут[а-яё]*|закрепл[ёе]н[а-яё]*|прист[ёе]гнут[а-яё]*|повязан[а-яё]*|обмотан[а-яё]*|вставлен[а-яё]*|продет[а-яё]*|проколот[а-яё]*|вживл[ёе]н[а-яё]*|вшит[а-яё]*|введ[ёе]н[а-яё]*|зафиксирован[а-яё]*)';
@@ -15877,7 +15776,7 @@ function findExplicitItemWearer(chars, rawText) {
         if (isNegatedMention(cleaned, ch.n)) continue;
         const tokens = [];
         if (ch.p) {
-            tokens.push('\\{\\{user\\}\\}', 'геро[йяюе]', 'владык[аиеу]', 'себе', 'себя');
+            tokens.push('\\{\\{user\\}\\}', 'геро[йяюе]', 'себе', 'себя');
             if (pName) {
                 const stP = stem(pName);
                 if (stP) tokens.push(`${escRe(stP)}[а-яёa-z]*`);
@@ -15988,7 +15887,7 @@ function getItemHolders(st, itemEnt) {
     }
     if (!loc && locFromOther) loc = locFromOther;
 
-    // 1) Явный активный носитель («надето/одето на Розу», «носит Лили», «на шее у ...», «при себе у ...») имеет наивысший приоритет над формальным хозяином
+    // 1) Явный активный носитель («надето/одето на Розу», «носит спутник», «на шее у ...», «при себе у ...») имеет наивысший приоритет над формальным хозяином
     const wearer = findExplicitItemWearer(chars, ownerFields) || findExplicitItemWearer(chars, otherFields);
     if (wearer) {
         return { chars: [wearer], loc: null };
@@ -16420,7 +16319,7 @@ function renderItemTile(e, st) {
         const ownersStrip = (whoHtml || locPill)
             ? `<div class='hw-who-strip'><span class='hw-who-lbl'>${holders.chars.length ? 'У кого / на ком:' : 'Где лежит:'}</span>${whoHtml}${locPill}${holders.explicit ? `<span class='hw-pin-dot' title='Положение зафиксировано вручную / трекером'>📌</span>` : ''}</div>`
             : '';
-        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img${isFramedCard(e,u)?' hw-framed':''}'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${S.id==='pravo-vladyki'?EP.profilePanel(st,e,itemCategoryOf):''}${grouped.html}`
+        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img${isFramedCard(e,u)?' hw-framed':''}'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${ownersStrip}${catSel}${posSel}${extendedCards()?EP.profilePanel(st,e,itemCategoryOf):''}${grouped.html}`
             + `${toolFold(e,u)}${hidBtn}<button type='button' data-act='to-grimoire' title='Перенести описание без применения эффекта'>В Гримуар</button><button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>Нарисовать</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлую картинку'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}<button data-act='rebuild' title='Пересобрать предмет по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='attr-add'>+ Поле</button><button data-act='codex-save' title='Сохранить предмет в Межчатовый Кодекс'>В Кодекс</button><button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button><button data-act='del' class='hw-btn-del' title='Удалить предмет'>Удалить</button></div></details></div>`;
     }
     return h + `</div>`;
@@ -16574,8 +16473,8 @@ function entRow(e, st) {
         const bodyFxHtml = renderActiveFxList(st, e.n);
         grouped.html+=referencePanel(e);
         if(e.hwClockNote)grouped.html+=`<details><summary>Предыдущая текстовая пометка о времени</summary>${esc(e.hwClockNote)}</details>`;
-        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img${isFramedCard(e,u)?' hw-framed':''}'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${S.id==='pravo-vladyki'?cardLedger(st,e)+EP.profilePanel(st,e,itemCategoryOf):''}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
-            + `${toolFold(e,u)}${hidBtn}${isSysCard ? '' : `<button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>${!/усадьб|сильвер/i.test(e.n) ? `<button data-act='move-to-manor' title='Перенести эту постройку на свободный участок двора Усадьбы Сильверов в 1 клик'><i class='fa-solid fa-house-chimney-medical'></i> На двор Усадьбы</button>` : ''}` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></details></div>`;
+        h += `<div class='hw-ent-body'>${u ? `<div class='hw-ent-img${isFramedCard(e,u)?' hw-framed':''}'><img${cropAttr(e,u,true)} src='${esc(safeUrl(u))}' referrerpolicy='no-referrer' alt=''></div>` : ''}${bodyCharPlace}${extendedCards()?cardLedger(st,e)+EP.profilePanel(st,e,itemCategoryOf):''}${bodyFxHtml ? `<div class='hw-ent-fx'>${bodyFxHtml}</div>` : ''}${grouped.html}`
+            + `${toolFold(e,u)}${hidBtn}${isSysCard ? '' : `<button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>${isLoc ? 'Нарисовать вид' : 'Нарисовать портрет'}</button><button data-act='img-up' title='Загрузить картинку с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(e.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(e.n).length})</button>` : ''}`}${isLoc ? `<button data-act='floorplan' title='Открыть конструктор поэтажных планов этой локации'><i class='fa-solid fa-layer-group'></i> План этажей</button>${!/усадьб/i.test(e.n) ? `<button data-act='move-to-manor' title='Перенести эту постройку на свободный участок двора базы в 1 клик'><i class='fa-solid fa-house-chimney-medical'></i> На двор Усадьбы</button>` : ''}` : `<button data-act='attr-add'>+ Поле</button>`}${isChar ? `<button data-act='npc-insight' title='Узнать, что персонаж сейчас на самом деле думает и чувствует'><i class='fa-solid fa-brain'></i> Мысли</button><button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ/костюм через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button>` : ''}${isSysCard ? '' : `<button data-act='rebuild' title='Пересобрать и дозаполнить все поля этой карточки строго по шаблону, законам мира и Memory_Chat без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button>`}${(isChar || isLoc) ? `<button data-act='crystallize' title='Сжать раздувшиеся поля карточки с сохранением всех ярлыков [ТИП: ...] и переносом предыстории в память'><i class='fa-solid fa-gem'></i> Сжать</button>` : ''}<button data-act='codex-save' title='Сохранить эту карточку в Межчатовый Кодекс для переноса в другие чаты'>В Кодекс</button>${isChar ? `<button data-act='dossier-exp' title='Экспортировать досье персонажа в автономный HTML-файл'>Досье</button>` : ''}<button data-act='rename'>Переименовать</button><button data-act='move-ent' title='Перенести карточку в другую вкладку'>Вкладка</button>${e.p ? '' : `<button data-act='del' class='hw-btn-del' title='Удалить карточку из текущей игры'>Удалить</button>`}</div></details></div>`;
     }
     return h + '</div>';
 }
@@ -16617,7 +16516,7 @@ function renderRight(st) {
         const heroFx = renderActiveFxList(st, p.n);
         const heroStHtml = renderStatusChipsHtml(p, st, { leftStr });
         const heroOutHtml = renderOutfitsStripHtml(p) + renderStashedGearHtml(p, st);
-        body += `<div data-ent='${esc(p.n)}'>${heroStHtml}${heroOutHtml}${S.id==='pravo-vladyki'?cardLedger(st,p)+EP.profilePanel(st,p,itemCategoryOf):''}${heroFx ? `<div class='hw-ent-fx'>${heroFx}</div>` : ''}${grouped.html}`
+        body += `<div data-ent='${esc(p.n)}'>${heroStHtml}${heroOutHtml}${extendedCards()?cardLedger(st,p)+EP.profilePanel(st,p,itemCategoryOf):''}${heroFx ? `<div class='hw-ent-fx'>${heroFx}</div>` : ''}${grouped.html}`
             + `${toolFold(p,u)}${hidBtn}<button type='button' class='hw-open-studio' data-act='studio' title='Создать изображение с референсами'><i class='fa-solid fa-palette'></i> Студия</button><button data-act='gen'>Нарисовать портрет</button><button data-act='img-up' title='Загрузить портрет с компьютера в 1 клик'><i class='fa-solid fa-upload'></i> С ПК</button><button data-act='img' title='Ссылка, перетаскивание файла, буфер обмена или удаление картинки'>Картинка</button>${imgHistOf(p.n).length ? `<button data-act='img-hist' title='Вернуть прошлый портрет'><i class='fa-regular fa-images'></i> (${imgHistOf(p.n).length})</button>` : ''}<button data-act='outfit-save' title='Сохранить текущую одежду и портрет как образ'>+ Образ</button><button data-act='outfit-ai' title='Придумать новый образ через ИИ'><i class='fa-solid fa-wand-magic-sparkles'></i> Образ (ИИ)</button><button data-act='rebuild' title='Пересобрать и дозаполнить все поля героя по шаблону и истории без потери данных'><i class='fa-solid fa-screwdriver-wrench'></i> По шаблону</button><button data-act='crystallize' title='Кристаллизовать раздувшиеся поля героя'><i class='fa-solid fa-gem'></i> Сжать</button><button data-act='dossier-exp' title='Экспортировать досье героя в HTML'>Досье</button><button data-act='attr-add'>+ Поле</button><button data-act='rename'>Переименовать</button></div></details></div>`;
     } else if (s.tab === 'chars') {
         const { now, recent, old } = classifyChars(st, chars);
@@ -16963,7 +16862,7 @@ async function regenNoMeta(quick = false, presetNote = '') {
             + `<p class='hw-ed-note'>При повторном ответе рассказчик получит сведения о том, что персонажи видели сами, узнали со слов других или только подозревают. Замечание можно оставить пустым.</p>`
             + (picks.length ? `<div class='hw-gr-chips'>${picks.map(nm => `<button type='button' class='hw-gr-chip' data-nmchip='${esc(nm)}'>${esc(nm)} не знает о…</button>`).join('')}</div>` : '')
             + `<label>Что именно персонаж не должен знать (необязательно)</label>`
-            + `<textarea class='text_pole' rows='2' data-nm='note' placeholder='например: Альберт не знает про подвал и не видел рун на стенах'></textarea>`;
+            + `<textarea class='text_pole' rows='2' data-nm='note' placeholder='например: Напарник не знает о тайнике и не видел рун на стенах'></textarea>`;
         root.addEventListener('click', (ev) => {
             const ch = ev.target.closest('[data-nmchip]');
             if (!ch) return;
@@ -17845,7 +17744,7 @@ async function undoDiffDialog() {
         + `<div class='hw-diff-meta'>Текущее время: <b>${esc(humanDate(st.time))}, ${clock(st.time)}</b>${st.loc ? ` · ${esc(st.loc)}` : ''} <button type='button' class='hw-cmd-btn' data-udact='branch'>Отдельная ветка</button></div>`
         + `<div class='hw-diff-list'>${rowsHtml}</div>`
         + (undoHit
-            ? `<div class='hw-diff-foot'><button type='button' class='menu_button hw-mb-primary' data-udact='undo'><i class='fa-solid fa-rotate-left'></i> Откатить «${esc(undoHit.entry.label)}» (до ${esc(stamp(undoHit.entry.prevState.time))})</button><small>Текст сообщений в чате останется нетронутым — вернутся только карточки, часы, таймеры и эффекты.</small></div>`
+            ? `<div class='hw-diff-foot'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-udact='undo'><i class='fa-solid fa-rotate-left'></i> Откатить «${esc(undoHit.entry.label)}» (до ${esc(stamp(undoHit.entry.prevState.time))})</button><small>Текст сообщений в чате останется нетронутым — вернутся только карточки, часы, таймеры и эффекты.</small></div>`
             : `<div class='hw-diff-foot'><small>Снимки для отката накапливаются автоматически при каждом обновлении карточек в текущей сессии.</small></div>`);
 
     let action = null;
@@ -17903,7 +17802,7 @@ function tokenStatsDialog() {
     const cut = cutPoint(list.length);
     const stateBreakdown = [];
     const blocks = {
-        hw_rules: staticNarratorRules(),
+        hw_rules: promptBlocks(staticNarratorRules(),narrativeConsistency),
         hw_state: narratorText(st, list, 0, stateBreakdown),
         hw_mem: stats.mem.text || '',
         hw_style: povText(list),
@@ -17930,6 +17829,7 @@ function tokenStatsDialog() {
     root.className = 'hw-aside';
     root.innerHTML = `<h3><i class='fa-solid fa-gauge-high'></i> Расход токенов и Инспектор промпта</h3>`
         + Guard.summary(budgetStory||Guard.storyLimits(c),budgetTech||Guard.techLimits(c,cfg(),cfg().profileId,cfg().maxTokens),budgetPacket)
+        + coverageHtml(lastMemoryPlan?.md===c.chatMetadata?lastMemoryPlan.coverage:null)
         + usageHtml(techUsage)
         + `<p>Ориентировочный объём блоков движка. <b>Автозащита контекста активна:</b> ориентир <code>hw_state</code> — <b>~${safeCap}</b> кирил. ток. (~${Math.round(safeCap * 1.65)} в токенизаторе GPT${stMaxCtx ? `, при Max Context ST = ${stMaxCtx}` : ''}), итог зависит от токенизатора, истории, пресета и других расширений.</p>`
         + `<table>`
@@ -17944,7 +17844,7 @@ function tokenStatsDialog() {
         + `<details class='hw-group' style='margin-top:10px'><summary>Инспектор промпта — посмотреть точный текст, который увидит ИИ</summary>`
         + `<div class='hw-mx-bar' style='margin-top:8px'>`
         + Object.keys(blocks).map((k, i) => `<button type='button' class='${i === 1 ? 'on' : ''}' data-pinsp='${k}'>${k}</button>`).join('')
-        + `<button type='button' class='menu_button' data-pcopy='1' style='margin-left:auto'><i class='fa-regular fa-copy'></i> Копировать</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-pcopy='1' style='margin-left:auto'><i class='fa-regular fa-copy'></i> Копировать</button>`
         + `</div><textarea class='text_pole hw-pi-ta' rows='10' readonly data-pview='1'>${esc(blocks.hw_state || '(пусто)')}</textarea></details>`;
 
     let curKey = 'hw_state';
@@ -18070,7 +17970,7 @@ async function worldSearchDialog() {
                 }
             }
             for (const sc of st.secrets || []) {
-                if (`${sc.title} ${sc.desc} ${(sc.knowers || []).join(' ')} ${(sc.clues || []).join(' ')}`.toLowerCase().includes(q)) {
+                if (`${sc.title} ${sc.desc} ${[...(sc.knowers||[]),...(sc.suspects||[])].join(' ')} ${(sc.clues || []).join(' ')}`.toLowerCase().includes(q)) {
                     add('secret', 'fa-mask', 'Тайна', sc.title, String(sc.desc || '').slice(0, 130), {});
                 }
             }
@@ -18166,7 +18066,7 @@ async function worldSearchDialog() {
         renderRightOnly();
         applyLayout();
     } else if (picked.kind === 'grim') {
-        grimTab = picked.payload.aspect || 'mind';
+        grimTab = skillPath(picked.payload)?.aspect || 'other';
         if (picked.payload.sub) grimSub[grimTab] = picked.payload.sub;
         if (picked.payload.id) openGrimIds.add(picked.payload.id);
         openGrim = true;
@@ -18197,36 +18097,46 @@ function profileImportDialog(asNamedProfile = false) {
                 const ok = await c.callGenericPopup(
                     `Импортировать игровой профиль <b>${esc(defaultName)}</b> из файла <b>${esc(file.name)}</b>?`
                     + (parsed.description ? `<br><small>${esc(parsed.description)}</small>` : '')
-                    + `<br><small>Профиль будет добавлен в список «Ваши профили игр» и сразу активирован (ваши API-ключи и остальные профили сохранятся).</small>`,
-                    c.POPUP_TYPE.CONFIRM, '', { okButton: 'Импортировать и включить', cancelButton: 'Отмена' }
+                    + '<br><small>Появится отдельная игра без переключения чата. Одноимённые игры и общие параметры сохранятся.</small>',
+                    c.POPUP_TYPE.CONFIRM, '', { okButton: 'Добавить игру', cancelButton: 'Отмена' }
                 );
-                if (!ok) return;
+                if (ok !== true && ok !== 1) return;
                 const s0 = cfg();
-                const existing = ensureUserProfiles(s0).find(x => x.name.toLowerCase() === defaultName.toLowerCase());
-                const saved = saveUserProfile(s0, defaultName, existing?.id || '', parsed.settings);
-                applyProfileBackup(s0, parsed.settings, { keepNanoKey: true, mergeGrimoire: false, validProfileIds: validIds, preserveUserProfiles: true });
-                s0.activeUserProfile = saved.id;
-                grimStateLoaded = false;
-                syncGrimTags(true, true);
-                applyScenario();
-                applyLook();
-                syncSettingsUi();
-                syncMobileUi();
+                const contents=gameDefaults(DEFAULTS,parsed.settings);
+                // Validate full scenario files without rewriting values and custom attributes on import.
+                if (contents.scn?.templates?.length && contents.scn?.entities?.length) gameScenarioData(contents.scn);
+                const saved=saveUserProfile(s0,defaultName,'',contents);
                 saveCfg();
-                refreshAll();
-                await applyStPromptBinding(C(), extractBindingFromCfg(s0), { silent: false, toast });
-                toast('success', `Профиль «${saved.name}» импортирован и включён (Гримуар: ${(s0.grimoire || []).length})`);
+                document.getElementById('hw-studio-wrap')?.classList.add('open');
+                switchStudioTab('models',saved.id);
+                toast('success','Добавлена игра «'+saved.name+'».');
                 return;
             }
-            const merge = await c.callGenericPopup(
-                `Восстановить бэкап HW Engine из файла <b>${esc(file.name)}</b>?`
-                + `<br><small>Настройки, шаблоны, имена и Гримуар будут обновлены (ваш ключ NanoGPT сохранится).<br>Нажмите «Объединить Гримуар», чтобы сохранить текущие записи Гримуара и дописать новые.</small>`,
-                c.POPUP_TYPE.CONFIRM, '', { okButton: 'Объединить Гримуар', cancelButton: 'Заменить целиком' }
-            );
-            const info = applyProfileBackup(cfg(), parsed.settings, { keepNanoKey: true, mergeGrimoire: !!merge, validProfileIds: validIds });
-            grimStateLoaded = false;
-            syncGrimTags(true, true);
+            const root = document.createElement('div');
+            root.innerHTML = `Восстановить настройки HW Engine из файла <b>${esc(file.name)}</b>?`
+                + '<p>Настройки и список игр будут восстановлены из копии. Локальные ключи сохранятся.</p>'
+                + '<label class="checkbox_label"><input type="checkbox" checked> Объединить Гримуар при совпадении игры</label>'
+                + '<small>Сними галочку, чтобы полностью заменить Гримуар записями из файла.</small>';
+            const merge = root.querySelector('input');
+            const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '',
+                { okButton: 'Восстановить', cancelButton: 'Отмена' });
+            if (ok !== true && ok !== 1) return;
+            if (gameLocked() || gameBinding || !sameChat(c)) throw Error('Дождись завершения текущей операции и повтори восстановление.');
+            const was = cfg().activeUserProfile || '';
+            const importedId = parsed.settings.activeUserProfile || '';
+            const allowMerge = !Array.isArray(parsed.settings.userProfiles) || importedId===was;
+            const info = applyProfileBackup(cfg(), parsed.settings, { keepNanoKey: true, mergeGrimoire: allowMerge && merge?.checked !== false, validProfileIds: validIds });
+            if (Array.isArray(parsed.settings.userProfiles)) {
+                if (!parsed.settings.freeGame) delete cfg().freeGame;
+                cfg().gamesSchema = parsed.settings.gamesSchema;
+            }
+            studioGameId=null; studioTab='profiles';
+            initializeGames(cfg(),DEFAULTS,new Set(Object.keys(parsed.settings)));
+            selectChatGame();
+            resetGameViews();
             applyScenario();
+            syncGrimTags(true, true);
+            applyChatBinding().catch(reportGameError);
             applyLook();
             syncSettingsUi();
             syncMobileUi();
@@ -18266,7 +18176,7 @@ async function editNpcRecall(entName,idx,fact) {
 }
 
 async function npcFactAddDialog(entName) {
-    const txt = await ask(`Подтверждённый факт, который «${esc(entName)}» УЖЕ знает и принял (например: «Знает, что Лили уже в курсе способностей героя»):`, '', 2);
+    const txt = await ask(`Подтверждённый факт, который «${esc(entName)}» УЖЕ знает и принял (например: «Знает, что спутник уже в курсе способностей героя»):`, '', 2);
     if (!txt || !txt.trim()) return;
     await mutate(st => {
         const e = st.ents.find(x => x.n === entName);
@@ -18411,7 +18321,7 @@ async function scanChatEntitiesDialog() {
                     if(!k||inactiveField(ent,k)||Object.hasOwn(Object.prototype,k)||currentFormat&&!Format.writable(ent,k,getEffectiveSchemaForEnt(ent)))continue;
                     const valStr = String(v ?? '').trim();
                     if (!valStr) continue;
-                    if (Object.hasOwn(ent.a,k)||S.id==='pravo-vladyki'&&(EP.extraField(ent,k)||isPerson(ent)&&(memoryGroup(k)||lifeField(k)||k==='Возраст'))) {
+                    if (Object.hasOwn(ent.a,k)||extendedCards()&&(EP.extraField(ent,k)||isPerson(ent)&&(memoryGroup(k)||lifeField(k)||k==='Возраст'))) {
                         if(EP.extraField(ent,k)&&!EP.fieldOK(k,valStr))continue;
                         setAttr(ent, k, valStr);
                     } else if (isCharTarget && /^(?:описание и свойства|описание)$/i.test(k) && firstAttr) {
@@ -18460,7 +18370,7 @@ async function volumeTransferDialog() {
         + (extraKeys.length ? `<br><b>Найдены метаданные других расширений:</b> ${esc(extraKeys.slice(0, 8).join(', '))}` : '')
         + `</div>`
         + `<h4>1. Облегчить текущий чат (без создания нового)</h4>`
-        + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-vt='opt'><i class='fa-solid fa-broom'></i> Оптимизировать вес текущего чата сейчас</button></div>`
+        + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-vt='opt'><i class='fa-solid fa-broom'></i> Оптимизировать вес текущего чата сейчас</button></div>`
         + `<h4>2. Экспорт в файл «Следующий том» (.hwvol.json)</h4>`
         + `<label>Сколько последних сообщений включить в пролог следующего тома (0–20)</label><input type='number' class='text_pole' data-vtf='prol' min='0' max='20' value='8'>`
         + `<label class='checkbox_label'><input type='checkbox' data-vtf='an' checked> Перенести Author's Note (Заметку автора SillyTavern)</label>`
@@ -18468,8 +18378,8 @@ async function volumeTransferDialog() {
         + `<label class='checkbox_label'><input type='checkbox' data-vtf='sum' checked> Перенести сводку встроенного Summarize (если есть)</label>`
         + `<label class='checkbox_label'><input type='checkbox' data-vtf='ext' checked> Перенести совместимые метаданные других расширений (${extraKeys.length})</label>`
         + `<div class='hw-ed-scnbar'>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-vt='exp'><i class='fa-solid fa-file-export'></i> Экспортировать том (.hwvol.json)</button>`
-        + `<button type='button' class='menu_button' data-vt='imp'><i class='fa-solid fa-file-import'></i> Загрузить том в новый чат</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-vt='exp'><i class='fa-solid fa-file-export'></i> Экспортировать том (.hwvol.json)</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-vt='imp'><i class='fa-solid fa-file-import'></i> Загрузить том в новый чат</button>`
         + `</div>`;
 
     let action = null;
@@ -18502,7 +18412,11 @@ async function volumeTransferDialog() {
         if(!action.opts.keepWorldInfo)await Promise.race([refreshMemoryBookCache(false),new Promise(r=>setTimeout(r,3000))]);
         if(!active()||!unchanged())return;
         ensureGrimoire();
-        const pkg = await buildVolumePackage(c, st, {...action.opts,grimoireSettings:cfg()}, { hydrateArchiveAsync, stripNarr, sub });
+        let unverified = 0;
+        const pkg = await buildVolumePackage(c, st, {
+            ...action.opts, startTime:chatStartTime(c), grimoireSettings:cfg(), gameName:gameTitle(cfg(),cfg().activeUserProfile),
+            onUnverified:count=>{ unverified=count; },
+        }, { hydrateArchiveAsync, stripNarr, sub });
         if(!active()||!unchanged())return;
         if(!action.opts.keepWorldInfo && books23.current() && _mbPromptCache.entries.some(e=>e.marked)){
             const opts=pkg.hw.hw_play;
@@ -18510,6 +18424,7 @@ async function volumeTransferDialog() {
         }
         const chName = c.characters?.[c.characterId]?.name || S?.title || 'hw-world';
         downloadVolumePackage(pkg, `${chName}-vol${pkg.hw.hw_volume}-day${dayNo(st.time)}`);
+        if (unverified) toast('warning', `Старые ходы без привязки остаются в текущем чате. Их якоря перенесены без автоподстановки. Сообщений без подтверждённой привязки — ${unverified}. Сохрани исходный том и его копию JSONL.`);
         toast('success', 'Файл «Следующий том» (.hwvol.json) сохранён! Создайте новый чат с этим персонажем и нажмите «Загрузить том».');
     } else if (action.type === 'imp') {
         const inp = document.createElement('input');
@@ -18522,12 +18437,15 @@ async function volumeTransferDialog() {
                 const pkg = JSON.parse(await f.text());
                 if(!beforeImport())return;
                 const ok = await c.callGenericPopup(
-                    `Загрузить мир <b>${esc(pkg.charName || 'том')}</b> (время: ${esc(stamp(pkg.gameTime))}, карточек: ${pkg.hw?.state?.ents?.length || 'сжато'}) в этот чат?<br><small>Нужен новый чат без сыгранных ходов. Активное приветствие получит состояние тома. Будут восстановлены карточки, портреты, карта, хроника, сжатый архив и перенесённые метаданные SillyTavern.</small>`,
+                    `Игра назначения · <b>${esc(gameTitle(cfg(),cfg().activeUserProfile))}</b><br>`
+                    + (pkg.sourceGame?.id && pkg.sourceGame.id!==cfg().activeUserProfile
+                        ? `<small>Том из другой игры «${esc(pkg.sourceGame.name||pkg.charName)}». Настройки и шаблоны останутся у игры назначения. Для смены игры сначала выбери её в «Моих играх».</small><br>` : '')
+                    + `Загрузить мир <b>${esc(pkg.charName || 'том')}</b> (время: ${esc(stamp(pkg.gameTime))}, карточек: ${pkg.hw?.state?.ents?.length || 'сжато'}) в этот чат?<br><small>Нужен новый чат без сыгранных ходов. Активное приветствие получит состояние тома. Будут восстановлены карточки, портреты, карта, хроника, сжатый архив и перенесённые метаданные SillyTavern.</small>`,
                     c.POPUP_TYPE.CONFIRM
                 );
                 if((ok!==true&&ok!==1)||!beforeImport())return;
                 ensureGrimoire();
-                const res = await applyVolumePackage(c, pkg, { applyStMeta: true, applyOtherExt: true, insertPrologue: true, dayNo, grimoireSettings:cfg(),prepareWorld:x=>{ensureScenario();return norm(x,true);} }, { hydrateArchiveAsync, scheduleSaveMetadata, scheduleSaveChat });
+                const res = await applyVolumePackage(c, pkg, { applyStMeta: true, applyOtherExt: true, insertPrologue: true, scenarioStart:S.start_time, grimoireSettings:cfg(),prepareWorld:x=>{ensureScenario();return norm(x,true);} }, { hydrateArchiveAsync, scheduleSaveMetadata, scheduleSaveChat });
                 if(!active())return;
                 if(res.effects.added||res.effects.types){syncGrimTags(false);saveCfg();}
                 invalidateStateCache();
@@ -18548,6 +18466,7 @@ async function baseRosterDialog() {
     const c = C();
     const st0 = clone(findState().state);
     const base = ensureBaseData(st0);
+    const unit=esc(baseUnit(st0));
     const chars = (st0.ents || []).filter(e => !e.p && e.g === 'Characters');
     let tab = 'roster';
 
@@ -18558,23 +18477,23 @@ async function baseRosterDialog() {
         const tabBar = `<div class='hw-mx-bar'>`
             + `<button type='button' class='${tab === 'roster' ? 'on' : ''}' data-btab='roster'><i class='fa-solid fa-users'></i> Персонал (${base.roster.length})</button>`
             + `<button type='button' class='${tab === 'bld' ? 'on' : ''}' data-btab='bld'><i class='fa-solid fa-hammer'></i> Постройки (${base.buildings.length})</button>`
-            + `<button type='button' class='menu_button' style='margin-left:auto' data-bact='tick-day' title='Начислить доход и списать содержание за сегодня'>Рассчитать день (${net.net >= 0 ? `+${net.net}` : net.net} сер.)</button>`
+            + `<button type='button' class='menu_button hw-text-action' style='margin-left:auto' data-bact='tick-day' title='Начислить доход и списать содержание за сегодня'>Рассчитать день (${net.net >= 0 ? `+${net.net}` : net.net} ${unit})</button>`
             + `</div>`;
         let body = '';
         if (tab === 'roster') {
             const rows = base.roster.map((r, idx) =>
-                `<div class='hw-edge-row'><span><b>${esc(r.name)}</b> · ${esc(r.role)}${r.task ? ` — ${esc(r.task)}` : ''}${r.dailyCost ? ` <small>(-${r.dailyCost} сер./д)</small>` : ''}</span>`
+                `<div class='hw-edge-row'><span><b>${esc(r.name)}</b> · ${esc(r.role)}${r.task ? ` — ${esc(r.task)}` : ''}${r.dailyCost ? ` <small>(-${r.dailyCost} ${unit}/д)</small>` : ''}</span>`
                 + `<button type='button' class='hw-cmd-fill' data-bact='rdel' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></div>`
             ).join('') || `<p class='hw-ed-note'>Персонал ещё не назначен.</p>`;
             body = `<div class='hw-edge-list'>${rows}</div>`
-                + `<div style='margin-top:8px'><button type='button' class='menu_button hw-mb-primary' data-bact='radd'><i class='fa-solid fa-plus'></i> Назначить NPC на роль</button></div>`;
+                + `<div style='margin-top:8px'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-bact='radd'><i class='fa-solid fa-plus'></i> Назначить NPC на роль</button></div>`;
         } else {
             const rows = base.buildings.map((bl, idx) =>
-                `<div class='hw-edge-row'><span><b>${esc(bl.name)}</b> (ур.${bl.level || 1})${bl.bonus ? ` — ${esc(bl.bonus)}` : ''} <small>(+${bl.dailyIncome || 0}/-${bl.dailyCost || 0} сер./д)</small></span>`
+                `<div class='hw-edge-row'><span><b>${esc(bl.name)}</b> (ур.${bl.level || 1})${bl.bonus ? ` — ${esc(bl.bonus)}` : ''} <small>(+${bl.dailyIncome || 0}/-${bl.dailyCost || 0} ${unit}/д)</small></span>`
                 + `<span class='hw-sv-btns'><button type='button' class='hw-cmd-fill' data-bact='bup' data-i='${idx}' title='Повысить уровень'>+Ур.</button><button type='button' class='hw-cmd-fill' data-bact='bdel' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></span></div>`
             ).join('') || `<p class='hw-ed-note'>Улучшений и построек базы пока нет.</p>`;
             body = `<div class='hw-edge-list'>${rows}</div>`
-                + `<div style='margin-top:8px'><button type='button' class='menu_button hw-mb-primary' data-bact='badd'><i class='fa-solid fa-plus'></i> Добавить постройку / улучшение</button></div>`;
+                + `<div style='margin-top:8px'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-bact='badd'><i class='fa-solid fa-plus'></i> Добавить постройку / улучшение</button></div>`;
         }
         root.innerHTML = `<h3><i class='fa-solid fa-fort-awesome'></i> База, персонал и постройки</h3>`
             + `<label>Название базы / клана / организации</label><input class='text_pole' data-bname='1' value='${esc(base.name || '')}'>`
@@ -18596,7 +18515,7 @@ async function baseRosterDialog() {
         else if (act === 'tick-day') {
             base.lastTickDate = '';
             const res = applyBaseDailyTick(st0, ensureEconomy);
-            if (res) toast('success', `Баланс базы применён: ${res.net >= 0 ? `+${res.net}` : res.net} сер.`);
+            if (res) toast('success', `Баланс базы применён: ${res.net >= 0 ? `+${res.net}` : res.net} ${unit}`);
             else toast('info', 'Нечего рассчитывать — добавьте персонал или постройки');
         } else if (act === 'radd') {
             const fRoot = document.createElement('div');
@@ -18607,7 +18526,7 @@ async function baseRosterDialog() {
                 + `<div class='flex-container'><div class='flex1'><label>Персонаж</label><input class='text_pole' list='hw-br-chars' data-bf='name' value='${esc(chars[0]?.n || '')}'></div>`
                 + `<div class='flex1'><label>Роль</label><input class='text_pole' list='hw-br-roles' data-bf='role' value='${esc(BASE_ROLES[0])}'></div></div>`
                 + `<div class='flex-container'><div class='flex1'><label>Задача / бонус</label><input class='text_pole' data-bf='task' placeholder='напр. охраняет ворота и докладывает о гостях'></div>`
-                + `<div style='width:130px'><label>Содержание (сер./д)</label><input type='number' class='text_pole' data-bf='cost' value='0'></div></div>`;
+                + `<div style='width:130px'><label>Содержание (${unit}/д)</label><input type='number' class='text_pole' data-bf='cost' value='0'></div></div>`;
             const fOk = await c.callGenericPopup(fRoot, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Назначить', cancelButton: 'Отмена' });
             if (!fOk) return;
             const nm = String(fRoot.querySelector(`[data-bf='name']`)?.value || '').trim();
@@ -18622,8 +18541,8 @@ async function baseRosterDialog() {
                 + renderAiFillBox({ key: 'bld-ai', title: 'ИИ-заполнение постройки', placeholder: 'Напр. «подземная алхимическая лаборатория с защитными рунами»…', hint: 'ИИ придумает название, игровой бонус и баланс доход/содержание.' })
                 + `<label>Название постройки</label><input class='text_pole' data-bf='name' placeholder='Алхимическая лаборатория'>`
                 + `<label>Бонус / эффект для рассказчика</label><textarea class='text_pole' rows='2' data-bf='bonus' placeholder='напр. позволяет варить сложные зелья, +2 к алхимии'></textarea>`
-                + `<div class='flex-container'><div class='flex1'><label>Доход (сер./день)</label><input type='number' class='text_pole' data-bf='inc' value='0'></div>`
-                + `<div class='flex1'><label>Содержание (сер./день)</label><input type='number' class='text_pole' data-bf='cost' value='0'></div></div>`;
+                + `<div class='flex-container'><div class='flex1'><label>Доход (${unit}/день)</label><input type='number' class='text_pole' data-bf='inc' value='0'></div>`
+                + `<div class='flex1'><label>Содержание (${unit}/день)</label><input type='number' class='text_pole' data-bf='cost' value='0'></div></div>`;
             bindAiFillBox(fRoot, 'bld-ai', async (wish) => {
                 if (!wish) { toast('warning', 'Опишите постройку'); return; }
                 const p = parsePatch(await callTech('Верни строго JSON: {"name":"Название","bonus":"Игровой эффект в 1-2 предложениях","inc":0,"cost":2}. Никакого текста кроме JSON.', wish, 350, 0.4));
@@ -18648,83 +18567,47 @@ async function baseRosterDialog() {
     toast('success', 'Журнал базы сохранён');
 }
 
-async function secretsLedgerDialog() {
-    const c = C();
-    const st0 = clone(findState().state);
-    const list = ensureSecrets(st0);
-    let filter = 'all', query = '';
+function secretsLedgerDialog(){return memoryDialog('secrets');}
 
-    const root = document.createElement('div');
-    root.className = 'hw-aside';
-    const draw = () => {
-        root.innerHTML = `<h3><i class='fa-solid fa-mask'></i> Журнал тайн и дедукции (${list.length})</h3>`
-            + `<p class='hw-ed-note'>Учитывается рассказчиком для жёсткого анти-метагейминга: NPC реагируют на тайну строго по спискам «Знают» и «Подозревают».</p>`
-            + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-scact='add'><i class='fa-solid fa-plus'></i> Новая тайна</button></div>`
-            + `<div class='hw-mx-bar'>`
-            + [['all', 'Все'], ...SECRET_STATUSES.map(x => [x.id, x.label])].map(([k, lbl]) =>
-                `<button type='button' class='${filter === k ? 'on' : ''}' data-scf='${k}'>${esc(lbl)}</button>`
-            ).join('')
-            + `<input type='text' class='text_pole hw-mx-q' data-scq='1' value='${esc(query)}' placeholder='Фильтр тайн и улик…'>`
-            + `</div>${renderSecretsHtml(list, filter, query)}`;
+async function editSecretCard(c,before){
+    const act=before?'edit':'add';
+    const cur=before||{title:'',desc:'',status:'hidden',knowers:[],suspects:[],clues:[],unassigned:true};
+    const fRoot = document.createElement('div');
+    fRoot.className = 'hw-ed';
+    fRoot.innerHTML = `<h3>${act === 'edit' ? 'Редактировать тайну' : 'Новая тайна'}</h3>`
+        + renderAiFillBox({ key: 'sec-ai', title: 'ИИ-заполнение тайны', placeholder: 'Опишите секрет или оставьте пустым, чтобы ИИ выделил интригу из последних сцен…', hint: 'ИИ заполнит название, суть, списки знающих/подозревающих.' })
+        + `<label>Название тайны</label><input class='text_pole' data-sf='title' value='${esc(cur.title || '')}'>`
+        + `<label>Суть тайны</label><textarea class='text_pole' rows='2' data-sf='desc'>${esc(cur.desc || '')}</textarea>`
+        + `<div class='flex-container'><div class='flex1'><label>Кто ЗНАЕТ (через запятую, пусто = нет данных)</label><input class='text_pole' data-sf='kn' value='${esc((cur.knowers || []).join(', '))}'></div>`
+        + `<div class='flex1'><label>Кто ПОДОЗРЕВАЕТ (через запятую)</label><input class='text_pole' data-sf='sp' value='${esc((cur.suspects || []).join(', '))}'></div></div>`;
+    fRoot.innerHTML+=`<label>Улики по одной на строку</label>
+        <textarea class="text_pole" rows="3" data-sf="clues">${esc((cur.clues||[]).join('\n'))}</textarea>
+        <label class="checkbox_label"><input type="checkbox" data-sf="hero"${!cur.knowers?.length&&!cur.unassigned?' checked':''}>Если список знающих пуст, тайну знает только герой</label>`;
+    bindAiFillBox(fRoot, 'sec-ai', async (wish) => {
+        const p = parsePatch(await callTech('Верни строго JSON: {"title":"Название тайны","desc":"Суть в 1-2 предложениях","knowers":["Имя"],"suspects":["Имя"]}. Никакого текста кроме JSON.', `Пожелание: ${wish || 'выдели главную тайну из последних событий'}\nКонтекст:\n${recentText(4).slice(-1400)}`, 450, 0.35));
+        if (p.title) fRoot.querySelector(`[data-sf='title']`).value = String(p.title).trim();
+        if (p.desc) fRoot.querySelector(`[data-sf='desc']`).value = String(p.desc).trim();
+        if (Array.isArray(p.knowers)) fRoot.querySelector(`[data-sf='kn']`).value = p.knowers.join(', ');
+        if (Array.isArray(p.suspects)) fRoot.querySelector(`[data-sf='sp']`).value = p.suspects.join(', ');
+        toast('success', 'Тайна заполнена через ИИ');
+    }, toast);
+    const fOk = await c.callGenericPopup(fRoot, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
+    if (!fOk) return;
+    const ttl = String(fRoot.querySelector(`[data-sf='title']`)?.value || '').trim();
+    if (!ttl) return;
+    const obj = {
+        id: cur.id || ('sc_' + Date.now().toString(36)),
+        title: ttl.slice(0, 90),
+        desc: String(fRoot.querySelector(`[data-sf='desc']`)?.value || '').trim(),
+        status: cur.status || 'hidden',
+        knowers: String(fRoot.querySelector(`[data-sf='kn']`)?.value || '').split(',').map(x => x.trim()).filter(Boolean),
+        suspects: String(fRoot.querySelector(`[data-sf='sp']`)?.value || '').split(',').map(x => x.trim()).filter(Boolean),
+        clues:[...new Set(fRoot.querySelector('[data-sf="clues"]').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean))],
+        originType:'manual',
     };
-
-    root.addEventListener('input', (ev) => { if (ev.target?.dataset?.scq) { query = ev.target.value; draw(); } });
-    root.addEventListener('change', (ev) => {
-        if (ev.target?.dataset?.scst !== undefined) {
-            const idx = Number(ev.target.dataset.scst);
-            if (list[idx]) { list[idx].status = ev.target.value; draw(); }
-        }
-    });
-    root.addEventListener('click', async (ev) => {
-        const fb = ev.target.closest('[data-scf]');
-        if (fb) { filter = fb.dataset.scf; draw(); return; }
-        const b = ev.target.closest('[data-scact]');
-        if (!b) return;
-        const act = b.dataset.scact, idx = Number(b.dataset.i);
-        if (act === 'del') { list.splice(idx, 1); draw(); }
-        else if (act === 'clue' && list[idx]) {
-            const cl = await ask(`Новая улика или зацепка к тайне «${esc(list[idx].title)}»:`, '', 2);
-            if (cl && cl.trim()) { list[idx].clues = [...(list[idx].clues || []), cl.trim()]; draw(); }
-        } else if (act === 'add' || (act === 'edit' && list[idx])) {
-            const cur = act === 'edit' ? list[idx] : { title: '', desc: '', status: 'hidden', knowers: [], suspects: [], clues: [] };
-            const fRoot = document.createElement('div');
-            fRoot.className = 'hw-ed';
-            fRoot.innerHTML = `<h3>${act === 'edit' ? 'Редактировать тайну' : 'Новая тайна'}</h3>`
-                + renderAiFillBox({ key: 'sec-ai', title: 'ИИ-заполнение тайны', placeholder: 'Опишите секрет или оставьте пустым, чтобы ИИ выделил интригу из последних сцен…', hint: 'ИИ заполнит название, суть, списки знающих/подозревающих и первую улику.' })
-                + `<label>Название тайны</label><input class='text_pole' data-sf='title' value='${esc(cur.title || '')}'>`
-                + `<label>Суть тайны</label><textarea class='text_pole' rows='2' data-sf='desc'>${esc(cur.desc || '')}</textarea>`
-                + `<div class='flex-container'><div class='flex1'><label>Кто ЗНАЕТ (через запятую; пусто = только герой)</label><input class='text_pole' data-sf='kn' value='${esc((cur.knowers || []).join(', '))}'></div>`
-                + `<div class='flex1'><label>Кто ПОДОЗРЕВАЕТ (через запятую)</label><input class='text_pole' data-sf='sp' value='${esc((cur.suspects || []).join(', '))}'></div></div>`;
-            bindAiFillBox(fRoot, 'sec-ai', async (wish) => {
-                const p = parsePatch(await callTech('Верни строго JSON: {"title":"Название тайны","desc":"Суть в 1-2 предложениях","knowers":["Имя"],"suspects":["Имя"]}. Никакого текста кроме JSON.', `Пожелание: ${wish || 'выдели главную тайну из последних событий'}\nКонтекст:\n${recentText(4).slice(-1400)}`, 450, 0.35));
-                if (p.title) fRoot.querySelector(`[data-sf='title']`).value = String(p.title).trim();
-                if (p.desc) fRoot.querySelector(`[data-sf='desc']`).value = String(p.desc).trim();
-                if (Array.isArray(p.knowers)) fRoot.querySelector(`[data-sf='kn']`).value = p.knowers.join(', ');
-                if (Array.isArray(p.suspects)) fRoot.querySelector(`[data-sf='sp']`).value = p.suspects.join(', ');
-                toast('success', 'Тайна заполнена через ИИ');
-            }, toast);
-            const fOk = await c.callGenericPopup(fRoot, c.POPUP_TYPE.CONFIRM, '', { wide: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
-            if (!fOk) return;
-            const ttl = String(fRoot.querySelector(`[data-sf='title']`)?.value || '').trim();
-            if (!ttl) return;
-            const obj = {
-                id: cur.id || ('sc_' + Date.now().toString(36)),
-                title: ttl.slice(0, 80),
-                desc: String(fRoot.querySelector(`[data-sf='desc']`)?.value || '').trim().slice(0, 320),
-                status: cur.status || 'hidden',
-                knowers: String(fRoot.querySelector(`[data-sf='kn']`)?.value || '').split(',').map(x => x.trim()).filter(Boolean),
-                suspects: String(fRoot.querySelector(`[data-sf='sp']`)?.value || '').split(',').map(x => x.trim()).filter(Boolean),
-                clues: cur.clues || [],
-            };
-            if (act === 'edit') list[idx] = obj; else list.unshift(obj);
-            draw();
-        }
-    });
-    draw();
-    const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
-    if (!ok) return;
-    await mutate(st => { st.secrets = list; });
-    toast('success', 'Журнал тайн сохранён');
+    if(!obj.knowers.length&&!fRoot.querySelector('[data-sf="hero"]').checked)obj.unassigned=true;
+    obj.suspects=obj.suspects.filter(n=>!obj.knowers.some(k=>memoryKey(n)===memoryKey(k)));
+    return obj;
 }
 
 async function tacticalModeDialog() {
@@ -18753,9 +18636,9 @@ async function tacticalModeDialog() {
             + `<label class='checkbox_label'><input type='checkbox' data-tact='autoround'${tac.autoRound !== false ? ' checked' : ''}> Автоматически переключать раунд после каждого ответа рассказчика</label>`
             + `<div class='hw-gr-chips'>${modeBtns}</div>`
             + `<div class='hw-ed-scnbar'>`
-            + `<button type='button' class='menu_button hw-mb-primary' data-tact='next-round'><i class='fa-solid fa-forward-step'></i> Следующий раунд (+${tac.stepSec} сек)</button>`
-            + `<button type='button' class='menu_button' data-tact='sync-scene'><i class='fa-solid fa-users'></i> Собрать из сцены</button>`
-            + `<button type='button' class='menu_button' data-tact='add-unit'><i class='fa-solid fa-plus'></i> + Участник</button>`
+            + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-tact='next-round'><i class='fa-solid fa-forward-step'></i> Следующий раунд (+${tac.stepSec} сек)</button>`
+            + `<button type='button' class='menu_button hw-text-action' data-tact='sync-scene'><i class='fa-solid fa-users'></i> Собрать из сцены</button>`
+            + `<button type='button' class='menu_button hw-text-action' data-tact='add-unit'><i class='fa-solid fa-plus'></i> + Участник</button>`
             + `</div>${unitsHtml}`;
     };
 
@@ -18996,7 +18879,7 @@ function getEffectiveSchemaForEnt(ent) {
     if (isCharLike && out.length < 3) {
         for (const a of (ent.g===EP.pets?EP.petTemplate.attributes:characterDefaults())) pushAttr(a);
     }
-    if(S.id==='pravo-vladyki'){
+    if(extendedCards()){
         for(const a of EP.overlay(EP.profile(ent,itemCategoryOf)))if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
         if(developed(ent))for(const a of lifeOverlayFor(ent))if(Object.hasOwn(ent.a||{},a.name))pushAttr(a);
     }
@@ -19164,7 +19047,9 @@ function gatherEntityRebuildHistory(st, ent, level = 0) {
 
     // 3. Хроника, якоря, итоги дней и записи лога
     if (level < 2) {
-        const relAnchors = (st.anchors || []).filter(a => mentionsEnt(a.s) || (a.who || []).some(w => mentionsEnt(w))).slice(-(level === 1 ? 4 : 8));
+        const owner=C(),source=createArchiveSourceResolver(owner.chat,st);
+        const relAnchors = (cfg().modLore===false?[]:st.anchors||[]).filter(a=>activeArchiveEntry(a,owner.chat,st,source)&&
+            (mentionsEnt(a.s)||(a.who||[]).some(w=>mentionsEnt(w)))).slice(-(level===1?4:8));
         if (relAnchors.length) {
             parts.push('ЯКОРЯ ИСТОРИИ:\n' + relAnchors.map(a => `• [${stamp(a.t)}] ${a.s}`).join('\n'));
         }
@@ -19289,9 +19174,9 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         + '4) ЯРЛЫКИ И ГРИМУАР: для эффектов, которые УЖЕ есть в Гримуаре, используй компактный ярлык [ТИП: Название — краткая суть] (подробности || движок подставит сам). Новые, ещё не внесённые в Гримуар влияния/способности/руны/свойства оформи ярлыком и добавь в "grimoire_add".\n'
         + '5) ШКАЛЫ И СТРУКТУРА: числовые поля возвращай числом в пределах [min..max]. Для локаций сохраняй структуру разделов «Вкладка / Подвкладка». Никогда не копируй служебные «Правило: ...» в значения полей. Пиши ёмко и без воды.\n'
         + (isPerson(ent)?rebuildGuide+(inferCharacterGender(ent)==='male'?' Персонаж мужского пола — НЕ добавляй женские поля (Сведения о цикле, Сведения о беременности, Сведения о лактации).':'')+'\n':'')
-        + 'СХЕМА АСПЕКТОВ → КАТЕГОРИЙ → [ТИП]:\n' + grimoireClassificationGuide() + '\n'
+        + 'КАТЕГОРИИ → ПОДГРУППЫ → [ТИП]:\n' + grimoireClassificationGuide() + '\n'
         + 'Верни строго ОДИН валидный JSON-объект (ТОЛЬКО изменённые и заполняемые пустые поля в attributes!):\n'
-        + '{"attributes":{"Точное название поля из шаблона":"ёмкое актуальное значение"}, "grimoire_add":[{"aspect":"mind|ether|life|matter|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
+        + '{"attributes":{"Точное название поля из шаблона":"ёмкое актуальное значение"}, "grimoire_add":[{"aspect":"combat|super|survival|science|social|body|gear|other","sub":"Точная подвкладка","name":"Название","short":"суть","full":"полное описание"}], "npc_knows":["важный подтверждённый факт, если не хватало"], "fx":[{"action":"apply|set","effect":"Название из Гримуара","target":"Имя","count":0,"stage":1,"note":"..."}]}\n'
         + '(поля "grimoire_add", "npc_knows" и "fx" включай только если нужно добавить/синхронизировать). Никакого текста и рассуждений кроме JSON.';
 
     const cardLowForGrim = (curAttrsText + '\n' + legacySourceFull).toLowerCase();
@@ -19330,7 +19215,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
     };
 
     const tokLim = Math.max(8192, Number(cfg().maxTokens) || 4800);
-    const extras=S.id==='pravo-vladyki'?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlayFor(ent):[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
+    const extras=extendedCards()?[...EP.overlay(EP.profile(ent,itemCategoryOf)),...(developed(ent)&&(currentFormat||retiredSchema.some(x=>formerLife.test(x.k)))?lifeOverlayFor(ent):[])].filter(a=>allowedToChange(a.name)&&!a.hidden&&!schema.some(b=>b.name===a.name)):[];
     const optional=extras.length?'\nДополнительные необязательные поля (добавляй только при наличии фактов): '+extras.map(a=>a.name).join(', '):'';
     const sysFull = (currentFormat?Format.instructions(sys):sys)+optional;
     const initialPkt = buildRebuildPacket(0);
@@ -19375,7 +19260,7 @@ async function rebuildEntityByTemplateCore(entName, opt = {}) {
         if(!['number','string'].includes(typeof v)||!String(v).trim()||!EP.fieldOK(a.name,v)||emptyOptValRe.test(String(v).trim()))delete attrs[a.name];
         else { schema.push(a); schemaByNorm.set(normalized(a.name), a.name); }
     }
-    if(S.id==='pravo-vladyki')for(const [k,v] of Object.entries(attrs)){
+    if(extendedCards())for(const [k,v] of Object.entries(attrs)){
         if(EP.extraField(ent,k)&&(!EP.fieldOK(k,v,ent.a[k])||ent.m?.[k]?.hidden))delete attrs[k];
     }
     if(isPerson(ent)){
@@ -19673,8 +19558,8 @@ async function rebuildCardsDialog(initFilter = 'all') {
             + `<p class='hw-ed-note'><b>Платная пересборка.</b> Отдельный запрос на карточку, возможны изменения текста. Выбор сохраняется при смене фильтра. Для разбора подписанных записей без вызова модели используй /hw-memory-update.</p>`
             + `<div class='hw-gr-chips' style='margin-bottom:6px'>${filters.map(([k, lbl]) => `<button type='button' class='hw-gr-chip${curFilter === k ? ' on' : ''}' data-rbflt='${k}'>${esc(lbl)}</button>`).join('')}</div>`
             + `<div class='hw-selbar'>`
-            + `<button type='button' class='menu_button hw-selbtn' data-rbsel='all'><i class='fa-regular fa-square-check'></i> Выделить показанные</button>`
-            + `<button type='button' class='menu_button hw-selbtn' data-rbsel='none'><i class='fa-regular fa-square'></i> Снять все</button>`
+            + `<button type='button' class='menu_button hw-text-action hw-selbtn' data-rbsel='all'><i class='fa-regular fa-square-check'></i> Выделить показанные</button>`
+            + `<button type='button' class='menu_button hw-text-action hw-selbtn' data-rbsel='none'><i class='fa-regular fa-square'></i> Снять все</button>`
             + `<span class='hw-selcnt'>Выбрано всего: <b>${selected.size}</b> / ${rows.length}</span>`
             + `</div>`
             + `<label>Общее указание для пересборки (необязательно)</label>`
@@ -19705,8 +19590,8 @@ async function rebuildCardsDialog(initFilter = 'all') {
             }).join('') : `<p class='hw-ed-note'>Под выбранный фильтр карточек нет.</p>`)
             + `</div>`
             + `<div class='hw-mb-acts' style='margin-top:8px'>`
-            + `<button type='button' class='menu_button hw-mb-primary' data-rbgo='selected'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать выбранные (${selected.size})</button>`
-            + `<button type='button' class='menu_button' data-rbgo='all'><i class='fa-solid fa-layer-group'></i> Пересобрать ВСЕ (${rows.length})</button>`
+            + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-rbgo='selected'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать выбранные (${selected.size})</button>`
+            + `<button type='button' class='menu_button hw-text-action' data-rbgo='all'><i class='fa-solid fa-layer-group'></i> Пересобрать ВСЕ (${rows.length})</button>`
             + `</div>`;
     };
 
@@ -20585,7 +20470,7 @@ function studioTarget({name,room,scene,replace=null,background,draft},c=C(),st=f
         const imgs=[...contents.matchAll(/!\[сцена\]\(([^)\n]*)\)/g)];
         if(replace!=null&&!imgs[replace])throw Error('Выбранная иллюстрация больше не найдена.');
         return {kind:'scene',title:'Сцена · сообщение '+(idx+1),current:imgs[replace]?.[1]||'',
-            subject:'',sceneText,valid:()=>sceneText.valid(),
+            subject:'',sceneText,sceneIndex:idx,valid:()=>sceneText.valid(),
             save:async url=>{
                 if(replace!=null&&url===imgs[replace][1])return;
                 await attachImage(idx,url,replace);
@@ -20607,7 +20492,7 @@ function studioTarget({name,room,scene,replace=null,background,draft},c=C(),st=f
         if(!Object.hasOwn(e.a||{},room))throw Error('Помещение больше не найдено.');
         const key=name+'::'+room,cur=c.chatMetadata?.hw_img?.[key]||'';
         return {key,kind:'room',title:name+' · '+room.replaceAll(' / ',' · '),current:cur,
-            subject:[name,room,e.a[room]].join('\n').slice(0,1050),
+            subject:[name,room,visualHidden(e,room)?'':currentVisual(e.a[room])].join('\n').slice(0,2100),
             valid:()=>Object.hasOwn(e.a,room)&&(c.chatMetadata?.hw_img?.[key]||'')===cur,
             save:url=>setImg(key,url)};
     }
@@ -20633,14 +20518,15 @@ async function runStudio(options){
 const showStudio=options=>runStudio(options).catch(e=>toast('warning',e.message));
 function studioConfig(st,target,actor,outfit,valid){
     const prefs=cfg(),kind=target?.kind||(actor?'outfit':'thing');
-    const config=resolveImgTypeConfig(prefs,kind==='outfit'?'portrait':kind==='room'?'place':kind);
+    const config=resolveImgTypeConfig(prefs,kind);
     const key=String(prefs.nanoKey||'').trim();
     return {kind,title:target?.title||(actor?actor.n+(outfit?' · '+outfit.name:' · Новый образ'):'Новый предмет'),
         subject:target?.subject??(actor?visualSource(currentFormat?readableCard(actor):actor,'outfit',currentFormat):''),
-        active:target?.active,style:(prefs.imgCleanNonChar!==false&&['place','location','room','thing'].includes(kind)?stripNonCharTags([config.style,config.extra,config.wish].filter(Boolean).join(', ')):[config.style,config.extra,config.wish].filter(Boolean).join(', ')).slice(0,320),negative:config.neg.slice(0,220),
+        active:target?.active,style:(prefs.imgCleanNonChar!==false&&['place','location','room','thing'].includes(kind)?stripNonCharTags(artTags(config.style,config.extra,kind==='scene'?'':config.wish)):artTags(config.style,config.extra,kind==='scene'?'':config.wish)).slice(0,1100),negative:config.neg.slice(0,500),
         sources:studioSources(st,kind,target?.key||actor?.n),
         sceneContext:kind==='scene',
-        prepareScene:target?.sceneText?signal=>prepareSceneDescription(target.sceneText,valid,signal):null,
+        prepareScene:target?.sceneText?signal=>prepareSceneDescription(target.sceneText,valid,signal,target.sceneIndex):null,
+        detail:kind!=='scene'&&prefs.imgLLM!==false?(input,signal)=>prepareVisualDetails(kind,input.subject,{...config,style:input.style,neg:input.negative,wish:input.wish},valid,signal):null,
         checkModels:true,format:prefs.studioFormat||'auto',frameOpen:target?.frameOpen,noFrame:!!target&&!target.key,
         currentFrame:readFrame(actor||st.ents.find(x=>x.n===target?.key),actor?imgOf(actor):target?.current),
         direct:!!key,route:prefs.studioRoute||'nano',model:config.studioModel,size:config.size,
@@ -20796,7 +20682,7 @@ async function savesDialog() {
     root.className = 'hw-aside';
     const draw = () => {
         root.innerHTML = `<h3><i class='fa-solid fa-floppy-disk'></i> Точки сохранения мира <small>(Alt+S · авто-сжатие gzip)</small></h3>`
-            + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-svact='save-now'><i class='fa-solid fa-plus'></i> Сохранить текущее состояние</button></div>`
+            + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-svact='save-now'><i class='fa-solid fa-plus'></i> Сохранить текущее состояние</button></div>`
             + renderSavesHtml(slots, { stamp });
     };
     let pending = null;
@@ -20927,7 +20813,7 @@ async function playerNotesDialog() {
         + renderAiFillBox({
             key: 'notes-ai',
             title: 'Помощник ИИ — собрать план и зацепки из хроники',
-            placeholder: 'Оставьте пустым для общей сводки целей или уточните тему (например: «тайны усадьбы и незавершённые дела»)...',
+            placeholder: 'Оставьте пустым для общей сводки целей или уточните тему (например: «тайны базы и незавершённые дела»)...',
             hint: 'ИИ проанализирует текущие карточки и хронику и допишет в блокнот структурированные заметки.',
             btnLabel: 'Собрать зацепки (ИИ)',
         })
@@ -20964,8 +20850,8 @@ async function macrosDialog() {
     const draw = () => {
         root.innerHTML = `<h3><i class='fa-solid fa-bolt'></i> Быстрые макросы действий</h3>`
             + `<div class='hw-ed-scnbar'>`
-            + `<button type='button' class='menu_button hw-mb-primary' data-mcact='add'><i class='fa-solid fa-plus'></i> Новый макрос</button>`
-            + `<button type='button' class='menu_button hw-gr-aibtn' data-mcact='ai-add'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать макрос (ИИ)</button>`
+            + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-mcact='add'><i class='fa-solid fa-plus'></i> Новый макрос</button>`
+            + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-mcact='ai-add'><i class='fa-solid fa-wand-magic-sparkles'></i> Придумать макрос (ИИ)</button>`
             + `</div>`
             + renderMacrosHtml(s.macros);
     };
@@ -21037,8 +20923,8 @@ async function scenarioPresetsDialog() {
 
     root.innerHTML = `<h3><i class='fa-solid fa-layer-group'></i> Менеджер пресетов сценариев</h3>`
         + `<div class='hw-ed-scnbar'>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-spact='save-cur'><i class='fa-solid fa-floppy-disk'></i> Сохранить текущий как пресет</button>`
-        + `<button type='button' class='menu_button' data-spact='imp'><i class='fa-solid fa-upload'></i> Импорт пресета (.JSON)</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-spact='save-cur'><i class='fa-solid fa-floppy-disk'></i> Сохранить текущий как пресет</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-spact='imp'><i class='fa-solid fa-upload'></i> Импорт пресета (.JSON)</button>`
         + `</div>${itemsHtml}`;
 
     let pick = null;
@@ -21144,7 +21030,7 @@ async function calendarDialog() {
     root.className = 'hw-aside hw-cal-dlg';
     const draw = () => {
         root.innerHTML = `<h3><i class='fa-solid fa-calendar-days'></i> Календарь мира <small>(Alt+C)</small></h3>`
-            + `<div class='hw-ed-scnbar' style='margin:0 0 8px'><button type='button' class='menu_button hw-mb-primary' data-cact='edit-time'><i class='fa-solid fa-wand-magic-sparkles'></i> Изменить / определить дату по чату и лорбуку (ИИ)</button></div>`
+            + `<div class='hw-ed-scnbar' style='margin:0 0 8px'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-cact='edit-time'><i class='fa-solid fa-wand-magic-sparkles'></i> Изменить / определить дату по чату и лорбуку (ИИ)</button></div>`
             + renderCalendarHtml(viewY, viewM, todayYmd, selYmd, byDate);
     };
     let addDate = '';
@@ -21263,14 +21149,14 @@ async function floorPlanDialog(locName = '') {
             `<button type='button' class='${fn === curFloor ? 'on' : ''}' data-fpfl='${esc(fn)}'>${esc(fn)} (${floorsMap.get(fn).length})</button>`
         ).join('');
         root.innerHTML = `<h3><i class='fa-solid fa-layer-group'></i> Конструктор поэтажных планов</h3>`
-            + `<div class='hw-fp-top'>${locSel}<button type='button' class='menu_button' data-fpact='add-floor'><i class='fa-solid fa-plus'></i> Этаж / зона</button><button type='button' class='menu_button' data-fpact='add-room'><i class='fa-solid fa-door-open'></i> + Комната</button><button type='button' class='menu_button hw-gr-aibtn' data-fpact='ai-plan'><i class='fa-solid fa-wand-magic-sparkles'></i> План через ИИ</button></div>`
+            + `<div class='hw-fp-top'>${locSel}<button type='button' class='menu_button hw-text-action' data-fpact='add-floor'><i class='fa-solid fa-plus'></i> Этаж / зона</button><button type='button' class='menu_button hw-text-action' data-fpact='add-room'><i class='fa-solid fa-door-open'></i> + Комната</button><button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-fpact='ai-plan'><i class='fa-solid fa-wand-magic-sparkles'></i> План через ИИ</button></div>`
             + `<div class='hw-mx-bar'>${floorTabs}</div>`
             + `<div class='hw-fp-canvas'>${renderFloorPlanSvg(targetLoc.n,curFloor,rooms,occMap,renderSvgTokenStrip)}</div>`
             + [true,false].map(onFloor=>{
                 const group=unplaced.filter(o=>!!o.pos.floor===onFloor);
                 if(!group.length)return '';
                 const names=group.map(x=>x.ent.n);
-                return `<button type="button" class="menu_button hw-fp-unplaced" data-fpunknown="${esc(JSON.stringify(names))}">`+
+                return `<button type="button" class="menu_button hw-text-action hw-fp-unplaced" data-fpunknown="${esc(JSON.stringify(names))}">`+
                     `<span>${onFloor?'Комната не указана':'Этаж не указан'}</span>`+
                     group.slice(0,4).map(({ent})=>`<span>${avatar(ent,'hw-av')}${esc(firstWord(ent.n))}</span>`).join('')+
                     (names.length>4?'+'+(names.length-4):'')+'</button>';
@@ -21444,11 +21330,11 @@ async function hudButtonsConfigDialog() {
 
         root.innerHTML = `<h3><i class='fa-solid fa-sliders'></i> Вкладки пресетов иконок HUD</h3>`
             + `<p class='hw-ed-note'>Создавайте разные вкладки пресетов кнопок в левом окне, меняйте порядок вкладок и иконок (иконки также можно перетаскивать мышкой прямо в HUD).</p>`
-            + `<div class='hw-hcfg-tabs'>${tabsBar}<button type='button' class='menu_button hw-mb-primary' data-hc='t-add'><i class='fa-solid fa-plus'></i> Вкладка</button></div>`
+            + `<div class='hw-hcfg-tabs'>${tabsBar}<button type='button' class='menu_button hw-text-action hw-mb-primary' data-hc='t-add'><i class='fa-solid fa-plus'></i> Вкладка</button></div>`
             + `<div class='hw-ed-scnbar' style='align-items:center'>`
             + `<input class='text_pole' style='flex:1;margin:0' data-hcname='1' value='${esc(tab.name)}' placeholder='Название вкладки'>`
-            + (draftTabs.length > 1 ? `<button type='button' class='menu_button' data-hc='t-del' title='Удалить эту вкладку'><i class='fa-solid fa-trash-can'></i> Удалить вкладку</button>` : '')
-            + `<button type='button' class='menu_button' data-hc='t-reset' title='Вернуть 3 стандартные вкладки'>Сбросить пресеты</button>`
+            + (draftTabs.length > 1 ? `<button type='button' class='menu_button hw-text-action' data-hc='t-del' title='Удалить эту вкладку'><i class='fa-solid fa-trash-can'></i> Удалить вкладку</button>` : '')
+            + `<button type='button' class='menu_button hw-text-action' data-hc='t-reset' title='Вернуть 3 стандартные вкладки'>Сбросить пресеты</button>`
             + `</div>`
             + `<h4>Порядок иконок во вкладке «${esc(tab.name)}»</h4>`
             + `<div class='hw-edge-list'>${activeList}</div>`
@@ -21547,21 +21433,25 @@ async function economyAndWorldSimDialog() {
                 `<div class='hw-edge-row'><span><b>${esc(pr.name)}</b> — ${pr.progress || 0}%${pr.due ? ` (до ${esc(pr.due)})` : ''}${pr.note ? ` · ${esc(pr.note)}` : ''}</span>`
                 + `<span><button type='button' class='hw-cmd-fill' data-pplus='${idx}' title='+25%'>+25%</button> <button type='button' class='hw-cmd-fill' data-pdel='${idx}' title='Удалить'><i class='fa-solid fa-trash-can'></i></button></span></div>`
             ).join('') || `<p class='hw-ed-note'>Активных проектов базы пока нет.</p>`;
-            body = `<div class='flex-container'>`
+            body = `<div class='flex-container'>
+                <div class='flex1'><label>Валюта игры</label><input class='text_pole' data-ec='unit' maxlength='35' placeholder='Например, кредиты' value='${esc(eco.unit||"")}'></div>
+                <div class='flex1'><label>Баланс</label><input type='number' min='0' step='any' class='text_pole' data-ec='balance' value='${Number(eco.balance)||0}'></div>
+                </div><p class='hw-ed-note'>Если задать валюту, доходы и расходы базы будут учитываться в ней. Старые монеты хранятся отдельно, без пересчёта.</p>
+                <details${eco.gold||eco.silver||eco.copper?' open':''}><summary>Монеты</summary><div class='flex-container'>`
                 + `<div class='flex1'><label>Золото</label><input type='number' class='text_pole' data-ec='gold' value='${eco.gold}'></div>`
                 + `<div class='flex1'><label>Серебро</label><input type='number' class='text_pole' data-ec='silver' value='${eco.silver}'></div>`
                 + `<div class='flex1'><label>Медь</label><input type='number' class='text_pole' data-ec='copper' value='${eco.copper}'></div>`
-                + `</div>`
+                + `</div></details>`
                 + `<label>Запасы, провизия и материалы</label><textarea class='text_pole' rows='2' data-ec='supplies' placeholder='зерно, дрова, железо, алхимические реагенты…'>${esc(eco.supplies || '')}</textarea>`
                 + `<h4>Проекты стройки и улучшений</h4><div class='hw-edge-list'>${projHtml}</div>`
-                + `<div style='margin-top:8px'><button type='button' class='menu_button' data-eact='proj-add'><i class='fa-solid fa-plus'></i> Новый проект</button></div>`;
+                + `<div style='margin-top:8px'><button type='button' class='menu_button hw-text-action' data-eact='proj-add'><i class='fa-solid fa-plus'></i> Новый проект</button></div>`;
         } else if (tab === 'fac') {
             const fHtml = st0.factions.map((f, idx) =>
                 `<div class='hw-edge-row'><span><b>${esc(f.name)}</b> · репутация: <b>${Number(f.rep) || 0}</b> (${esc(f.status || 'нейтрально')})${f.note ? ` — ${esc(f.note)}` : ''}</span>`
                 + `<span><button type='button' class='hw-cmd-fill' data-frep='${idx}' data-d='10'>+10</button> <button type='button' class='hw-cmd-fill' data-frep='${idx}' data-d='-10'>-10</button> <button type='button' class='hw-cmd-fill' data-fdel='${idx}'><i class='fa-solid fa-trash-can'></i></button></span></div>`
             ).join('') || `<p class='hw-ed-note'>Фракций пока нет.</p>`;
             body = `<div class='hw-edge-list'>${fHtml}</div>`
-                + `<div style='margin:8px 0'><button type='button' class='menu_button' data-eact='fac-add'><i class='fa-solid fa-plus'></i> Добавить фракцию</button></div>`
+                + `<div style='margin:8px 0'><button type='button' class='menu_button hw-text-action' data-eact='fac-add'><i class='fa-solid fa-plus'></i> Добавить фракцию</button></div>`
                 + `<label>Слухи округи (по одному на строку — подмешиваются рассказчику)</label>`
                 + `<textarea class='text_pole' rows='3' data-ec='rumors' placeholder='В деревне шепчутся о странных огнях у старой башни…'>${esc((st0.rumors || []).join('\n'))}</textarea>`;
         } else {
@@ -21580,6 +21470,9 @@ async function economyAndWorldSimDialog() {
     };
     const flush = () => {
         if (tab === 'eco') {
+            eco.unit=String(root.querySelector("[data-ec='unit']")?.value||'').trim().replace(/[\r\n<>]/g,'').slice(0,35);
+            const balance=Number(root.querySelector("[data-ec='balance']")?.value);
+            if(Number.isFinite(balance))eco.balance=Math.max(0,balance);
             eco.gold = Number(root.querySelector(`[data-ec='gold']`)?.value) || 0;
             eco.silver = Number(root.querySelector(`[data-ec='silver']`)?.value) || 0;
             eco.copper = Number(root.querySelector(`[data-ec='copper']`)?.value) || 0;
@@ -21702,10 +21595,10 @@ async function recapAndChaptersDialog() {
             ? `<div class='hw-edge-list'>${chapEntries.map(([idx, title]) => `<div class='hw-edge-row'><span><b>Ход #${idx}:</b> ${esc(title)}</span><span><button type='button' class='hw-cmd-btn' data-chjump='${idx}'>Перейти</button> <button type='button' class='hw-cmd-fill' data-chdel='${idx}'><i class='fa-solid fa-trash-can'></i></button></span></div>`).join('')}</div>`
             : `<p class='hw-ed-note'>Закладок глав пока нет. Нажмите кнопку ниже, чтобы отметить текущий ход как новую главу.</p>`)
         + `<div class='hw-mb-acts' style='margin-top:12px'>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-chact='mark-cur'><i class='fa-solid fa-bookmark'></i> Отметить текущий ход как главу</button>`
-        + `<button type='button' class='menu_button' data-chact='exp-fb2'><i class='fa-solid fa-book'></i> Скачать книгу (.FB2)</button>`
-        + `<button type='button' class='menu_button' data-chact='exp-html'><i class='fa-solid fa-file-code'></i> Книга + фото (.HTML)</button>`
-        + `<button type='button' class='menu_button' data-chact='exp-md'><i class='fa-brands fa-markdown'></i> Книга (.MD)</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-chact='mark-cur'><i class='fa-solid fa-bookmark'></i> Отметить текущий ход как главу</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-chact='exp-fb2'><i class='fa-solid fa-book'></i> Скачать книгу (.FB2)</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-chact='exp-html'><i class='fa-solid fa-file-code'></i> Книга + фото (.HTML)</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-chact='exp-md'><i class='fa-brands fa-markdown'></i> Книга (.MD)</button>`
         + `</div>`;
 
     let act = null;
@@ -21775,7 +21668,7 @@ function ledgerApi(){
         openGrim:name=>{
             const g=ensureGrimoire().find(item=>item.name===name);
             if(!g){toast('warning','Запись Гримуара не найдена.');return;}
-            grimTab=g.aspect||'mind';
+            grimTab=skillPath(g)?.aspect||'other';
             if(g.sub)grimSub[grimTab]=g.sub;
             if(g.id)openGrimIds.add(g.id);
             openGrim=true;grimPersistState();renderGrim();applyLayout();
@@ -21817,7 +21710,7 @@ function ledgerApi(){
 let restoringFields=false;
 async function restoreFieldArchive(only=''){
     if(restoringFields||generating||updating){toast('info','Дождись завершения текущего действия.');return;}
-    if(!isActive()||S.id!=='pravo-vladyki'||!hasFieldArchive()){toast('info','В этом чате нет архива полей.');return;}
+    if(!isActive()||!hasFieldArchive()){toast('info','В этом чате нет архива полей.');return;}
     restoringFields=true;
     try{
         ensureScenario();
@@ -21838,7 +21731,7 @@ async function restoreFieldArchive(only=''){
 }
 async function openLedger(name='',tab='power'){
     try{
-        if(S.id!=='pravo-vladyki'){toast('info','Эти механики предназначены для сценария «Право Владыки».');return;}
+
         if(updating||generating){toast('info','Дождись завершения текущего хода.');return;}
         const st=findState().state,target=name||st.ents.find(e=>e.p)?.n;
         if(target)await sheetDialog(ledgerApi(),target,tab==='life'?'life':'power');
@@ -21856,9 +21749,9 @@ async function memoryUpdateDialog(onlyName){
     const long=rows.filter(r=>r.long.length);
     root.innerHTML=`<h3>Память персонажей</h3>
         <p>Поиск в длинных полях уже работает. Здесь можно разнести подписанные записи в текущем состоянии игры. Запросов к ИИ нет. История и книги остаются на месте.</p>
-        <button type="button" class="menu_button" data-hw-backup>Скачать копию чата JSONL</button>
+        <button type="button" class="menu_button hw-text-action" data-hw-backup>Скачать копию чата JSONL</button>
         <p>Перед применением сохрани копию чата. Проверь изменения под именем. Сними отметку, если хочешь оставить карточку как есть.</p>
-        ${changes.length?`<div class="hw-selbar"><button type="button" class="menu_button" data-pick="yes">Выбрать все</button><button type="button" class="menu_button" data-pick="no">Снять все</button><span data-total aria-live="polite">Выбрано · ${changes.length}</span></div>`:'<p><b>Подписанных записей для переноса нет.</b> Ничего сохранять не нужно.</p>'}
+        ${changes.length?`<div class="hw-selbar"><button type="button" class="menu_button hw-text-action" data-pick="yes">Выбрать все</button><button type="button" class="menu_button hw-text-action" data-pick="no">Снять все</button><span data-total aria-live="polite">Выбрано · ${changes.length}</span></div>`:'<p><b>Подписанных записей для переноса нет.</b> Ничего сохранять не нужно.</p>'}
         ${changes.map(r=>`<div class="hw-diff-card"><label class="checkbox_label"><input type="checkbox" checked data-person="${r.index}"> <b>${esc(r.name)}</b></label>
             <details><summary>Проверить поля · ${r.diff.length}</summary>${r.diff.map(k=>`<section><b>${esc(k)}</b>
                 <div><small>Было</small><p>${esc(r.before[k]||'—')}</p></div>
@@ -21934,12 +21827,12 @@ async function stateDoctorDialog() {
     const rebuildAllEnts = (st.ents || []).filter(e => e && e.g !== 'Механики' && e.g !== 'Таймеры' && !/^мир\s*\/\s*время$/i.test(e.n));
     const incompleteEnts = rebuildAllEnts.filter(e => { const x = entitySchemaStats(e); return x.missingFields.length > 0 || x.emptyFields.length > 0; });
     let html = `<h3><i class='fa-solid fa-stethoscope'></i> Доктор карточек и Оптимизатор</h3>`
-        + (S.id==='pravo-vladyki'?(currentFormat?'<p class="hw-ed-note"><b>Современные характеристики.</b> В расчётах участвуют действующие поля и реестр.</p>':'<p class="hw-ed-note"><b>Совместимость со старыми сохранениями.</b> Формат существующего чата сохранён.</p>'):'')
+        + (extendedCards()?(currentFormat?'<p class="hw-ed-note"><b>Современные характеристики.</b> В расчётах участвуют действующие поля и реестр.</p>':'<p class="hw-ed-note"><b>Совместимость со старыми сохранениями.</b> Формат существующего чата сохранён.</p>'):'')
         + `<h4>🛠 Пересборка карточек по шаблонам</h4>`
         + `<div class='hw-diff-card'><div class='hw-diff-hd'><span><b>Всего карточек: ${rebuildAllEnts.length}</b>${incompleteEnts.length ? ` · <span style='color:#f8de9a'>с пустыми/пропущенными полями: ${incompleteEnts.length}</span>` : ''}</span>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-docmemory='1'>Память персонажей · без ИИ</button>`
-        + `<button type='button' class='menu_button' data-docfill='1'><i class='fa-solid fa-list-check'></i> Дополнить поля персонажей</button>`
-        + `<button type='button' class='menu_button' data-docrebuild='1'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки…</button></div>`
+        + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-docmemory='1'>Память персонажей · без ИИ</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-docfill='1'><i class='fa-solid fa-list-check'></i> Дополнить поля персонажей</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-docrebuild='1'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки…</button></div>`
         + `<div class='hw-diff-row'><small>Пересобирает доступные поля по шаблону и истории. Действующие записи реестра используются для сверки. Скрытые поля остаются без изменений. Доступен откат.</small></div></div>`;
 
     // Секция 1: Сжатие (кристаллизация) тяжёлых карточек + мгновенный вынос «|| Подробности» в Гримуар
@@ -21962,7 +21855,7 @@ async function stateDoctorDialog() {
         + `<option value='normal'>Обычное · от 260 символов</option>`
         + `<option value='deep'>Глубокое · от 160 символов</option>`
         + `</select></div>`
-        + (anyCardsWithTagDetails ? `<button type='button' class='menu_button' data-doc-offloadtags='1' style='margin:0 0 4px' title='Мгновенно (без ИИ) перенесёт длинные «|| Подробности» ярлыков в Гримуар (до 4000 симв.); полные инструкции автоподгружаются в сцене, а конфликтующие кастомные варианты остаются на карточке'><i class='fa-solid fa-book-bookmark'></i> Безопасно вынести «|| Подробности» в Гримуар (${anyCardsWithTagDetails} карт.)</button>` : '')
+        + (anyCardsWithTagDetails ? `<button type='button' class='menu_button hw-text-action' data-doc-offloadtags='1' style='margin:0 0 4px' title='Мгновенно (без ИИ) перенесёт длинные «|| Подробности» ярлыков в Гримуар (до 4000 симв.); полные инструкции автоподгружаются в сцене, а конфликтующие кастомные варианты остаются на карточке'><i class='fa-solid fa-book-bookmark'></i> Безопасно вынести «|| Подробности» в Гримуар (${anyCardsWithTagDetails} карт.)</button>` : '')
         + `</div>`
         + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-doc-crprev='1' checked> <b>Показывать предпросмотр «Было → Стало»</b> перед сохранением каждой карточки (можно снять галочки или поправить текст)</label>`
         + `<label class='checkbox_label' style='margin:2px 0 0'><input type='checkbox' data-doc-crtags='1'> При сжатии также выносить «|| Подробности» ярлыков в Гримуар (в сцене они автоподгружаются из Гримуара 1 раз на эффект; кастомные остаются на карточке)</label>`
@@ -21979,7 +21872,7 @@ async function stateDoctorDialog() {
             ).join('')
             + `</div>`
             + `<p class="hw-ed-note">Платный разбор доступного текста, включая личные поля взрослых. Сверка с реестром развития. Проверяй детали в предпросмотре. Для уменьшения файла чата используй упаковку снимков ниже.</p>`
-            + `<div class='hw-mb-acts'><button type='button' class='menu_button hw-mb-primary' data-doccryst-batch='1'><i class='fa-solid fa-gem'></i> Сжать отмеченные</button></div>`;
+            + `<div class='hw-mb-acts'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-doccryst-batch='1'><i class='fa-solid fa-gem'></i> Сжать отмеченные</button></div>`;
     }
 
     // Секция 2: Диагностика проблем с индивидуальными галочками
@@ -21996,14 +21889,14 @@ async function stateDoctorDialog() {
             ).join('')
             + `</div>`
             + (fixableIssues.length
-                ? `<div class='hw-mb-acts'><button type='button' class='menu_button hw-mb-primary' data-docfix='1'><i class='fa-solid fa-wrench'></i> Исправить отмеченное</button></div>`
+                ? `<div class='hw-mb-acts'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-docfix='1'><i class='fa-solid fa-wrench'></i> Исправить отмеченное</button></div>`
                 : '');
     }
 
     // Секция 3: Вес и память чата — ПОЛНОСТЬЮ ОТДЕЛЬНО от карточек и эффектов!
     html += statsMarkup(c)+`<h4>🧹 Вес и память файла чата (не затрагивает карточки и эффекты)</h4>`
         + `<div class='hw-diff-card'><div class='hw-diff-hd'><span><b>Снимков в чате: ${stateMsgs}</b>${legacyArc ? ' · несжатый архив' : ''}${legacySaves ? ` · несжатых сейвов: ${legacySaves}` : ''}</span>`
-        + `<button type='button' class='menu_button${hasStorageBloat ? ' hw-mb-primary' : ''}' data-docopt='1'><i class='fa-solid fa-broom'></i> Сжать память чата (gzip)</button></div>`
+        + `<button type='button' class='menu_button hw-text-action${hasStorageBloat ? ' hw-mb-primary' : ''}' data-docopt='1'><i class='fa-solid fa-broom'></i> Сжать память чата (gzip)</button></div>`
         + `<div class='hw-diff-row'><small>Удаляет лишние старые снимки hw_state/hw_swipes и сжимает архив и сейвы в gzip. Активные карточки, таймеры и эффекты (включая закладки) при этом НЕ меняются.</small></div></div>`;
 
     if (!bloatedList.length && !otherIssues.length && !hasStorageBloat) {
@@ -22165,9 +22058,9 @@ async function stateDoctorDialog() {
         stateDoctorDialog();
     }
 }
-async function audioTracksDialog() {
+async function audioTracksDialog(s=cfg()) {
     const c = C();
-    const s = cfg();
+    const owner=cfg().activeUserProfile, live=s===cfg();
     s.customMusic = (s.customMusic && typeof s.customMusic === 'object') ? s.customMusic : {};
     const root = document.createElement('div');
     root.className = 'hw-ed';
@@ -22181,17 +22074,18 @@ async function audioTracksDialog() {
         + `<label>Авто-подбор эмбиента по погоде или локации (по строке: <code>ключ = ссылка</code>, напр. <code>rain = https://.../rain.mp3</code> или <code>таверна = https://.../tavern.mp3</code>)</label>`
         + `<textarea class='text_pole' rows='4' data-amb='rules' placeholder='rain = https://…/rain.mp3\nstorm = https://…/thunder.mp3\nлес = https://…/forest.mp3\nтаверна = https://…/tavern.mp3'>${esc((s.ambientRules || []).map(r => `${r.key} = ${r.url}`).join('\n'))}</textarea>`;
     const ok = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, allowVerticalScrolling: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
-    if (!ok) return;
+    if (ok!==1 && ok!==true) return;
+    if (!sameChat(c) || cfg().activeUserProfile!==owner) return toast('warning','Игра сменилась. Открой настройки звука заново.');
     root.querySelectorAll('[data-cmood]').forEach(inp => {
         const v = inp.value.trim();
         if (v) s.customMusic[inp.dataset.cmood] = v; else delete s.customMusic[inp.dataset.cmood];
     });
     s.ambient = !!root.querySelector(`[data-amb='on']`)?.checked;
     s.ambientUrl = String(root.querySelector(`[data-amb='url']`)?.value || '').trim();
-    s.ambientVol = Number(root.querySelector(`[data-amb='vol']`)?.value) || 0.2;
+    s.ambientVol = Number(root.querySelector(`[data-amb='vol']`)?.value ?? 0.2);
     s.ambientRules = String(root.querySelector(`[data-amb='rules']`)?.value || '').split('\n').map(l => l.trim()).filter(Boolean).map(l => { const eq = l.indexOf('='); return eq > 0 ? { key: l.slice(0, eq).trim(), url: l.slice(eq + 1).trim() } : null; }).filter(Boolean);
     saveCfg();
-    applyMusic(findState().state);
+    if(live)applyMusic(findState().state);
     toast('success', 'Настройки музыки и эмбиента сохранены');
 }
 
@@ -22205,7 +22099,7 @@ async function directorNoteDialog() {
         + `<label>Указание на сцену</label>`
         + `<textarea class='text_pole' rows='4' data-dn='text' placeholder='Например: пусть в разгар разговора в ворота постучит гонец; усиль напряжение; сделай акцент на деталях комнаты…'>${esc(directorNote.text)}</textarea>`
         + `<label class='checkbox_label'><input type='checkbox' data-dn='pin'${directorNote.pin ? ' checked' : ''}> Закрепить на несколько ходов (не сбрасывать автоматически)</label>`
-        + (directorNote.text ? `<div style='margin-top:8px'><button type='button' class='menu_button' data-dn='clear'><i class='fa-solid fa-trash-can'></i> Очистить заметку</button></div>` : '');
+        + (directorNote.text ? `<div style='margin-top:8px'><button type='button' class='menu_button hw-text-action' data-dn='clear'><i class='fa-solid fa-trash-can'></i> Очистить заметку</button></div>` : '');
 
     let cleared = false;
     root.addEventListener('click', (ev) => {
@@ -22366,10 +22260,15 @@ async function mutate(fn) {
     if (!sameChat(owner) || (original.idx!==-2 && original.state!==findState().state))
         throw new Error('За время правки изменился чат или состояние. Повторите правку.');
     if(original.idx>=0){
+        for(const k of chronicleSections){
+            if(JSON.stringify(original.state[k]||[])!==JSON.stringify(st[k]||[]))markTurnEdit(st,'chronicle',k);
+        }
+        const pins=new Map((original.state.log||[]).filter(x=>x.id).map(x=>[x.id,!!x.pin]));
+        for(const row of st.log||[])if(row.id&&pins.has(row.id)&&pins.get(row.id)!==!!row.pin)markTurnEdit(st,'pins',row.id);
         const old=original.state.fx||[],next=st.fx||[];
-        for(const f of old)if(f&&isAmbrosia(f)&&JSON.stringify(f)!==JSON.stringify(next.find(x=>x.id===f.id)))
+        for(const f of old)if(f&&isDoseEffect(f)&&JSON.stringify(f)!==JSON.stringify(next.find(x=>x.id===f.id)))
             markTurnEdit(st,'effects',f.id);
-        for(const f of next)if(f&&isAmbrosia(f)&&!old.some(x=>x.id===f.id))markTurnEdit(st,'effects',f.id);
+        for(const f of next)if(f&&isDoseEffect(f)&&!old.some(x=>x.id===f.id))markTurnEdit(st,'effects',f.id);
     }
     await writeState(st);
     refreshAll();
@@ -22384,7 +22283,10 @@ async function editAttr(entName, attrName) {
     const val = await ask(`<b>${esc(entName)}</b> — ${esc(attrName)}`, cur.a[attrName] ?? '', 8);
     if (val === null) return;
     if(!valid()){toast('warning','Карточка изменилась. Открой поле заново.');return;}
-    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; setAttr(e, attrName, val,null,{exactFact:true}); if (isPerson(e) && MANUAL_PRIORITY_FIELD_RE.test(String(attrName || '').trim())) recordManualFactCorrection(st, e.n, attrName); });
+    await mutate(st => { const e = st.ents.find(x => x.n === entName); if (!e) return false; setAttr(e, attrName, val,null,{exactFact:true}); if (isPerson(e) && MANUAL_PRIORITY_FIELD_RE.test(String(attrName || '').trim())){
+        recordManualFactCorrection(st,e.n,attrName);
+        markTurnEdit(st,'profileFields',JSON.stringify([e.n,attrName]));
+    } });
 }
 async function editTime() {
     const c = C();
@@ -22395,7 +22297,7 @@ async function editTime() {
     root.innerHTML = `<h3><i class='fa-regular fa-clock'></i> Игровое время и календарь чата</h3>`
         + `<p class='hw-ed-note'>Укажите дату и время в формате <b>ГГГГ-ММ-ДД ЧЧ:ММ</b> или нажмите автоопределение — техмодель сама прочитает карточку мира, лорбук и текущий чат.</p>`
         + `<div class='hw-ed-scnbar' style='margin-bottom:8px'>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-tmact='ai-detect'><i class='fa-solid fa-wand-magic-sparkles'></i> Определить по чату и лорбуку (ИИ)</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-tmact='ai-detect'><i class='fa-solid fa-wand-magic-sparkles'></i> Определить по чату и лорбуку (ИИ)</button>`
         + `</div>`
         + `<div data-tmact='ai-note' class='hw-ed-note' style='display:none;color:#7ee0b4;margin-bottom:8px'></div>`
         + `<label>Текущая дата и время игры</label>`
@@ -22466,9 +22368,9 @@ async function editImage(imgKey, displayTitle = '') {
         + `<div class='hw-img-drop' data-im='drop'>`
         + `<div class='hw-img-prev' data-im='prev'></div>`
         + `<div class='hw-img-drop-acts'>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-im='pick'><i class='fa-solid fa-upload'></i> Выбрать файл с ПК</button>`
-        + `<button type='button' class='menu_button hw-open-studio' data-im='studio'>Студия</button>`
-        + `<button type='button' class='menu_button' data-im='clear'><i class='fa-solid fa-trash-can'></i> Убрать фото</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-im='pick'><i class='fa-solid fa-upload'></i> Выбрать файл с ПК</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-open-studio' data-im='studio'>Студия</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-im='clear'><i class='fa-solid fa-trash-can'></i> Убрать фото</button>`
         + `</div>`
         + `<div class='hw-ed-note' style='margin:4px 0 0'>Можно перетащить файл прямо сюда или вставить картинку из буфера (<b>Ctrl + V</b>). Файл сохранится в папку изображений SillyTavern.</div>`
         + `</div>`
@@ -22559,7 +22461,7 @@ async function newEntity() {
     const c = C();
     const isCurrent=watchWardrobe(c);
     const baseTpls = S.creation_templates.filter(t => t.target_group !== 'Механики');
-    const tpls=S.id==='pravo-vladyki'?EP.variants(baseTpls).map(t=>!currentFormat&&!retiredSchema.length?t:{...t,
+    const tpls=extendedCards()?EP.variants(baseTpls).map(t=>!currentFormat&&!retiredSchema.length?t:{...t,
         attributes:[...t.attributes,...(t.target_group==='Characters'&&(currentFormat||retiredSchema.some(x=>x.key===Retired.templateKey(t)&&formerLife.test(x.k)))?lifeOverlay().filter(x=>!t.attributes.some(a=>a.name===x.name)):[])].filter(x=>!Retired.omitted(retiredSchema,Retired.templateKey(t),x.name))}).map(gameplayTemplate):baseTpls;
     let curTpl = tpls[0];
     const root = document.createElement('div');
@@ -22579,12 +22481,12 @@ async function newEntity() {
         + `<label><i class='fa-solid fa-wand-magic-sparkles'></i> Поле для ИИ — автозаполнение карточки</label>`
         + `<textarea class='text_pole' rows='2' data-ne='ai-wish' placeholder='Опишите, кого или что создать (например: «старый алхимик-торговец в деревне с зачарованным фонарём» или «кинжал с руной тишины»)...'></textarea>`
         + `<div class='hw-gr-aibar'><small>ИИ сам подберёт имя и заполнит все поля выбранного шаблона.</small>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-ne='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-ne='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
         + `<div class='flex-container'><div class='flex1'><label>Шаблон</label><select class='text_pole' data-ne='tpl'>${tpls.map((t, i) => `<option value='${i}'>${esc(t.label||t.title)} (${esc(t.target_group)})</option>`).join('')}</select></div>`
         + `<div class='flex1'><label>Название / имя карточки</label><input class='text_pole' data-ne='name' placeholder='например: Элара — травница или Кольцо Тени'></div></div>`
         + `<div class='hw-ne-imgrow'><div class='flex1'><label>Картинка (необязательно — можно загрузить с ПК или указать ссылку)</label><input class='text_pole' data-ne='img' placeholder='оставьте пустым или загрузите файл с ПК'></div>`
-        + `<button type='button' class='menu_button' data-ne='img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button>`
-        + `<button type='button' class='menu_button hw-open-studio' data-ne='studio'>Студия</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-ne='img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-open-studio' data-ne='studio'>Студия</button>`
         + `<div class='hw-ne-thumb' data-ne='img-prev'></div></div>`
         + `<div data-ne='fields'></div>`;
     renderFields();
@@ -22679,7 +22581,7 @@ async function newEntity() {
             if(ent.g===EP.items){ent.cat=curTpl.hwProfile==='document'?'keys':curTpl.hwProfile;if(curTpl.hwProfile==='document')ent.templateLocked=true;}
         }
         for (const [k,v] of Object.entries(vals).sort(([a],[b])=>Number(privateAttribute(a))-Number(privateAttribute(b)))) setAttr(ent,k,v);
-        if(S.id==='pravo-vladyki'&&developed(ent)){
+        if(extendedCards()&&developed(ent)){
             const plan=creationPlan(st,nm);
             importCreation(st,plan,new Set(plan.out.filter(x=>!x.conflict&&['rank','skill','ability','talent'].includes(x.r?.kind)).map(x=>x.id)));
         }
@@ -22936,7 +22838,7 @@ function checkBookCounter(c,book,data){
 function bookCounterHtml(info){
     if(info.blocked)return `<p class="hw-ed-note">${esc(info.blocked)}</p>`;
     const note=info.missing?'У отдельных глав нет идентификатора чата. Проверь, что все главы относятся к этому тому.':'';
-    const action=info.repair?'<button type="button" class="menu_button hw-mb-primary" data-mb="counter">Сверить и исправить счётчик</button>':
+    const action=info.repair?'<button type="button" class="menu_button hw-text-action hw-mb-primary" data-mb="counter">Сверить и исправить счётчик</button>':
         info.previous===info.last?'Граница совпадает с главами.':'Оставлен текущий прогресс. Расхождение может быть намеренным.';
     const ranges=info.waiting>=info.step?`<details><summary>Осталось ${info.waiting} сообщений сверх буфера ${info.buffer}. Диапазоны по ${info.step}</summary>`+
         '<small>Сначала дай Memory Book завершить автоматическую запись. Если она не сработала, делай по одной главе и обновляй проверку перед следующей.</small>'+
@@ -22969,8 +22871,8 @@ async function mbSaveBook(bookName, bookData) {
 }
 function renderBulkSelectBar(attrName, total) {
     return `<div class='hw-selbar' data-selbar='${esc(attrName)}'>`
-        + `<button type='button' class='menu_button hw-selbtn' data-selall='${esc(attrName)}'><i class='fa-regular fa-square-check'></i> Выделить всё</button>`
-        + `<button type='button' class='menu_button hw-selbtn' data-selnone='${esc(attrName)}'><i class='fa-regular fa-square'></i> Снять всё</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-selbtn' data-selall='${esc(attrName)}'><i class='fa-regular fa-square-check'></i> Выделить всё</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-selbtn' data-selnone='${esc(attrName)}'><i class='fa-regular fa-square'></i> Снять всё</button>`
         + `<span class='hw-selcnt' data-selcnt='${esc(attrName)}'>Выбрано: 0 / ${Number(total) || 0}</span>`
         + `</div>`;
 }
@@ -23167,7 +23069,7 @@ async function memoryBooksRepairDialog() {
             + wiList.map(n => `<option value='${esc(n)}'${n === bookName ? ' selected' : ''}>${esc(n)}</option>`).join('');
         root.innerHTML = `<h3><i class='fa-solid fa-book-medical'></i> Диагностика Memory Books</h3>`
             + `<div class='hw-mb-top'><select class='text_pole' data-mb='book-sel'>${wiOpts}</select>`
-            + `<button type='button' class='menu_button' data-mb='scan'><i class='fa-solid fa-magnifying-glass'></i> Проверить</button></div>`
+            + `<button type='button' class='menu_button hw-text-action' data-mb='scan'><i class='fa-solid fa-magnifying-glass'></i> Проверить</button></div>`
             + `<div class='hw-mb-body' data-mb='body'><p class='hw-ed-note'><i class='fa-solid fa-spinner fa-spin'></i> Сканирую книгу памяти и чат…</p></div>`;
 
         const bodyEl = root.querySelector(`[data-mb='body']`);
@@ -23219,21 +23121,21 @@ async function memoryBooksRepairDialog() {
             }
             h += `<div class='hw-mb-acts'>`;
             if (rep.maxEnd >= 0 && rep.unhiddenCovered > 0) {
-                h += `<button type='button' class='menu_button hw-mb-primary' data-mb='hide-covered' title='Скроет все уже сжатые в главы сообщения (0–${rep.maxEnd}), чтобы не тратить токены'><i class='fa-regular fa-eye-slash'></i> Скрыть сжатые главы (/hide 0-${rep.maxEnd})</button>`;
+                h += `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-mb='hide-covered' title='Скроет все уже сжатые в главы сообщения (0–${rep.maxEnd}), чтобы не тратить токены'><i class='fa-regular fa-eye-slash'></i> Скрыть сжатые главы (/hide 0-${rep.maxEnd})</button>`;
             }
             if (lastEntry) {
-                h += `<button type='button' class='menu_button hw-mb-primary' data-mb='pop-last' title='Удалит последнюю запись из World Info и сразу раскроет её сообщения, чтобы их можно было удалить и перегенерировать'><i class='fa-solid fa-rotate-left'></i> Удалить последнюю запись (#${lastEntry.uid}: ${lastEntry.start}–${lastEntry.end}) и раскрыть сообщения</button>`;
+                h += `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-mb='pop-last' title='Удалит последнюю запись из World Info и сразу раскроет её сообщения, чтобы их можно было удалить и перегенерировать'><i class='fa-solid fa-rotate-left'></i> Удалить последнюю запись (#${lastEntry.uid}: ${lastEntry.start}–${lastEntry.end}) и раскрыть сообщения</button>`;
             }
             if (rep.gaps.length || rep.hiddenTail.length) {
-                h += `<button type='button' class='menu_button' data-mb='unhide-bad'><i class='fa-regular fa-eye'></i> Раскрыть дыры и хвост (/unhide)</button>`;
+                h += `<button type='button' class='menu_button hw-text-action' data-mb='unhide-bad'><i class='fa-regular fa-eye'></i> Раскрыть дыры и хвост (/unhide)</button>`;
             }
             if (rep.gaps.length) {
-                h += `<button type='button' class='menu_button hw-mb-primary' data-mb='rebuild-gaps'><i class='fa-solid fa-wand-magic-sparkles'></i> Раскрыть и пересобрать дыры (/scenememory)</button>`;
+                h += `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-mb='rebuild-gaps'><i class='fa-solid fa-wand-magic-sparkles'></i> Раскрыть и пересобрать дыры (/scenememory)</button>`;
             }
             if (rep.totalHidden > 0) {
-                h += `<button type='button' class='menu_button' data-mb='unhide-all'><i class='fa-solid fa-eye'></i> Раскрыть вообще все скрытые (0–${rep.lastId})</button>`;
+                h += `<button type='button' class='menu_button hw-text-action' data-mb='unhide-all'><i class='fa-solid fa-eye'></i> Раскрыть вообще все скрытые (0–${rep.lastId})</button>`;
             }
-            h += `<button type='button' class='menu_button' data-mb='reload-chat' title='Перезагрузить чат, чтобы Memory Books перечитала World Info и сдвинула жёлтую полосу'><i class='fa-solid fa-rotate'></i> Обновить полосу (перезагрузить чат)</button>`;
+            h += `<button type='button' class='menu_button hw-text-action' data-mb='reload-chat' title='Перезагрузить чат, чтобы Memory Books перечитала World Info и сдвинула жёлтую полосу'><i class='fa-solid fa-rotate'></i> Обновить полосу (перезагрузить чат)</button>`;
             h += `</div><div class='hw-mb-log' data-mb='log'></div>`;
             bodyEl.innerHTML = h;
             bodyEl._rep = rep;
@@ -23403,7 +23305,7 @@ async function runScenarioCmdDialog(cmd) {
         + `<p class='hw-ed-note'>${esc(cmd.description || '')}</p>`
         + (uniqueChips.length ? `<label>Быстрый выбор цели (необязательно)</label><div class='hw-gr-chips'>${uniqueChips.map(nm => `<button type='button' class='hw-gr-chip' data-ctgt='${esc(nm)}'>${esc(nm)}</button>`).join('')}</div>` : '')
         + `<label>Цель или уточнение (можно оставить пустым)</label>`
-        + `<input class='text_pole' data-carg='1' placeholder='например: Лили или оставьте пустым'>`;
+        + `<input class='text_pole' data-carg='1' placeholder='например: Имя или оставьте пустым'>`;
 
     root.addEventListener('click', (ev) => {
         const ch = ev.target.closest('[data-ctgt]');
@@ -23428,7 +23330,7 @@ async function helpDialog() {
         { name: 'фото', desc: 'Нарисовать текущую сцену с персонажами' },
         { name: 'фон', desc: 'Нарисовать фон чата (текущее место без персонажей)' },
         { name: 'хроника', desc: 'Открыть хронику — долгую память игры' },
-        { name: 'гримуар', desc: 'Открыть или закрыть Гримуар Владыки' },
+        { name: 'гримуар', desc: 'Открыть или закрыть Навыки и эффекты' },
         { name: 'матрица', desc: 'Матрица отношений и знаний NPC (кто что знает)' },
         { name: 'режиссёр', desc: 'Задать режиссёрскую заметку на следующий ход' },
         { name: 'бросок', desc: 'Сделать честный бросок судьбы (d20/d100)' },
@@ -23521,22 +23423,125 @@ async function helpDialog() {
         default: sendText(`/${picked.name} `, true); break;
     }
 }
+// Keep suggestions only for the current response, for as long as it stays active.
+// No raw API request/response is retained in chat metadata.
+let lastOmissions=null;
+function currentOmissions(){
+    const report=lastOmissions;
+    if(!report)return;
+    const c=C(),idx=report.idx;
+    if(c.chatMetadata!==report.md||c.chat[idx]!==report.msg||idx!==lastNarrIdx()||
+        editSource(c.chat,idx)!==report.source||report.msg.extra?.hw_saved_draft!==report.draftId)return;
+    return report;
+}
+function omissionSummary(){
+    const r=currentOmissions();
+    if(!r)return '';
+    const action=r.review.length?`<button type="button" class="menu_button hw-text-action" data-mact2="review-omissions">Проверить пропуски (${r.review.length})</button>`:'';
+    const details=r.filled.map(v=>`<details><summary>${esc(v.name)} · ${esc(v.key)}</summary><div>Из ответа · ${esc(v.quote)}</div><div>Записано · ${esc(v.after)}</div></details>`).join('');
+    const protectedInfo=r.protectedTraits.map(t=>`<div>${esc(t)}</div>`).join('');
+    return `<div class="hw-diff-card" style="overflow-wrap:anywhere"><b>Сверка последнего хода</b>
+        <div>Локально уточнено полей · ${r.filled.length}</div>${details}${protectedInfo}
+        <small>${esc(r.status)}</small>${action}</div>`;
+}
+async function reviewOmissions(){
+    const c=C(),r=currentOmissions();
+    const available=()=>r&&currentOmissions()===r&&!updating&&!generating&&!pendingWrite(r.msg)&&findState().idx===r.idx;
+    if(!available())throw Error('Для сверки нужен последний сохранённый ответ без изменений.');
+    const root=document.createElement('div');
+    root.className='hw-aside';
+    root.innerHTML=`<h3>Возможные пропуски · ${r.review.length}</h3>
+        <p>Сравни поле с фразой рассказчика. Отметь подходящие правки. Сохранятся только выбранные значения.</p>`+
+        r.review.map((v,i)=>`<div class="hw-diff-card" style="overflow-wrap:anywhere;white-space:pre-line"><label><input type="checkbox" data-omission="${i}"> <b>${esc(v.name)} · ${esc(v.key)}</b></label>
+            <div>Из ответа · <i>${esc(v.quote)}</i></div><div>Было · ${esc(v.before||'пусто')}</div><div>Станет · ${esc(v.after)}</div></div>`).join('');
+    const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{wide:true,okButton:'Применить выбранное',cancelButton:'Отмена'});
+    if(ok!==true&&ok!==1)return;
+    const rows=[...root.querySelectorAll('[data-omission]:checked')].map(x=>r.review[Number(x.dataset.omission)]).filter(Boolean);
+    if(!rows.length)return;
+    if(!available())throw Error('Чат или вариант ответа изменился. Предложения отменены.');
+    await mutate(st=>{
+        for(const row of rows){
+            const ent=matchEvidence(st,row,modelFields);
+            if(!ent)throw Error('Поле уже изменено. Правки отменены.');
+            setAttr(ent,row.key,row.after,st.chg??={},{exactFact:true,preserveSource:true});
+            if(Format.current(ent.a[row.key])!==row.after)throw Error('Не удалось сохранить значение целиком. Правки отменены.');
+            markTurnEdit(st,'profileFields',JSON.stringify([ent.n,row.key]));
+            recordManualFactCorrection(st,ent.n,row.key);
+        }
+    });
+    r.review=r.review.filter(x=>!rows.includes(x));
+    toast('success','Сохранено правок · '+rows.length);
+    refreshSoon();
+}
+async function reviewSceneDescriptions(c,view,archive,current){
+    if(!current()||updating||pendingWrite(c.chat[view.idx]))throw Error('Дождись сохранения текущего хода и открой «Ходы» заново.');
+    const state=view.state;
+    const fingerprint=()=>historyStamp(c.chat,state,archive,'logs');
+    const stamp=fingerprint();
+    const {sources}=collectHistory(state,archive,c.chat,stripNarr);
+    const eligible=sources.filter(x=>x.evidence&&Number.isInteger(x.chatIdx)&&x.chatIdx>=0&&x.chatIdx<=(view.idx<0?c.chat.length-1:view.idx))
+        .sort((a,b)=>b.chatIdx-a.chatIdx).slice(0,40);
+    const rows=[],seen=new Set();
+    for(const src of eligible){
+        const m=c.chat[src.chatIdx];
+        if(!m||m.is_user||m.extra?.hw_src&&!sourceMatches(m,m.extra.hw_src))continue;
+        for(const [e,obs] of observationPlan(state,src.evidence,modelFields)){
+            if(seen.has(e))continue;
+            seen.add(e);
+            for(const [key,edit] of obs.edits)rows.push({index:state.ents.indexOf(e),key,name:e.n,...edit,quote:obs.quote,idx:src.chatIdx});
+        }
+    }
+    if(!rows.length)return toast('info','Однозначных уточнений в последних ответах не найдено. Для общей сверки доступна кнопка «Синхронизировать всё».');
+    const root=document.createElement('div');
+    root.className='hw-aside';
+    root.innerHTML=`<h3>Уточнение описаний · ${rows.length}</h3>
+        <p>Проверь выделенные изменения. Обновятся только выбранные поля карточек. Сами ответы и прежние записи хроники сохранятся.</p>`+
+        rows.map((r,i)=>`<div class="hw-diff-card"><label><input type="checkbox" checked data-observation="${i}"> <b>${esc(r.name)} · ${esc(r.key)}</b></label>
+        <p>Ответ № ${r.idx+1} · <i>${esc(r.quote)}</i></p><p>Было · ${esc(r.before)}</p><p>Станет · ${esc(r.after)}</p></div>`).join('');
+    const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{wide:true,okButton:'Применить выбранное',cancelButton:'Отмена'});
+    if(ok!==true&&ok!==1)return;
+    const choices=[...root.querySelectorAll('[data-observation]:checked')].map(x=>rows[Number(x.dataset.observation)]).filter(Boolean);
+    if(!choices.length)return;
+    if(!current()||updating||view.state!==findState().state||fingerprint()!==stamp)throw Error('Чат или вариант ответа изменился. Открой проверку заново.');
+    await mutate(st=>{
+        for(const r of choices){
+            const ent=st.ents[r.index];
+            if(ent?.n!==r.name||!cardReader(ent)(r.key)||Format.current(ent.a[r.key])!==r.before)throw Error('Описание изменилось. Открой проверку заново.');
+            setAttr(ent,r.key,r.after,st.chg??={},{exactFact:true,preserveSource:true});
+            markTurnEdit(st,'profileFields',JSON.stringify([ent.n,r.key]));
+            recordManualFactCorrection(st,ent.n,r.key);
+        }
+    });
+    toast('success','Уточнено полей · '+choices.length);
+}
 async function memoryDialog(initTab = 'days') {
     const c = C();
     const _initArc = await hydrateArchiveAsync(c.chatMetadata).catch(e=>{warnArchive(c,e);return [];});
     if (!sameChat(c)) return;
     const _initEc = resolveEmbConfig(cfg());
-    if (_initEc.ready && _initArc.length) await hydrateVectorsForEntries(_initArc, _initEc.model);
-    let tab = initTab;
+    let vectorsReady=false;
+    const loadVectors=async()=>{
+        if(vectorsReady||!_initEc.ready||!_initArc.length)return;
+        try{await hydrateVectorsForEntries(_initArc,_initEc.model);vectorsReady=true;}
+        catch(e){warnArchive(c,e);}
+    };
+    if(initTab==='arc')await loadVectors();
+    if(!sameChat(c))return;
+    let tab=initTab,renderedTurn,filter='all';
     let pageLimit = 50;
     let query = '';
     let semResults = null, renderedArc=null;
     let aiEnrichOnIndex = false;
     const root = document.createElement('div');
     root.className = 'hw-aside hw-mem-hub';
-
+    const sameEvent=(a,b)=>a&&b&&a.t===b.t&&a.s===b.s&&(!a.id||!b.id||a.id===b.id)
+        &&(!a.turnId||!b.turnId||a.turnId===b.turnId)&&(!a.sourceHash||!b.sourceHash||a.sourceHash===b.sourceHash);
+    const currentView=()=>sameChat(c)&&!generating&&renderedTurn.idx===findState().idx&&
+        (renderedTurn.idx===-2||renderedTurn.state===findState().state);
     const draw = () => {
-        const st = ensureMemoryV2(findState().state);
+        renderedTurn=findState();
+        const st=ensureMemoryV2(renderedTurn.state);
+        ensureSecrets(st);
         const arc = getArchiveSync(c.chatMetadata);
         renderedArc=arc;
         const rec = tab==='arc' ? recallList() : [];
@@ -23546,6 +23551,7 @@ async function memoryDialog(initTab = 'days') {
             + `<button type='button' class='${tab === 'days' ? 'on' : ''}' data-mtab='days'>Дни и сводки (${(st.days || []).length + (st.sum || []).length})</button>`
             + `<button type='button' class='${tab === 'anchors' ? 'on' : ''}' data-mtab='anchors'>★ Якоря (${(st.anchors || []).length})</button>`
             + `<button type='button' class='${tab === 'lore' ? 'on' : ''}' data-mtab='lore'>Канон мира (${(st.lore || []).length})</button>`
+            + `<button type="button" class="${tab==='secrets'?'on':''}" data-mtab="secrets" title="Журнал тайн и дедукции">Тайны (${st.secrets.length})</button>`
             + `<button type='button' class='${tab === 'logs' ? 'on' : ''}' data-mtab='logs'>Ходы (${(st.log || []).length})</button>`
             + `<button type='button' class='${tab === 'arc' ? 'on' : ''}' data-mtab='arc'>Архив (${arc.length})</button>`
             + `</div>`;
@@ -23554,7 +23560,7 @@ async function memoryDialog(initTab = 'days') {
             const p = lastMemoryPlan;
             const labels = {archive:'Архив',days:'День',sum:'Сводка',log:'Ход'};
             body = !p || p.md!==c.chatMetadata ? '<p class="hw-ed-note">После следующего запроса рассказчику здесь появится отбор из хроники и архива.</p>' :
-                `<div class="hw-diff-card"><b>Последний запрос · hw_mem</b>
+                coverageHtml(p.coverage)+`<div class="hw-diff-card"><b>Последний запрос · hw_mem</b>
                 <div class="hw-diff-row">Выбрано ${p.chosen.length} из ${p.total} кандидатов · ≈ ${p.tokens} из ${p.limit} токенов · скрыто HW сообщений ${p.cut}</div>
                 <div class="hw-ed-note">${p.semantic?'Запрос с эмбеддингом':'Без эмбеддинга запроса'}. Здесь показан блок до сборки итогового запроса в SillyTavern. Карточки, якоря и личная память NPC передаются отдельно в hw_state.</div></div>`
                 + (p.nowTxt ? '<div class="hw-diff-card"><b>Непрерывность · hw_now</b><div class="hw-diff-row">'+esc(p.nowTxt)+'</div></div>' : '')
@@ -23562,37 +23568,33 @@ async function memoryDialog(initTab = 'days') {
                 + (p.chosen.map(r=>`<div class="hw-diff-card"><b>${labels[r.kind]}</b><div class="hw-diff-row">${esc(r.line)}</div></div>`).join('') || '<p class="hw-ed-note">Блок пуст. Проверьте лимит и включение хроники и архива.</p>');
         } else if (tab === 'days') {
             const memOffBanner = !cfg().memory
-                ? `<div class='hw-diff-card' style='border-color:rgba(242,166,90,.45)'><div class='hw-diff-hd'><b>⚠ Хроника HW сейчас выключена</b><button type='button' class='menu_button hw-mb-primary' data-mact2='mem-enable'>Включить хронику HW</button></div><div class='hw-diff-row'><small>В настройках снята галочка «Вести хронику HW рядом с Memory Books», поэтому вкладки «Ходы» и «Дни и сводки» не пополняются автоматически (работает только Архив v3).</small></div></div>`
+                ? `<div class='hw-diff-card' style='border-color:rgba(242,166,90,.45)'><div class='hw-diff-hd'><b>⚠ Хроника HW сейчас выключена</b><button type='button' class='menu_button hw-text-action hw-mb-primary' data-mact2='mem-enable'>Включить хронику HW</button></div><div class='hw-diff-row'><small>В настройках снята галочка «Вести хронику HW рядом с Memory Books», поэтому вкладки «Ходы» и «Дни и сводки» не пополняются автоматически (работает только Архив v3).</small></div></div>`
                 : '';
             const dHtml = (st.days || []).map(d => `<div class='hw-diff-card'><b>📅 День ${d.day} (${esc(d.date || '')})</b><div class='hw-diff-row'>${esc(sub(d.s))}</div></div>`).join('');
             const sHtml = (st.sum || []).map(x => `<div class='hw-diff-card'><b>◆ ${esc(stamp(x.a))} — ${esc(stamp(x.b))}</b><div class='hw-diff-row'>${esc(sub(x.s))}</div></div>`).join('');
             body = memOffBanner
-                + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='days-build' title='Собрать итоги всех завершённых прошлых дней из Хроники и Архива v3 через техмодель'><i class='fa-solid fa-calendar-check'></i> Собрать итоги дней</button></div>`
+                + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-mact2='days-build' title='Собрать итоги всех завершённых прошлых дней из Хроники и Архива v3 через техмодель'><i class='fa-solid fa-calendar-check'></i> Собрать итоги дней</button></div>`
                 + (dHtml ? `<h4>Итоги завершённых дней (без двойного сжатия)</h4>${dHtml}` : '')
                 + (sHtml ? `<h4>Сводки периодов</h4>${sHtml}` : '')
                 + (!dHtml && !sHtml ? `<p class='hw-ed-note'>Сводки и итоги дней появятся автоматически при переходе на следующий игровой день или по кнопке «Собрать итоги дней» выше.</p>` : '');
-        } else if (tab === 'anchors') {
-            const list = (st.anchors || []).map((a, idx) =>
-                `<div class='hw-diff-card'><div class='hw-diff-hd'><b>★ ${esc(stamp(a.t))}${a.who?.length ? ` · ${esc([...new Set(a.who.map(shortEntityLabel))].join(', '))}` : ''}</b><button type='button' class='hw-cmd-fill' data-mact2='anc-del' data-i='${idx}'><i class='fa-solid fa-trash-can'></i></button></div><div class='hw-diff-row'>${esc(sub(a.s))}</div></div>`
-            ).join('') || `<p class='hw-ed-note'>Несгораемых якорей пока нет. Закрепляйте важные клятвы и переломные моменты звёздочкой ★ во вкладках «Ходы» / «Архив», подтяните важные из Архива или добавьте вручную.</p>`;
-            body = `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='anc-add'><i class='fa-solid fa-star'></i> Добавить якорь</button><button type='button' class='menu_button' data-mact2='anc-from-arc' title='Перенести в Якоря закреплённые (★) и самые важные (важн. 4–5) записи из Архива v3 без ИИ'><i class='fa-solid fa-file-import'></i> Важные из Архива (★ / 4–5)</button></div>${list}`;
-        } else if (tab === 'lore') {
-            const list = (st.lore || []).filter(f => !q || `${f.title} ${f.text} ${(f.keys || []).join(' ')}`.toLowerCase().includes(q)).map((f) =>
-                `<div class='hw-diff-card'><div class='hw-diff-hd'><b>${f.always ? '📌 ' : ''}${esc(f.title)}</b><span class='hw-sv-btns'><button type='button' class='hw-cmd-fill' data-mact2='lore-always' data-id='${esc(f.id)}' title='Всегда в промпте / по ключевым словам'>${f.always ? 'Всегда' : 'По ключам'}</button><button type='button' class='hw-cmd-fill' data-mact2='lore-del' data-id='${esc(f.id)}'><i class='fa-solid fa-trash-can'></i></button></span></div><div class='hw-diff-row'>${esc(sub(f.text))}${f.keys?.length ? `<small style='display:block;color:var(--hw-dim)'>Ключи: ${esc(f.keys.join(', '))}</small>` : ''}</div></div>`
-            ).join('') || `<p class='hw-ed-note'>Канон мира пока пуст — трекер пополняет его автоматически при появлении новых фактов мироустройства, либо добавьте важные законы мира вручную.</p>`;
-            body = `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-mb-primary' data-mact2='lore-add'><i class='fa-solid fa-plus'></i> Добавить факт мира</button></div><input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Фильтр по канону мира…'>${list}`;
+        } else if(chronicleSections.includes(tab)){
+            const locate=createArchiveSourceResolver(c.chat,st);
+            body=renderChronicle({st,tab,query,filter,limit:pageLimit,s:cfg(),sub,
+                active:x=>activeArchiveEntry(x,c.chat,st,locate)});
         } else if (tab === 'logs') {
             const memOffBanner = !cfg().memory
-                ? `<div class='hw-diff-card' style='border-color:rgba(242,166,90,.45)'><div class='hw-diff-hd'><b>⚠ Хроника HW сейчас выключена</b><button type='button' class='menu_button hw-mb-primary' data-mact2='mem-enable'>Включить хронику HW</button></div><div class='hw-diff-row'><small>Пока хроника выключена, текущие ходы не накапливаются в этом списке (сохраняются только в Архиве v3). Включите её, чтобы работали «Ходы», «Дни и сводки» и ограничение хвоста «Оставить сообщений».</small></div></div>`
+                ? `<div class='hw-diff-card' style='border-color:rgba(242,166,90,.45)'><div class='hw-diff-hd'><b>⚠ Хроника HW сейчас выключена</b><button type='button' class='menu_button hw-text-action hw-mb-primary' data-mact2='mem-enable'>Включить хронику HW</button></div><div class='hw-diff-row'><small>Пока хроника выключена, текущие ходы не накапливаются в этом списке (сохраняются только в Архиве v3). Включите её, чтобы работали «Ходы», «Дни и сводки» и ограничение хвоста «Оставить сообщений».</small></div></div>`
                 : '';
             const allLogs = (st.log || []).slice().reverse().filter(x => !q || String(x.s || '').toLowerCase().includes(q));
             const vis = allLogs.slice(0, pageLimit);
-            body = memOffBanner + `<input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Поиск по текущим записям ходов…'>`
+            body = memOffBanner + omissionSummary() + `<button type="button" class="menu_button hw-text-action" data-mact2="review-descriptions">Уточнить описания</button>
+                <small class="hw-ed-note">До 40 последних ответов, без запроса к ИИ. Сначала покажем предлагаемые правки.</small>
+                <input class='text_pole hw-ws-inp' data-mq='1' value='${esc(query)}' placeholder='Поиск по текущим записям ходов…'>`
                 + `<table>` + (vis.map(x => {
                     const realIdx = st.log.indexOf(x);
-                    return `<tr><td style='white-space:nowrap'>${esc(stamp(x.t))}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${esc(sub(x.s))}${x.who?.length ? `<br><small style='color:#8ad3ff'>Свидетели: ${esc([...new Set(x.who.map(shortEntityLabel))].join(', '))}</small>` : ''}</td><td style='white-space:nowrap'><button type='button' class='hw-nmem-btn' data-mact2='log-who' data-i='${realIdx}' title='Изменить свидетелей (добавить / убрать)'><i class='fa-solid fa-users'></i></button><button type='button' class='hw-nmem-btn${x.pin ? ' on' : ''}' data-mact2='log-pin' data-i='${realIdx}' title='Закрепить в несгораемые якоря'>★</button></td></tr>`;
+                    return `<tr><td style='white-space:nowrap'>${esc(stamp(x.t))}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${esc(sub(x.s))}${x.who?.length ? `<br><small style='color:#8ad3ff'>Свидетели: ${esc([...new Set(x.who.map(shortEntityLabel))].join(', '))}</small>` : ''}</td><td style='white-space:nowrap'><button type='button' class='hw-nmem-btn' data-mact2='log-who' data-i='${realIdx}' title='Изменить свидетелей (добавить / убрать)'><i class='fa-solid fa-users'></i></button><button type='button' class='hw-nmem-btn${st.anchors.some(a=>linkedAnchor(a,x)) ? ' on' : ''}' data-mact2='log-pin' data-i='${realIdx}' title='Добавить или снять якорь этого хода'>★</button></td></tr>`;
                 }).join('') || `<tr><td colspan='3'><i>Записей нет.</i></td></tr>`) + `</table>`
-                + (allLogs.length > pageLimit ? `<button type='button' class='menu_button' data-mact2='more' style='margin-top:8px'>Показать ещё (${allLogs.length - pageLimit})</button>` : '');
+                + (allLogs.length > pageLimit ? `<button type='button' class='menu_button hw-text-action' data-mact2='more' style='margin-top:8px'>Показать ещё (${allLogs.length - pageLimit})</button>` : '');
         } else {
             const ec = resolveEmbConfig(cfg());
             const vecCount = countVectorsInMem(arc, ec.model);
@@ -23610,7 +23612,7 @@ async function memoryDialog(initTab = 'days') {
                 const qHtml = x.q ? `<small style='color:var(--hw-dim);display:block;font-style:italic'>«${esc(sub(x.q))}»</small>` : '';
                 const dateCell = x.t ? esc(stamp(x.t)) : (x.src === 'mb' ? 'Memory_Chat' : 'Архив');
                 const actCell = realIdx >= 0
-                    ? `<button type='button' class='hw-nmem-btn' data-mact2='arc-who' data-i='${realIdx}' title='Изменить свидетелей (добавить / убрать)'><i class='fa-solid fa-users'></i></button><button type='button' class='hw-nmem-btn${x.pin ? ' on' : ''}' data-mact2='arc-pin' data-i='${realIdx}' title='Закрепить запись в Архиве'>★</button><button type='button' class='hw-nmem-btn' data-mact2='arc-del' data-i='${realIdx}' title='Удалить запись из Архива'>×</button>`
+                    ? `<button type='button' class='hw-nmem-btn' data-mact2='arc-who' data-i='${realIdx}' title='Изменить свидетелей (добавить / убрать)'><i class='fa-solid fa-users'></i></button><button type='button' class='hw-nmem-btn${st.anchors.some(a=>linkedAnchor(a,x)) ? ' on' : ''}' data-mact2='arc-pin' data-i='${realIdx}' title='Добавить или снять якорь этой записи'>★</button><button type='button' class='hw-nmem-btn' data-mact2='arc-del' data-i='${realIdx}' title='Удалить запись из Архива'>×</button>`
                     : '';
                 return `<tr><td style='white-space:nowrap'>${dateCell}<br><small style='color:var(--hw-dim)'>важн.${x.imp || 2}</small></td><td>${inactive}${simChip}${esc(sub(x.s))}${qHtml}${whoHtml}${tagsHtml}</td><td style='white-space:nowrap'>${actCell}</td></tr>`;
             };
@@ -23621,32 +23623,32 @@ async function memoryDialog(initTab = 'days') {
                     const storyHid = storyAll.filter(m => m.is_system).length;
                     return `<div class='hw-diff-row'>Ответов в чате: <b>${storyAll.length}</b>${storyHid ? ` (в т.ч. скрытых <code>/hide</code>: <b>${storyHid}</b>)` : ''} · В архиве: <b>${arc.length}</b> · Векторов (IndexedDB): <b>${vecCount} / ${arc.length}</b> · Кандидатов до отбора: <b>${rec.length}</b></div>`;
                 })()
-                + `<div class='hw-ed-scnbar' style='margin-top:6px'>`
-                + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
-                + `<button type='button' class='menu_button' data-mact2='arc-idx-mb' title='Импортировать все главы подключённой книги Memory_Chat в Архив v3 и векторизовать'><i class='fa-solid fa-book'></i> Импорт Memory_Chat</button>`
-                + `<button type='button' class='menu_button' data-mact2='arc-embed-all' title='Посчитать недостающие векторы (${esc(ec.model)}) в IndexedDB'><i class='fa-solid fa-brain'></i> Досчитать векторы (${Math.max(0, arc.length - vecCount)})</button>`
-                + `<button type='button' class='menu_button' data-mact2='arc-upgrade-old' title='Убрать только дубликаты старого формата v2, а у уникальных старых записей восстановить свидетелей, цитаты, теги (при галочке) и обновить векторы'><i class='fa-solid fa-wand-magic-sparkles'></i> Обновить старые записи</button>`
-                + `<button type='button' class='menu_button' data-mact2='arc-clean-names' title='Удалить имена персонажей и героя из тегов всех записей (участники останутся в who) и пересчитать изменившиеся векторы'><i class='fa-solid fa-filter-circle-xmark'></i> Убрать имена из тегов</button>`
-                + `<button type='button' class='menu_button' data-mact2='arc-export' title='Сохранить только Архив v3 в файл .hwarc.json для переноса в другой чат'><i class='fa-solid fa-file-export'></i> Экспорт</button>`
-                + `<button type='button' class='menu_button' data-mact2='arc-import' title='Импортировать и объединить Архив v3 из файла .hwarc.json или .hwvol.json (без сброса текущего чата)'><i class='fa-solid fa-file-import'></i> Импорт / Слияние</button>`
+                + `<div class='hw-ed-scnbar hw-arc-actions' style='margin-top:6px'>`
+                + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-mact2='arc-idx-chat' title='Собрать все сообщения текущего чата в Архив v3 и посчитать векторы'><i class='fa-solid fa-bolt'></i> Проиндексировать чат</button>`
+                + `<button type='button' class='menu_button hw-text-action' data-mact2='arc-idx-mb' title='Импортировать все главы подключённой книги Memory_Chat в Архив v3 и векторизовать'><i class='fa-solid fa-book'></i> Импорт Memory_Chat</button>`
+                + `<button type='button' class='menu_button hw-text-action' data-mact2='arc-embed-all' title='Посчитать недостающие векторы (${esc(ec.model)}) в IndexedDB'><i class='fa-solid fa-brain'></i> Досчитать векторы (${Math.max(0, arc.length - vecCount)})</button>`
+                + `<button type='button' class='menu_button hw-text-action' data-mact2='arc-upgrade-old' title='Убрать только дубликаты старого формата v2, а у уникальных старых записей восстановить свидетелей, цитаты, теги (при галочке) и обновить векторы'><i class='fa-solid fa-wand-magic-sparkles'></i> Обновить старые записи</button>`
+                + `<button type='button' class='menu_button hw-text-action' data-mact2='arc-clean-names' title='Удалить имена персонажей и героя из тегов всех записей (участники останутся в who) и пересчитать изменившиеся векторы'><i class='fa-solid fa-filter-circle-xmark'></i> Убрать имена из тегов</button>`
+                + `<button type='button' class='menu_button hw-text-action' data-mact2='arc-export' title='Сохранить только Архив v3 в файл .hwarc.json для переноса в другой чат'><i class='fa-solid fa-file-export'></i> Экспорт</button>`
+                + `<button type='button' class='menu_button hw-text-action' data-mact2='arc-import' title='Импортировать и объединить Архив v3 из файла .hwarc.json или .hwvol.json (без сброса текущего чата)'><i class='fa-solid fa-file-import'></i> Импорт / Слияние</button>`
                 + `</div>`
                 + `<label class='checkbox_label' style='margin:4px 0 0'><input type='checkbox' data-m-aienrich='1'${aiEnrichOnIndex ? ' checked' : ''}> При индексации и обновлении старых записей сжимать факты и подбирать смысловые теги через техмодель (глубже, но дольше)</label>`
                 + `</div>`
                 + (rec.length ? `<details class='hw-group' style='margin-bottom:8px'><summary>Кандидаты из архива до отбора по лимиту (${rec.length})</summary><table>${rec.map(renderArcRow).join('')}</table></details>` : '')
-                + `<div class='flex-container' style='gap:6px;align-items:center;margin-bottom:6px'>`
+                + `<div class='flex-container hw-arc-find' style='gap:6px;align-items:center;margin-bottom:6px'>`
                 + `<input class='text_pole hw-ws-inp' style='margin:0;flex:1' data-mq='1' value='${esc(query)}' placeholder='Семантический или текстовый поиск по архиву (например: кому отдал ключ)…'>`
-                + `<button type='button' class='menu_button hw-mb-primary' data-mact2='arc-sem-search' style='margin:0;white-space:nowrap'><i class='fa-solid fa-magnifying-glass'></i> По смыслу</button>`
-                + (semResults ? `<button type='button' class='menu_button' data-mact2='arc-sem-clear' style='margin:0'>Сброс</button>` : '')
+                + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-mact2='arc-sem-search' style='margin:0;white-space:nowrap'><i class='fa-solid fa-magnifying-glass'></i> По смыслу</button>`
+                + (semResults ? `<button type='button' class='menu_button hw-text-action' data-mact2='arc-sem-clear' style='margin:0'>Сброс</button>` : '')
                 + `</div>`
                 + (semResults ? `<p class='hw-ed-note'>Результаты семантического поиска (${ec.ready ? esc(ec.model) + ' + BM25' : 'BM25 + теги'}): найдено <b>${semResults.length}</b>.</p>` : '')
                 + `<table>` + (vis.map(renderArcRow).join('') || `<tr><td colspan='3'><i>Архив пуст — нажмите «Проиндексировать чат» или «Импорт Memory_Chat».</i></td></tr>`) + `</table>`
-                + (listSrc.length > pageLimit ? `<button type='button' class='menu_button' data-mact2='more' style='margin-top:8px'>Показать ещё (${listSrc.length - pageLimit})</button>` : '');
+                + (listSrc.length > pageLimit ? `<button type='button' class='menu_button hw-text-action' data-mact2='more' style='margin-top:8px'>Показать ещё (${listSrc.length - pageLimit})</button>` : '');
         }
         const activeEl = document.activeElement;
         const keepSearchFocus = !!(activeEl && root.contains(activeEl) && activeEl.dataset?.mq === '1');
         const selStart = keepSearchFocus ? activeEl.selectionStart : null;
         const selEnd = keepSearchFocus ? activeEl.selectionEnd : null;
-        root.innerHTML = `<h3><i class='fa-solid fa-book-open'></i> Многослойная память и Хроника</h3>${tabsBar}<div class='hw-mem-body'>${body}</div>`;
+        root.innerHTML = `<h3><i class='fa-solid fa-book-open'></i> Хроника</h3>${tabsBar}<div class='hw-mem-body'>${body}</div>`;
         if (keepSearchFocus) {
             const inp = root.querySelector(`[data-mq='1']`);
             if (inp) {
@@ -23665,7 +23667,142 @@ async function memoryDialog(initTab = 'days') {
             if (tab === 'arc') root.querySelector(`[data-mact2='arc-sem-search']`)?.click();
         }
     });
+    // Запоминаем состояние до вложенного окна. За время редактирования мог
+    // закончиться ход, смениться вариант ответа или открыться другая игра.
+    async function changeChronicle(button){
+        const section=tab,view=renderedTurn,archive=renderedArc;
+        const act=button.dataset.chron||button.dataset.scact||'status';
+        const i=Number(button.dataset.i??button.dataset.scst);
+        const current=()=>sameChat(c)&&!generating&&tab===section&&view===renderedTurn&&
+            view.idx===findState().idx&&(view.idx===-2||view.state===findState().state);
+        const write=async edit=>{
+            if(!current())throw Error('Состояние игры изменилось. Повторите правку в текущем чате.');
+            await mutate(st=>{ensureMemoryV2(st);ensureSecrets(st);return edit(st,st[section]);});
+            if(sameChat(c))draw();
+        };
+        if(act==='filter'){filter=button.dataset.filter;pageLimit=50;draw();return;}
+        if(!current())throw Error('Дождитесь окончания хода и повторите действие.');
+        const state=view.state;
+        const old=state[section]?.[i];
+        const confirm=async (message,label)=>c.callGenericPopup(message,c.POPUP_TYPE.CONFIRM,'',{okButton:label,cancelButton:'Отмена'});
+        if(act==='history'){
+            const {sources,stats}=collectHistory(state,archive,c.chat,stripNarr);
+            const changes=historyProposals(state,archive,()=>true,section,sources);
+            const quotes=historyQuotes(state,section,sources,changes);
+            const stamp=historyStamp(c.chat,state,archive,section);
+            const valid=()=>current()&&archive===getArchiveSync(c.chatMetadata)&&
+                stamp===historyStamp(C().chat,findState().state,archive,section);
+            const picker=document.createElement('div');
+            picker.className='hw-aside hw-chron';
+            picker.innerHTML=previewHtml(section,changes,stats,quotes);
+            if(!changes.length&&!quotes.length){
+                await c.callGenericPopup(picker,c.POPUP_TYPE.TEXT,'',{wide:true,okButton:'Закрыть'});
+                return;
+            }
+            const helper=bindHistoryPicker(picker,section,quotes,{
+                valid,limit:Guard.techLimits(c,cfg(),cfg().profileId||'',600).inputLimit,
+                ask:(batch,signal)=>callTech(batch.system,batch.user,600,0.1,'',{
+                    task:'Подбор из истории',signal,valid:()=>!signal.aborted&&valid(),minOutput:160})
+            });
+            try{
+                if(!await c.callGenericPopup(picker,c.POPUP_TYPE.CONFIRM,'',{wide:true,large:true,
+                    allowVerticalScrolling:true,okButton:'Добавить выбранное',cancelButton:'Отмена'}))return;
+            }finally{helper.close();}
+            const selected=[...picker.querySelectorAll('[data-pick]:checked')].map(e=>changes[Number(e.dataset.pick)]).filter(Boolean);
+            selected.push(...helper.selection());
+            if(!selected.length){toast('info','Ничего не выбрано. Хроника осталась без изменений.');return;}
+            if(!valid())throw Error('История или вариант ответа изменились. Открой подбор ещё раз.');
+            filter='all';query='';
+            await write((st,rows)=>{
+                for(const {row,index} of selected){
+                    if(index<0)rows.push(row);
+                    else rows[index]=row;
+                }
+            });
+            toast('success',`${fieldLabels[section]} · сохранено записей ${selected.length}`);
+            return;
+        }
+        if(!old&&act!=='add')return;
+        if(act==='del'){
+            if(!await confirm('Удалить эту запись из Хроники? Текст сообщений останется в чате.','Удалить'))return;
+            await write((st,rows)=>{
+                rows.splice(i,1);
+                if(section==='anchors'){
+                    const log=st.log.find(x=>linkedAnchor(old,x));
+                    if(log)log.pin=false;
+                }
+            });
+        }else if(act==='confirm'&&section==='anchors'){
+            if(!await confirm('Считать эту запись верной для текущей истории? Она станет самостоятельным якорем и снова будет доступна рассказчику.','Подтвердить'))return;
+            await write((st,rows)=>{
+                rows[i]={t:old.t,s:old.s,loc:old.loc,who:old.who||[],originType:'manual'};
+            });
+        }else if(act==='always'&&section==='lore'){
+            await write((st,rows)=>{rows[i].always=!rows[i].always;});
+        }else if(act==='status'&&section==='secrets'){
+            const status=button.value;
+            if(SECRET_STATUSES.some(x=>x.id===status))await write((st,rows)=>{rows[i].status=status;});
+        }else if(act==='clue'&&section==='secrets'){
+            const clue=(await ask(`Новая улика к тайне «${esc(old.title)}»`,'',2))?.trim();
+            if(clue)await write((st,rows)=>{
+                const clues=rows[i].clues??=[];
+                if(clues.some(x=>memoryKey(x)===memoryKey(clue)))return false;
+                clues.push(clue);rows[i].t=st.time;
+                if(rows[i].status==='hidden')rows[i].status='suspected';
+            });
+        }else if(act==='add'||act==='edit'){
+            const before=act==='edit'?old:null;
+            const reset=()=>{if(!before){filter='all';query='';pageLimit=50;}};
+            if(section==='anchors'){
+                const value=(await ask('Текст якоря',before?.s||'',4))?.trim();
+                if(!value)return;
+                reset();
+                await write((st,rows)=>{
+                    if(before)Object.assign(rows[i],{s:value,originType:'manual'});
+                    else return !!addAnchor(st,{s:value,who:[],t:st.time,loc:st.loc,originType:'manual'});
+                });
+            }else if(section==='lore'){
+                const form=document.createElement('div');
+                form.className='hw-ed';
+                form.innerHTML=`<h3>Канон мира</h3>
+                    <label>Название<input class="text_pole" data-fact="title" maxlength="80" value="${esc(before?.title)}"></label>
+                    <label>Факт или правило<textarea rows="4" class="text_pole" data-fact="text">${esc(before?.text)}</textarea></label>
+                    <label>Ключевые слова через запятую<input class="text_pole" data-fact="keys" value="${esc((before?.keys||[]).join(', '))}"></label>`;
+                if(!await confirm(form,'Сохранить'))return;
+                const read=k=>form.querySelector(`[data-fact="${k}"]`).value.trim();
+                const title=read('title'),text=read('text');
+                if(!title||!text){toast('warning','Укажите название и текст.');return;}
+                if(state.lore.some(x=>x!==before&&memoryKey(x.title)===memoryKey(title))){
+                    toast('warning','Такое название уже есть в каноне. Отредактируйте существующую запись.');return;
+                }
+                const keys=[...new Set((read('keys')||title).split(',').map(x=>x.trim()).filter(Boolean))].slice(0,12);
+                reset();
+                await write((st,rows)=>{
+                    const data={title,text,keys,t:st.time,originType:'manual'};
+                    if(before)Object.assign(rows[i],data);
+                    else rows.push({id:newHwId(),always:false,...data});
+                });
+            }else{
+                const data=await editSecretCard(c,before);
+                if(!data)return;
+                if((state.secrets||[]).some(x=>x!==before&&memoryKey(x.title)===memoryKey(data.title))){
+                    toast('warning','Тайна с этим названием уже есть в журнале.');return;
+                }
+                reset();
+                await write((st,rows)=>{
+                    data.t=st.time;
+                    if(before)rows[i]=data;
+                    else rows.unshift(data);
+                });
+            }
+        }
+    }
+    const runAction=button=>changeChronicle(button).catch(err=>{
+        toast('warning',err?.message||'Не удалось сохранить правку Хроники.');
+        if(sameChat(c))draw();
+    });
     root.addEventListener('change', (ev) => {
+        if(ev.target?.dataset?.scst!==undefined&&sameChat(c))return runAction(ev.target);
         if (ev.target?.dataset?.mAienrich) aiEnrichOnIndex = !!ev.target.checked;
     });
     root.addEventListener('input', (ev) => {
@@ -23674,45 +23811,44 @@ async function memoryDialog(initTab = 'days') {
     root.addEventListener('click', async (ev) => {
         if (!sameChat(c)) { toast('warning','Чат сменился. Откройте память заново.'); return; }
         const tb = ev.target.closest('[data-mtab]');
-        if (tb) { tab = tb.dataset.mtab; pageLimit = 50; query = ''; semResults=null; draw(); return; }
+        if(tb){
+            tab=tb.dataset.mtab;pageLimit=50;query='';filter='all';semResults=null;
+            if(tab==='arc')await loadVectors();
+            if(sameChat(c))draw();
+            return;
+        }
+        const ctrl=ev.target.closest('[data-chron],[data-scact]');
+        if(ctrl&&chronicleSections.includes(tab))return runAction(ctrl);
         const b = ev.target.closest('[data-mact2]');
         if (!b) return;
         const act = b.dataset.mact2, idx = Number(b.dataset.i);
+        if(act==='review-omissions'){
+            if(b.disabled)return;
+            b.disabled=true;
+            try{await reviewOmissions();}
+            catch(err){toast('warning',err?.message||'Проверку пропусков не удалось завершить.');}
+            finally{b.disabled=false;if(sameChat(c))draw();}
+            return;
+        }
+        if(act==='review-descriptions'){
+            if(b.disabled)return;
+            b.disabled=true;
+            try{await reviewSceneDescriptions(c,renderedTurn,renderedArc,()=>currentView()&&tab==='logs');}
+            catch(err){toast('warning',err?.message||'Проверку описаний не удалось завершить.');}
+            finally{b.disabled=false;if(sameChat(c))draw();}
+            return;
+        }
+        if(['arc-pin','arc-del','arc-who','log-pin','log-who'].includes(act)&&!currentView()){
+            toast('warning','Ход изменился или ещё выполняется. Проверьте обновлённый список.');draw();return;
+        }
         if (act === 'more') { pageLimit += 50; draw(); }
-        else if (act === 'anc-add') {
-            const txt = await ask('Текст несгораемого якоря (клятва, тайна, ключевой факт):', '', 3);
-            if (!txt || !txt.trim()) return;
-            await mutate(st => { addAnchor(st, { t: st.time, s: txt.trim(), who: st.here || [] }); });
-            draw();
-        } else if (act === 'anc-del') {
-            await mutate(st => {
-                const [anchor]=st.anchors.splice(idx,1);
-                const log=anchor?.sourceId && st.log.find(x=>x.id===anchor.sourceId && memoryKey(x.s)===memoryKey(anchor.s));
-                if (log) log.pin=false;
-            });
-            draw();
-        } else if (act === 'lore-add') {
-            const ttl = await ask('Заголовок факта Канона мира (напр. «Валюта Королевства» или «Закон о магии»):', '', 1);
-            if (!ttl || !ttl.trim()) return;
-            const txt = await ask('Подробности факта:', '', 3);
-            if (!txt || !txt.trim()) return;
-            const keysRaw = await ask('Ключевые слова через запятую (пусто = авто по заголовку):', ttl.trim(), 1);
-            const keys = String(keysRaw || '').split(',').map(x => x.trim()).filter(Boolean);
-            await mutate(st => { addLoreFact(st, { title: ttl.trim(), text: txt.trim(), keys, always: false }); });
-            draw();
-        } else if (act === 'lore-always') {
-            await mutate(st => { ensureMemoryV2(st); const f = st.lore.find(x => x.id === b.dataset.id); if (f) f.always = !f.always; });
-            draw();
-        } else if (act === 'lore-del') {
-            await mutate(st => { ensureMemoryV2(st); st.lore = st.lore.filter(x => x.id !== b.dataset.id); });
-            draw();
-        } else if (act === 'log-pin') {
+        else if (act === 'log-pin') {
             await mutate(st => {
                 const it = st.log?.[idx];
                 if (!it) return false;
-                it.pin = !it.pin;
-                if (it.pin) addAnchor(st, it);
-                else if (it.id) st.anchors=st.anchors.filter(a=>a.sourceId!==it.id || memoryKey(a.s)!==memoryKey(it.s));
+                it.pin = !st.anchors.some(a=>linkedAnchor(a,it));
+                if(it.pin)addAnchor(st,{...it,originType:'manual'});
+                else unlinkAnchor(st,it);
             });
             draw();
         } else if (act === 'mem-enable') {
@@ -23787,26 +23923,7 @@ async function memoryDialog(initTab = 'days') {
                 toast('error', 'Не удалось собрать итоги дней: ' + (e?.message || e));
             }
             draw();
-        } else if (act === 'anc-from-arc') {
-            const stNow = ensureMemoryV2(findState().state);
-            const arcNow = getArchiveSync(c.chatMetadata);
-            const locateFact = createArchiveSourceResolver(c.chat, stNow);
-            const picks = arcNow.filter(x => x && x.s && (x.pin || (Number(x.imp) || 0) >= 4) && activeArchiveEntry(x, c.chat, stNow, locateFact));
-            if (!picks.length) {
-                toast('info', 'В Архиве v3 пока нет записей с ★ или важностью 4–5');
-            } else {
-                let added = 0;
-                await mutate(st2 => {
-                    ensureMemoryV2(st2);
-                    const before = st2.anchors.length;
-                    for (const it of picks) addAnchor(st2, it);
-                    added = st2.anchors.length - before;
-                    return added > 0;
-                });
-                if (added > 0) toast('success', `Добавлено якорей из Архива: ${added}`);
-                else toast('info', 'Все важные записи из Архива уже закреплены в Якорях');
-            }
-            draw();
+
         } else if (act === 'log-who' || act === 'arc-who') {
             const stNow = ensureMemoryV2(findState().state);
             const isArc = act === 'arc-who';
@@ -23838,6 +23955,7 @@ async function memoryDialog(initTab = 'days') {
                     if (!picked.includes(resolved)) picked.push(resolved);
                 }
             }
+            if(!currentView()||stNow!==renderedTurn.state){if(sameChat(c))draw();return;}
             const nextWho = [...new Set(picked)];
             try {
                 if (isArc) {
@@ -23847,9 +23965,11 @@ async function memoryDialog(initTab = 'days') {
                     if (sameChat(c)) {
                         await mutate(st2 => {
                             ensureMemoryV2(st2);
-                            const mLog = (st2.log || []).find(l => l && l.s === entry.s && l.t === entry.t);
-                            if (mLog) { mLog.who = nextWho.slice(); return true; }
-                            return false;
+                            const mLog=st2.log.find(x=>sameEvent(x,entry));
+                            if(mLog)mLog.who=nextWho.slice();
+                            const found=st2.anchors.filter(a=>linkedAnchor(a,entry));
+                            for(const a of found)a.who=nextWho.slice();
+                            return !!mLog||!!found.length;
                         });
                     }
                 } else {
@@ -23857,10 +23977,11 @@ async function memoryDialog(initTab = 'days') {
                         ensureMemoryV2(st2);
                         if (!st2.log?.[idx]) return false;
                         st2.log[idx].who = nextWho.slice();
+                        for(const a of st2.anchors)if(linkedAnchor(a,entry))a.who=nextWho.slice();
                         return true;
                     });
                     const curArc = getArchiveSync(c.chatMetadata);
-                    const aIdx = curArc.findIndex(a => a && a.s === entry.s && a.t === entry.t);
+                    const aIdx=curArc.findIndex(a=>sameEvent(a,entry));
                     if (aIdx >= 0) {
                         const nextArc = curArc.slice();
                         nextArc[aIdx] = { ...curArc[aIdx], who: nextWho.slice() };
@@ -23877,16 +23998,18 @@ async function memoryDialog(initTab = 'days') {
             if (!arc[idx] || arc!==renderedArc) { draw(); return; }
             const targetItem = arc[idx];
             const next=arc.slice();
-            if (act==='arc-pin') next[idx]={...targetItem,pin:!targetItem.pin};
+            if(act==='arc-pin')next[idx]={...targetItem,pin:!renderedTurn.state.anchors.some(a=>linkedAnchor(a,targetItem))};
             else next.splice(idx,1);
             try {
-                await archiveSaveAllV2(c.chatMetadata,next,arc,()=>sameChat(c));
-                if (!sameChat(c)) return;
+                await archiveSaveAllV2(c.chatMetadata,next,arc,currentView);
+                if(!currentView())return;
                 if (act === 'arc-pin') {
                     await mutate(st2 => {
                         ensureMemoryV2(st2);
-                        if (next[idx].pin) addAnchor(st2, next[idx]);
-                        else st2.anchors = st2.anchors.filter(a => !(a.sourceId === targetItem.id && memoryKey(a.s) === memoryKey(targetItem.s)) && memoryKey(a.s) !== memoryKey(targetItem.s));
+                        const log=st2.log.find(x=>sameEvent(x,targetItem));
+                        if(log)log.pin=next[idx].pin;
+                        if(next[idx].pin)addAnchor(st2,{...next[idx],originType:'manual'});
+                        else unlinkAnchor(st2,targetItem);
                     });
                 }
                 _promptStatsCache.st=null;
@@ -24230,7 +24353,7 @@ async function syncCards(ren, grp, wasBase) {
 }
 async function saveScn(scn, ren, grp) {
     const wasBase = new Set(S.entities.map(e => e.name));
-    cfg().scn = deepRn(Retired.globalScenario(scn,removedDefs), compileNames(invertNames(activeNames())), false);
+    cfg().scn = { ...(cfg().scn || {}), ...deepRn(Retired.globalScenario(scn,removedDefs), compileNames(invertNames(activeNames())), false) };
     saveCfg();
     try { await C().saveSettings?.(); } catch (e) { /* noop */ }
     applyScenario();
@@ -24268,9 +24391,21 @@ function syncTemplateToStarters(W, tpl) {
     }
     return added;
 }
-async function editorDialog() {
-    const c = C();
-    const W = { templates: clone(S.creation_templates), entities: clone(S.entities) };
+async function editorDialog(target=cfg(), gameId=cfg().activeUserProfile || '') {
+    const c=C(), live=target===cfg(), initial=cfg().activeUserProfile || '';
+    const owner=()=>sameChat(c) && initial===(cfg().activeUserProfile || '') &&
+        (live || target === (gameId ? gameById(cfg(),gameId)?.data : cfg().freeGame));
+    const gameName=gameTitle(cfg(),gameId);
+    const generateForEditor=(system,user,maxTokens,temperature)=>{
+        if (!owner()) throw Error('Игра изменилась. Открой конструктор заново.');
+        if (!live && !target.profileId) throw Error('Для другой игры выбери её техническую модель или сначала включи игру. Запрос не отправлен.');
+        return callTech(system,user,maxTokens,temperature,target.profileId,{game:target,valid:owner});
+    };
+    const source=live ? S : target.scn || {};
+    const W = {
+        templates:clone(source.templates || source.creation_templates || BASE.creation_templates),
+        entities:clone(source.entities || BASE.entities),
+    };
     for (const t of W.templates) { t._o = t.target_group; for (const a of t.attributes) a._o = a.name; }
     for (const e of W.entities) { e._o = e.name; for (const a of e.attributes) a._o = a.name; }
     let sel = 't0';
@@ -24306,9 +24441,9 @@ async function editorDialog() {
             : 'Опишите стартовую карточку (например: «старый кузнец в деревне» или «древний храм в лесу»). ИИ заполнит имя, группу и стартовые значения всех полей.';
         let h = `<h3>Шаблоны, стартовые карточки и сценарии</h3>`
             + `<div class='hw-ed-scnbar'>`
-            + `<button type='button' class='menu_button hw-gr-aibtn' data-ed='ai-scn'><i class='fa-solid fa-wand-magic-sparkles'></i> Сгенерировать весь сценарий / мир (ИИ)</button>`
-            + `<button type='button' class='menu_button' data-ed='preset-save'><i class='fa-solid fa-floppy-disk'></i> Сохранить в пресеты</button>`
-            + `<button type='button' class='menu_button' data-ed='preset-load'><i class='fa-solid fa-folder-open'></i> Пресеты (${(cfg().scenarioPresets || []).length})</button>`
+            + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-ed='ai-scn'><i class='fa-solid fa-wand-magic-sparkles'></i> Сгенерировать весь сценарий / мир (ИИ)</button>`
+            + `<button type='button' class='menu_button hw-text-action' data-ed='preset-save'><i class='fa-solid fa-floppy-disk'></i> Сохранить в пресеты</button>`
+            + `<button type='button' class='menu_button hw-text-action' data-ed='preset-load'><i class='fa-solid fa-folder-open'></i> Пресеты (${(cfg().scenarioPresets || []).length})</button>`
             + `</div>`
             + renderAiFillBox({
                 key: 'ed-item',
@@ -24316,12 +24451,12 @@ async function editorDialog() {
                 placeholder: T ? 'Опишите шаблон карточки и какие поля в нём нужны…' : 'Опишите персонажа, предмет или локацию для старта игры…',
                 hint: aiHint,
             })
-            + `<p class='hw-ed-note'>Правки шаблонов действуют сразу в текущей игре и новых чатах. Поля можно раскладывать по сворачиваемым разделам и скрывать от игрока во время игры.</p>`
+            + `<p class='hw-ed-note'>Игра «${esc(gameName)}». ${live?'Изменения распространяются на текущий чат и шаблоны игры.':'Изменения сохранятся только в этой игре. Открытый чат останется прежним.'}</p>`
             + `<datalist id='hw-ed-grps'><option value='Профиль'><option value='Личность'><option value='Динамика'><option value='Тело и интим'><option value='Секреты'><option value='Прочее'></datalist>`
             + `<div class='hw-ed-top'><select class='text_pole' data-ed='sel'>`
             + `<optgroup label='Шаблоны новых карточек'>${W.templates.map((t, i) => `<option value='t${i}'${sel === 't' + i ? ' selected' : ''}>${esc(optT(t))}</option>`).join('')}</optgroup>`
             + `<optgroup label='Стартовые карточки новой игры'>${W.entities.map((e, i) => `<option value='e${i}'${sel === 'e' + i ? ' selected' : ''}>${esc(optE(e))}</option>`).join('')}</optgroup></select>`
-            + `<div class='menu_button hw-mb-primary' data-ed='tpl-catalog' title='Выбрать готовые шаблоны сущностей из стандартной библиотеки'><i class='fa-solid fa-layer-group'></i> Из каталога</div><div class='menu_button' data-ed='tpl-add'>+ Пустой шаблон</div><div class='menu_button' data-ed='ent-add'>+ Стартовая карточка</div><div class='menu_button' data-ed='copy'>Копия</div><div class='menu_button' data-ed='del'>Удалить</div></div>`;
+            + `<div class='menu_button hw-text-action hw-mb-primary' data-ed='tpl-catalog' title='Выбрать готовые шаблоны сущностей из стандартной библиотеки'><i class='fa-solid fa-layer-group'></i> Из каталога</div><div class='menu_button hw-text-action' data-ed='tpl-add'>+ Пустой шаблон</div><div class='menu_button hw-text-action' data-ed='ent-add'>+ Стартовая карточка</div><div class='menu_button hw-text-action' data-ed='copy'>Копия</div><div class='menu_button hw-text-action' data-ed='del'>Удалить</div></div>`;
         if (it) {
             if (T) {
                 h += inp('Название шаблона', 'title', it.title)
@@ -24330,13 +24465,13 @@ async function editorDialog() {
                     + inp('Когда создавать карточку — инструкция технической модели', 'trigger', it.trigger, 3)
                     + inp('Когда удалять карточку', 'delete_trigger', it.delete_trigger, 2)
                     + `<div class='hw-ed-sync'><label class='checkbox_label'><input type='checkbox' data-ed='sync-tpl'${syncTplOnSave ? ' checked' : ''}> Добавлять новые поля шаблона также в стартовые карточки этой группы (семья и др.)</label>`
-                    + `<div class='menu_button' data-ed='tpl-push' title='Сразу скопировать недостающие поля этого шаблона во все стартовые карточки той же группы'>Раздать поля в стартовые карточки сейчас</div>`
-                    + `<div class='menu_button' data-ed='tpl-boost' title='Автоматически дополнить слабые/пустые правила полей по 3-шаговой формуле (Формат + Содержание + append без перезаписи)'><i class='fa-solid fa-wand-magic-sparkles'></i> Усилить правила полей</div></div>`;
+                    + `<div class='menu_button hw-text-action' data-ed='tpl-push' title='Сразу скопировать недостающие поля этого шаблона во все стартовые карточки той же группы'>Раздать поля в стартовые карточки сейчас</div>`
+                    + `<div class='menu_button hw-text-action' data-ed='tpl-boost' title='Автоматически дополнить слабые/пустые правила полей по 3-шаговой формуле (Формат + Содержание + append без перезаписи)'><i class='fa-solid fa-wand-magic-sparkles'></i> Усилить правила полей</div></div>`;
             } else {
                 h += inp('Имя карточки', 'name', it.name)
                     + inp('Группа (Characters = «Персонажи», Quests = «Задания»)', 'group', it.group)
                     + `<div class='hw-ne-imgrow'><div class='flex1'>` + inp('Картинка — ссылка или файл с ПК', 'image', it.image) + `</div>`
-                    + `<button type='button' class='menu_button' data-ed='ent-img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button><button type='button' class='menu_button hw-open-studio' data-ed='ent-studio'>Студия</button></div>`
+                    + `<button type='button' class='menu_button hw-text-action' data-ed='ent-img-up' style='margin-top:16px'><i class='fa-solid fa-upload'></i> С ПК</button><button type='button' class='menu_button hw-text-action hw-open-studio' data-ed='ent-studio'>Студия</button></div>`
                     + `<label class='checkbox_label'><input type='checkbox' data-f='is_player'${it.is_player ? ' checked' : ''}> Это герой игрока (его карточка — на вкладке «Игрок» и в HUD)</label>`;
             }
             const curGroup = T ? it.target_group : it.group;
@@ -24352,7 +24487,7 @@ async function editorDialog() {
                     + `<span class='hw-ed-btns'><i class='fa-solid fa-arrow-up' data-ed='attr-up' title='Выше'></i><i class='fa-solid fa-arrow-down' data-ed='attr-down' title='Ниже'></i><i class='fa-solid fa-trash-can' data-ed='attr-del' title='Удалить поле'></i></span></div>`
                     + `<textarea class='text_pole' rows='2' data-a='rule' placeholder='Условие заполнения / правило для технической модели'>${esc(a.rule ?? '')}</textarea>`
                     + `<textarea class='text_pole' rows='${T ? 1 : 3}' data-a='value' placeholder='${T ? 'Значение по умолчанию (обычно пусто — поле заполнит техническая модель)' : 'Стартовое значение'}'>${esc(a.value ?? '')}</textarea></div>`;
-            }).join('') + `<div class='hw-ed-scnbar' style='margin-top:8px'><button type='button' class='menu_button hw-mb-primary' data-ed='attr-catalog' title='Выбрать стандартные характеристики из библиотеки (Профиль, Динамика, Ресурсы, Интим 18+, Мир)'><i class='fa-solid fa-list-check'></i> + Стандартные характеристики</button><button type='button' class='menu_button' data-ed='attr-add'>+ Своё поле</button></div>`;
+            }).join('') + `<div class='hw-ed-scnbar' style='margin-top:8px'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-ed='attr-catalog' title='Выбрать стандартные характеристики из библиотеки (Профиль, Динамика, Ресурсы, Интим 18+, Мир)'><i class='fa-solid fa-list-check'></i> + Стандартные характеристики</button><button type='button' class='menu_button hw-text-action' data-ed='attr-add'>+ Своё поле</button></div>`;
         }
         root.innerHTML = h;
     };
@@ -24399,7 +24534,7 @@ async function editorDialog() {
                         + '{"templates":[{"title":"Название шаблона","target_group":"Characters|Предметы|Локации|Quests|Спутники и творения","name_source":"имя","trigger":"когда создавать (включая памятные и сакральные предметы/места)","delete_trigger":"когда удалять","attributes":[{"name":"Поле","group":"Профиль|Личность|Динамика","type":"text","value":"","rule":"правило заполнения"}]}],'
                         + '"entities":[{"name":"Имя карточки","group":"Characters|Предметы|Локации|Quests","is_player":true/false,"image":"","attributes":[{"name":"Поле","group":"Профиль","type":"text","value":"стартовое значение","rule":""}]}]}.\n'
                         + 'Обязательно сделай 1 карточку с "is_player":true, 2–4 NPC, 1–2 стартовые локации, 1–2 памятных/важных предмета и базовые шаблоны для Characters, Предметы, Локации и Quests. Ответь ТОЛЬКО валидным JSON.';
-                    const raw = await callTech(sys, `Пожелание игрока к сценарию:\n${wish.trim()}`, 4500, 0.45);
+                    const raw = await generateForEditor(sys, `Пожелание игрока к сценарию:\n${wish.trim()}`, 4500, 0.45);
                     const p = parsePatch(raw);
                     const cleaned = cleanScn({ templates: p.templates || W.templates, entities: p.entities || W.entities });
                     W.templates = cleaned.templates;
@@ -24417,7 +24552,7 @@ async function editorDialog() {
         }
         if (b.dataset.ed === 'preset-save') {
             (async () => {
-                const pName = await ask('Название пресета сценария (сохранит текущие шаблоны и стартовые карточки):', S.title || 'Мой сценарий', 1);
+                const pName = await ask('Название пресета сценария (сохранит текущие шаблоны и стартовые карточки):', source.title || gameName || 'Мой сценарий', 1);
                 if (!pName || !pName.trim()) return;
                 const clean = cleanScn(W);
                 const listP = Array.isArray(cfg().scenarioPresets) ? cfg().scenarioPresets : [];
@@ -24641,7 +24776,7 @@ async function editorDialog() {
         try {
             if (T) {
                 const sys = 'Ты — помощник настройки шаблонов RPG. Верни строго ОДИН JSON-объект: {"title":"Название шаблона","target_group":"Characters|Предметы|Локации|Quests|Спутники и творения","name_source":"откуда брать имя","trigger":"условие создания карточки","delete_trigger":"условие удаления","attributes":[{"name":"Название поля","group":"Профиль|Личность|Динамика|Тело и интим|Прочее","type":"text","value":"","rule":"инструкция для ИИ"}]}. Никакого текста кроме JSON.';
-                const raw = await callTech(sys, `Текущий шаблон: ${it.title} (${it.target_group}).\nПожелание: ${wish || it.title}`, 1800, 0.35);
+                const raw = await generateForEditor(sys, `Текущий шаблон: ${it.title} (${it.target_group}).\nПожелание: ${wish || it.title}`, 1800, 0.35);
                 const p = parsePatch(raw);
                 if (p.title) it.title = String(p.title).trim();
                 if (p.target_group) it.target_group = String(p.target_group).trim();
@@ -24663,7 +24798,7 @@ async function editorDialog() {
             } else {
                 const fields = it.attributes.map(a => `"${a.name}": "${a.rule || 'значение'}"`).join(', ');
                 const sys = 'Ты — помощник создания стартовых карточек RPG. Верни строго ОДИН JSON-объект: {"name":"Имя карточки","group":"' + (it.group || 'Characters') + '","attributes":{' + fields + '}}. Чары, руны и свойства оформляй в [ТИП: Название — суть]. Никакого текста кроме JSON.';
-                const raw = await callTech(sys, `Стартовая карточка: ${it.name} (группа: ${it.group}).\nПожелание: ${wish || it.name}`, 1800, 0.4);
+                const raw = await generateForEditor(sys, `Стартовая карточка: ${it.name} (группа: ${it.group}).\nПожелание: ${wish || it.name}`, 1800, 0.4);
                 const p = parsePatch(raw);
                 if (p.name) it.name = String(p.name).trim();
                 if (p.group) it.group = String(p.group).trim();
@@ -24683,7 +24818,8 @@ async function editorDialog() {
     });
     draw();
     const r = await c.callGenericPopup(root, c.POPUP_TYPE.CONFIRM, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Сохранить', cancelButton: 'Отмена' });
-    if (!r) return;
+    if (r!==true && r!==1) return;
+    if (!owner()) throw Error('Игра сменилась. Изменения не сохранены.');
     flushDom();
     if (syncTplOnSave) {
         for (const t of W.templates) {
@@ -24701,7 +24837,12 @@ async function editorDialog() {
     for (const e of W.entities) for (const a of e.attributes) if (e._o && a._o && nm(a) && a._o !== nm(a)) ren.push({ ent: e._o, from: a._o, to: nm(a) });
     let scn;
     try { scn = cleanScn(W); } catch (e) { toast('error', 'Не сохранено: ' + e.message); return; }
-    await saveScn(scn, ren, grp);
+    if (live) await saveScn(scn, ren, grp);
+    else {
+        target.scn={...(target.scn || {}), ...scn};
+        saveCfg();
+        toast('success','Шаблоны и стартовые карточки игры «'+gameName+'» сохранены.');
+    }
 }
 async function scenarioJson() {
     const val = await ask('Шаблоны (templates) и стартовые карточки (entities) в виде JSON — для резервной копии, переноса на другой компьютер или правки в текстовом редакторе.', JSON.stringify({ templates: S.creation_templates, entities: S.entities }, null, 1), 22);
@@ -24739,7 +24880,7 @@ async function attrConfigDialog(entName, existingAttrName = null) {
         + `<label><i class='fa-solid fa-wand-magic-sparkles'></i> Поле для ИИ — автозаполнение</label>`
         + `<textarea class='text_pole' rows='2' data-k='ai-wish' placeholder='Напишите пожелание (например: «поле для отслеживания репутации у стражи» или «опиши руну тишины в ярлыке»)...'></textarea>`
         + `<div class='hw-gr-aibar'><small>ИИ заполнит название, раздел, правило учёта и значение поля.</small>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-k='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-k='ai-gen'><i class='fa-solid fa-wand-magic-sparkles'></i> Заполнить (ИИ)</button></div></div>`
         + `<datalist id='hw-attr-grps'><option value='Профиль'><option value='Личность'><option value='Динамика'><option value='Тело и интим'><option value='Секреты'><option value='Прочее'></datalist>`
         + `<label>Название поля</label><input class='text_pole' data-k='name' value='${esc(initName)}' placeholder='например: Знания и источники'>`
         + `<label>Раздел / группа (для сворачивания)</label><input class='text_pole' list='hw-attr-grps' data-k='group' value='${esc(initGroup)}' placeholder='Профиль, Личность, Динамика, Тело и интим…'>`
@@ -24838,7 +24979,7 @@ async function addLocTab(entName) {
     await editAttr(entName, nm);
 }
 async function addLocSubTab(entName, tabName) {
-    const raw = await ask(`Новая подвкладка внутри «${esc(tabName)}» (локация «${esc(entName)}»)<br><small>Например: «1-й этаж», «2-й этаж», «Комната Рушана», «Парная».</small>`, '', 1);
+    const raw = await ask(`Новая подвкладка внутри «${esc(tabName)}» (локация «${esc(entName)}»)<br><small>Например: «1-й этаж», «2-й этаж», «Комната геройа», «Парная».</small>`, '', 1);
     const subNm = String(raw ?? '').trim().replace(/\s*\/\s*/g, ' — ');
     if (!subNm) return;
     const fullKey = `${tabName} / ${subNm}`;
@@ -24909,8 +25050,8 @@ function diagnosticDialog(){
         const allOpen=showAll||(total>0&&revealed.size>=total);
         const controlsHtml=fragments
             ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0 8px">`
-              + `<button type="button" class="menu_button" data-fragment="all" style="margin:0"><i class="fa-regular fa-eye${allOpen?'-slash':''}"></i> ${allOpen?'Скрыть все строки':`Раскрыть строки (${total})`}</button>`
-              + `<button type="button" class="menu_button" data-diag-copy="1" style="margin:0"><i class="fa-regular fa-copy"></i> Скопировать отчёт</button>`
+              + `<button type="button" class="menu_button hw-text-action" data-fragment="all" style="margin:0"><i class="fa-regular fa-eye${allOpen?'-slash':''}"></i> ${allOpen?'Скрыть все строки':`Раскрыть строки (${total})`}</button>`
+              + `<button type="button" class="menu_button hw-text-action" data-diag-copy="1" style="margin:0"><i class="fa-regular fa-copy"></i> Скопировать отчёт</button>`
               + `<small style="opacity:.75">${allOpen?'Показан полный текст строк.':'Слова и числа скрыты — нажми «Раскрыть строки».'}</small>`
               + `</div>`
             : '';
@@ -24920,7 +25061,7 @@ function diagnosticDialog(){
             return `<div style="padding:7px 8px;margin-bottom:6px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);border-radius:6px">`
                 + `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">`
                 + `<div><b>${esc(x.mode)}</b> · ${x.length} симв.<br><span style="opacity:.88">${esc(x.reason)}</span></div>`
-                + (hasFrag?`<button type="button" class="menu_button" data-row-frag="${idx}" style="margin:0;padding:2px 8px;font-size:12px;flex-shrink:0">${open?'Скрыть':'Раскрыть'}</button>`:'')
+                + (hasFrag?`<button type="button" class="menu_button hw-text-action" data-row-frag="${idx}" style="margin:0;padding:2px 8px;font-size:12px;flex-shrink:0">${open?'Скрыть':'Раскрыть'}</button>`:'')
                 + `</div>`
                 + (hasFrag?`<pre style="white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;margin:6px 0 0;padding:6px;background:rgba(0,0,0,.22);border-radius:4px;font-size:12px">${esc(rowText(x,open))}</pre>`:'')
                 + `</div>`;
@@ -24990,67 +25131,326 @@ async function sendText(text, onlyFill) {
         ta.scrollTop = ta.scrollHeight;
     }
 }
+async function chooseArtDirection(button){
+    if(button.disabled||gameBinding||studioTab!=='media')return;
+    const c=C(),id=studioGameId,game=studioGame(),live=isLiveGame(),active=cfg().activeUserProfile||'';
+    const ids=IMG_TYPES.filter(t=>['all',t.id].includes(document.getElementById('hw_art_scope')?.value||'all')).map(t=>t.id);
+    const reference=IMG_STYLE_PRESETS.find(p=>p.id===document.getElementById('hw_img_style_preset')?.value);
+    const brief=String(document.getElementById('hw_art_brief')?.value||'');
+    const fingerprint=()=>JSON.stringify([game.imgTypes,game.imgStyle,game.imgProfileId,game.profileId]);
+    const before=fingerprint();
+    const valid=()=>sameChat(c)&&!gameBinding&&studioTab==='media'&&studioGameId===id&&active===(cfg().activeUserProfile||'')&&
+        (!id||!!gameById(cfg(),id))&&game===studioGame()&&before===fingerprint();
+    const label=button.innerHTML;
+    button.disabled=true;button.textContent='Подбираю стиль…';
+    try{
+        const profile=game.imgProfileId||game.profileId||'';
+        if(!live&&!profile)throw Error('Для этой игры выбери текстовый профиль или сначала включи её в чате.');
+        const preset=GAME_PRESETS.find(p=>p.id===game.activeGamePreset);
+        const request=artRequest({title:gameTitle(cfg(),id),world:live?c.name2:'',scenario:live?S:game.scn,preset:preset?.title||preset?.label||preset?.name||game.activeGamePreset,brief,ids,medium:reference?.globalStyle});
+        const raw=await callTech(request.system,request.user,ids.length>1?1850:490,0.35,profile,{game,probe:true,valid,task:'Подбор стиля'});
+        if(!valid())return;
+        const root=artPreview(readArt(cleanText(raw),ids,reference));
+        const ok=await c.callGenericPopup(root,c.POPUP_TYPE.CONFIRM,'',{wide:true,okButton:'Применить к игре',cancelButton:'Отмена'});
+        if(!(ok===true||ok===1))return;
+        if(!valid())throw Error('Игра или стили изменились. Старое предложение отменено.');
+        applyArt(game,ids,Object.fromEntries([...root.querySelectorAll('[data-art]')].map(e=>[e.dataset.art,e.value])));
+        if(ids.length===1)studioImgType=ids[0];
+        saveStudioGame();renderStudioImgTypesPane();
+        toast('success','Стили сохранены · '+gameTitle(cfg(),id)+' · '+ids.length);
+    }catch(e){if(sameChat(c))toast('warning',e?.message||'Не удалось подобрать стиль.');}
+    finally{button.innerHTML=label;button.disabled=false;}
+}
 let studioImgType = 'portrait';
 function renderStudioImgTypesPane() {
     const box = document.getElementById('hw_img_types_box');
-    if (box) box.innerHTML = renderImgTypesEditorHtml(cfg(), studioImgType);
+    if (box) box.innerHTML = renderImgTypesEditorHtml(studioGame(), studioImgType);
     const prSel = document.getElementById('hw_img_style_preset');
     if (prSel && !prSel.options.length) {
-        prSel.innerHTML = `<option value=''>— выберите готовый стиль —</option>`
+        prSel.innerHTML = `<option value=''>Автоподбор по игре</option>`
             + IMG_STYLE_PRESETS.map(p => `<option value='${esc(p.id)}'>${esc(p.label)}</option>`).join('');
     }
 }
-let studioTab = 'profiles';
+let studioTab = 'profiles', studioGameId = null, gameBinding = false;
+const gameTabs = new Set(['models','rules','memory','media','service','prompts']);
+const canLinkGame = (c=C()) => !!(c.chatMetadata && !c.groupId && c.getCurrentChatId?.() && c.characters?.[c.characterId]);
+function isLiveGame() {
+    return studioGameId === null || studioGameId === (cfg().activeUserProfile || '');
+}
+function studioGame() {
+    const s = cfg();
+    if (studioGameId === null || studioGameId === (s.activeUserProfile || '')) return s;
+    if (studioGameId === '' && s.freeGame) return s.freeGame;
+    const game = gameById(s, studioGameId);
+    if (!game) throw new Error('Игра больше не доступна. Открой список игр заново.');
+    return game.data;
+}
+function saveStudioGame() {
+    const p = gameById(cfg(), studioGameId);
+    if (p) p.updatedAt = new Date().toISOString().slice(0,10);
+    saveCfg();
+}
 function renderStudioPromptsPane() {
-    const box = document.getElementById('hw_st_prompts_box');
+    const global = studioTab === 'connections';
+    const box = document.getElementById(global ? 'hw_st_fallback_box' : 'hw_st_prompts_box');
     if (!box) return;
-    box.innerHTML = renderPromptBinderTabHtml(C(), cfg());
-    bindPromptBinderUi(box, C, cfg, saveCfg, toast, renderStudioPromptsPane);
+    const read = global ? cfg : studioGame;
+    box.innerHTML = renderPromptBinderTabHtml(C(), read(), global ? 'global' : 'game');
+    const apply = box.querySelector('[data-pbact="test-apply"]');
+    if (apply && !isLiveGame()) { apply.disabled = true; apply.title = 'Сначала включи игру в этом чате'; }
+    bindPromptBinderUi(box,C,read,global ? saveCfg : saveStudioGame,toast,renderStudioPromptsPane);
+}
+function filterGameCards(input) {
+    let count = 0;
+    const query = String(input?.value || '').trim().toLowerCase();
+    document.querySelectorAll('#hw_st_profiles_box [data-game-search]').forEach(card => {
+        card.hidden = !card.dataset.gameSearch.includes(query);
+        if (!card.hidden) count++;
+    });
+    const empty = document.getElementById('hw_game_empty');
+    if (empty) empty.hidden = count > 0;
 }
 function renderStudioProfilesPane() {
     const box = document.getElementById('hw_st_profiles_box');
     if (!box) return;
-    const s = cfg();
-    const boundId = String(C().chatMetadata?.hw_profile_id || '');
-    box.innerHTML = renderProfilesTabHtml(s, boundId);
+    const s = cfg(), c = C(), active = s.activeUserProfile || '', hasChat = canLinkGame(c);
+    const boundId = String(c.chatMetadata?.hw_profile_id || '');
+    const prevSearch = box.querySelector('#hw_game_search')?.value || '';
+    if (studioTab === 'profiles' && document.getElementById('hw-studio-wrap')?.classList.contains('open')) {
+        box.innerHTML = renderProfilesTabHtml(s,boundId,hasChat);
+        const input = box.querySelector('#hw_game_search');
+        if (input && !input.hidden && prevSearch) { input.value = prevSearch; filterGameCards(input); }
+    }
     const badge = document.getElementById('hw_st_badge');
     if (badge) {
-        const curP = ensureUserProfiles(s).find(x => x.id === s.activeUserProfile);
-        const curG = GAME_PRESETS.find(x => x.id === s.activeGamePreset);
-        badge.textContent = curP ? curP.name : (curG ? curG.title : 'Базовый');
+        badge.textContent = gameTitle(s,active);
+        badge.title = 'Активная игра · ' + badge.textContent;
     }
-    const quickSel = document.getElementById('hw_quick_prof');
-    if (quickSel) {
-        const list = ensureUserProfiles(s);
-        quickSel.innerHTML = `<option value=''>— выбрать профиль —</option>`
-            + list.map(p => `<option value='u:${esc(p.id)}'${p.id === s.activeUserProfile ? ' selected' : ''}>👤 ${esc(p.name)}</option>`).join('')
-            + GAME_PRESETS.map(g => `<option value='g:${esc(g.id)}'${!s.activeUserProfile && g.id === s.activeGamePreset ? ' selected' : ''}>🎮 ${esc(g.title)}</option>`).join('');
+    const options = `<option value="">Без профиля</option>` + ensureUserProfiles(s)
+        .map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('');
+    for (const id of ['hw_quick_prof','hw_chat_game']) {
+        const el = document.getElementById(id);
+        if (!el) continue;
+        el.innerHTML = options;
+        el.value = active;
+        el.disabled = !hasChat || gameBinding;
     }
 }
-function switchStudioTab(tabId) {
-    studioTab = tabId || 'profiles';
+function renderGameHeader() {
+    const game = gameTabs.has(studioTab), head = document.getElementById('hw_game_head');
+    if (head) head.hidden = !game;
+    if (!game) return;
+    const live = isLiveGame(), s = studioGame(), label = document.getElementById('hw_game_title');
+    if (label) label.textContent = gameTitle(cfg(),studioGameId);
+    const state = document.getElementById('hw_game_state');
+    if (state) state.textContent = (live ? 'Активные настройки' : 'Редактирование без переключения') + ' · Автосохранение';
+    const link = document.getElementById('hw_game_link');
+    if (link) {
+        link.hidden = live || !canLinkGame();
+        link.dataset.gameId = studioGameId;
+        link.textContent = studioGameId ? 'Для этого чата' : 'Отвязать игру';
+        link.disabled = gameBinding;
+    }
+    document.querySelectorAll('#hw-studio [data-game-live]').forEach(el => {el.hidden = !live;});
+    document.querySelectorAll('#hw-studio [data-game-offline]').forEach(el => {el.hidden = live;});
+    const info = document.getElementById('hw_game_scenario');
+    if (info) info.textContent = [s.scn?.title || BASE?.title || 'Сценарий',
+        'Шаблонов · ' + (s.scn?.templates?.length || BASE?.creation_templates?.length || 0),
+        'Стартовых карточек · ' + (s.scn?.entities?.length || BASE?.entities?.length || 0)].join('   /   ');
+}
+function switchStudioTab(tabId, id) {
+    $('#hw_art_brief').val('');
+    $('#hw_art_scope').val('all');
     const modal = document.getElementById('hw-studio');
     if (!modal) return;
-    modal.querySelectorAll('[data-sttab]').forEach(b => b.classList.toggle('on', b.dataset.sttab === studioTab));
-    modal.querySelectorAll('[data-stpane]').forEach(p => p.classList.toggle('on', p.dataset.stpane === studioTab));
-    if (studioTab === 'profiles') renderStudioProfilesPane();
-    if (studioTab === 'prompts') renderStudioPromptsPane();
-    if (studioTab === 'media') renderStudioImgTypesPane();
-    if (studioTab === 'models' || studioTab === 'memory') fillProfiles();
-    if (studioTab === 'memory') renderLeftOnly();
-    if (studioTab === 'service') renderNames();
+    studioTab = tabId || 'profiles';
+    const game = gameTabs.has(studioTab);
+    studioGameId = game ? (id ?? studioGameId ?? cfg().activeUserProfile ?? '') : null;
+    if (studioGameId && !gameById(cfg(),studioGameId)) { studioGameId=null; studioTab='profiles'; }
+    modal.querySelectorAll('[data-sttab]').forEach(b => {
+        const on = (b.dataset.sttab === studioTab || (game && b.dataset.sttab === 'profiles' && b.closest('.hw-studio-nav')));
+        b.classList.toggle('on',!!on);
+        b.setAttribute('aria-pressed',String(!!on));
+    });
+    modal.querySelectorAll('[data-stpane]').forEach(p => p.classList.toggle('on',p.dataset.stpane === studioTab));
+    const mobile = document.getElementById('hw_settings_section');
+    if (mobile) mobile.value=gameTabs.has(studioTab)?'profiles':studioTab;
+    const body = modal.querySelector('.hw-studio-body');
+    if (body) body.scrollTop = 0;
+    syncSettingsUi();
+    if (studioTab === 'chat' && isActive()) renderLeftOnly();
 }
 function closeStudioModal() {
     document.getElementById('hw-studio-wrap')?.classList.remove('open');
+    studioGameId = null;
+    studioTab = 'profiles';
 }
-function openSettings(tabId = '') {
-    syncSettingsUi();
-    renderStudioProfilesPane();
+function openSettings(tabId = 'profiles') {
     const wrap = document.getElementById('hw-studio-wrap');
     if (!wrap) return;
-    if (tabId) switchStudioTab(tabId);
-    else switchStudioTab(studioTab);
     wrap.classList.add('open');
+    switchStudioTab(tabId, cfg().activeUserProfile || '');
+}
+function resetGameViews() {
+    grimStateLoaded = false; grimTab = 'fav'; grimSearch = ''; grimLastAspect = 'other'; grimFavFilter = 'all'; grimLimit = 50;
+    openGrimIds.clear(); openEnts.clear(); openAttrs.clear(); locNav.clear(); _sugCacheKey = '';
+    directorNote={text:'',pin:false}; pendingFateRoll=null; pendingWorldTickHours=0; lastMemoryPlan=null;awaitingNarrator=null;lastOmissions=null;
+    lastCanonWarnings={mesId:-1,list:[]}; sayLookup=[]; _mbPromptCache.at=0;
+    for (const k of PROMPT_KEYS) C().setExtensionPrompt?.(k,'',1,0);
+    scnKey = null; _lastLeftHtml = _lastRightHtml = '';
+    budgetStory = budgetTech = budgetPacket = null;
+    _promptStatsCache.st = null;
+    invalidateStateCache();
+}
+function selectChatGame() {
+    const s = cfg(), c = C();
+    const id = canLinkGame(c) ? String(c.chatMetadata.hw_profile_id || '') : '';
+    if (!activateGame(s, id, DEFAULTS)) return false;
+    resetGameViews();
+    saveCfg();
+    return true;
+}
+async function applyChatBinding() {
+    const s = cfg(), c = C();
+    if (s.activeUserProfile && s.stBindMode !== 'off' && canLinkGame(c)) {
+        return applyStPromptBinding(c,extractBindingFromCfg(s),{silent:true,toast});
+    }
+    return applyFallbackIfNeeded(c,s,{toast});
+}
+const gameLocked = () => generating || updating || imgBusy > 0 || techControllers.size > 0;
+async function linkGame(id) {
+    const c = C(), s = cfg(), md = c.chatMetadata;
+    if (gameBinding || gameLocked()) throw Error('Дождись завершения текущей операции.');
+    if (!canLinkGame(c)) throw Error('Для привязки игры открой личный чат персонажа.');
+    if (id && !gameById(s,id)) throw Error('Игра больше не доступна.');
+    const previous = md.hw_profile_id;
+    const owner = c.getCurrentChatId();
+    const valid = () => sameChat(c) && C().getCurrentChatId?.() === owner && (md.hw_profile_id || '') === id;
+    gameBinding = true;
+    try {
+        if (id) md.hw_profile_id = id;
+        else delete md.hw_profile_id;
+        if (previous !== md.hw_profile_id) {
+            let ok = false;
+            try { ok = await scheduleSaveMetadata(C,true,valid); }
+            finally {
+                if (!ok && (md.hw_profile_id || '') === id) {
+                    if (previous === undefined) delete md.hw_profile_id;
+                    else md.hw_profile_id = previous;
+                }
+            }
+            if (!ok) throw Error('Чат не подтвердил сохранение привязки. Предыдущий выбор сохранён.');
+        }
+        if (!valid()) return false;
+        selectChatGame();
+        applyScenario(); ensureScenario(); applyLook(); syncMobileUi(); refreshAll();
+        await applyChatBinding();
+        if (!valid()) return false;
+        toast('success',id ? 'Игра для этого чата · ' + gameTitle(s,id) : 'Чат переведён в режим без профиля');
+        return true;
+    } finally {
+        gameBinding = false;
+        if (sameChat(c)) syncSettingsUi();
+        else { renderStudioProfilesPane(); renderGameHeader(); }
+    }
+}
+function gameScenarioData(raw) {
+    const obj = raw?.scn ?? raw;
+    const tables = cleanScn({templates: obj?.templates ?? obj?.creation_templates, entities: obj?.entities});
+    const result = {...tables};
+    for (const key of ['id','title','version','start_time','music','recurring_events','slash_commands','tracker_system','tracker_notes','prologue_log']) {
+        if (obj[key] != null) result[key] = clone(obj[key]);
+    }
+    if (result.slash_commands && (!Array.isArray(result.slash_commands) || result.slash_commands.some(c => !c || typeof c.name !== 'string' || !c.name.trim()))) throw Error('Проверь список команд сценария.');
+    if (result.recurring_events && !Array.isArray(result.recurring_events)) throw Error('Проверь список событий сценария.');
+    return result;
+}
+async function confirmGameChange(text) {
+    const c=C(), ok=await c.callGenericPopup(text,c.POPUP_TYPE.CONFIRM,'',{okButton:'Продолжить',cancelButton:'Отмена'});
+    return ok===true || ok===1;
+}
+function scenarioFileDialog() {
+    const input = document.createElement('input'), id=studioGameId, data=studioGame(), c=C();
+    const current = () => sameChat(c) && id===studioGameId && data===studioGame() && !gameBinding && (!isLiveGame() || !gameLocked());
+    input.type='file'; input.accept='.json,application/json';
+    input.onchange=async()=>{
+        try {
+            const file=input.files?.[0];
+            if (!file) return;
+            const source=gameScenarioData(JSON.parse(await file.text()));
+            if (!current()) throw Error('Игра изменилась или занята. Повтори загрузку.');
+            if (!await confirmGameChange(`Заменить сценарий игры «${esc(gameTitle(cfg(),id))}» на «${esc(source.title||file.name)}»? Шаблонов · ${source.templates.length}. Стартовых карточек · ${source.entities.length}. Сохранённые ходы останутся без изменений.`)) return;
+            if (!current()) throw Error('Игра изменилась или занята. Повтори загрузку.');
+            data.scn=source;
+            if (isLiveGame()) {resetGameViews(); applyScenario(); ensureScenario(); refreshAll();}
+            saveStudioGame(); syncSettingsUi();
+            toast('success','Сценарий загружен в карточку игры.');
+        } catch(e) {toast('error',e.message);}
+    };
+    input.click();
+}
+function exportGameScenario(data) {
+    const scenario = {...BASE,...(data.scn || {})};
+    scenario.creation_templates = scenario.templates || scenario.creation_templates;
+    delete scenario.templates;
+    const url=URL.createObjectURL(new Blob([JSON.stringify(scenario,null,2)],{type:'application/json;charset=utf-8'}));
+    const a=document.createElement('a');
+    a.href=url;
+    a.download='hw-scenario-'+gameTitle(cfg(),studioGameId).replace(/[^\p{L}\d_-]+/gu,'_').slice(0,55)+'.json';
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(url),1500);
+}
+async function gameAction(act,id='') {
+    const s=cfg(), c=C(), p=gameById(s,id);
+    if (gameBinding) throw Error('Идёт сохранение привязки.');
+    if (act==='link') return linkGame(id);
+    if (act==='edit') return switchStudioTab('models',id);
+    if (act==='current') return switchStudioTab('models',s.activeUserProfile || '');
+    if (act==='import') return profileImportDialog(true);
+    if (act==='import-scenario') return scenarioFileDialog();
+    if (act==='export-scenario') return exportGameScenario(studioGame());
+    if (act==='play') { closeStudioModal(); return openPlayHub(); }
+    if (['codex','macros','grimoire'].includes(act)) {
+        if (!isLiveGame()) return;
+        closeStudioModal();
+        if (act==='codex') return codexDialog();
+        if (act==='macros') return macrosDialog();
+        if (!isActive()) return toast('info','Сначала включи движок в этом чате.');
+        openGrim=true; renderGrim(); applyLayout(); return;
+    }
+    if (act==='new' || act==='preset' || act==='copy') {
+        const g=GAME_PRESETS.find(g=>g.id===id);
+        if ((act==='preset'&&!g) || (act==='copy'&&id&&!p)) return;
+        const template = act==='copy' ? (p ? p.data : (s.activeUserProfile ? s.freeGame : s)) : null;
+        const data = gameDefaults(DEFAULTS,template);
+        if (act==='preset') applyGamePreset(data,id);
+        const suggestion = g?.title || (p ? p.name+' — копия' : data.scn?.title || c.name2 || 'Новая игра');
+        const name = await ask('Название игры',uniqueGameName(s,suggestion),1);
+        if (!name?.trim()) return;
+        const created = saveUserProfile(s,name,'',data);
+        saveCfg();
+        switchStudioTab('models',created.id);
+        toast('success','Создана игра «'+created.name+'». Настройки сохраняются автоматически.');
+        return;
+    }
+    if (!p) return;
+    if (act==='export') {
+        syncActiveGame(s);
+        return downloadProfileBackup(extractProfileData(p.data), {singleProfile:true,profileName:p.name});
+    }
+    if (act==='rename') {
+        const name=await ask('Название игры',p.name,1);
+        if (!name?.trim() || gameById(s,id)!==p) return;
+        p.name=uniqueGameName(s,name,id);
+    } else if (act==='delete') {
+        if (id===s.activeUserProfile || c.chatMetadata?.hw_profile_id===id) return toast('info','Сначала отвяжи игру от текущего чата.');
+        if (!await confirmGameChange(`Удалить игру «${esc(p.name)}», её настройки и шаблоны? Чаты сохранятся. Другие чаты с этой привязкой перейдут в режим без профиля.`)) return;
+        if (!sameChat(c) || gameById(s,id)!==p || !deleteUserProfile(s,id)) return;
+    } else return;
+    saveCfg(); renderStudioProfilesPane();
+}
+function reportGameError(e) {
+    renderStudioProfilesPane();
+    toast('warning',e?.message || 'Не удалось изменить игру.');
 }
 // Используем штатную команду ST. В HW не копируются ключи, настройки API и пресеты.
 let creatingNarrator=false;
@@ -25119,7 +25519,7 @@ const OOC_SAFE_SETTINGS_KEYS = new Set([
     'antiParanoia', 'antiSlop', 'canonGuard', 'ruleSycophancy', 'ruleMagic', 'ruleRealism', 'realismDirective', 'physRealism', 'crueltyRealism',
     'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'confirmAutoCreate', 'autoGrimoire',
     'autoUpdate', 'memory', 'recall', 'keepMsgs', 'recallMax', 'historyBudget', 'tokenBudget', 'maxTokens', 'techContext', 'techOutputCap',
-    'depth', 'pov', 'heroAct', 'tense', 'len', 'style', 'genericWorld', 'showHidden',
+    'depth', 'pov', 'heroAct', 'tense', 'len', 'style', 'showHidden',
     'modMap', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore',
     'sugFold', 'sugHover', 'thoughtEm', 'optAutoFold', 'fallbackOpts',
 ]);
@@ -25761,13 +26161,7 @@ function applyOocExtendedStatePatch(st, p) {
     }
     // 9. Канон мира, Якоря, Хроника (удаление/добавление)
     ensureMemoryV2(st);
-    if (Array.isArray(p.lore_delete)) {
-        for (const ref of p.lore_delete) {
-            const q = String(ref || '').trim().toLowerCase();
-            if (!q) continue;
-            st.lore = st.lore.filter(f => String(f.id || '').toLowerCase() !== q && String(f.title || '').toLowerCase() !== q && !String(f.title || '').toLowerCase().includes(q));
-        }
-    }
+    if(Array.isArray(p.lore_delete))st.lore=removeByReference(st.lore,p.lore_delete,x=>x.title);
     if (Array.isArray(p.anchor_add)) {
         for (const an of p.anchor_add) {
             const txt = String(typeof an === 'string' ? an : (an?.text || an?.s || '')).trim();
@@ -25775,16 +26169,7 @@ function applyOocExtendedStatePatch(st, p) {
             addAnchor(st, { t: an?.time || st.time, s: txt, who: Array.isArray(an?.who) ? an.who : [] });
         }
     }
-    if (Array.isArray(p.anchor_delete)) {
-        for (const ref of p.anchor_delete) {
-            if (typeof ref === 'number' && Number.isInteger(ref) && ref >= 0 && ref < st.anchors.length) {
-                st.anchors.splice(ref, 1);
-            } else {
-                const q = String(ref || '').trim().toLowerCase();
-                if (q) st.anchors = st.anchors.filter(a => !String(a?.s || '').toLowerCase().includes(q));
-            }
-        }
-    }
+    if(Array.isArray(p.anchor_delete))st.anchors=removeByReference(st.anchors,p.anchor_delete,x=>x.s,true);
     if (Array.isArray(p.log_delete)) {
         for (const ref of p.log_delete) {
             const q = String(ref || '').trim().toLowerCase();
@@ -25833,8 +26218,7 @@ function applyOocExtendedStatePatch(st, p) {
     if (p.secrets && typeof p.secrets === 'object') {
         const list = ensureSecrets(st);
         if (Array.isArray(p.secrets.remove)) {
-            const rems = p.secrets.remove.map(x => String(x || '').trim().toLowerCase());
-            st.secrets = list.filter(s => !rems.some(r => r && String(s.title || '').toLowerCase().includes(r)));
+            st.secrets=removeByReference(list,p.secrets.remove,x=>x.title);
         }
         if (Array.isArray(p.secrets.set)) {
             for (const s of p.secrets.set) {
@@ -25849,7 +26233,10 @@ function applyOocExtendedStatePatch(st, p) {
                     suspects: Array.isArray(s.suspects) ? s.suspects.map(String) : (ex?.suspects || []),
                     clues: Array.isArray(s.clues) ? s.clues.map(String) : (ex?.clues || []),
                 };
-                if (ex) Object.assign(ex, rec); else st.secrets.push(rec);
+                if(ex){
+                    Object.assign(ex,rec);
+                    if(Array.isArray(s.knowers))delete ex.unassigned;
+                }else st.secrets.push(rec);
             }
         }
     }
@@ -25941,6 +26328,9 @@ function buildAutoNarratorBriefFromPatch(p, fallbackSummaryText = '') {
     if (cleanFallback) parts.push(clampSentences(cleanFallback, 2, 340));
     return parts.join(' ').trim().slice(0, 900);
 }
+function oocGameKey(c) {
+    return JSON.stringify([c.characters?.[c.characterId]?.avatar || c.characterId,c.getCurrentChatId?.(),cfg().activeUserProfile || '']);
+}
 async function applyOocFullPatch(rawPatch, opt = {}) {
     const c = C();
     const s = cfg();
@@ -25960,6 +26350,7 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
     const prevSettings = {};
     for (const k of OOC_SAFE_SETTINGS_KEYS) prevSettings[k] = clone(s[k]);
     _oocUndoStack.push({
+        gameKey:oocGameKey(c),
         chatId,
         msgIdx: curF.idx,
         at: Date.now(),
@@ -25990,7 +26381,7 @@ async function applyOocFullPatch(rawPatch, opt = {}) {
     // 4. Применяем правки состояния мира (карточки, переименования, переносы, таймеры, трекер fx, подвал, карта, база, тайны, тактика, память)
     let createdNames = [], renamedPairs = [];
     await mutate(st => {
-        const info = applyPatch(st, p, { allowBack:true, forceDelete:true, manualFx:true,
+        const info = applyPatch(st, p, { allowBack:true, forceDelete:true, manualFx:true, manualChronicle:true,
             ...(p.log ? {logIdx:(c.chat||[]).filter(m=>!m.is_system).length} : {}) });
         if (info.logEntry) { info.logEntry.id='arc_note_'+Date.now().toString(36); info.logEntry.src='note'; }
         createdNames = info?.created || [];
@@ -26135,7 +26526,7 @@ async function undoLastOocPatch() {
     const chatId = c.getCurrentChatId?.();
     let idx = -1;
     for (let i = _oocUndoStack.length - 1; i >= 0; i--) {
-        if (_oocUndoStack[i].chatId === chatId) { idx = i; break; }
+        if (_oocUndoStack[i].chatId === chatId && _oocUndoStack[i].gameKey === oocGameKey(c)) { idx = i; break; }
     }
     if (idx < 0) { toast('info', 'Нет OOC-правок для отката в этом чате'); return false; }
     const snap = _oocUndoStack.splice(idx, 1)[0];
@@ -26253,7 +26644,7 @@ function buildOocFullContext(st, c, opts = {}) {
         const qHitsName = matchScore(`${e.n} ${e.locKey || ''} ${e.holder || ''}`);
         const qHitsBody = matchScore(attrSample);
         sc += qHitsName * 35 + Math.min(6, qHitsBody) * 14;
-        if (wantsBasement && (e.g === 'Локации' && /усадьб|сильвер|подвал/i.test(e.n + ' ' + attrSample) || /подвал|к[1-6]/i.test(`${e.locKey || ''} ${e.n}`))) sc += 45;
+        if (wantsBasement && (e.g === 'Локации' && /усадьб|подвал/i.test(e.n + ' ' + attrSample) || /подвал|к[1-6]/i.test(`${e.locKey || ''} ${e.n}`))) sc += 45;
         if (wantsItems && e.g === 'Предметы' && qHitsName + qHitsBody > 0) sc += 30;
         if (e.p) sc += 22;
         if (hereSet.has(e.n)) sc += 18;
@@ -26316,7 +26707,7 @@ function buildOocFullContext(st, c, opts = {}) {
         ? loreList.slice(0, level >= 2 ? 6 : 14).map(f => `• [${f.id}] ${f.title}${f.always ? ' (всегда)' : ''}: ${String(f.text || '').slice(0, level >= 2 ? 160 : 280)}`).join('\n')
         : 'нет';
     const ancTxt = (st.anchors || []).length
-        ? st.anchors.slice(level >= 2 ? -6 : -14).map((a, i) => `• #${i} [${stamp(a.t)}] (${(a.who || []).join(', ')}): ${String(a.s || '').slice(0, 200)}`).join('\n')
+        ? st.anchors.slice(level >= 2 ? -6 : -14).map((a, i) => `• #${Math.max(0,st.anchors.length-(level>=2?6:14))+i} [${stamp(a.t)}] (${(a.who || []).join(', ')}): ${String(a.s || '').slice(0, 200)}`).join('\n')
         : 'нет';
     const logTxt = (st.log || []).slice(level >= 2 ? -5 : -10).map(x => `• [${stamp(x.t)}] (imp=${x.imp || 2}, who=${(x.who || []).join(',')}): ${String(x.s || '').slice(0, 240)}`).join('\n') || 'нет';
     const oocRec = recallList(null, st).slice(0, level >= 2 ? 2 : 4);
@@ -26350,7 +26741,7 @@ function buildOocFullContext(st, c, opts = {}) {
     const histSlice = level === 0 ? 600 : (level === 1 ? 420 : 300);
     const histTxt = (c.chat || []).filter(m => !m.is_system).slice(-histCount).map(m => `${m.is_user ? 'ИГРОК' : 'РАССКАЗЧИК'}: ${stripNarr(m.mes).slice(0, histSlice)}`).join('\n\n');
 
-    const out = `=== 1. СХЕМА И ГРИМУАР ВЛАДЫКИ (всего ${grimEntries.length} записей) ===\nРАЗДЕЛЫ:\n${grimSchemaTxt}\n\n${grimListTxt}\n\nНЕСОХРАНЁННАЯ МАГИЯ НА КАРТОЧКАХ:\n${unsavedTxt}`
+    const out = `=== 1. СХЕМА И НАВЫКИ И ЭФФЕКТЫ (всего ${grimEntries.length} записей) ===\nРАЗДЕЛЫ:\n${grimSchemaTxt}\n\n${grimListTxt}\n\nНЕСОХРАНЁННАЯ МАГИЯ НА КАРТОЧКАХ:\n${unsavedTxt}`
         + `\n\n=== 2. ШАБЛОНЫ КАРТОЧЕК ===\n${tplsTxt}`
         + `\n\n=== 3. КАРТОЧКИ МИРА (РЕЛЕВАНТНЫЕ ПОДРОБНО + КАТАЛОГ ОСТАЛЬНЫХ) ===\n${cardsTxt}`
         + `\n\n=== 4. ТРЕКЕР ЭФФЕКТОВ (fx), ТАЙМЕРЫ, ПОДВАЛ, КАРТА ===\nАКТИВНЫЕ FX:\n${fxTxt}\n\nТАЙМЕРЫ:\n${tmTxt}\n\nПОДВАЛ (cells): ${cellsTxt}\nКАРТА: ${mapTxt}`
@@ -26376,11 +26767,11 @@ const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ �
 
 ДОСТУПНЫЕ КЛЮЧИ В <hw_patch>:
 • ГРИМУАР:
-  - "grimoire_add": [{"aspect":"mind|ether|life|matter|other","sub":"Подвкладка","name":"Название","short":"суть","full":"полное описание","fav":false,"mech":{...}}] (добавляет сразу в Гримуар; если эффект уже есть — обновляет!)
+  - "grimoire_add": [{"aspect":"combat|super|survival|science|social|body|gear|other","sub":"Подвкладка","name":"Название","short":"суть","full":"полное описание","fav":false,"mech":{...}}] (добавляет сразу в Гримуар; если эффект уже есть — обновляет!)
   - "grimoire_edit": [{"id":"...","name":"Текущее имя","new_name":"...","aspect":"...","sub":"...","short":"...","full":"...","fav":true,"pending":false,"mech":{"trigger":"...","counterName":"...","counterThreshold":0,"beforeThreshold":"...","afterThreshold":"...","rules":"...","phase0s":[{"name":"...","when":"always|before|after|counter|trigger|custom","cond":"...","desc":"...","nextStage":""}],"branches":[{"id":"br_1","name":"Основная ветка","when":"default","cond":"","stages":[{"name":"...","dur":"30м","vars":"...","desc":"...","variants":[{"when":"with_hero|no_hero|before|after|counter|refusal|captive|always|custom","cond":"...","desc":"..."}]}]}]}}] (mech:null — убрать механику)
   - "grimoire_delete": ["id или Название"]
   - "grimoire_approve": "all" | ["id или Название"]
-  - "grimoire_sub_add": [{"aspect":"mind|ether|life|matter|other","name":"Название","tag":"ТЕГ","desc":"..."}]
+  - "grimoire_sub_add": [{"aspect":"combat|super|survival|science|social|body|gear|other","name":"Название","tag":"ТЕГ","desc":"..."}]
   - "grimoire_sub_delete": [{"aspect":"...","name":"Название"}]
 • КАРТОЧКИ:
   - "set": {"Карточка":{"Поле":"значение или {\"append\":\"...\",\"remove\":\"...\"}"}}
@@ -26425,7 +26816,7 @@ const OOC_FULL_PATCH_PROTOCOL = `\n=== ПОЛНЫЙ ДОСТУП КО ВСЕМ �
 
 async function oocDebugDialog() {
     const c = C();
-    const chatKey = String(c.getCurrentChatId?.() || '_default');
+    const chatKey = oocGameKey(c);
     const history = loadOocHistory(chatKey);
     const root = document.createElement('div');
     root.className = 'hw-ed hw-ooc-dlg';
@@ -26434,7 +26825,7 @@ async function oocDebugDialog() {
     let autoApply = _oocPrefs.autoApply;
     let briefMode = _oocPrefs.briefMode || 'once';
 
-    const hasUndoForChat = () => _oocUndoStack.some(x => x.chatId === c.getCurrentChatId?.());
+    const hasUndoForChat = () => _oocUndoStack.some(x => x.gameKey === oocGameKey(c));
 
     const draw = (keepDraft = '') => {
         const prevDraft = keepDraft || String(root.querySelector(`[data-ooc='q']`)?.value || '');
@@ -26506,8 +26897,8 @@ async function oocDebugDialog() {
             + `<option value='pin'${briefMode === 'pin' ? ' selected' : ''}>Закрепить постоянно</option>`
             + `<option value='off'${briefMode === 'off' ? ' selected' : ''}>Не передавать</option>`
             + `</select></div>`
-            + (hasUndoForChat() ? `<button type='button' class='menu_button' data-ooc='undo' style='margin-top:16px' title='Полностью отменить последнюю применённую OOC-правку (карточки, Гримуар, шаблоны, настройки, брифинг)'><i class='fa-solid fa-rotate-left'></i> Откатить OOC</button>` : '')
-            + `<button type='button' class='menu_button' data-ooc='clear' style='margin-top:16px' title='Сбросить память диалога OOC и начать новую тему'>Новая тема</button>`
+            + (hasUndoForChat() ? `<button type='button' class='menu_button hw-text-action' data-ooc='undo' style='margin-top:16px' title='Полностью отменить последнюю применённую OOC-правку (карточки, Гримуар, шаблоны, настройки, брифинг)'><i class='fa-solid fa-rotate-left'></i> Откатить OOC</button>` : '')
+            + `<button type='button' class='menu_button hw-text-action' data-ooc='clear' style='margin-top:16px' title='Сбросить память диалога OOC и начать новую тему'>Новая тема</button>`
             + `</div>`
             + `<div style='display:flex;flex-wrap:wrap;gap:10px;margin-bottom:4px'>`
             + `<label class='checkbox_label' style='margin:0'><input type='checkbox' data-ooc='patch'${allowPatch ? ' checked' : ''}> Разрешить ИИ вносить правки во все модули (Гримуар, карточки, шаблоны, настройки…)</label>`
@@ -26516,7 +26907,7 @@ async function oocDebugDialog() {
             + briefBannerHtml
             + `<div class='hw-ooc-hist' style='max-height:320px;overflow-y:auto;margin:8px 0'>${histHtml}</div>`
             + `<textarea class='text_pole' rows='3' data-ooc='q' placeholder='Опишите, что обсудить, исправить или согласовать между Рассказчиком и Техмоделью (Ctrl+Enter — отправить)…'>${esc(prevDraft)}</textarea>`
-            + `<div class='hw-mb-acts' style='margin-top:6px'><button type='button' class='menu_button hw-mb-primary' data-ooc='send'><i class='fa-solid fa-paper-plane'></i> Отправить (не в чат)</button></div>`;
+            + `<div class='hw-mb-acts' style='margin-top:6px'><button type='button' class='menu_button hw-text-action hw-mb-primary' data-ooc='send'><i class='fa-solid fa-paper-plane'></i> Отправить (не в чат)</button></div>`;
         const hb = root.querySelector('.hw-ooc-hist');
         if (hb) hb.scrollTop = hb.scrollHeight;
     };
@@ -26845,10 +27236,14 @@ async function runAside(cmd, value) {
     try { html = c.messageFormatting(out, 'Сводка', true, false, -1); } catch (e) { html = `<pre>${esc(out)}</pre>`; }
     c.callGenericPopup(`<div class='hw-aside'><h3>/${esc(cmd.name)}</h3>${html}</div>`, c.POPUP_TYPE.TEXT, '', { wide: true, large: true, allowVerticalScrolling: true, okButton: 'Закрыть' });
 }
+let installGameCommands;
 function registerCommands() {
+    const installed=new Set();
     const { SlashCommandParser, SlashCommand, SlashCommandArgument, ARGUMENT_TYPE } = C();
     const add = (name, description, callback) => {
+        if (installed.has(name.toLowerCase())) return;
         try {
+            installed.add(name.toLowerCase());
             SlashCommandParser.addCommandObject(SlashCommand.fromProps({
                 name, callback,
                 unnamedArgumentList: [SlashCommandArgument.fromProps({ description: 'цель или уточнение', typeList: [ARGUMENT_TYPE.STRING], isRequired: false })],
@@ -26857,15 +27252,22 @@ function registerCommands() {
         } catch (e) { console.error('[HW] не удалось зарегистрировать команду', name, e); }
     };
     const guard = () => { if (isActive()) return true; toast('warning', 'Движок не активен в этом чате'); return false; };
-    for (const cmd of S.slash_commands) {
-        add(cmd.name, `${cmd.mode === 'aside' ? '[сводка] ' : '[сюжет] '}${cmd.description}`, async (_args, value) => {
-            if (!guard()) return '';
-            const v = String(value ?? '').trim();
-            if (cmd.mode === 'aside') await runAside(cmd, v); else await runStory(cmd, v);
-            return '';
-        });
-    }
-    const taken = new Set(S.slash_commands.map(x => x.name.toLowerCase()));
+    installGameCommands=()=>{
+        for (const def of S.slash_commands || []) {
+            const name=String(def?.name || '').trim();
+            if (!name || installed.has(name.toLowerCase()) || SlashCommandParser.commands?.[name]) continue;
+            add(name, def.description || 'Команда сценария', async (_args,value)=>{
+                if (!guard()) return '';
+                const cmd=S.slash_commands?.find(it=>it?.name?.trim().toLowerCase()===name.toLowerCase());
+                if (!cmd) { toast('info','Этой команды нет в выбранной игре.'); return ''; }
+                const v=String(value ?? '').trim();
+                if (cmd.mode==='aside') await runAside(cmd,v); else await runStory(cmd,v);
+                return '';
+            });
+        }
+    };
+    installGameCommands();
+    const taken = new Set((S.slash_commands || []).map(x => x.name.toLowerCase()));
     const scene = async () => { if (guard()) await queueSceneImage(); return ''; };
     const bgNow = async () => { if (guard()) await queuePlaceImage(); return ''; };
     add('hw-studio','Студия изображений · выбрать карточку, сцену или фон',async()=>{
@@ -26877,7 +27279,7 @@ function registerCommands() {
     add('hw-bg', 'HW Engine: нарисовать фон — текущее место без персонажей', bgNow);
     if (!taken.has('фон')) add('фон', 'Нарисовать заново фон чата: текущее место без персонажей', bgNow);
     if (!taken.has('хроника')) add('хроника', 'Показать хронику — долгую память игры', async () => { if (guard()) memoryDialog(); return ''; });
-    if (!taken.has('гримуар')) add('гримуар', 'Открыть или закрыть Гримуар Владыки', async () => { if (guard()) { openGrim = !openGrim; if (openGrim) renderGrim(); applyLayout(); } return ''; });
+    if (!taken.has('гримуар')) add('гримуар', 'Открыть или закрыть Навыки и эффекты', async () => { if (guard()) { openGrim = !openGrim; if (openGrim) renderGrim(); applyLayout(); } return ''; });
     add('hw-fullscreen', 'HW Engine: переключить полноэкранный режим', async () => { await toggleFullscreen(); return ''; });
     if (!taken.has('экран')) add('экран', 'Переключить полноэкранный режим браузера', async () => { await toggleFullscreen(); return ''; });
     add('hw-topbar', 'HW Engine: скрыть или вернуть верхнюю панель SillyTavern', async () => { if (guard()) toggleHideTopBar(); return ''; });
@@ -26945,14 +27347,14 @@ function registerCommands() {
 let sourceEditEpoch=0;
 const pendingTurns=new WeakMap();
 function scheduleTurn(idx,force=false) {
-    const c=C(), msg=c.chat[idx];
+    const c=C(), msg=c.chat[idx], game=cfg().activeUserProfile;
     if (!msg) return;
     const sig=messageHash(msg), sid=Number(msg.swipe_id)||0;
     const key=sid+':'+sig;
     if (pendingTurns.get(msg)===key) return;
     pendingTurns.set(msg,key);
     return queueUpdate(()=>{
-        if (c.chat[idx]===msg && messageHash(msg)===sig && (Number(msg.swipe_id)||0)===sid &&
+        if (sameChat(c) && game===cfg().activeUserProfile && c.chat[idx]===msg && messageHash(msg)===sig && (Number(msg.swipe_id)||0)===sid &&
             (force||pendingWrite(msg)||!(msg.extra?.hw_state && sourceMatches(msg,msg.extra.hw_src)))) return doUpdate(idx);
     }).finally(()=>{if (pendingTurns.get(msg)===key) pendingTurns.delete(msg);});
 }
@@ -26974,7 +27376,8 @@ function onCharMessage(id, type) {
         scheduleTurn(id);
     } else refreshSoon();
     if (cfg().fallbackOpts && m && id === chat.length - 1 && id > 0 && !m.is_user && !m.is_system && !/<options>/i.test(m.mes || '')) {
-        setTimeout(() => { if (!generating && !parseOptions().length) generateFallbackOptions(true); }, 900);
+        const owner=C(), game=cfg().activeUserProfile;
+        setTimeout(() => { if (sameChat(owner) && cfg().activeUserProfile===game && cfg().fallbackOpts && chat.at(-1)===m && !generating && !parseOptions().length) generateFallbackOptions(true); }, 900);
     }
 }
 function resolveChatEnt(st, rawName, preferHero = false) {
@@ -27129,7 +27532,7 @@ async function onClick(ev) {
         case 'q-toggle': { ev.stopPropagation(); const si = Number(t.dataset.qstep); if (entName && Number.isFinite(si)) mutate(st => { const e = st.ents.find(x => x.n === entName); return e ? toggleQuestStepInEnt(e, si) : false; }); break; }
         case 'q-step-add': addQuestStepDialog(entName); break;
         case 'q-due': editQuestDueDialog(entName); break;
-        case 'new-mech': grimEditDialog(null, 'mind', 'Закладка'); break;
+        case 'new-mech': grimEditDialog(null, 'body', 'Эффект состояния'); break;
         case 'mech-migrate': migrateLegacyMechToGrim(t.dataset.ent || entName); break;
         case 'custody-edit': ev.stopPropagation(); return custodyDialog(entName).catch(e=>toast('warning',e.message));
         case 'care-person': ev.stopPropagation(); return cellConfigDialog(t.dataset.cell,entName).catch(e=>toast('warning',e.message));
@@ -27137,7 +27540,7 @@ async function onClick(ev) {
         case 'cell-feed': quickCellFeed(t.dataset.cell); break;
         case 'cell-water': quickCellWater(t.dataset.cell); break;
         case 'cell-cfg': ev.stopPropagation(); cellConfigDialog(t.dataset.cell).catch(e=>toast('warning',e.message)); break;
-        case 'fx-fix': editAmbrosia(t.closest('[data-fxid]')?.dataset.fxid).catch(e=>toast('warning',e.message)); break;
+        case 'fx-fix': editDoseEffect(t.closest('[data-fxid]')?.dataset.fxid).catch(e=>toast('warning',e.message)); break;
         case 'fx-trig': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) mutate(st => applyFxAction(st, { id, action: 'trigger' })); break; }
         case 'fx-p0done': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) mutate(st => applyFxAction(st, { id, action: 'phase0_done' })); break; }
         case 'fx-next': { const id = t.closest('[data-fxid]')?.dataset.fxid; if (id) mutate(st => applyFxAction(st, { id, action: 'next_stage' })); break; }
@@ -27235,7 +27638,7 @@ async function onClick(ev) {
         case 'sync': queueUpdate(syncAllNow); break;
         case 'scene': return ev.shiftKey?showStudio({scene:-1}):queueSceneImage();
         case 'bg': return ev.shiftKey?showStudio({background:true}):queuePlaceImage();
-        case 'map': toast('info', 'Модуль карты отключён в HW Engine v27.0.32'); break;
+        case 'map': toast('info', 'Модуль карты отключён в HW Engine v27.3.2'); break;
         case 'memory': memoryDialog(); break;
         case 'settings': openSettings(); break;
         case 'help': helpDialog(); break;
@@ -27275,7 +27678,7 @@ const BINDS = [
     ['#hw_tech_ctx','techContext','n'],['#hw_tech_out','techOutputCap','n'],
     ['#hw_enabled', 'enabled', 'b'], ['#hw_auto', 'autoUpdate', 'b'], ['#hw_confirmauto', 'confirmAutoCreate', 'b'], ['#hw_autogrim', 'autoGrimoire', 'b'], ['#hw_strictpow', 'strictPowers', 'b'], ['#hw_powtrig', 'powerTriggers', 's'], ['#hw_aside', 'asideTech', 'b'], ['#hw_music', 'music', 'b'], ['#hw_vol', 'volume', 'n'], ['#hw_depth', 'depth', 'n'], ['#hw_tokens', 'maxTokens', 'n'],
     ['#hw_profile', 'profileId', 's'], ['#hw_pov', 'pov', 's'], ['#hw_heroact', 'heroAct', 's'], ['#hw_tense', 'tense', 's'], ['#hw_len', 'len', 's'], ['#hw_style', 'style', 's'],
-    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_history_budget', 'historyBudget', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_genericworld', 'genericWorld', 'b'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_dirmode', 'directiveMode', 's'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_realism_dir', 'realismDirective', 's'], ['#hw_phys_real', 'physRealism', 'b'], ['#hw_cruelty_real', 'crueltyRealism', 'b'], ['#hw_rcustom', 'customRules', 's'],
+    ['#hw_memory', 'memory', 'b'], ['#hw_keep', 'keepMsgs', 'n'], ['#hw_history_budget', 'historyBudget', 'n'], ['#hw_tokbudget', 'tokenBudget', 'n'], ['#hw_theme', 'theme', 's'], ['#hw_webp', 'webpCompress', 'b'], ['#hw_autorecap', 'autoRecap', 'b'], ['#hw_antislop', 'antiSlop', 'b'], ['#hw_fbopts', 'fallbackOpts', 'b'], ['#hw_canonguard', 'canonGuard', 'b'], ['#hw_mindread', 'mindRead', 's'], ['#hw_mindbar', 'mindReadBarrier', 'b'], ['#hw_antipara', 'antiParanoia', 'b'], ['#hw_ecomode', 'ecoMode', 'b'], ['#hw_ecostrip', 'ecoStripDetails', 'b'], ['#hw_cachefr', 'cacheFriendly', 'b'], ['#hw_img_profile', 'imgProfileId', 's'], ['#hw_imgcleanchar', 'imgCleanNonChar', 'b'], ['#hw_dirmode', 'directiveMode', 's'], ['#hw_modsim', 'modSim', 'b'], ['#hw_modbase', 'modBase', 'b'], ['#hw_modtac', 'modTactical', 'b'], ['#hw_modsec', 'modSecrets', 'b'], ['#hw_modcells', 'modCells', 'b'], ['#hw_modlore', 'modLore', 'b'], ['#hw_rsyco', 'ruleSycophancy', 's'], ['#hw_rmagic', 'ruleMagic', 's'], ['#hw_rreal', 'ruleRealism', 's'], ['#hw_realism_dir', 'realismDirective', 's'], ['#hw_phys_real', 'physRealism', 'b'], ['#hw_cruelty_real', 'crueltyRealism', 'b'], ['#hw_rcustom', 'customRules', 's'],
     ['#hw_autoportrait', 'autoPortrait', 'b'], ['#hw_autobg', 'autoBg', 'b'], ['#hw_bgcache', 'bgCache', 'b'], ['#hw_imgbg', 'imgBg', 's'], ['#hw_sizeb', 'imgSizeB', 's'], ['#hw_emth', 'thoughtEm', 'b'], ['#hw_imgllm', 'imgLLM', 'b'],
     ['#hw_imgstyle', 'imgStyle', 's'], ['#hw_imgportrait', 'imgPortrait', 's'], ['#hw_imgscene', 'imgScene', 's'], ['#hw_imgwish', 'imgWish', 's'], ['#hw_imgneg', 'imgNeg', 's'], ['#hw_nanokey', 'nanoKey', 's'], ['#hw_nanomodel', 'nanoModel', 's'], ['#hw_imgask', 'imgAsk', 'b'], ['#hw_autothing', 'autoThing', 'b'], ['#hw_recall', 'recall', 'b'], ['#hw_recallmax', 'recallMax', 'n'], ['#hw_emben', 'embEnabled', 'b'], ['#hw_embaitags', 'embAiTags', 'b'], ['#hw_emburl', 'embUrl', 's'], ['#hw_embmodel', 'embModel', 's'], ['#hw_embkey', 'embKey', 's'], ['#hw_embminsim', 'embMinSim', 'n'], ['#hw_embtopk', 'embTopK', 'n'], ['#hw_sizep', 'imgSizeP', 's'], ['#hw_sizes', 'imgSizeS', 's'], ['#hw_dim', 'bgDim', 'n'],
     ['#hw_colth', 'colThought', 's'], ['#hw_colsug', 'colSug', 's'], ['#hw_sugfold', 'sugFold', 'b'], ['#hw_optfold', 'optAutoFold', 'b'], ['#hw_backguard', 'backGuard', 'b'], ['#hw_notop', 'hideTopBar', 'b'], ['#hw_fsfloat', 'fsFloat', 'b'], ['#hw_sughover', 'sugHover', 'b'], ['#hw_showhid', 'showHidden', 'b'], ['#hw_sugtags', 'sugTags', 's'], ['#hw_nameextra', 'nameExtra', 's'],
@@ -27284,12 +27687,12 @@ function fillProfiles() {
     const c = C();
     const cm = c.extensionSettings?.connectionManager || {};
     const profiles = Array.isArray(cm.profiles) ? cm.profiles : [];
-    const activeId = cm.selectedProfile || '';
+    const game = studioGame();
 
     const selTech = $('#hw_profile');
     selTech.empty().append(`<option value=''>— основная модель (без отдельного профиля) —</option>`);
     for (const p of profiles) selTech.append($('<option></option>').val(p.id).text(p.name || p.id));
-    const saved=cfg().profileId;
+    const saved=game.profileId;
     if(saved&&!profiles.some(p=>String(p?.id)===String(saved)))selTech.append($('<option></option>').val(saved).text('Сохранённый профиль недоступен'));
     selTech.val(saved || '');
     $('#hw_tech_result').text(profileHint());
@@ -27298,14 +27701,18 @@ function fillProfiles() {
     if (selImg.length) {
         selImg.empty().append(`<option value=''>— как техническая модель —</option>`);
         for (const p of profiles) selImg.append($('<option></option>').val(p.id).text(p.name || p.id));
-        selImg.val(cfg().imgProfileId || '');
+        if (game.imgProfileId && !profiles.some(p=>p.id === game.imgProfileId)) selImg.append($('<option></option>').val(game.imgProfileId).text('Сохранённый профиль недоступен'));
+        selImg.val(game.imgProfileId || '');
     }
 
     const selNarr = $('#hw_narr_profile');
     if (selNarr.length) {
         selNarr.empty().append(`<option value=''>— текущий профиль SillyTavern —</option>`);
         for (const p of profiles) selNarr.append($('<option></option>').val(p.id).text(p.name || p.id));
-        if (activeId) selNarr.val(activeId);
+        const selected = ['preset','both'].includes(game.stBindMode) ? game.stConnProfile : '';
+        const match = selected && profiles.find(p=>p.id===selected || p.name===selected);
+        if (selected && !match) selNarr.append($('<option></option>').val(selected).text('Сохранённый профиль недоступен'));
+        selNarr.val(match ? match.id : selected || '');
     }
 
     const selWi = $('#hw_chat_wi');
@@ -27318,8 +27725,9 @@ function fillProfiles() {
     }
 }
 function syncRoleUi(){
+    if (!isLiveGame()) return;
     const s=cfg(),o=playOpts(),mode=heroMode(s,o);
-    $('#hw_heroact').val(mode);
+    $('#hw_heroact').val(s.heroAct || 'director');
     const note=o.strict?' В этом чате включён отдельный строгий режим. Выбор другого режима здесь снимет флажок.':'';
     $('#hw_role_status').text('Действует «'+roleNames[mode]+'». Темп «'+(paces[o.pace]||paces.normal)+'».'+note);
     $('#hw_role_preview').text([rhythm[o.pace],povText(C().chat||[])].filter(Boolean).join('\n'));
@@ -27332,19 +27740,24 @@ function onRoleChange(){
     }else syncRoleUi();
 }
 function syncSettingsUi() {
+    const s=cfg(), game=studioGame();
     syncGrimTags(false);
-    const s = cfg();
     fillProfiles();
-    for (const [sel, key, kind] of BINDS) { if (kind === 'b') $(sel).prop('checked', !!s[key]); else $(sel).val(s[key] ?? ''); }
+    for (const [sel,key,kind] of BINDS) {
+        const value = (isGameKey(key) ? game : s)[key];
+        if (kind==='b') $(sel).prop('checked',!!value);
+        else $(sel).val(value ?? '');
+    }
     syncRoleUi();
     $('#hw_enabled_mini').prop('checked', !!s.enabled);
-    $('#hw_btn_restore_fields').toggle(S?.id==='pravo-vladyki'&&hasFieldArchive());
+    $('#hw_btn_restore_fields').toggle(hasFieldArchive());
     const forced = C().chatMetadata?.hw_force;
     $('#hw_force').val(forced === undefined || forced === null ? 'auto' : (forced ? 'on' : 'off'));
     renderStudioProfilesPane();
-    renderStudioPromptsPane();
-    renderStudioImgTypesPane();
-    renderNames();
+    renderGameHeader();
+    if (studioTab==='prompts' || studioTab==='connections') renderStudioPromptsPane();
+    if (studioTab==='media') { $('#hw_img_style_preset').val(''); renderStudioImgTypesPane(); }
+    if (studioTab==='service') renderNames();
 }
 function buildDom() {
     $('body').prepend(`<div id='hw-bg'></div>`);
@@ -27359,17 +27772,17 @@ function buildDom() {
     // Компактная карточка запуска в панели расширений SillyTavern (все полные настройки вынесены в отдельное окно-студию #hw-studio)
     $('#extensions_settings2').append(`
     <div class='inline-drawer' id='hw_settings'>
-      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v27.0.32</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
+      <div class='inline-drawer-toggle inline-drawer-header'><b>HW Engine v27.3.2</b><div class='inline-drawer-icon fa-solid fa-circle-chevron-down down'></div></div>
       <div class='inline-drawer-content hw-mini-launcher'>
         <label class='checkbox_label'><input type='checkbox' id='hw_enabled_mini'> Включить движок HW Engine</label>
-        <label for='hw_quick_prof'>Быстрый профиль / режим игры</label>
+        <label for='hw_quick_prof'>Игра для этого чата</label>
         <select id='hw_quick_prof' class='text_pole'></select>
         <div class='hw-ml-btns'>
-          <button type='button' class='menu_button hw-mb-primary' id='hw_open_play'>Игра и память</button>
-          <button type='button' class='menu_button' id='hw_open_studio'><i class='fa-solid fa-sliders'></i> Открыть Центр управления HW Engine</button>
-          <button type='button' class='menu_button' id='hw_open_studio_prof'><i class='fa-solid fa-gamepad'></i> Профили</button>
-          <button type='button' class='menu_button' id='hw_open_studio_mem'><i class='fa-solid fa-gauge-high'></i> Память и токены</button>
-          <button type='button' class='menu_button' id='hw_open_studio_mb'><i class='fa-solid fa-book-medical'></i> Memory Books</button>
+          <button type='button' class='menu_button hw-text-action hw-mb-primary' id='hw_open_play'>Игра и память</button>
+          <button type='button' class='menu_button hw-text-action' id='hw_open_studio'><i class='fa-solid fa-sliders'></i> Настройки HW Engine</button>
+          <button type='button' class='menu_button hw-text-action' id='hw_open_studio_prof'><i class='fa-solid fa-gamepad'></i> Текущая игра</button>
+          <button type='button' class='menu_button hw-text-action' id='hw_open_studio_mem'><i class='fa-solid fa-gauge-high'></i> Память и токены</button>
+          <button type='button' class='menu_button hw-text-action' id='hw_open_studio_mb'><i class='fa-solid fa-book-medical'></i> Memory Books</button>
         </div>
       </div>
     </div>`);
@@ -27379,43 +27792,78 @@ function buildDom() {
     <div id='hw-studio-wrap' class='hw-studio-wrap'>
       <div id='hw-studio' class='hw-studio'>
         <div class='hw-studio-head'>
-          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v27.0.32</small> <span id='hw_st_badge' class='hw-ws-bdg'>Базовый</span></div>
+          <div class='hw-studio-title'><i class='fa-solid fa-crown'></i> <b>HW Engine</b> <small>v27.3.2</small> <span id='hw_st_badge' class='hw-ws-bdg'>Без профиля</span></div>
           <button type='button' class='hw-studio-x' id='hw_studio_close' title='Закрыть (Esc)'><i class='fa-solid fa-xmark'></i></button>
         </div>
         <div class='hw-studio-shell'>
-          <nav class='hw-studio-nav'>
-            <button type='button' class='on' data-sttab='profiles'><i class='fa-solid fa-gamepad'></i><span>Профили и режимы</span></button>
-            <button type='button' data-sttab='prompts'><i class='fa-solid fa-link'></i><span>Промпты ST</span></button>
-            <button type='button' data-sttab='models'><i class='fa-solid fa-microchip'></i><span>Модели и отыгрыш</span></button>
-            <button type='button' data-sttab='rules'><i class='fa-solid fa-scale-balanced'></i><span>Правила и ИИ</span></button>
-            <button type='button' data-sttab='memory'><i class='fa-solid fa-gauge-high'></i><span>Память и токены</span></button>
-            <button type='button' data-sttab='media'><i class='fa-solid fa-palette'></i><span>Картинки и аудио</span></button>
-            <button type='button' data-sttab='ui'><i class='fa-solid fa-mobile-screen'></i><span>Интерфейс и HUD</span></button>
-            <button type='button' data-sttab='service'><i class='fa-solid fa-screwdriver-wrench'></i><span>Сценарий и сервис</span></button>
-          </nav>
-          <div class='hw-studio-body'>
+<div class="hw-mobile-section">
+  <select id="hw_settings_section" class="text_pole" aria-label="Раздел настроек">
+    <option value="profiles">Мои игры</option><option value="chat">Этот чат</option>
+    <optgroup label="Общие настройки"><option value="connections">Подключения</option><option value="ui">Интерфейс</option><option value="system">Система</option></optgroup>
+  </select>
+</div>
+<nav class="hw-studio-nav" aria-label="Настройки HW Engine">
+  <small>Игры</small><button type="button" data-sttab="profiles"><i class="fa-solid fa-gamepad" aria-hidden="true"></i><span>Мои игры</span></button><button type="button" data-sttab="chat"><i class="fa-solid fa-comments" aria-hidden="true"></i><span>Этот чат</span></button>
+  <small>Общие настройки</small><button type="button" data-sttab="connections"><i class="fa-solid fa-plug" aria-hidden="true"></i><span>Подключения</span></button><button type="button" data-sttab="ui"><i class="fa-solid fa-palette" aria-hidden="true"></i><span>Интерфейс</span></button><button type="button" data-sttab="system"><i class="fa-solid fa-gear" aria-hidden="true"></i><span>Система</span></button>
+</nav>
+<div class="hw-studio-work">
+  <div id="hw_game_head" hidden>
+    <div class="hw-game-editor">
+      <button type="button" class="menu_button hw-text-action" data-sttab="profiles" aria-label="К списку игр"><i class="fa-solid fa-arrow-left"></i> Игры</button>
+      <div><strong id="hw_game_title"></strong><small id="hw_game_state"></small></div>
+      <button type="button" class="menu_button hw-text-action hw-mb-primary" data-game-action="link" id="hw_game_link"></button>
+    </div>
+    <nav class="hw-game-tabs" aria-label="Настройки выбранной игры"><button type="button" data-sttab="models"><i class="fa-solid fa-masks-theater" aria-hidden="true"></i><span>Отыгрыш</span></button><button type="button" data-sttab="rules"><i class="fa-solid fa-scale-balanced" aria-hidden="true"></i><span>Правила мира</span></button><button type="button" data-sttab="memory"><i class="fa-solid fa-brain" aria-hidden="true"></i><span>Учёт и память</span></button><button type="button" data-sttab="service"><i class="fa-solid fa-book-open" aria-hidden="true"></i><span>Сценарий</span></button><button type="button" data-sttab="media"><i class="fa-solid fa-image" aria-hidden="true"></i><span>Медиа</span></button><button type="button" data-sttab="prompts"><i class="fa-solid fa-link" aria-hidden="true"></i><span>Промпты ST</span></button></nav>
+  </div>
+  <div class="hw-studio-body">
             <section class='hw-studio-pane on' data-stpane='profiles'>
               <div id='hw_st_profiles_box'></div>
             </section>
-
-            <section class='hw-studio-pane' data-stpane='prompts'>
-              <div id='hw_st_prompts_box'></div>
-            </section>
-
-            <section class='hw-studio-pane' data-stpane='models'>
-              <h4>Основные параметры запуска</h4>
-              <label class='checkbox_label'><input type='checkbox' id='hw_enabled'> Включить движок HW Engine</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_genericworld'> Универсальный режим «Мульти-мир» (не добавлять стартовую Усадьбу и стартовые характеры в сторонние сценарии)</label>
-              <div class='flex-container'>
-                <div class='flex1'><label for='hw_force'>В текущем чате</label><select id='hw_force' class='text_pole'><option value='auto'>авто (по карточке персонажа)</option><option value='on'>всегда включён</option><option value='off'>выключен</option></select></div>
-                <div class='flex1'><label for='hw_narr_profile'>Основная модель рассказчика (Connection Profile ST)</label><select id='hw_narr_profile' class='text_pole'></select></div>
+<section class="hw-studio-pane" data-stpane="chat"><h3>Этот чат</h3><p class="hw-game-caption">Здесь меняются данные открытого чата. Одна игра может использоваться в нескольких чатах.</p>
+<div class="hw-chat-binding"><label for="hw_chat_game">Игра для этого чата</label>
+      <div class="hw-game-actions"><select id="hw_chat_game" class="text_pole"></select><button type="button" class="menu_button hw-text-action" data-game-action="current"><i class="fa-solid fa-sliders"></i>Настроить</button></div></div>                <div class='flex1'><label for='hw_force'>В текущем чате</label><select id='hw_force' class='text_pole'><option value='auto'>авто (по игре или карточке персонажа)</option><option value='on'>всегда включён</option><option value='off'>выключен</option></select></div><div class="hw-ed-scnbar"><button type="button" class="menu_button hw-text-action" data-game-action="play"><i class="fa-solid fa-gamepad"></i>Игра и память</button></div><details class="hw-fold hw-setting-group" open><summary>Книга чата и Memory Books</summary>
+ <div class="hw-setting-content">
+              <div class='flex-container' style='align-items:flex-end'>
+                <div class='flex1'><label for='hw_chat_wi'>Выбрать книгу Lorebook / Memory Book из списка SillyTavern</label><select id='hw_chat_wi' class='text_pole'></select></div>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_mbfix_mem' style='margin:0 0 4px'><i class='fa-solid fa-book-medical'></i> Ремонт / Откат</button>
               </div>
-              <div class='flex-container'>
-                <div class='flex1'><label for='hw_profile'>Техническая модель (учёт карточек, хроника, сводки)</label><select id='hw_profile' class='text_pole'></select></div>
-                <div class='flex1'><label for='hw_img_profile'>Модель для промптов картинок (опционально)</label><select id='hw_img_profile' class='text_pole'></select></div>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>История, архив и токены</summary>
+ <div class="hw-setting-content">
+              <div class='hw-chat-tools'>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_backup_chat'><i class='fa-solid fa-download'></i> Скачать копию чата JSONL</button>
+                <button type='button' class='menu_button hw-text-action hw-mb-primary' id='hw_btn_tokinsp' title='Инспектор промпта и запас контекста'><i class='fa-solid fa-gauge-high'></i> Контекст API</button>
               </div>
-              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_tech_test' title='Один короткий запрос без истории чата'>Проверить техмодель</button><small id='hw_tech_result' role='status' aria-live='polite'></small></div>
-              <details class="hw-fold"><summary>Добавить рассказчика из пресета</summary>
+              <div class="hw-chat-tools">
+                <button type="button" class="menu_button hw-text-action" id="hw_btn_memory_review"><i class="fa-solid fa-user-check"></i> Память персонажей</button>
+                <button type="button" class="menu_button hw-text-action" id="hw_btn_restore_fields" style="display:none"><i class="fa-solid fa-box-archive"></i> Восстановить поля из архива</button>
+              </div>
+              <div id='hw_tok_stat' class='hw-tok-stat' style='margin-bottom:10px'></div>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_memory'><i class='fa-solid fa-book-open'></i> Хроника</button>
+                <button type='button' class='menu_button hw-text-action hw-mb-primary' id='hw_btn_clock_ai'><i class='fa-solid fa-wand-magic-sparkles'></i> Дата и время (ИИ)</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_volume'><i class='fa-solid fa-box-open'></i> том / Оптимизация чата</button>
+              </div><div class="hw-ed-scnbar">                <button type='button' class='menu_button hw-text-action hw-mb-primary' id='hw_btn_arc_open'><i class='fa-solid fa-database'></i> Открыть Архив v3 и индексацию</button>                <button type='button' class='menu_button hw-text-action' id='hw_btn_emb_clear'><i class='fa-solid fa-trash-can'></i> Очистить кэш векторов</button></div>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Портреты и фон сцены</summary>
+ <div class="hw-setting-content">
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_portraits'>Портреты всем</button>
+                <button type='button' class='menu_button hw-text-action hw-open-studio' id='hw_btn_studio'><i class='fa-solid fa-palette'></i> Студия изображений</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_bgnew'>Перерисовать фон места</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_bg'>Убрать фон</button>
+              </div>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Диагностика и данные чата</summary>
+ <div class="hw-setting-content">
+<div class="hw-ed-scnbar">                <button type='button' class='menu_button hw-text-action hw-mb-primary' id='hw_btn_mbfix'><i class='fa-solid fa-book-medical'></i> Ремонт и откат Memory Books</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_doctor'><i class='fa-solid fa-stethoscope'></i> Доктор карточек</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_rebuild'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки по шаблону</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_json'>Состояние (JSON)</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_import'>Умный импорт</button></div>
+ </div></details>
+</section>
+<section class="hw-studio-pane" data-stpane="connections"><h3>Подключения</h3><p class="hw-game-caption">Ключи и подключение для поиска общие. Рассказчика, техническую модель и модель изображений выбирай в карточке игры.</p>
+<details class="hw-fold hw-setting-group" open><summary>Профили моделей SillyTavern</summary>
+ <div class="hw-setting-content">
+              <div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action' id='hw_refresh_lists'><i class='fa-solid fa-rotate'></i> Обновить списки моделей и World Info</button></div>              <details class="hw-fold"><summary>Добавить рассказчика из пресета</summary>
                 <p>В SillyTavern выбери Chat Completion и поставщика. В AI Response Configuration импортируй один JSON и выбери его. Проверь модель в API Connections.</p>
                 <div class="hw-narr-create">
                   <label for="hw_new_narr_name">Новое имя для текущего подключения SillyTavern</label>
@@ -27425,26 +27873,61 @@ function buildDom() {
                 </div>
                 <p>Можно также создать профиль в API Connections → Connection Profiles → Create или командой <code>/profile-create HW-DeepSeek</code>. Затем обнови списки ниже. Слева в «МОДЕЛЬ» скрыт профиль, назначенный техническим.</p>
               </details>
-              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_refresh_lists'><i class='fa-solid fa-rotate'></i> Обновить списки моделей и World Info</button></div>
-              <h4>Учёт и контроль сил</h4>
-              <label class='checkbox_label'><input type='checkbox' id='hw_auto'> Обновлять карточки и хронику после каждого хода</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_confirmauto'> Показывать окно подтверждения с выбором категории после автосоздания новой карточки</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_autogrim'> Автоматически пополнять Гримуар новыми эффектами, описанными игроком в чате</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_strictpow'> Запретить ИИ самостоятельно применять силы и Аспекты без прямого слова игрока (двойная защита)</label>
-              <label for='hw_powtrig'>Слова-триггеры разрешения сил в ходе игрока (через запятую; теги [ТИП: ...] разрешают всегда)</label>
-              <textarea id='hw_powtrig' class='text_pole' rows='2'></textarea>
-              <label class='checkbox_label'><input type='checkbox' id='hw_aside'> Сводки (/где, /таймер…) делать технической моделью</label>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>Ключ NanoGPT</summary>
+ <div class="hw-setting-content">
+                <div class='flex1'><label for='hw_nanokey'>Прямой ключ NanoGPT</label><input type='password' id='hw_nanokey' class='text_pole' placeholder='пусто = встроенный Image Generation'></div>              <div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action' id='hw_fetch_nano_models'><i class='fa-solid fa-cloud-arrow-down'></i> Загрузить список моделей NanoGPT</button></div>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Подключение для поиска по памяти</summary>
+ <div class="hw-setting-content">
+              <datalist id='hw_embmodels_dl'><option value='Qwen/Qwen3-Embedding-8B'><option value='Qwen/Qwen3-Embedding-4B'><option value='Qwen/Qwen3-Embedding-0.6B'><option value='BAAI/bge-m3'><option value='text-embedding-3-large'><option value='text-embedding-3-small'><option value='gemini-embedding-001'></datalist>              <div class='flex-container'>
+                <div class='flex1'><label for='hw_emburl'>Endpoint API эмбеддингов</label><input type='text' id='hw_emburl' class='text_pole' placeholder='https://api.nano-gpt.com/api/v1/embeddings'></div>
+                <div class='flex1'><label for='hw_embmodel'>Модель эмбеддингов</label><input type='text' id='hw_embmodel' list='hw_embmodels_dl' class='text_pole' placeholder='Qwen/Qwen3-Embedding-8B'></div>
+              </div>                <div class='flex1'><label for='hw_embkey'>API-ключ (пусто = ключ NanoGPT из «Медиа»)</label><input type='password' id='hw_embkey' class='text_pole' placeholder='пусто = использовать ключ NanoGPT'></div><div class="hw-ed-scnbar">                <button type='button' class='menu_button hw-text-action' id='hw_btn_emb_test'><i class='fa-solid fa-plug-circle-check'></i> Тест Qwen3 Embedding</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_emb_models'><i class='fa-solid fa-cloud-arrow-down'></i> Модели NanoGPT</button></div>
+ </div></details><div id="hw_st_fallback_box"></div>
+</section>
+<section class="hw-studio-pane" data-stpane="ui"><h3>Интерфейс</h3><p class="hw-game-caption">Эти настройки действуют во всех играх.</p>
+<details class="hw-fold hw-setting-group" open><summary>Тема и текст</summary>
+ <div class="hw-setting-content">
               <div class='flex-container'>
-                <div class='flex1'><label for='hw_tokens'>Лимит токенов ответа техмодели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='32000' step='100'></div>
-                <div class='flex1'><label for='hw_depth'>Глубина вставки карточек (1 = перед последним)</label><input type='number' id='hw_depth' class='text_pole' min='0' max='20'></div>
+                <div class='flex1'><label for='hw_theme'>Цветовая тема панелей</label><select id='hw_theme' class='text_pole'><option value='gold'>Тёмно-золотая (классика)</option><option value='graphite'>Графитовая строгая</option><option value='amethyst'>Аметистовая мистика</option><option value='oled'>Контрастная OLED-чёрная</option></select></div>
+                <div style='width:120px'><label for='hw_colth'>Мысли</label><input type='color' id='hw_colth'></div>
+                <div style='width:120px'><label for='hw_colsug'>Внушения</label><input type='color' id='hw_colsug'></div>
               </div>
-              <details class="hw-fold"><summary>Лимиты API технической модели</summary>
-              <label for="hw_tech_ctx">Контекст вместе с ответом · 0 для авто</label>
-              <input id="hw_tech_ctx" type="number" min="0" max="10000000" step="1" class="text_pole">
-              <label for="hw_tech_out">Предел ответа провайдера · 0 для авто</label>
-              <input id="hw_tech_out" type="number" min="0" max="10000000" step="1" class="text_pole">
-              <small>Для отдельного профиля без данных об окне HW ориентируется на 32 768. Если у провайдера меньше, укажи его предел. Ограничения действуют для технических запросов HW. Диагностика · /hw-context</small></details>
-              <h4>Повествование и стиль</h4>
+              <label class='checkbox_label'><input type='checkbox' id='hw_emth'> Красить как мысли весь курсив в ленте</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_sugfold'> Показывать внушения свёрнутыми (клик разворачивает)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_sughover'> Всплывающая подсказка при наведении на внушение</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_optfold'> Сворачивать варианты ответов над полем ввода</label>              <label class='checkbox_label'><input type='checkbox' id='hw_showhid'> Показывать скрытые характеристики во всех карточках (отладка)</label>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>Экран, смартфон и HUD</summary>
+ <div class="hw-setting-content">
+              <label class='checkbox_label'><input type='checkbox' id='hw_backguard'> Защита от случайного закрытия свайпом «Назад»</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_fsfloat'> Плавающая кнопка «Полный экран» на узких экранах</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_notop'> Скрывать верхнюю панель иконок SillyTavern</label>
+              <div class='hw-ed-scnbar'>
+                <button type='button' class='menu_button hw-text-action hw-mb-primary' id='hw_btn_hudcfg'><i class='fa-solid fa-sliders'></i> Настроить вкладки и кнопки HUD</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_hud'><i class='fa-solid fa-rotate-left'></i> Вернуть HUD на место</button>
+              </div>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>Фон и звук</summary>
+ <div class="hw-setting-content">
+              <label for='hw_dim'>Затемнение фона</label><input type='range' id='hw_dim' min='0' max='0.9' step='0.05'>              <label class='checkbox_label'><input type='checkbox' id='hw_music'> Музыка по настроению сцены</label>
+              <label for='hw_vol'>Громкость музыки</label><input type='range' id='hw_vol' min='0' max='1' step='0.05'>                <label class='checkbox_label'><input type='checkbox' id='hw_webp'> Сжимать в WebP (в 3–5× легче)</label>
+ </div></details>
+</section>
+<section class="hw-studio-pane" data-stpane="system"><h3>Система</h3><p class="hw-game-caption">Здесь можно включить расширение для всех игр или восстановить настройки из файла.</p>
+              <label class='checkbox_label'><input type='checkbox' id='hw_enabled'> Включить движок HW Engine</label><details class="hw-fold hw-setting-group" open><summary>Резервная копия всех настроек</summary>
+ <div class="hw-setting-content">
+<p class="hw-game-caption">Включает все игры, настройки и шаблоны. Ключи и переписка не входят. Для одной игры выбери «Управление» в её карточке.</p><div class="hw-ed-scnbar">                <button type='button' class='menu_button hw-text-action' id='hw_btn_pexp'>Скачать настройки</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_pimp'>Восстановить из файла</button></div>
+ </div></details><div class="hw-ed-scnbar">                <button type='button' class='menu_button hw-text-action' id='hw_btn_help'>Команды</button></div>
+</section>
+<section class="hw-studio-pane" data-stpane="models">
+<details class="hw-fold hw-setting-group" open><summary>Модели игры</summary>
+ <div class="hw-setting-content">
+                <div class='flex1'><label for='hw_narr_profile'>Основная модель рассказчика (Connection Profile ST)</label><select id='hw_narr_profile' class='text_pole'></select></div>              <div class='flex-container'>
+                <div class='flex1'><label for='hw_profile'>Техническая модель (учёт карточек, хроника, сводки)</label><select id='hw_profile' class='text_pole'></select></div>
+                <div class='flex1'><label for='hw_img_profile'>Модель для промптов картинок (опционально)</label><select id='hw_img_profile' class='text_pole'></select></div>
+              </div><p class="hw-game-caption">Выбор рассказчика включает привязку подключения ST. Расширенные параметры доступны в разделе «Промпты ST».</p><div data-game-live>              <div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action' id='hw_tech_test' title='Один короткий запрос без истории чата'>Проверить техмодель</button><small id='hw_tech_result' role='status' aria-live='polite'></small></div></div>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>Герой и стиль повествования</summary>
+ <div class="hw-setting-content">
               <label for='hw_heroact'>Отыгрыш героя рассказчиком</label>
               <select id='hw_heroact' class='text_pole'>
                 <option value='director'>по указаниям (озвучивает порученные реплики и выполняет заданные действия)</option>
@@ -27458,33 +27941,32 @@ function buildDom() {
                 <div class='flex1'><label for='hw_len'>Объём ответа</label><select id='hw_len' class='text_pole'><option value='auto'>адаптивно (по темпу сцены, без потолка)</option><option value='s'>коротко (80–180 слов)</option><option value='m'>средне (120–350 слов)</option><option value='l'>развёрнуто (300–600 слов)</option></select></div>
               </div>
               <label for='hw_style'>Манера рассказчика (свободный текст, необязательно)</label>
-              <textarea id='hw_style' class='text_pole' rows='2' placeholder='например: ироничный наблюдатель; больше внимания запахам и звукам'></textarea>
-              <div id='hw_role_status' class='hw-ed-note' role='status'></div>
+              <textarea id='hw_style' class='text_pole' rows='2' placeholder='например: ироничный наблюдатель; больше внимания запахам и звукам'></textarea><div data-game-live>              <div id='hw_role_status' class='hw-ed-note' role='status'></div>
               <details id='hw_role_examples'>
                 <summary>Как рассказчик отыграет героя</summary>
                 <div id='hw_role_preview' style='white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.45'></div>
-              </details>
-            </section>
-
-            <section class='hw-studio-pane' data-stpane='rules'>
-              <h4>Режим инструкций движка</h4>
-              <label for='hw_dirmode'>Как HW Engine работает с вашим Prompt Manager в SillyTavern</label>
+              </details></div>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Варианты действий</summary>
+ <div class="hw-setting-content">
+              <label class='checkbox_label'><input type='checkbox' id='hw_fbopts'> Автоматически генерировать резервные варианты ответов, если нет &lt;options&gt;</label>
+ </div></details>
+</section>
+<section class="hw-studio-pane" data-stpane="rules">
+<details class="hw-fold hw-setting-group" open><summary>Инструкции и правила мира</summary>
+ <div class="hw-setting-content">
+                            <label for='hw_dirmode'>Как HW Engine работает с вашим Prompt Manager в SillyTavern</label>
               <select id='hw_dirmode' class='text_pole'>
                 <option value='data_only'>Только данные (рекомендуется — отдаёт карточки, время и память, не споря со стилем из Prompt Manager)</option>
                 <option value='full'>Полные правила HW (добавляет собственные правила психологии, отыгрыша и стиля сцены)</option>
-              </select>
-              <h4>Контроль качества и поведения NPC</h4>
+              </select>              <label for='hw_rcustom'>Свои постоянные законы мира (добавляются в стабильный блок hw_rules)</label>
+              <textarea id='hw_rcustom' class='text_pole' rows='3' placeholder='например: магия крови карается законом; в городе действует комендантский час после 22:00'></textarea>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>Поведение персонажей и реализм</summary>
+ <div class="hw-setting-content">
               <label class='checkbox_label'><input type='checkbox' id='hw_antislop'> Детектор повторов и штампов (Anti-Slop): запрещать клише из последних ответов</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_antipara'> Запрет беспочвенных подозрений (Anti-Paranoia): NPC не допрашивают и не обвиняют героя без прямых улик</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_canonguard'> Детектор противоречий (Canon Guard): проверять ответы на отсутствующих NPC, чужие предметы и самовольные силы</label>
-              <h4>Телепатия и чтение мыслей</h4>
-              <label for='hw_mindread'>Пассивное чтение мыслей NPC (автоматически в каждом ходе)</label>
-              <select id='hw_mindread' class='text_pole'><option value='off'>Выкл (только по прямой команде игрока)</option><option value='surface'>Поверхностные мысли в сцене (*«...»*)</option><option value='deep'>Глубокое чтение мотивов и тайн (*«...»*)</option></select>
-              <label class='checkbox_label'><input type='checkbox' id='hw_mindbar'> Учитывать [РУНА: Ментальный барьер] и защиту разума в карточках NPC (закрытые мысли не читаются)</label>
-              <h4>Баланс и законы мира</h4>
-              <div class='flex-container'>
+              <label class='checkbox_label'><input type='checkbox' id='hw_canonguard'> Детектор противоречий (Canon Guard): проверять ответы на отсутствующих NPC, чужие предметы и самовольные силы</label>              <div class='flex-container'>
                 <div class='flex1'><label for='hw_rsyco'>Анти-подхалимаж NPC</label><select id='hw_rsyco' class='text_pole'><option value='strict'>Жёсткий</option><option value='medium'>Умеренный</option><option value='soft'>Мягкий</option></select></div>
-                <div class='flex1'><label for='hw_rmagic'>Уровень магии мира</label><select id='hw_rmagic' class='text_pole'><option value='high'>Высокий</option><option value='medium'>Средний</option><option value='low'>Низкий</option></select></div>
+                <div class='flex1'><label for='hw_rmagic'>Уровень магии мира</label><select id='hw_rmagic' class='text_pole'><option value='world'>По сценарию игры</option><option value='none'>Без магии</option><option value='high'>Высокий</option><option value='medium'>Средний</option><option value='low'>Низкий</option></select></div>
                 <div class='flex1'><label for='hw_rreal'>Реализм последствий</label><select id='hw_rreal' class='text_pole'><option value='strict'>Строгий</option><option value='balanced'>Сбалансированный</option><option value='cinematic'>Киношный</option></select></div>
               </div>
               <label for='hw_realism_dir'>Усиленные директивы реализма (depth 0 — уважают правила и механики любого жанра)</label>
@@ -27496,45 +27978,44 @@ function buildDom() {
               </select>
               <label class='checkbox_label'><input type='checkbox' id='hw_phys_real'> Контекстная физика тела, интима и травм (<code>hw_phys</code>, 0 токенов в спокойных сценах — строение, размеры, смазка, отдача, раны)</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_cruelty_real'> Контекстные реакции на жестокость, угрозы и насилие (<code>hw_phys</code>, 0 токенов в мирных сценах — строго по карточкам, без морализаторства)</label>
-              <label for='hw_rcustom'>Свои постоянные законы мира (добавляются в стабильный блок hw_rules)</label>
-              <textarea id='hw_rcustom' class='text_pole' rows='3' placeholder='например: магия крови карается законом; в городе действует комендантский час после 22:00'></textarea>
-            </section>
-
-            <section class='hw-studio-pane' data-stpane='memory'>
-              <h4>Текущая игра и память</h4>
-              <div class='hw-chat-tools'>
-                <button type='button' class='menu_button' id='hw_btn_backup_chat'><i class='fa-solid fa-download'></i> Скачать копию чата JSONL</button>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_tokinsp' title='Инспектор промпта и запас контекста'><i class='fa-solid fa-gauge-high'></i> Контекст API</button>
-              </div>
-              <div class="hw-chat-tools">
-                <button type="button" class="menu_button" id="hw_btn_memory_review"><i class="fa-solid fa-user-check"></i> Память персонажей</button>
-                <button type="button" class="menu_button" id="hw_btn_restore_fields" style="display:none"><i class="fa-solid fa-box-archive"></i> Восстановить поля из архива</button>
-              </div>
-              <div id='hw_tok_stat' class='hw-tok-stat' style='margin-bottom:10px'></div>
-              <div class='hw-ed-scnbar'>
-                <button type='button' class='menu_button' id='hw_btn_memory'><i class='fa-solid fa-book-open'></i> Хроника</button>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_clock_ai'><i class='fa-solid fa-wand-magic-sparkles'></i> Дата и время (ИИ)</button>
-                <button type='button' class='menu_button' id='hw_btn_volume'><i class='fa-solid fa-box-open'></i> том / Оптимизация чата</button>
-              </div>
-              <h4>Книга World Info / Memory Book этого чата</h4>
-              <div class='flex-container' style='align-items:flex-end'>
-                <div class='flex1'><label for='hw_chat_wi'>Выбрать книгу Lorebook / Memory Book из списка SillyTavern</label><select id='hw_chat_wi' class='text_pole'></select></div>
-                <button type='button' class='menu_button' id='hw_btn_mbfix_mem' style='margin:0 0 4px'><i class='fa-solid fa-book-medical'></i> Ремонт / Откат</button>
-              </div>
-              <h4>Экономия токенов и кэширование</h4>
-              <label class='checkbox_label'><input type='checkbox' id='hw_ecomode'> Экономный режим промпта (сжимает дальние комнаты, убирает дубли ярлыков и лишние правила — экономит 40–60% токенов трекера)</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_ecostrip'> Скрывать «|| Подробности» ярлыков от рассказчика (оставляет только суть [ТИП: Название — суть], экономит ещё 800–2500 ток./ход)</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_cachefr'> Максимальный Prompt Caching (переносит динамическую хронику в конец чата для кэша 90–98%)</label>
-              <h4>Отключаемые модули (не тратят токены при снятии галочки)</h4>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Модули игры</summary>
+ <div class="hw-setting-content">
               <div class='hw-mod-grid'>
                 <label class='checkbox_label'><input type='checkbox' id='hw_modsim'> Погода, казна, фракции, слухи</label>
                 <label class='checkbox_label'><input type='checkbox' id='hw_modbase'> База и персонал</label>
                 <label class='checkbox_label'><input type='checkbox' id='hw_modtac'> Тактический режим</label>
-                <label class='checkbox_label'><input type='checkbox' id='hw_modsec'> Журнал тайн</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modsec'> Журнал тайн · автозапись и подсказки</label>
                 <label class='checkbox_label'><input type='checkbox' id='hw_modcells'> Условия подвала К1–К6</label>
-                <label class='checkbox_label'><input type='checkbox' id='hw_modlore'> Канон мира и якоря</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_modlore'> Канон мира и якоря · автозапись и подсказки</label>
               </div>
-              <h4>Долгая память HW Engine</h4>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Способности, чтение мыслей и эффекты</summary>
+ <div class="hw-setting-content">
+              <label class='checkbox_label'><input type='checkbox' id='hw_strictpow'> Запретить ИИ самостоятельно применять силы и Аспекты без прямого слова игрока (двойная защита)</label>
+              <label for='hw_powtrig'>Слова-триггеры разрешения сил в ходе игрока (через запятую; теги [ТИП: ...] разрешают всегда)</label>
+              <textarea id='hw_powtrig' class='text_pole' rows='2'></textarea>              <label for='hw_mindread'>Пассивное чтение мыслей NPC (автоматически в каждом ходе)</label>
+              <select id='hw_mindread' class='text_pole'><option value='off'>Выкл (только по прямой команде игрока)</option><option value='surface'>Поверхностные мысли в сцене (*«...»*)</option><option value='deep'>Глубокое чтение мотивов и тайн (*«...»*)</option></select>
+              <label class='checkbox_label'><input type='checkbox' id='hw_mindbar'> Учитывать [РУНА: Ментальный барьер] и защиту разума в карточках NPC (закрытые мысли не читаются)</label>              <label for='hw_sugtags'>Теги внушений и эффектов (через запятую)</label>
+              <textarea id='hw_sugtags' class='text_pole' rows='2'></textarea>
+ </div></details>
+</section>
+<section class="hw-studio-pane" data-stpane="memory">
+<details class="hw-fold hw-setting-group" open><summary>Обновление карточек</summary>
+ <div class="hw-setting-content">
+              <label class='checkbox_label'><input type='checkbox' id='hw_auto'> Обновлять карточки и хронику после каждого хода</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_confirmauto'> Показывать окно подтверждения с выбором категории после автосоздания новой карточки</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_autogrim'> Автоматически пополнять Гримуар новыми эффектами, описанными игроком в чате</label>              <label class='checkbox_label'><input type='checkbox' id='hw_aside'> Сводки (/где, /таймер…) делать технической моделью</label>
+              <div class='flex-container'>
+                <div class='flex1'><label for='hw_tokens'>Лимит токенов ответа техмодели</label><input type='number' id='hw_tokens' class='text_pole' min='500' max='32000' step='100'></div>
+                <div class='flex1'><label for='hw_depth'>Глубина вставки карточек (1 = перед последним)</label><input type='number' id='hw_depth' class='text_pole' min='0' max='20'></div>
+              </div>
+              <details class="hw-fold"><summary>Лимиты API технической модели</summary>
+              <label for="hw_tech_ctx">Контекст вместе с ответом · 0 для авто</label>
+              <input id="hw_tech_ctx" type="number" min="0" max="10000000" step="1" class="text_pole">
+              <label for="hw_tech_out">Предел ответа провайдера · 0 для авто</label>
+              <input id="hw_tech_out" type="number" min="0" max="10000000" step="1" class="text_pole">
+              <small>Для отдельного профиля без данных об окне HW ориентируется на 32 768. Если у провайдера меньше, укажи его предел. Ограничения действуют для технических запросов HW. Диагностика · /hw-context</small></details>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>История и длинная память</summary>
+ <div class="hw-setting-content">
               <label class='checkbox_label'><input type='checkbox' id='hw_memory'> Вести хронику HW рядом с Memory Books. Управление книгами находится в разделе «Игра и память».</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_autorecap'> Показывать сводку «Ранее в истории» при возвращении в старый чат</label>
               <label class='checkbox_label'><input type='checkbox' id='hw_recall'> <b>Архив v3 (гибридная семантическая память)</b> — работает и при выключенной хронике. Без эмбеддингов используется локальный поиск по словам и тегам.</label>
@@ -27546,130 +28027,84 @@ function buildDom() {
               <label for='hw_history_budget'>Хроника и архив · лимит токенов (0 = авто)</label>
               <input type='number' id='hw_history_budget' class='text_pole' min='0' max='32000' step='100'>
               <div class='hw-ed-note'>Оценка для блока hw_mem. Сначала выбираются подходящие события, затем цитаты. Полная история остаётся в чате. Проверьте результат во вкладке «В контексте».</div>
-              <h4>ИИ-эмбеддинги Архива v3 (Qwen3-Embedding-8B / OpenAI-API → IndexedDB)</h4>
-              <datalist id='hw_embmodels_dl'><option value='Qwen/Qwen3-Embedding-8B'><option value='Qwen/Qwen3-Embedding-4B'><option value='Qwen/Qwen3-Embedding-0.6B'><option value='BAAI/bge-m3'><option value='text-embedding-3-large'><option value='text-embedding-3-small'><option value='gemini-embedding-001'></datalist>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Экономия токенов</summary>
+ <div class="hw-setting-content">
+              <label class='checkbox_label'><input type='checkbox' id='hw_ecomode'> Экономный режим промпта (сжимает дальние комнаты, убирает дубли ярлыков и лишние правила — экономит 40–60% токенов трекера)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_ecostrip'> Скрывать «|| Подробности» ярлыков от рассказчика (оставляет только суть [ТИП: Название — суть], экономит ещё 800–2500 ток./ход)</label>
+              <label class='checkbox_label'><input type='checkbox' id='hw_cachefr'> Максимальный Prompt Caching (переносит динамическую хронику в конец чата для кэша 90–98%)</label>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Поиск в архиве</summary>
+ <div class="hw-setting-content">
               <label class='checkbox_label'><input type='checkbox' id='hw_emben'> Включить векторный поиск через ИИ-эмбеддинги (текст запроса и записей отправляется выбранному API, векторы хранятся в браузере)</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_embaitags'> Генерировать смысловые теги (<code>log_tags</code>) и живые цитаты на каждом ходе (без лишних запросов)</label>
-              <div class='flex-container'>
-                <div class='flex1'><label for='hw_emburl'>Endpoint API эмбеддингов</label><input type='text' id='hw_emburl' class='text_pole' placeholder='https://api.nano-gpt.com/api/v1/embeddings'></div>
-                <div class='flex1'><label for='hw_embmodel'>Модель эмбеддингов</label><input type='text' id='hw_embmodel' list='hw_embmodels_dl' class='text_pole' placeholder='Qwen/Qwen3-Embedding-8B'></div>
-              </div>
-              <div class='flex-container'>
-                <div class='flex1'><label for='hw_embkey'>API-ключ (пусто = ключ NanoGPT из «Медиа»)</label><input type='password' id='hw_embkey' class='text_pole' placeholder='пусто = использовать ключ NanoGPT'></div>
-                <div style='width:125px'><label for='hw_embminsim'>Порог сходства</label><input type='number' id='hw_embminsim' class='text_pole' min='0.15' max='0.85' step='0.02'></div>
+              <label class='checkbox_label'><input type='checkbox' id='hw_embaitags'> Генерировать смысловые теги (<code>log_tags</code>) и живые цитаты на каждом ходе (без лишних запросов)</label>              <div class='flex-container'>                <div style='width:125px'><label for='hw_embminsim'>Порог сходства</label><input type='number' id='hw_embminsim' class='text_pole' min='0.15' max='0.85' step='0.02'></div>
                 <div style='width:105px'><label for='hw_embtopk'>Макс. записей</label><input type='number' id='hw_embtopk' class='text_pole' min='2' max='20' step='1'></div>
               </div>
-              <div class='hw-ed-scnbar'>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_arc_open'><i class='fa-solid fa-database'></i> Открыть Архив v3 и индексацию</button>
-                <button type='button' class='menu_button' id='hw_btn_emb_test'><i class='fa-solid fa-plug-circle-check'></i> Тест Qwen3 Embedding</button>
-                <button type='button' class='menu_button' id='hw_btn_emb_models'><i class='fa-solid fa-cloud-arrow-down'></i> Модели NanoGPT</button>
-                <button type='button' class='menu_button' id='hw_btn_emb_clear'><i class='fa-solid fa-trash-can'></i> Очистить кэш векторов</button>
-              </div>
-            </section>
-
-            <section class='hw-studio-pane' data-stpane='media'>
+ </div></details>
+</section>
+<section class="hw-studio-pane" data-stpane="service">
+<div id="hw_game_scenario" class="hw-game-caption"></div><details class="hw-fold hw-setting-group" open><summary>Сценарий и шаблоны карточек</summary>
+ <div class="hw-setting-content">
+<div class="hw-ed-scnbar"><button type="button" class="menu_button hw-text-action" data-game-action="import-scenario"><i class="fa-solid fa-upload"></i>Загрузить сценарий</button><button type="button" class="menu_button hw-text-action" data-game-action="export-scenario"><i class="fa-solid fa-download"></i>Скачать сценарий</button></div><div class="hw-ed-scnbar">                <button type='button' class='menu_button hw-text-action hw-mb-primary' id='hw_btn_editor'>Шаблоны и стартовые карточки</button></div><div data-game-live><div class="hw-ed-scnbar">                <button type='button' class='menu_button hw-text-action' id='hw_btn_scnjson'>Сценарий (JSON)</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_scnpresets'>Менеджер пресетов</button>
+                <button type='button' class='menu_button hw-text-action' id='hw_btn_scnreset'>Вернуть исходные</button></div></div><p data-game-offline class="hw-game-caption">Конструктор изменяет только выбранную игру. Для синхронизации с карточками чата включи эту игру.</p>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>Имена в игре</summary>
+ <div class="hw-setting-content">
+              <small>Имя героя берётся из вашей персоны SillyTavern. Остальных можно переименовать ниже:</small>
+              <div id='hw_names'></div>
+              <label for='hw_nameextra'>Дополнительные замены («Старое = Новое» по строкам)</label>
+              <textarea id='hw_nameextra' class='text_pole' rows='2'></textarea><div data-game-live>              <small id='hw_names_note'></small>
+              <div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action' id='hw_btn_names'>Применить имена к текущей игре</button></div></div>
+ </div></details><div data-game-live><details class="hw-fold hw-setting-group"><summary>Справочники игры</summary>
+ <div class="hw-setting-content">
+<div class="hw-ed-scnbar"><button type="button" class="menu_button hw-text-action" data-game-action="codex"><i class="fa-solid fa-book"></i>Кодекс</button><button type="button" class="menu_button hw-text-action" data-game-action="macros"><i class="fa-solid fa-bolt"></i>Макросы</button><button type="button" class="menu_button hw-text-action" data-game-action="grimoire"><i class="fa-solid fa-book-bookmark"></i>Гримуар</button></div>
+ </div></details></div>
+</section>
+<section class="hw-studio-pane" data-stpane="media">
               <datalist id='hw_img_sizes_dl'><option value='832x1216'><option value='1024x1024'><option value='1216x832'><option value='1344x768'><option value='768x1344'><option value='1152x896'><option value='896x1152'><option value='1024x1536'><option value='1536x1024'><option value='1K'><option value='2K'></datalist>
-              <datalist id='hw_nanomodels_dl'><option value='chroma'><option value='hidream'><option value='flux-pro/v1.1'><option value='flux-2-pro'><option value='wai-illustrious-sdxl'><option value='juggernaut-xl'><option value='pony-v6'><option value='qwen-image-3'><option value='gpt-image-1'><option value='ideogram-v3'></datalist>
-              <h4>Генерация изображений</h4>
+              <datalist id='hw_nanomodels_dl'><option value='chroma'><option value='hidream'><option value='flux-pro/v1.1'><option value='flux-2-pro'><option value='wai-illustrious-sdxl'><option value='juggernaut-xl'><option value='pony-v6'><option value='qwen-image-3'><option value='gpt-image-1'><option value='ideogram-v3'></datalist><details class="hw-fold hw-setting-group" open><summary>Генерация изображений</summary>
+ <div class="hw-setting-content">
               <div class='hw-mod-grid'>
                 <label class='checkbox_label'><input type='checkbox' id='hw_autoportrait'> Авто-портрет новых NPC</label>
                 <label class='checkbox_label'><input type='checkbox' id='hw_autothing'> Авто-картинка вещей/локаций</label>
                 <label class='checkbox_label'><input type='checkbox' id='hw_autobg'> Авто-фон при смене места</label>
-                <label class='checkbox_label'><input type='checkbox' id='hw_bgcache'> Кэшировать фоны мест</label>
-                <label class='checkbox_label'><input type='checkbox' id='hw_webp'> Сжимать в WebP (в 3–5× легче)</label>
-                <label class='checkbox_label'><input type='checkbox' id='hw_imgllm'> Запрос через техмодель (EN)</label>
+                <label class='checkbox_label'><input type='checkbox' id='hw_bgcache'> Кэшировать фоны мест</label>                <label class='checkbox_label'><input type='checkbox' id='hw_imgllm'> Запрос через техмодель (EN)</label>
                 <label class='checkbox_label'><input type='checkbox' id='hw_imgask'> Спрашивать промпт перед генерацией</label>
                 <label class='checkbox_label'><input type='checkbox' id='hw_imgcleanchar'> Очищать портретные/NSFW-теги для локаций, фонов и вещей</label>
-              </div>
-              <div class='hw-ed-scnbar'>
-                <button type='button' class='menu_button' id='hw_btn_portraits'>Портреты всем</button>
-                <button type='button' class='menu_button hw-open-studio' id='hw_btn_studio'><i class='fa-solid fa-palette'></i> Студия изображений</button>
-                <button type='button' class='menu_button' id='hw_btn_bgnew'>Перерисовать фон места</button>
-                <button type='button' class='menu_button' id='hw_btn_bg'>Убрать фон</button>
-              </div>
-              <p class='hw-ed-note'>Галочка промпта относится к быстрой генерации. Палитра и Shift + клик по кнопке сцены или фона открывают студию отдельно.</p>
-              <h4>Базовый стиль и пресеты оформления</h4>
-              <div class='flex-container' style='align-items:flex-end'>
-                <div class='flex1'><label for='hw_img_style_preset'>Готовый пресет стиля (заполнит стиль под все 6 типов)</label><select id='hw_img_style_preset' class='text_pole'></select></div>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_apply_img_preset' style='margin:0 0 4px'>Применить стиль</button>
+              </div>              <p class='hw-ed-note'>Галочка промпта относится к быстрой генерации. Палитра и Shift + клик по кнопке сцены или фона открывают студию отдельно.</p>                <div class='flex1'><label for='hw_nanomodel'>Модель NanoGPT (выбор из списка или своя)</label><input type='text' id='hw_nanomodel' list='hw_nanomodels_dl' class='text_pole' placeholder='chroma'></div>
+ </div></details><details class="hw-fold hw-setting-group" open><summary>Оформление и стиль</summary>
+ <div class="hw-setting-content">
+              <div class="hw-art-tools">
+                <label for="hw_img_style_preset">Стиль игры</label>
+                <select id="hw_img_style_preset" class="text_pole"></select>
+                <label for="hw_art_scope">Для каких изображений</label>
+                <select class="text_pole" id="hw_art_scope"><option value="all">Все типы изображений</option>${IMG_TYPES.map(t=>`<option value="${t.id}">${esc(t.label)}</option>`).join('')}</select>
+                <label for="hw_art_brief">Пожелание для ИИ <small>по желанию</small></label>
+                <input id="hw_art_brief" class="text_pole" maxlength="480" placeholder="Например, аниме 90-х с мягкой палитрой">
+                <div class="hw-art-actions">
+                  <button type="button" class="menu_button hw-text-action hw-mb-primary" id="hw_create_art_direction"><i class="fa-solid fa-wand-magic-sparkles"></i> Подобрать стиль с ИИ</button>
+                  <button type="button" class="menu_button hw-text-action" id="hw_apply_img_preset">Применить без ИИ</button>
+                </div>
+                <small>ИИ адаптирует стиль под игру за один текстовый запрос. Перед сохранением предложенные стили можно изменить. Кнопка «Применить без ИИ» сразу установит выбранный пресет.</small>
               </div>
               <label for='hw_imgstyle'>Общий стиль (используется там, где у типа не задан свой стиль)</label>
-              <textarea id='hw_imgstyle' class='text_pole' rows='2' placeholder='cinematic dark medieval fantasy illustration, semi-realistic oil and digital painting blend'></textarea>
+              <textarea id='hw_imgstyle' class='text_pole' rows='2' placeholder='cinematic illustration, rich material detail, natural lighting'></textarea>
               <label for='hw_imgneg'>Общие ограничения (negative prompt для всех типов)</label>
-              <textarea id='hw_imgneg' class='text_pole' rows='2' placeholder='text, watermark, extra fingers, blurry, modern clothes'></textarea>
-
-              <h4>Раздельные промпты для каждого типа генерации (6 типов)</h4>
+              <textarea id='hw_imgneg' class='text_pole' rows='2' placeholder='text, watermark, extra fingers, blurry'></textarea>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Подсказки по типам изображений</summary>
+ <div class="hw-setting-content">
               <div id='hw_img_types_box'></div>
               <div style='display:none'>
                 <textarea id='hw_imgportrait'></textarea><textarea id='hw_imgscene'></textarea><textarea id='hw_imgbg'></textarea><textarea id='hw_imgwish'></textarea>
                 <input id='hw_sizep'><input id='hw_sizes'><input id='hw_sizeb'>
               </div>
-
-              <h4>Модель генерации (NanoGPT / Image Generation)</h4>
-              <div class='flex-container'>
-                <div class='flex1'><label for='hw_nanokey'>Прямой ключ NanoGPT</label><input type='password' id='hw_nanokey' class='text_pole' placeholder='пусто = встроенный Image Generation'></div>
-                <div class='flex1'><label for='hw_nanomodel'>Модель NanoGPT (выбор из списка или своя)</label><input type='text' id='hw_nanomodel' list='hw_nanomodels_dl' class='text_pole' placeholder='chroma'></div>
-              </div>
-              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_fetch_nano_models'><i class='fa-solid fa-cloud-arrow-down'></i> Загрузить список моделей NanoGPT</button></div>
-              <label for='hw_dim'>Затемнение фона</label><input type='range' id='hw_dim' min='0' max='0.9' step='0.05'>
-              <h4>Музыка и эмбиент</h4>
-              <label class='checkbox_label'><input type='checkbox' id='hw_music'> Музыка по настроению сцены</label>
-              <label for='hw_vol'>Громкость музыки</label><input type='range' id='hw_vol' min='0' max='1' step='0.05'>
-              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_btn_tracks'><i class='fa-solid fa-music'></i> Свои треки и авто-эмбиент</button></div>
+ </div></details><details class="hw-fold hw-setting-group"><summary>Саундтрек игры</summary>
+ <div class="hw-setting-content">
+              <div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action' id='hw_btn_tracks'><i class='fa-solid fa-music'></i> Свои треки и авто-эмбиент</button></div>
+ </div></details>
+</section>
+            <section class='hw-studio-pane' data-stpane='prompts'>
+              <div id='hw_st_prompts_box'></div>
             </section>
-
-            <section class='hw-studio-pane' data-stpane='ui'>
-              <h4>Тема и отображение текста</h4>
-              <div class='flex-container'>
-                <div class='flex1'><label for='hw_theme'>Цветовая тема панелей</label><select id='hw_theme' class='text_pole'><option value='gold'>Тёмно-золотая (классика)</option><option value='graphite'>Графитовая строгая</option><option value='amethyst'>Аметистовая мистика</option><option value='oled'>Контрастная OLED-чёрная</option></select></div>
-                <div style='width:120px'><label for='hw_colth'>Мысли</label><input type='color' id='hw_colth'></div>
-                <div style='width:120px'><label for='hw_colsug'>Внушения</label><input type='color' id='hw_colsug'></div>
-              </div>
-              <label class='checkbox_label'><input type='checkbox' id='hw_emth'> Красить как мысли весь курсив в ленте</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_sugfold'> Показывать внушения свёрнутыми (клик разворачивает)</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_sughover'> Всплывающая подсказка при наведении на внушение</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_optfold'> Сворачивать варианты ответов над полем ввода</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_fbopts'> Автоматически генерировать резервные варианты ответов, если нет &lt;options&gt;</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_showhid'> Показывать скрытые характеристики во всех карточках (отладка)</label>
-              <label for='hw_sugtags'>Теги внушений и эффектов (через запятую)</label>
-              <textarea id='hw_sugtags' class='text_pole' rows='2'></textarea>
-              <h4>Смартфон, экран и кнопки HUD</h4>
-              <label class='checkbox_label'><input type='checkbox' id='hw_backguard'> Защита от случайного закрытия свайпом «Назад»</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_fsfloat'> Плавающая кнопка «Полный экран» на узких экранах</label>
-              <label class='checkbox_label'><input type='checkbox' id='hw_notop'> Скрывать верхнюю панель иконок SillyTavern</label>
-              <div class='hw-ed-scnbar'>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_hudcfg'><i class='fa-solid fa-sliders'></i> Настроить вкладки и кнопки HUD</button>
-                <button type='button' class='menu_button' id='hw_btn_hud'><i class='fa-solid fa-rotate-left'></i> Вернуть HUD на место</button>
-              </div>
-            </section>
-
-            <section class='hw-studio-pane' data-stpane='service'>
-              <h4>Имена персонажей</h4>
-              <small>Имя героя берётся из вашей персоны SillyTavern. Остальных можно переименовать ниже:</small>
-              <div id='hw_names'></div>
-              <label for='hw_nameextra'>Дополнительные замены («Старое = Новое» по строкам)</label>
-              <textarea id='hw_nameextra' class='text_pole' rows='2'></textarea>
-              <small id='hw_names_note'></small>
-              <div class='hw-ed-scnbar'><button type='button' class='menu_button' id='hw_btn_names'>Применить имена к текущей игре</button></div>
-              <h4>Сценарий и шаблоны карточек</h4>
-              <div class='hw-ed-scnbar'>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_editor'>Шаблоны и стартовые карточки</button>
-                <button type='button' class='menu_button' id='hw_btn_scnjson'>Сценарий (JSON)</button>
-                <button type='button' class='menu_button' id='hw_btn_scnpresets'>Менеджер пресетов</button>
-                <button type='button' class='menu_button' id='hw_btn_scnreset'>Вернуть исходные</button>
-              </div>
-              <h4>Диагностика, Memory Books и сервис</h4>
-              <div class='hw-ed-scnbar'>
-                <button type='button' class='menu_button hw-mb-primary' id='hw_btn_mbfix'><i class='fa-solid fa-book-medical'></i> Ремонт и откат Memory Books</button>
-                <button type='button' class='menu_button' id='hw_btn_doctor'><i class='fa-solid fa-stethoscope'></i> Доктор карточек</button>
-                <button type='button' class='menu_button' id='hw_btn_rebuild'><i class='fa-solid fa-screwdriver-wrench'></i> Пересобрать карточки по шаблону</button>
-                <button type='button' class='menu_button' id='hw_btn_json'>Состояние (JSON)</button>
-                <button type='button' class='menu_button' id='hw_btn_import'>Умный импорт</button>
-                <button type='button' class='menu_button' id='hw_btn_help'>Команды</button>
-                <button type='button' class='menu_button' id='hw_btn_pexp'>Бэкап профиля</button>
-                <button type='button' class='menu_button' id='hw_btn_pimp'>Импорт профиля</button>
-              </div>
-            </section>
+</div>
           </div>
         </div>
       </div>
@@ -27682,10 +28117,15 @@ function buildDom() {
             if (kind === 'n' && !Number.isFinite(v)) return;
             if (key === 'maxTokens') v = clamp(Math.floor(v),500,32000);
             if(['techContext','techOutputCap'].includes(key))v=clamp(Math.round(v),0,10000000);
-            if(['techContext','techOutputCap','maxTokens','profileId'].includes(key))budgetTech=null;
+            const s = isGameKey(key) ? studioGame() : cfg();
+            if(s===cfg() && ['techContext','techOutputCap','maxTokens','profileId'].includes(key))budgetTech=null;
             if (key === 'depth' || key === 'keepMsgs') v = Math.max(0, Math.round(v));
             s[key] = v;
-            saveCfg();
+            if (isGameKey(key)) saveStudioGame(); else saveCfg();
+            if (s !== cfg()) {
+                if (key === 'imgCleanNonChar' || key === 'imgStyle') renderStudioImgTypesPane();
+                return;
+            }
             if(key==='heroAct')onRoleChange();
             else if(['pov','tense','len','style','strictPowers','mindRead','powerTriggers'].includes(key)){
                 _promptStatsCache.st=null;
@@ -27699,7 +28139,7 @@ function buildDom() {
             else if (key === 'autoBg') { applyBg(); if (v && isActive()) autoPlaceBg(findState().state.loc); }
             else if (key === 'colThought' || key === 'colSug' || key === 'sugFold' || key === 'thoughtEm' || key === 'theme') applyLook();
             else if (key === 'enabled') { $('#hw_enabled_mini').prop('checked', !!v); refreshAll(); }
-            else if (key === 'genericWorld') { applyScenario(); refreshAll(); }
+
             else if (['directiveMode','realismDirective','physRealism','crueltyRealism','historyBudget','memory','keepMsgs','recall','recallMax','tokenBudget', 'mindRead', 'mindReadBarrier', 'antiParanoia', 'ecoMode', 'ecoStripDetails', 'cacheFriendly', 'modSim', 'modBase', 'modTactical', 'modSecrets', 'modCells', 'modLore'].includes(key)) { _promptStatsCache.st = null; renderLeftOnly(); }
             else if (key === 'imgCleanNonChar' || key === 'imgStyle') { renderStudioImgTypesPane(); }
             else if (key === 'optAutoFold') { if (v) { s.optOpen = false; saveCfg(); } renderOptions(); }
@@ -27732,7 +28172,7 @@ function buildDom() {
     });
     $('#hw_btn_emb_test').on('click', async () => {
         const ec = resolveEmbConfig(cfg());
-        if (!ec.apiKey) { toast('warning', 'Укажите API-ключ в поле «API-ключ» (или в «Прямой ключ NanoGPT» во вкладке Медиа)'); return; }
+        if (!ec.apiKey) { toast('warning', 'Укажите API-ключ в поле «API-ключ» (или в «Прямой ключ NanoGPT» в разделе «Подключения»)'); return; }
         toast('info', `Проверяю ${ec.model}…`);
         try {
             const vecs = await fetchEmbeddingsBatch(['Тестовая проверка памяти HW Engine Archive v3'], { url: ec.url, model: ec.model, apiKey: ec.apiKey, isQuery: true, timeoutMs: 12000 });
@@ -27754,16 +28194,27 @@ function buildDom() {
     $('#hw_btn_bgnew').on('click', () => { if (isActive()) queuePlaceImage(); });
     $('#hw_btn_hud').on('click', () => { s.hudPos = null; s.tgPos = null; s.grimPos = null; s.hudMin = false; s.rightMin = false; saveCfg(); refreshAll(); });
     $('#hw_btn_hudcfg').on('click', () => { closeStudioModal(); hudButtonsConfigDialog(); });
-    $('#hw_btn_tracks').on('click', () => { closeStudioModal(); audioTracksDialog(); });
+    $('#hw_btn_tracks').on('click', () => { const target=studioGame(); closeStudioModal(); audioTracksDialog(target); });
     $('#hw_btn_import').on('click', () => { closeStudioModal(); importDialog(); });
     $('#hw_btn_json').on('click', () => { closeStudioModal(); stateJson(); });
     $('#hw_btn_help').on('click', () => { closeStudioModal(); helpDialog(); });
-    $('#hw_btn_pexp').on('click', () => { downloadProfileBackup(cfg()); toast('success', 'Бэкап профиля HW Engine сохранён'); });
+    $('#hw_btn_pexp').on('click', () => { syncActiveGame(cfg()); downloadProfileBackup(cfg()); toast('success', 'Сохранена копия настроек всех игр'); });
     $('#hw_btn_pimp').on('click', () => { closeStudioModal(); profileImportDialog(); });
     $('#hw_btn_volume').on('click', () => { closeStudioModal(); volumeTransferDialog(); });
-    $('#hw_btn_editor').on('click', () => { closeStudioModal(); editorDialog(); });
+    $('#hw_btn_editor').on('click', async () => {
+        const id=studioGameId, target=studioGame(), c=C();
+        closeStudioModal();
+        try { await editorDialog(target,id); }
+        catch(e) { toast('warning',e.message); }
+        finally {
+            if (sameChat(c) && (!id || gameById(cfg(),id))) {
+                document.getElementById('hw-studio-wrap')?.classList.add('open');
+                switchStudioTab('service',id);
+            }
+        }
+    });
     $('#hw_btn_names').on('click', applyNamesToChat);
-    $(document).on('input', '#hw_names input[data-nm]', function () { const s = cfg(); s.names = { ...(s.names || {}), [this.dataset.nm]: this.value.trim() }; saveCfg(); namesChanged(); });
+    $(document).on('input', '#hw_names input[data-nm]', function () { const s = studioGame(); s.names = { ...(s.names || {}), [this.dataset.nm]: this.value.trim() }; saveStudioGame(); if (isLiveGame()) namesChanged(); });
     $('#hw_btn_scnjson').on('click', () => { closeStudioModal(); scenarioJson(); });
     $('#hw_btn_scnpresets').on('click', () => { closeStudioModal(); scenarioPresetsDialog(); });
     $('#hw_btn_scnreset').on('click', resetScn);
@@ -27793,18 +28244,31 @@ function buildDom() {
             input.value='';
             fillProfiles();
             if(isActive())renderLeftOnly();
-            status.textContent='Добавлен профиль «'+saved.name+'». Выбери его в поле «Основная модель рассказчика».';
+            status.textContent='Добавлен профиль «'+saved.name+'». Выбери его в карточке игры в разделе «Отыгрыш».';
         }catch(e){status.textContent=e.message||'Проверь список профилей в SillyTavern.';}
         finally{button.disabled=false;}
     });
     $('#hw_refresh_lists').on('click', () => { fillProfiles(); renderLeftOnly(); toast('success', 'Списки профилей моделей и книг World Info обновлены'); });
-    $('#hw_narr_profile').on('change', function () { const id = String(this.value || ''); if (id) switchProfile(id); });
+    $('#hw_narr_profile').on('change', function () {
+        const id=String(this.value || ''), target=studioGame();
+        const connected=(C().extensionSettings?.connectionManager?.profiles || []).find(p=>p.id===id);
+        if (id && !connected) return;
+        if (isLiveGame() && (gameLocked() || gameBinding)) { fillProfiles(); toast('info','Дождись завершения текущей операции.'); return; }
+        target.stConnProfile=connected?.name || '';
+        if(id && !['preset','both'].includes(target.stBindMode)) target.stBindMode=target.stBindMode==='blocks'?'both':'preset';
+        if(!id && !target.stPreset && !target.stPersona) target.stBindMode=['blocks','both'].includes(target.stBindMode)?'blocks':'off';
+        saveStudioGame();
+        if (isLiveGame() && id) switchProfile(id);
+    });
     $('#hw_chat_wi').on('change', function () { setChatWorldInfoBook(this.value); });
+    $('#hw_create_art_direction').on('click',function(){chooseArtDirection(this);});
     $('#hw_apply_img_preset').on('click', () => {
         const pid = String($('#hw_img_style_preset').val() || '');
         if (!pid) { toast('info', 'Сначала выберите стиль из списка'); return; }
-        const pr = applyImgStylePreset(cfg(), pid);
-        if (pr) { saveCfg(); syncSettingsUi(); renderStudioImgTypesPane(); toast('success', `Применён стиль «${pr.label}» для всех 6 типов`); }
+        const scope=document.getElementById('hw_art_scope')?.value||'all';
+        const pr = applyImgStylePreset(studioGame(),pid,scope);
+        if(pr&&scope!=='all')studioImgType=scope;
+        if (pr) { saveStudioGame(); syncSettingsUi(); toast('success', `Применён стиль «${pr.label}» · ${IMG_TYPES.find(x=>x.id===scope)?.label||"все типы"}`); }
     });
     $('#hw_fetch_nano_models').on('click', async () => {
         const key = String(cfg().nanoKey || '').trim();
@@ -27826,9 +28290,9 @@ function buildDom() {
         if (this.tagName !== 'BUTTON') return;
         if (this.dataset.itact === 'reset') {
             const id = this.dataset.itype;
-            const s0 = cfg();
+            const s0 = studioGame();
             ensureImgTypes(s0)[id] = clone(DEFAULT_IMG_TYPES[id]);
-            saveCfg();
+            saveStudioGame();
             renderStudioImgTypesPane();
             toast('info', 'Настройки этого типа сброшены к стандарту');
             return;
@@ -27839,9 +28303,9 @@ function buildDom() {
     $('#hw_img_types_box').on('input change', '[data-itf]', function () {
         const id = this.dataset.itype, field = this.dataset.itf;
         if (!id || !field) return;
-        const s0 = cfg();
+        const s0 = studioGame();
         ensureImgTypes(s0)[id][field] = String(this.value ?? '');
-        saveCfg();
+        saveStudioGame();
         const prevEl = document.querySelector('#hw_img_types_box code');
         if (prevEl) {
             const eff = resolveImgTypeConfig(s0, id);
@@ -27849,8 +28313,9 @@ function buildDom() {
             prevEl.textContent = pr.slice(0, 320) + (pr.length > 320 ? '…' : '');
         }
     });
+    $('#hw_settings_section').on('change',function(){switchStudioTab(this.value);});
     $('#hw_open_studio').on('click', () => openSettings('profiles'));
-    $('#hw_open_studio_prof').on('click', () => openSettings('profiles'));
+    $('#hw_open_studio_prof').on('click', () => openSettings('models'));
     $('#hw_open_studio_mem').on('click', () => openSettings('memory'));
     $('#hw_open_play').on('click',()=>openPlayHub());
     $('#hw_open_studio_mb').on('click', () => memoryBooksRepairDialog());
@@ -27863,90 +28328,11 @@ function buildDom() {
         saveCfg();
         refreshAll();
     });
-    $('#hw_quick_prof').on('change', function () {
-        const val = String(this.value || '');
-        if (!val) return;
-        const s0 = cfg();
-        if (val.startsWith('u:')) {
-            const p = ensureUserProfiles(s0).find(x => x.id === val.slice(2));
-            if (p) { applyProfileData(s0, p.data); if(p.data?.heroAct)onRoleChange(); s0.activeUserProfile = p.id; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); applyStPromptBinding(C(), extractBindingFromCfg(s0), { silent: false, toast }); toast('success', `Включён профиль «${p.name}»`); }
-        } else if (val.startsWith('g:')) {
-            const pr = applyGamePreset(s0, val.slice(2));
-            if (pr) { s0.activeUserProfile = ''; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Применён режим «${pr.title}»`); }
-        }
+    $('#hw_quick_prof, #hw_chat_game').on('change',function(){linkGame(String(this.value||'')).catch(reportGameError);});
+    $('#hw-studio').on('click','[data-game-action]',function(){
+        gameAction(this.dataset.gameAction,this.dataset.gameId || '').catch(reportGameError);
     });
-    $('#hw_st_profiles_box').on('click', '[data-stact]', async function () {
-        const act = this.dataset.stact, pid = this.dataset.pid || '';
-        const s0 = cfg();
-        if (act === 'apply-preset') {
-            const pr = applyGamePreset(s0, pid);
-            if (pr) { s0.activeUserProfile = ''; saveCfg(); applyLook(); applyScenario(); syncSettingsUi(); refreshAll(); toast('success', `Применён игровой режим «${pr.title}»`); }
-        } else if (act === 'prof-new') {
-            const nm = await ask('Название нового профиля настроек (например: «Усадьба — Основной» или «Детектив / Лайт»):', '', 1);
-            if (!nm || !nm.trim()) return;
-            const item = saveUserProfile(s0, nm.trim());
-            saveCfg();
-            renderStudioProfilesPane();
-            toast('success', `Профиль «${item.name}» сохранён`);
-        } else if (act === 'prof-load') {
-            const p = ensureUserProfiles(s0).find(x => x.id === pid);
-            if (!p) return;
-            applyProfileData(s0, p.data); if(p.data?.heroAct)onRoleChange();
-            s0.activeUserProfile = p.id;
-            saveCfg();
-            applyLook();
-            applyScenario();
-            syncSettingsUi();
-            refreshAll();
-            await applyStPromptBinding(C(), extractBindingFromCfg(s0), { silent: false, toast });
-            toast('success', `Загружен профиль «${p.name}»`);
-        } else if (act === 'prof-exp-one') {
-            const p = ensureUserProfiles(s0).find(x => x.id === pid);
-            if (!p) return;
-            downloadProfileBackup(p.data || {}, { singleProfile: true, profileName: p.name, description: `Экспорт профиля игры «${p.name}» из HW Engine v27.0.32` });
-            toast('success', `Профиль «${p.name}» выгружен в .json (без API-ключей)`);
-        } else if (act === 'prof-imp-list') {
-            closeStudioModal();
-            profileImportDialog(true);
-        } else if (act === 'open-constructor') {
-            closeStudioModal();
-            editorDialog();
-        } else if (act === 'prof-upd') {
-            const p = ensureUserProfiles(s0).find(x => x.id === pid);
-            if (!p) return;
-            saveUserProfile(s0, p.name, p.id);
-            saveCfg();
-            renderStudioProfilesPane();
-            toast('success', `Профиль «${p.name}» обновлён текущими настройками`);
-        } else if (act === 'prof-bind') {
-            const c = C();
-            if (!c.chatMetadata) return;
-            if (c.chatMetadata.hw_profile_id === pid) {
-                delete c.chatMetadata.hw_profile_id;
-                await scheduleSaveMetadata(C);
-                renderStudioProfilesPane();
-                toast('info', 'Профиль отвязан от текущего чата');
-            } else {
-                c.chatMetadata.hw_profile_id = pid;
-                await scheduleSaveMetadata(C);
-                renderStudioProfilesPane();
-                toast('success', 'Профиль привязан к этому чату — будет включаться автоматически');
-            }
-        } else if (act === 'prof-del') {
-            const p = ensureUserProfiles(s0).find(x => x.id === pid);
-            if (!p) return;
-            if (!await C().callGenericPopup(`Удалить профиль «${esc(p.name)}»?`, C().POPUP_TYPE.CONFIRM)) return;
-            deleteUserProfile(s0, pid);
-            saveCfg();
-            renderStudioProfilesPane();
-        } else if (act === 'prof-exp') {
-            downloadProfileBackup(cfg());
-            toast('success', 'Бэкап профиля HW Engine сохранён');
-        } else if (act === 'prof-imp') {
-            closeStudioModal();
-            profileImportDialog();
-        }
-    });
+    $('#hw_st_profiles_box').on('input','#hw_game_search',function(){filterGameCards(this);});
     $('#hw-zen-exit').on('click', () => { toggleZenMode(); });
     const left = document.getElementById('hw-left'), right = document.getElementById('hw-right');
     left.addEventListener('click', onClick);
@@ -28463,9 +28849,16 @@ function bindEvents() {
     on('WORLDINFO_UPDATED',()=>{_mbPromptCache.at=0;});
     on('WORLDINFO_SETTINGS_UPDATED',()=>{_mbPromptCache.at=0;});
     let storyStarted = false;
-    on('CHAT_CHANGED', () => { ensureScenario(); storyStarted = false; openedSections.clear(); techUsage.length=0; budgetStory=budgetTech=budgetPacket=null; cancelVoiceInput(); cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null; hwPendingCut=null; pendingWorldTickHours=0;
+    on('CHAT_CHANGED', () => { studioGameId=null;
+        
+        const gameChanged = selectChatGame();
+        scnKey=null; applyScenario(); ensureScenario();
+        if (gameChanged) applyLook();
+        storyStarted = false; openedSections.clear(); techUsage.length=0; budgetStory=budgetTech=budgetPacket=null; cancelVoiceInput(); cancelTechnicalRequests(); syncRoleUi(); lastError=''; lastMemoryPlan=null;awaitingNarrator=null;lastOmissions=null; hwPendingCut=null; pendingWorldTickHours=0;
         for (const k of PROMPT_KEYS) C().setExtensionPrompt(k,'',1,0);
-        hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {}); const _bp = C().chatMetadata?.hw_profile_id; if (_bp) { const _s = cfg(); const _p = ensureUserProfiles(_s).find(x => x.id === _bp); if (_p) { if (_s.activeUserProfile !== _p.id) { applyProfileData(_s, _p.data); _s.activeUserProfile = _p.id; saveCfg(); applyLook(); } applyStPromptBinding(C(), extractBindingFromCfg(_p.data || _s), { silent: true, toast }).catch(() => {}); } } else { applyFallbackIfNeeded(C(), cfg(), { toast }).catch(() => {}); } mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; scnKey = null; ensureScenario(); syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
+        hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {}); if(isActive())refreshMemoryBookCache(true).catch(() => {});
+        applyChatBinding().catch(e=>console.warn('[HW] Профиль ST',e));
+        mapStack = [{ id: 'kingdom', title: 'Королевство' }]; mapSel = null; mapViews.clear();lastMapTap={kind:'',id:'',ts:0};openEnts.clear(); openAttrs.clear(); foldedImgs.clear(); locNav.clear(); revealedEnts.clear(); oldCharsOpen = false; itemSearch = ''; if (cfg().optAutoFold) cfg().optOpen = false; sayLookup = []; generating = false; pendingNoMeta = null; directorNote = { text: '', pin: false }; pendingFateRoll = null; pendingWorldTickHours = 0; _lastLeftHtml = ''; _lastRightHtml = ''; invalidateStateCache(); _promptStatsCache.st = null; hideTip(); lastError = ''; if(gameTabs.has(studioTab)) switchStudioTab('profiles'); else syncSettingsUi(); syncMobileUi(); refreshAll(); syncFirstMessage().catch(e => console.error('[HW] имена', e)); namesNotice(); setTimeout(showAutoRecapBanner, 650); });
     on('CHAT_COMPLETION_SETTINGS_READY', data => {
         if (!isActive())return;
         fixKimiEffort(data);
@@ -28581,6 +28974,10 @@ jQuery(async () => {
     }
     try {
         BASE = clone(S);
+        const storedKeys = new Set(Object.keys(C().extensionSettings?.[EXT] || {}));
+        const upgradedGames = initializeGames(cfg(), DEFAULTS, storedKeys);
+        const initialGameChanged = selectChatGame();
+        if (upgradedGames && !initialGameChanged) saveCfg();
         applyScenario();
         if (cfg().optAutoFold) cfg().optOpen = false;
         buildDom();
@@ -28591,6 +28988,7 @@ jQuery(async () => {
         bindEvents();
         ensureVectorHook();
         syncSettingsUi();
+        if (cfg().activeUserProfile) applyChatBinding().catch(e=>console.warn('[HW] Профиль ST',e));
         syncMobileUi();
         hydrateArchiveAsync(C().chatMetadata).then(a => { const ec = resolveEmbConfig(cfg()); if (ec.ready && a?.length) hydrateVectorsForEntries(a, ec.model).catch(() => {}); }).catch(() => {});
         refreshAll();
@@ -28614,6 +29012,6 @@ jQuery(async () => {
                 return res;
             },
         });
-        console.log('[HW] HW Engine v27.0.32 готов:', S.title);
+        console.log('[HW] HW Engine v27.3.2 готов:', S.title);
     } catch (e) { console.error('[HW] ошибка инициализации', e); }
 });

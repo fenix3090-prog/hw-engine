@@ -1,12 +1,12 @@
 {
-    "display_name": "HW Engine v27.0.32 (Universal)",
+    "display_name": "HW Engine v27.3.2 (Universal)",
     "loading_order": 10,
     "requires": [],
     "optional": [],
     "js": "index.js",
     "css": "style.css",
     "author": "HW Engine",
-    "version": "27.0.32",
+    "version": "27.3.2",
     "homePage": "",
     "generate_interceptor": "hwEngineInterceptor"
 }

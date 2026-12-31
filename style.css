@@ -6029,3 +6029,275 @@ dialog:has(.hw-manual) {width:min(1120px,96vw)!important;max-width:96vw!importan
         gap: 4px !important;
     }
 }
+
+/* Поля внутри сворачиваемого раздела имеют два внешних отступа по 9 px. */
+#hw-studio .hw-fold > input.text_pole {
+    box-sizing: border-box;
+    display: block;
+    margin-inline: 9px;
+    min-width: 0;
+    width: calc(100% - 18px);
+    max-width: calc(100% - 18px);
+}
+
+/* 27.1. Единый центр настроек и отдельные карточки игр. */
+#hw-studio {
+    --hw-st-accent:var(--hw-gold,#e8bf74);
+    --hw-st-border:rgba(220,210,195,.16);
+    --hw-st-surface:rgba(255,255,255,.038);
+    --hw-st-muted:#c4c0b9;
+    width:min(1090px,96vw);
+    height:min(810px,93vh);
+    height:min(810px,93dvh);
+}
+#hw-studio [hidden] {display:none!important}
+#hw-studio * {box-sizing:border-box}
+#hw-studio button {cursor:pointer}
+#hw-studio button:disabled {opacity:.52;cursor:default}
+#hw-studio :is(button,input,select,textarea,summary):focus-visible {outline:2px solid var(--hw-st-accent);outline-offset:1px}
+#hw-studio .hw-studio-nav {flex-basis:190px}
+#hw-studio .hw-studio-nav>small {display:block;margin:11px 8px 3px;color:var(--hw-st-muted);font-size:11.5px}
+#hw-studio .hw-studio-nav>small:not(:first-child) {margin-top:19px;border-top:1px solid var(--hw-st-border);padding-top:16px}
+#hw-studio .hw-studio-nav button {padding:10px 11px;gap:10px}
+#hw-studio .hw-studio-nav button span {min-width:0;word-break:normal}
+#hw-studio .hw-studio-work {min-width:0;min-height:0;display:flex;flex:1 1 0;flex-direction:column;overflow:hidden}
+#hw-studio .hw-studio-body {min-height:0;overscroll-behavior:contain}
+#hw-studio .hw-studio-pane h3 {font-size:19px;color:inherit;font-weight:650;margin:3px 0 7px}
+#hw-studio .hw-studio-pane h3 small {padding:2px 8px;background:var(--hw-st-surface);border-radius:8px;font-size:14px;color:var(--hw-st-accent)}
+#hw-studio .hw-game-caption {font-size:13px;line-height:1.55;color:var(--hw-st-muted);margin:5px 0 12px;overflow-wrap:anywhere}
+#hw-studio #hw_st_badge {max-width:min(360px,43vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+#hw-studio .hw-game-actions,#hw-studio .hw-game-intro,#hw-studio .hw-game-meta,#hw-studio .hw-game-editor {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#hw-studio .hw-game-intro {justify-content:space-between;margin-bottom:8px}
+#hw-studio .hw-game-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,305px),1fr));gap:12px;align-items:start;margin:12px 0}
+#hw-studio .hw-game-card {display:flex;flex-direction:column;gap:9px;min-width:0;padding:16px;border:1px solid var(--hw-st-border);border-radius:14px;background:var(--hw-st-surface)}
+#hw-studio .hw-game-card.is-active {background:linear-gradient(125deg,rgba(218,175,96,.1),var(--hw-st-surface));border-color:var(--hw-st-accent)}
+#hw-studio .hw-game-card strong,#hw-studio .hw-game-editor strong {min-width:0;font-size:16px;line-height:1.35;overflow-wrap:anywhere;color:inherit}
+#hw-studio .hw-game-card .hw-game-caption {margin:0 0 3px}
+#hw-studio .hw-game-card small {line-height:1.5;color:var(--hw-st-muted)}
+#hw-studio .hw-game-meta>strong {flex:1 1 126px}
+#hw-studio .hw-game-meta>i,#hw-studio .hw-game-card strong i {color:var(--hw-st-accent)}
+#hw-studio .hw-game-current {color:#b4efd9;padding:4px 8px;font-size:11.5px;border:1px solid rgba(111,208,161,.28);background:rgba(74,203,161,.09);border-radius:100px}
+#hw-studio .hw-game-actions button.menu_button,#hw-studio .hw-game-editor button.menu_button {
+    display:inline-flex;flex:0 1 auto;min-width:0;max-width:100%;margin:0;padding:8px 11px;gap:6px;min-height:36px;height:auto;
+    align-items:center;justify-content:center;line-height:1.3;font-size:13px;width:auto!important;white-space:normal;word-break:normal;overflow-wrap:normal;
+    border-radius:8px;border:1px solid var(--hw-st-border);background:rgba(255,255,255,.055);color:inherit;
+}
+#hw-studio .hw-game-actions button.hw-mb-primary,#hw-studio .hw-game-editor button.hw-mb-primary {color:var(--hw-st-accent);background:rgba(234,188,96,.11);border-color:rgba(226,177,73,.4)}
+#hw-studio .hw-game-actions button:hover,#hw-studio .hw-game-editor button:hover {border-color:var(--hw-st-accent)}
+#hw-studio .hw-game-actions button[data-game-action=delete] {color:#f7aba7}
+#hw-studio .hw-game-more {border-top:1px solid var(--hw-st-border);padding-top:5px}
+#hw-studio .hw-game-more summary {cursor:pointer;color:var(--hw-st-muted);font-size:12px;padding:5px 0}
+#hw-studio .hw-game-more .hw-game-actions {margin-top:7px}
+#hw-studio .hw-game-more button.menu_button {font-size:12px;min-height:32px;padding:6px 9px}
+#hw-studio .hw-game-templates>.hw-game-grid {margin:9px;grid-template-columns:repeat(auto-fit,minmax(min(100%,236px),1fr))}
+#hw-studio .hw-game-templates .hw-game-card {padding:12px}
+#hw-studio #hw_game_head {padding:12px 18px 0;flex:0 0 auto;background:rgba(0,0,0,.1);border-bottom:1px solid var(--hw-st-border)}
+#hw-studio .hw-game-editor {gap:12px;flex-wrap:nowrap}
+#hw-studio .hw-game-editor>div {min-width:0;flex:1}
+#hw-studio .hw-game-editor>div strong {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#hw-studio .hw-game-editor small {display:block;font-size:12px;color:var(--hw-st-muted);margin-top:3px}
+#hw-studio .hw-game-editor button.menu_button {flex-shrink:0}
+#hw-studio .hw-game-tabs {display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;margin-top:8px;overscroll-behavior:contain;touch-action:pan-x}
+#hw-studio .hw-game-tabs button {display:flex;align-items:center;justify-content:center;gap:6px;flex:none;margin:0;padding:12px 10px 10px;white-space:nowrap;border:0;border-bottom:3px solid transparent;color:var(--hw-st-muted);background:transparent;font-size:13px;line-height:1.35}
+#hw-studio .hw-game-tabs button.on {color:var(--hw-st-accent);border-bottom-color:currentColor}
+#hw-studio .hw-game-tabs button:hover {background:var(--hw-st-surface)}
+#hw-studio .hw-chat-binding .text_pole {flex:1 1 190px}
+#hw-studio .hw-setting-group {margin:0 0 12px;border:1px solid var(--hw-st-border);border-radius:12px;background:rgba(255,255,255,.02);padding:0}
+#hw-studio .hw-setting-group>summary,#hw-studio .hw-game-templates>summary {font-weight:600;line-height:1.45;font-size:14px;color:var(--hw-st-accent);margin:0;padding:12px 14px;cursor:pointer}
+#hw-studio .hw-setting-group[open]>summary {border-bottom:1px solid var(--hw-st-border)}
+#hw-studio .hw-setting-group>.hw-setting-content {padding:5px 14px 14px;margin:0;min-width:0;max-width:100%}
+#hw-studio .hw-setting-content>.hw-fold {margin:10px 0 2px}
+#hw-studio .hw-studio-pane .flex-container {display:flex;gap:10px;min-width:0;flex-wrap:wrap}
+#hw-studio .hw-studio-pane .flex-container>.flex1 {flex:1 1 200px;min-width:0}
+#hw-studio .hw-studio-pane .flex1 {display:flex;flex-direction:column;min-width:0}
+#hw-studio .hw-studio-pane .flex1>select,#hw-studio .hw-studio-pane .flex1>input {margin-top:auto}
+#hw-studio .hw-studio-pane label {line-height:1.42;white-space:normal;word-break:normal}
+#hw-studio .hw-studio-pane label.checkbox_label {align-items:baseline;line-height:1.48}
+#hw-studio .hw-studio-pane input[type=checkbox] {flex:none;align-self:flex-start;margin-block:3px 0}
+#hw-studio .hw-studio-pane textarea {resize:vertical;min-height:58px}
+#hw-studio .hw-studio-pane .text_pole {min-height:35px}
+#hw-studio .hw-studio-pane .hw-ed-scnbar {display:flex;flex-wrap:wrap;gap:7px;align-items:center;min-width:0}
+#hw-studio .hw-studio-pane .hw-ed-scnbar button.menu_button {margin:0}
+#hw-studio .hw-game-caption:last-child {margin-bottom:0}
+#hw-studio .hw-pb-nm {overflow-wrap:anywhere;min-width:0}
+#hw-studio .hw-studio-pane code {white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:768px) {
+    #hw-studio {height:97vh;height:97dvh;width:100%;border-radius:13px}
+    #hw-studio .hw-studio-nav {flex:0 0 auto;overflow-x:auto;gap:3px}
+    #hw-studio .hw-studio-nav>small {display:none}
+    #hw-studio .hw-studio-head {padding:7px 10px}
+    #hw-studio .hw-studio-nav button {padding:7px 9px;gap:6px}
+    #hw-studio #hw_game_head {padding:9px 10px 0}
+    #hw-studio .hw-game-editor {gap:7px}
+    #hw-studio .hw-game-editor small {font-size:11px}
+    #hw-studio .hw-game-editor button.menu_button {padding:7px;font-size:12px}
+    #hw-studio .hw-game-tabs button {padding:9px 7px;font-size:12.5px}
+    #hw-studio .hw-studio-body {padding:10px}
+    #hw-studio .hw-game-card {padding:12px}
+    #hw-studio .hw-setting-group>.hw-setting-content {padding:5px 10px 11px}
+    #hw-studio .hw-studio-pane .flex-container>.flex1 {flex:1 1 100%}
+    #hw-studio .hw-game-actions button.menu_button {min-height:41px}
+    #hw-studio .hw-game-editor #hw_game_link {max-width:99px}
+}
+@media (max-width:550px) {
+    #hw-studio .hw-pb-row {flex-wrap:wrap;gap:6px}
+    #hw-studio .hw-studio-title>small {display:none}
+    #hw-studio .hw-studio-pane .hw-mod-grid {grid-template-columns:minmax(0,1fr)}
+    #hw-studio .hw-game-tabs {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:1px 3px;touch-action:auto}
+    #hw-studio .hw-game-tabs button {padding:8px 1px;white-space:normal;font-size:12px}
+    #hw-studio .hw-game-tabs button i {display:none}
+}
+@media (max-height:490px) {
+    #hw-studio .hw-studio-head {padding:3px 9px}
+    #hw-studio .hw-game-tabs {display:flex;overflow-x:auto;gap:2px;margin-top:3px}
+    #hw-studio .hw-game-tabs button {padding:5px 10px;white-space:nowrap}
+    #hw-studio .hw-game-editor small {display:none}
+    #hw-studio #hw_game_head {padding:4px 9px 0}
+}
+#hw-studio .hw-mobile-section {display:none}
+@media (max-width:680px) {
+    #hw-studio .hw-studio-nav {display:none}
+    #hw-studio .hw-mobile-section {display:block;flex:0 0 auto;padding:5px 10px 6px;border-bottom:1px solid var(--hw-st-border)}
+    #hw-studio #hw_settings_section {width:100%;margin:0;padding:5px 9px;min-height:36px;font-size:14px}
+}
+@media (max-height:490px) and (max-width:768px) {
+    #hw-studio .hw-mobile-section {padding-block:2px}
+    #hw-studio #hw_settings_section {min-height:30px}
+}
+
+/* Хроника. Длинные названия и кнопки не должны вытеснять текст на узких экранах. */
+.hw-mem-hub, .hw-chron { text-align:left; min-width:0; max-width:100%; overflow-wrap:anywhere; }
+.hw-mem-hub > h3 { margin:2px 0 12px; }
+.hw-mem-hub .hw-mx-bar button { min-height:32px; width:auto; white-space:normal; }
+.hw-mem-hub .hw-mx-bar button:focus-visible, .hw-chron :is(button,input,select):focus-visible {
+    outline:2px solid var(--hw-gold,#e6b95c); outline-offset:2px;
+}
+.hw-chron .hw-chron-intro { padding:10px 12px; background:rgba(230,185,92,.065); border-radius:10px; font-size:13px; line-height:1.45; }
+.hw-chron .hw-chron-intro b { font-size:15px; }
+.hw-chron-badge { border-radius:16px; background:rgba(96,210,157,.12); color:#a0e4c3; padding:2px 10px; font-size:12px; }
+.hw-chron-badge.off, .hw-chron-caution { color:#ffd18b; background:rgba(247,175,89,.1); }
+.hw-chron-caution { padding:6px; border-radius:6px; }
+.hw-chron :is(.hw-sv-btns,.hw-diff-hd) { flex-wrap:wrap; max-width:100%; }
+.hw-chron .hw-diff-hd b { flex:1 1 190px; text-align:left; min-width:0; }
+.hw-chron .hw-sv-btns { margin-left:auto; }
+.hw-chron .hw-sv-btns :is(.hw-cmd-fill,select) { width:auto; min-width:32px; height:auto; min-height:32px; gap:5px; padding:4px 8px; max-width:100%; font-size:12px; }
+.hw-chron .hw-chron-origin:not(:empty) { display:block; font-size:11px; color:var(--hw-dim,#bbb); margin-top:5px; }
+.hw-chron .hw-mx-tags { margin-top:7px; }
+.hw-chron .hw-diff-row { display:block; line-height:1.46; white-space:pre-wrap; }
+.hw-chron .hw-diff-card { font-size:14px; padding:10px 12px; }
+.hw-chron .hw-ed-scnbar { margin-top:12px; }
+.hw-chron .hw-ed-scnbar button.menu_button { display:inline-flex; min-height:34px; width:auto; max-width:100%; padding:6px 12px; align-items:center; justify-content:center; white-space:normal; overflow-wrap:normal; }
+.hw-chron input.hw-ws-inp { box-sizing:border-box; max-width:100%; margin:0 !important; }
+.hw-chron .hw-chron-choice { display:grid; grid-template-columns:24px minmax(0,1fr); align-items:start; gap:8px; cursor:pointer; }
+.hw-chron-choice input[type=checkbox] { width:20px; height:20px; margin:0; }
+.hw-chron .hw-chron-filters { margin:8px 0 12px; }
+.hw-chron .hw-chron-filters button { border-radius:16px; padding-inline:12px; }
+@media(max-width:650px){
+    .hw-mem-hub > .hw-mx-bar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .hw-mem-hub .hw-mx-bar button { padding:6px 8px; min-height:38px; }
+    .hw-chron .hw-ed-scnbar button.menu_button { flex:1 1 200px; min-height:40px; }
+    .hw-chron .hw-sv-btns :is(.hw-cmd-fill,select) { min-width:38px; min-height:38px; }
+    .hw-chron .hw-sv-btns { margin-left:0; }
+    .hw-chron .hw-diff-list { max-height:none; overflow:visible; }
+    .hw-chron .hw-diff-card { padding:9px; }
+}
+
+/* The host's .menu_button can be a fixed square. Only HW text actions opt in.
+   Keep the compact glyph-only buttons, including calendar navigation, unchanged. */
+.menu_button.hw-text-action {
+    box-sizing: border-box;
+    width: auto !important;
+    max-width: 100% !important;
+    height: auto !important;
+    max-height: none !important;
+    flex-basis: auto;
+    white-space: normal !important;
+    word-break: normal !important;
+    overflow-wrap: normal !important;
+    writing-mode: horizontal-tb;
+    line-height: 1.32 !important;
+    text-align: center;
+    align-items: center;
+    justify-content: center;
+    gap: .42em;
+}
+.menu_button.hw-text-action > i { flex: 0 0 auto; }
+.hw-ed-scnbar > .hw-text-action.menu_button { flex: 0 0 auto; }
+.hw-mem-hub .hw-mem-body { min-width:0; max-width:100%; }
+.hw-mem-hub .hw-text-action.menu_button {
+    display:inline-flex;
+    min-height:38px;
+    margin:0;
+    padding:7px 12px;
+    font-size:14px;
+}
+.hw-mem-hub .hw-arc-actions {
+    display:grid;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));
+    align-items:stretch;
+    gap:7px;
+    margin-bottom:10px;
+}
+.hw-mem-hub .hw-arc-actions .hw-text-action.menu_button {
+    min-width:0;
+    justify-self:stretch;
+    justify-content:flex-start;
+    text-align:left;
+}
+.hw-mem-hub .hw-arc-find { display:flex; flex-wrap:wrap; min-width:0; }
+.hw-mem-hub .hw-arc-find input.hw-ws-inp { box-sizing:border-box; flex:1 1 14rem !important; min-width:0; max-width:100%; }
+.hw-mem-hub .hw-arc-find .hw-text-action { flex:0 0 auto; }
+.hw-mem-hub .hw-diff-hd { flex-wrap:wrap; }
+.hw-mem-hub .hw-diff-hd > * { min-width:0; max-width:100%; }
+.hw-mem-hub .hw-diff-row, .hw-mem-hub .hw-mx-tag { overflow-wrap:anywhere; }
+@media (max-width:650px) {
+    .hw-mem-hub .hw-text-action.menu_button { min-height:42px; }
+    .hw-mem-hub .hw-ed-scnbar > .hw-text-action.menu_button,
+    .hw-mem-hub .hw-arc-find .hw-text-action.menu_button { flex:1 0 auto; }
+    .hw-mem-hub .hw-mem-body > table,
+    .hw-mem-hub .hw-mem-body > table > tbody,
+    .hw-mem-hub .hw-mem-body > table tr,
+    .hw-mem-hub .hw-mem-body > table td { display:block; box-sizing:border-box; width:100%; }
+    .hw-mem-hub .hw-mem-body > table tr { margin:8px 0; border-radius:8px; border:1px solid var(--hw-line,#ffffff20); }
+    .hw-mem-hub .hw-mem-body > table td { padding:6px 8px; white-space:normal!important; }
+    .hw-mem-hub .hw-mem-body > table td:first-child br { display:none; }
+    .hw-mem-hub .hw-mem-body > table td:first-child small { margin-left:8px; }
+    .hw-mem-hub .hw-mem-body > table td:last-child { text-align:right; border-bottom:0; }
+}
+
+/* Хроника · локальный подбор и просмотр выбранных отрывков */
+.hw-chron .hw-h-summary,
+.hw-chron .hw-h-extras,
+.hw-chron .hw-h-assist {
+    padding:10px 12px;
+    margin:10px 0;
+    border-radius:10px;
+    border:1px solid #ffffff20;
+    background:rgba(127,149,173,.075);
+    overflow-wrap:anywhere;
+    line-height:1.45;
+    font-size:14px;
+}
+.hw-chron .hw-h-summary details { margin-top:5px; }
+.hw-chron :is(.hw-h-summary,.hw-h-extras) summary { cursor:pointer; padding:6px 0; font-weight:600; }
+.hw-chron .hw-h-extras[open]>summary { margin-bottom:8px; }
+.hw-chron .hw-h-nav { display:flex; flex-wrap:wrap; gap:8px 14px; align-items:center; justify-content:space-between; margin-top:8px; }
+.hw-chron .hw-h-assist .menu_button:disabled { opacity:.58; cursor:default; }
+.hw-chron .hw-h-extras .hw-diff-list { overflow:auto; max-height:min(350px,48vh); }
+.hw-chron [data-h-state]:not(:empty) { padding:8px 0; font-weight:600; }
+.hw-chron .hw-h-extras input[type=search] { width:100%; min-width:0; }
+@media (max-width:640px) {
+    .hw-chron .hw-h-extras { padding:8px; }
+    .hw-chron .hw-h-extras .hw-diff-list { max-height:none; overflow:visible; }
+    .hw-chron .hw-h-nav .menu_button.hw-text-action { min-height:42px; }
+}
+
+/* Per-game art direction */
+.hw-art-tools,.hw-art-preview {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;min-width:0;text-align:left}
+.hw-art-tools {border:1px solid var(--SmartThemeBorderColor,#686868);border-radius:10px;padding:12px;margin:6px 0 14px}
+.hw-art-preview {overflow:auto;max-height:62vh;padding:0 6px}
+.hw-art-preview label {display:grid;gap:4px;min-width:0}
+.hw-art-preview textarea,.hw-art-tools input,.hw-art-tools select {max-width:100%;width:100%;box-sizing:border-box;min-width:0}
+.hw-art-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.hw-art-actions select {flex:1 1 190px}
+.hw-art-actions :is(#hw_create_art_direction,#hw_apply_img_preset) {flex:1 1 206px;min-width:0;width:auto!important;max-width:100%;white-space:normal;word-break:normal;overflow-wrap:normal;line-height:1.35;height:auto;min-height:40px;margin:0}
