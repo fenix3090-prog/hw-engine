@@ -2,9 +2,9 @@
 // состояния, чтобы конфликт двух SET не оставлял в карточке первое значение.
 import {nameKey,turnNames} from './turn-names.js';
 import {isModernSnapshot,writable} from './current-format.js';
-import {selectItemTemplate} from './records.js';
+import {aliasGroupName,selectItemTemplate} from './records.js';
 
-const sizes=new Map(Object.entries({TIME:1,LOG:1,HERE:1,LOC:1,WHO:1,LEDGER:2,RENAME:2,NEW:2,SET:3,KNOW:2,GRIM:3,TIMER:3}));
+const sizes=new Map(Object.entries({TIME:1,LOG:1,IMPACT:1,ANCHOR:1,LORE:2,SECRET:2,HERE:1,LOC:1,WHO:1,LEDGER:2,RENAME:2,NEW:2,SET:3,CHECK:4,KNOW:2,GRIM:3,TIMER:3}));
 // Одинаковая запись минут мира в JSON и в строках повтора. Секунды
 // допускаются только нулевые. Существование даты по-прежнему проверяет parseT.
 export function normalizeTurnClock(value){
@@ -20,16 +20,6 @@ function cleanGroupToken(raw){
     return String(raw??'').normalize('NFC').replace(/[\u200B-\u200D\uFEFF]/g,'').trim()
         .replace(/^(?:\*\*([^*]+)\*\*|`([^`]+)`|«([^»]+)»|"([^"]+)"|“([^”]+)”|\[([^\[\]]+)\])$/u,'$1$2$3$4$5$6')
         .trim();
-}
-function aliasGroupName(raw){
-    const g=cleanGroupToken(raw).toLowerCase().replace(/ё/g,'е').replace(/\s+/gu,' ');
-    if(!g)return '';
-    if(/^(?:characters?|персонаж[а-я]*|npc|нпс|геро[йи][а-я]*|люди|человек|выживш[а-я]*|боец|бойцы|союзник[а-я]*|враг[а-я]*)$/i.test(g))return 'Characters';
-    if(/^(?:спутники и творения|спутник[а-я]*|творени[а-я]*|существ[а-я]*|питом[а-я]*|фамильяр[а-я]*|голем[а-я]*|монстр[а-я]*|чудовищ[а-я]*|звер[а-я]*|животн[а-я]*|транспорт[а-я]*|техник[а-я]*|автомобил[а-я]*|машин[а-я]*|vehicles?|companions?|creatures?|pets?)$/i.test(g))return 'Спутники и творения';
-    if(/^(?:предмет[а-я]*|важн[а-я]* предмет[а-я]*|вещ[а-я]*|артефакт[а-я]*|оружи[а-я]*|инвентар[а-я]*|экипировк[а-я]*|снаряжени[а-я]*|одежд[а-я]*|ценност[а-я]*|книг[а-я]*|запис[а-я]*|документ[а-я]*|свиток|свитки|items?|objects?)$/i.test(g))return 'Предметы';
-    if(/^(?:локац[а-я]*|важн[а-я]* локац[а-я]*|мест[а-я]*|здани[а-я]*|баз[а-я]*|убежищ[а-я]*|комнат[а-я]*|поселени[а-я]*|лагер[а-я]*|дом|дома|locations?|places?)$/i.test(g))return 'Локации';
-    if(/^(?:quests?|задан[а-я]*|квест[а-я]*|цел[ьи]|мисси[а-я]*)$/i.test(g))return 'Quests';
-    return '';
 }
 function resolveTurnGroup(raw,templates,groups,currentFormat){
     const cleaned=cleanGroupToken(raw);
@@ -212,7 +202,7 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
     }
     for(const r of rows){
         const {op,args:[a,b,c]}=r;
-        if(sizes.get(op)===1)unique(single,op,r,a,op==='TIME'||op==='LOG');
+        if(sizes.get(op)===1&&op!=='ANCHOR')unique(single,op,r,a,op==='TIME'||op==='LOG');
         if(op==='NEW'&&b){
             const resolvedGrp=resolveTurnGroup(a,templates,groups,currentFormat)
                 ||(r.templateHint?resolveTurnGroup(r.templateHint,templates,groups,currentFormat):null);
@@ -308,6 +298,18 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
                 p.time=normalizeTurnClock(a);
                 break;
             case 'LOG':p.log=a;break;
+            case 'IMPACT':
+                if(/^[1-5]$/.test(a))p.log_imp=Number(a);else reject(r,'важность от 1 до 5');
+                break;
+            case 'ANCHOR':(p.anchor_add??=[]).push({text:a});break;
+            case 'LORE':(p.lore_add??=[]).push({title:a,text:b});break;
+            case 'SECRET':{
+                let data;
+                try{data=JSON.parse(b);}catch{reject(r,'не удалось прочитать запись тайны');break;}
+                if(!data||typeof data!=='object'||Array.isArray(data)){reject(r,'неверное описание тайны');break;}
+                (p.secrets??={set:[]}).set.push({...data,title:a});
+                break;
+            }
             case 'LOC':p.loc=a;break;
             case 'HERE':case 'WHO':{
                 const names=/^[-—–]$/.test(a)?[]:a.split(/[;；]/).flatMap(index.split).map(x=>resolve(x.trim(),r));
@@ -342,6 +344,9 @@ export function parseTurnLines(body,start,{st,templates,parseT,allowPowers,userN
                 if(who)(p.ledger??=[]).push({...data,kind:data.kind.trim().toLowerCase(),who});
                 break;
             }
+            case 'CHECK':
+                (p.conflicts??=[]).push({name:a,field:b,was:c,quote:r.args[3]});
+                break;
             case 'KNOW':{
                 const who=resolve(a,r);
                 if(who)(p.npc_knows??=[]).push({who,fact:b});

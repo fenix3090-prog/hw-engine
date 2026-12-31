@@ -4,7 +4,7 @@ const norm=v=>String(v||'').trim().toLowerCase().replaceAll('ё','е');
 const same=(a,b)=>norm(a)===norm(b);
 const baseFloor='1-й этаж';
 const house=/^(?:дом|двор|подвал)$/i;
-const manor=/^усадьба(?:\s+сильверов)?$/i;
+const manor=/^(?:база|усадьба|штаб|убежище)(?:\s+.+)?$/i;
 const floorPattern=/^(?:\d+(?:-?(?:й|м|ом|го|ой|му))?|перв[а-я]*|втор[а-я]*|трет[а-я]*|четверт[а-я]*|пят[а-я]*)\s+этаж[а-я]*$/;
 const order={перв:1,втор:2,трет:3,четв:4,пят:5,шест:6,седь:7,вось:8,девя:9,деся:10};
 function floorOf(v){

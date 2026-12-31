@@ -48,7 +48,7 @@ export function visualSource(e,kind=imageKind(e),modern=false){
     for(const [k,v] of Object.entries(attrs)){
         const key=normalize(k);
         if(vals.has(key)){vals.set(key,{k,value:''});continue;}
-        if(!hiddenField(e,k)&&typeof v==='string')vals.set(key,{k,value:current(v).trim()});
+        if(!hiddenField(e,k)&&(typeof v==='string'||Number.isFinite(v)))vals.set(key,{k,value:String(current(v)).trim()});
         else vals.set(key,{k,value:''});
     }
     const has=(...keys)=>keys.some(k=>vals.has(normalize(k)));
@@ -60,29 +60,32 @@ export function visualSource(e,kind=imageKind(e),modern=false){
             // Do not feed stale carried or dropped items into the wardrobe.
             const v=isPerson(e)&&/^(?:экипировка|одежда|наряд)$/i.test(row.k)?
                 splitSections({[row.k]:row.value},[row.k])[row.k]:row.value;
-            if(!v)continue;
+            if(!v||/^(?:—|-|нет|неизвестно|н\/д)$/iu.test(v.trim()))continue;
             picked.push(clean(row.k,48)+' — '+clean(v,320));seen.add(row.value);
         }
     }
     function match(re){add(...[...vals.values()].filter(r=>re.test(r.k)).map(r=>r.k));}
     if(kind==='portrait'||kind==='outfit'){
-        add('Особые приметы','Внешность и параметры','Внешность','Описание и возраст');
-        match(/^(?:волос|глаз|телослож)/i);
+        add('Возраст','Вид','Раса','Особые приметы','Внешность и параметры','Внешность и приметы','Внешность','Облик','Описание и возраст','Appearance','Age');
         if(kind==='portrait'){
-            if(has('Экипировка'))add('Экипировка');
-            else if(!modern)add(['Одежда','Наряд'].find(k=>vals.get(normalize(k))?.value));
+            if(vals.get(normalize('Экипировка'))?.value)add('Экипировка');
+            else if(!modern)add(['Одежда','Наряд','Одежда и снаряжение','Outfit','Clothes'].find(k=>vals.get(normalize(k))?.value));
         }
+        match(/^(?:волос|глаз|телослож|цвет глаз|цвет волос|прич[её]ск|шрам|лицо|рост|силуэт|hair|eyes|height)/i);
+        if(!picked.length)add('Описание','Описание и роль','Description');
     }else if(kind==='creature'){
         add('Вид','Особые приметы','Особенности существа','Окрас');
         if(!has('Вид','Особенности существа'))add('Вид, происхождение и облик');
-        match(/^(?:внешность|облик|окрас)/i);
+        match(/^(?:внешность|облик|окрас|корпус|габариты|конструкция|модель|телосложение|материал|размер|цвет|внешний вид|appearance)/i);
+        if(!picked.length)add('Описание','Описание и свойства','Description');
     }else if(kind==='thing'){
-        add('Материал','Цвет','Описание и свойства','Краткое описание содержимого','Краткое описание','Описание','Состояние вещи','Износ','Состояние ткани');
+        add('Форма','Материал','Цвет','Размер','Внешний вид','Описание и свойства','Краткое описание','Описание','Состояние вещи','Износ','Состояние ткани','Модель','Материалы','Особые приметы','Description','Material','Color');
         if(!modern&&!has('Состояние вещи','Износ','Состояние ткани'))add('Состояние и статус');
     }else if(kind==='location'){
-        match(/облик|фасад|вид снаружи|расположение|двор|вход/i);
+        match(/^(?:расположение|облик|окружение|фасад|внешний вид|вид снаружи|местность|ландшафт|архитектур|экстерьер|вход|двор|exterior|terrain|appearance)/i);
+        if(!picked.length)add('Описание','Description');
     }
-    return [name,...picked.slice(0,5)].filter(Boolean).join('\n').slice(0,1050);
+    return [name,...picked.slice(0,14)].filter(Boolean).join('\n').slice(0,2100);
 }
 const directions={
     outfit:'Изобрази персонажа в заданной одежде.',portrait:'Нарисуй портрет персонажа.',
@@ -100,10 +103,10 @@ export function composePicture({kind,subject,desc,wish,refs=[],angle,frame,pose,
     const bits=[directions[kind],named&&('Роли изображений по порядку. '+named+'.'),
         refs.length&&'Используй только указанные детали каждого источника. Одна иллюстрация без коллажа и надписей.',
         person&&lock&&'Сохрани лицо, возраст, причёску, цвет волос и пропорции персонажа. Не копируй внешность моделей с примеров одежды.',
-        clean(subject,1100),clean(desc,950),clean(wish,500),
+        clean(subject,2900),clean(desc,1300),clean(wish,500),
         [clean(frame,55),clean(angle,55),clean(pose,160),clean(background,200)].filter(Boolean).join(', '),
-        clean(style,320),negative&&('Исключи '+clean(negative,220))];
-    return bits.filter(Boolean).join('\n');
+        clean(style,1100),negative&&('Исключи '+clean(negative,500))];
+    return [...new Set(bits.filter(Boolean))].join('\n');
 }
 export function imageSrc(s){
     const value=String(s||'').trim();

@@ -34,7 +34,7 @@ export function weatherPromptForNarrator(st) {
 
 export function ensureEconomy(st) {
     if (!st.eco || typeof st.eco !== 'object') {
-        st.eco = { gold: 0, silver: 0, copper: 0, currencyName: 'золото / серебро / медь', supplies: '', projects: [] };
+        st.eco = { gold: 0, silver: 0, copper: 0, unit:'', balance:0, supplies: '', projects: [] };
     }
     st.eco.gold = Number(st.eco.gold) || 0;
     st.eco.silver = Number(st.eco.silver) || 0;
@@ -46,6 +46,7 @@ export function ensureEconomy(st) {
 export function economySummaryLine(st) {
     const e = ensureEconomy(st);
     const coins = [];
+    if(e.unit||e.balance)coins.push(String(Number(e.balance)||0)+' '+(e.unit||'ед.'));
     if (e.gold) coins.push(`${e.gold} зол.`);
     if (e.silver) coins.push(`${e.silver} сер.`);
     if (e.copper) coins.push(`${e.copper} мед.`);
@@ -54,7 +55,7 @@ export function economySummaryLine(st) {
 
 export function economyPromptForNarrator(st) {
     const e = ensureEconomy(st);
-    const hasCoins = e.gold || e.silver || e.copper;
+    const hasCoins = e.unit || e.balance || e.gold || e.silver || e.copper;
     const activeProj = (e.projects || []).filter(p => !p.done);
     if (!hasCoins && !e.supplies && !activeProj.length) return '';
     const lines = ['[КАЗНА, ЗАПАСЫ И ПРОЕКТЫ БАЗЫ]'];
@@ -368,6 +369,7 @@ export function applySimulationPatch(st, p, { findEnt, parseT, fmtT }) {
     if (p.eco && typeof p.eco === 'object') {
         const eco = ensureEconomy(st);
         const e = p.eco;
+        if(eco.unit&&typeof e.balance==='number'&&Number.isFinite(e.balance)&&e.balance>=0)eco.balance=e.balance;
         if (Number.isFinite(Number(e.gold))) eco.gold = Math.max(0, Number(e.gold));
         if (Number.isFinite(Number(e.silver))) eco.silver = Math.max(0, Number(e.silver));
         if (Number.isFinite(Number(e.copper))) eco.copper = Math.max(0, Number(e.copper));

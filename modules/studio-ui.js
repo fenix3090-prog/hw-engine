@@ -42,12 +42,13 @@ export function studioMarkup(api,details,oldWarning=''){
         ${list('angle','Ракурс',landscape?['С уровня глаз','Сверху','Снизу','С высоты птичьего полёта','Вид в плане сверху']:['Анфас','В три четверти','В профиль','Со спины','Сверху','Снизу','На уровне глаз','Вид в плане сверху'])}</div>
         ${s.kind==='scene'?'<label>Действие в кадре<input class="text_pole" data-r="pose" maxlength="160" placeholder="Например: фонарь качается на ветру"></label>':pose?'<label>Поза и действие<input class="text_pole" data-r="pose" maxlength="160" placeholder="Свободно стоит, чуть повернувшись"></label>':''}
         <label>${pose?'Фон и освещение':'Окружение и освещение'}<input class="text_pole" data-r="background" maxlength="200" placeholder="Каменная арка в вечернем свете"></label>
-        <label>Стиль<input class="text_pole" data-r="style" maxlength="320" value="${esc(s.style||'')}"></label>
-        <label>Исключить<input class="text_pole" data-r="negative" maxlength="220" value="${esc(s.negative||'')}"></label></details>
+        <label>Стиль<input class="text_pole" data-r="style" maxlength="1100" value="${esc(s.style||'')}"></label>
+        <label>Исключить<input class="text_pole" data-r="negative" maxlength="500" value="${esc(s.negative||'')}"></label></details>
         <details class="hw-s-config"><summary>Исходное описание и итоговый запрос</summary>
             ${s.sceneContext?`<p>Сначала текстовая модель опишет выбранный ответ. Предыдущий ответ может уточнить только недостающие видимые детали.</p>
-            <label>Описание сцены от модели<textarea data-r="scene-description" class="text_pole" rows="4" maxlength="1000" placeholder="Появится при создании первого варианта"></textarea></label>`:''}
-            <label>${s.sceneContext?'Дополнительные детали сцены':'Что взять из игры'}<textarea data-r="subject" class="text_pole" rows="4" maxlength="1100">${esc(s.subject||'')}</textarea></label>
+            <label>Описание сцены от модели<textarea data-r="scene-description" class="text_pole" rows="4" maxlength="2200" placeholder="Появится при создании первого варианта"></textarea></label>`:''}
+            <label>${s.sceneContext?'Дополнительные детали сцены':'Что взять из игры'}<textarea data-r="subject" class="text_pole" rows="4" maxlength="2300">${esc(s.subject||'')}</textarea></label>
+            ${s.detail||s.prepareScene?btn('detail','Детализировать с ИИ','fa-wand-magic-sparkles')+'<small>Один текстовый запрос. Изменит описание выше без генерации изображения. Фотографии сюда не отправляются.</small>':''}
             <label>Будет отправлено генератору<textarea data-r="prompt" class="text_pole" rows="7" readonly></textarea></label>
         </details>
     </div>
@@ -244,6 +245,18 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
         $('catalog').onchange=e=>{if(e.target.value){$('model').value=e.target.value;changed();}};
         say('В каталоге '+known.length+' моделей, из них с фото: '+supported.length+'. Можно ввести ID вручную.');
     }));
+    listen('detail','click',()=>job('Уточняю описание…',async ctl=>{
+        const target=s.sceneContext?'scene-description':'subject';
+        const before=request();
+        const subject=[val('subject'),val('desc'),val('wish')].filter(Boolean).join('\n');
+        if(!s.sceneContext&&!subject.trim())throw Error('Сначала добавь описание или пожелание.');
+        const value=s.sceneContext?await s.prepareScene(ctl.signal):await s.detail({subject,style:val('style'),negative:val('negative'),wish:[val('frame'),val('pose'),val('background')].filter(Boolean).join(', ')},ctl.signal);
+        if(!valid()||ctl.signal.aborted)return;
+        if(request()!==before)throw Error('Поля изменились. Сохранил твои правки.');
+        if(s.sceneContext)preparedScene=value;
+        $(target).value=value;
+        changed();say('Описание готово. Проверь итоговый запрос перед генерацией.');
+    }));
     listen('generate','click',()=>job(s.sceneContext?'Проверяю параметры сцены…':'Генерирую один вариант…',async ctl=>{
         const usePhotos=direct(),model=val('model').trim();
         if(!usePhotos&&refs.length&&!val('desc').trim()&&!val('wish').trim())throw Error('Для текстового генератора нажми «Описать по фото» или опиши детали в пожеланиях.');
@@ -262,7 +275,7 @@ export function bindStudio(root,api,refs,{get:$,job,say,valid,makeReference,rend
         if(spec&&refs.length<spec.min)throw Error('Для модели нужно минимум '+spec.min+' фото.');
         if(usePhotos&&s.checkModels&&refs.length&&known.length&&!spec&&val('format')==='auto')throw Error('Такого ID нет в каталоге. Выбери модель из списка или укажи способ передачи вручную.');
         if(s.sceneContext){
-            if(!preparedScene){
+            if(!preparedScene&&!sceneDescription().trim()){
                 say('Текстовая модель описывает сцену…');
                 if(!s.prepareScene)throw Error('Не удалось подготовить выбранную сцену. Открой студию заново.');
                 const description=await s.prepareScene(ctl.signal);

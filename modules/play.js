@@ -78,7 +78,7 @@ export function narrationGuide(st,view,o,scenario,messages,clean,day) {
     if(o.auto){
         lines.push('Проверяй, что персонаж действительно мог видеть или слышать происходящее. Учитывай комнаты, этажи, двери, изоляцию и громкость. Не приписывай знание сюжета из книг. Прошлое без подтверждения оставь неопределённым.');
         const pace=o.director==='low'?13:o.director==='often'?5:0;
-        if(!st.hwLife && pace && view.valid.length>=pace && view.valid.length%pace===0 && (scenario.id!=='pravo-vladyki'||day>=4)){
+        if(!st.hwLife && pace && view.valid.length>=pace && view.valid.length%pace===0){
             // Без симулятора нет снимка режиссёра. Тогда у каждого узла одна
             // возможность всплыть, а не неограниченное число повторов.
             const window=new Set(view.valid.slice(4,4+pace).map(v=>v.id));
@@ -134,19 +134,15 @@ export function advanceDeadlines(prev,st,scenario,dayNo,parseT) {
         if(!old)continue;
         if(q.qDue && parseT(prev.time)<parseT(q.qDue) && parseT(st.time)>=parseT(q.qDue))
             st.pend.push({t:'Срок задания · '+q.n,d:'Сверь условия и покажи последствия. Сам срок не доказывает провал.'});
-        if(q.qDue&&parseT(q.qDue)||scenario.id!=='pravo-vladyki'||q.n!=='Крыша для семьи Варн'||!st.chg)continue;
-        const modern=isModernSnapshot(st),k='Срок до выселения';
-        const left=Number(fieldValue(old,k,{modern})),debt=String(fieldValue(q,'Долг Красу',{modern})??'');
-        if(!Number.isFinite(left)||left<=0 || !debt)continue;
-        const unpaid=/не\s+(погаш|оплач|выплач)|остал[оаи]|просроч/i.test(debt);
-        const paid=!unpaid && !/частич|остаток|остал[оаи]|выплачено\s+\d+\s+из/i.test(debt) &&
-            /(?:погаш|выплач|оплачен|прощ[её]н|выкуплен|выкупил|^нет|^0(?:\D|$))/i.test(debt);
-        const mornings=Math.max(0,after-Math.max(3,before));
-        const remain=paid?left:Math.max(0,left-mornings);
-        q.a[k]=remain;
-        if(remain!==left)(st.chg[q.n]??={})[k]=left;
-        else if(st.chg[q.n])delete st.chg[q.n][k];
-        if(!remain&&!paid)st.pend.push({t:'Срок семьи Варн',d:'Сверь фактический остаток долга. Если долг Красу ещё есть и нет отсрочки, покажи последствия по условиям задания.'});
+        // A numeric countdown is explicit in the quest schema. Never assume a world start day.
+        if(q.qDue&&parseT(q.qDue)||!st.chg)continue;
+        for(const [k,v] of Object.entries(old.a||{})){
+            if(!/^(?:дней до .+|осталось дней|срок до .+ \(дн(?:ей)?\))$/iu.test(k)||typeof v!=='number'||v<=0||!Number.isInteger(v))continue;
+            if(q.a?.[k]!==v||after<=before)continue;
+            q.a[k]=Math.max(0,v-(after-before));
+            (st.chg[q.n]??={})[k]=v;
+            if(!q.a[k])st.pend.push({t:'Срок задания · '+q.n,d:'Сверь последствия по условиям задания.'});
+        }
     }
 }
 const room=s=>String(s||'').split(/[|.;]/)[0].toLowerCase().match(/кухн|спальн|гостин[аоуюе]|кабинет|подвал|во двор[еа]?|чердак|пост страж|в гостях|таверн/)?.[0]?.slice(0,5);

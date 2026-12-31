@@ -1,7 +1,7 @@
 // Разбор ответа учёта. Нельзя достраивать конец незавершённого хода или извлекать из него отдельное вложенное изменение.
 import {foldField} from './runtime-field.js';
 const object=v=>!!v && typeof v==='object' && !Array.isArray(v);
-const keys=new Set('time loc present mood ledger rename set create delete timers fx cells map grimoire_add npc_knows log log_who log_imp log_tags log_pin insights weather eco factions quests rumors lore_add zone room floor simulation'.split(' '));
+const keys=new Set('time loc present mood ledger rename set create delete timers fx cells map grimoire_add npc_knows log log_who log_imp log_tags log_pin insights weather eco factions quests rumors lore_add anchor_add secrets secret_add zone room floor simulation'.split(' '));
 const wrapper=['patch','hw_patch','changes','update','updates','delta','payload','result','data','output','response','arguments','content','text','json'];
 const limit=384000;
 function invalid(reason) {
@@ -23,7 +23,8 @@ export function hasTurnChange(p,{acceptField=()=>true,acceptCreate=()=>true}={})
         ['remove','cancel','done','delete'].some(k=>Array.isArray(timers?.[k])&&timers[k].some(x=>substantiveTurnText(x?.name??x))))return true;
     const ledger=Array.isArray(p.ledger)?p.ledger:[p.ledger];
     if(ledger.some(r=>substantiveTurnText(r?.who)&&substantiveTurnText(r?.kind)&&substantiveTurnText(r?.quote)))return true;
-    return ['rename','delete','fx','cells','map','grimoire_add','npc_knows','insights','weather','eco','factions','quests','rumors','lore_add']
+    if(nonEmptyPayload(p.secrets?.set))return true;
+    return ['rename','delete','fx','cells','map','grimoire_add','npc_knows','insights','weather','eco','factions','quests','rumors','lore_add','anchor_add','secret_add']
         .some(k=>nonEmptyPayload(p[k]));
 }
 function label(v) {
@@ -84,16 +85,17 @@ function normalizeCreate(value) {
         if(typeof value.name==='string')value=[value];
         else value=Object.entries(value).map(([name,v])=>{
             if(!object(v)||v.name&&v.name!==name)invalid('неверное имя в create');
-            return v.attributes||v.attrs||v.group||v.template||v.fields?{...v,name}:{name,attributes:v};
+            return v.attributes||v.attrs||v.group||v.template||v.fields||v.values||v.type||v.category||v.tpl?{...v,name}:{name,attributes:v};
         });
     }
     if(!Array.isArray(value))invalid('в create нужен список карточек');
     return value.map(row=>{
         if(!object(row))invalid('неверная строка create');
         const name=label(row.name);
-        const attrs=asFields(row.attributes??row.attrs??row.fields??{});
+        const attrs=asFields(row.attributes??row.attrs??row.fields??row.values??{});
         if(!object(attrs))invalid('в create нужны поля карточки');
-        return {...row,name,attributes:attrs};
+        const group=row.group??row.category??row.type, template=row.template??row.tpl;
+        return {...row,name,...(typeof group==='string'?{group:group.trim()}:{}),...(typeof template==='string'?{template:template.trim()}:{}),attributes:attrs};
     });
 }
 function normalize(obj,depth=0){

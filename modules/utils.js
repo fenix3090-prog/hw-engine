@@ -76,7 +76,7 @@ export function sameEntityName(entName, queryName) {
     if (a.index || b.index) {
         return a.index === b.index && a.base === b.base;
     }
-    // Без индексов: сокращение по первому слову («Роза» ↔ «Роза Сильвер») работает только если одно из имён состоит из 1 слова
+    // Без индексов: сокращение по первому слову (имя ↔ полное имя) работает только если одно из имён состоит из 1 слова
     if (a.words.length === 1 || b.words.length === 1) {
         return a.first === b.first;
     }

@@ -1,46 +1,13 @@
+import {identityKey} from './consistency.js';
 import {lifeField} from './personal-data.js';
 import {fieldPassage,topic} from './scene-recall.js';
 import {estimateTokens,esc} from './utils.js';
-import {hashArchiveText} from './archive-v3.js';
+
 import {current,reference} from './runtime-field.js';
 
-const baseSystem='Ты ведёшь учёт RPG. Единственный ответ — JSON фактических изменений. Не пиши рассуждения, пустые секции, старые значения и правила. Не откатывай постоянные свойства. Время строго вперёд или стоит (стоп-кадр, 0 минут). Диалог 1–3 мин, быт до 10, явный пропуск по тексту. Создавай именные сущности со всеми известными полями шаблона, без массовки. В log только имена, факты, обещания и последствия либо "". Контролируй точные сроки, договорённости и «Активные таймеры» без дублей.';
-const common=[
-    'Состояние и место NPC — Возбуждение, Страх, Стыд, Покорность, Дурман, при необходимости Гнев/Боль. Обычно X/7 (0 покой, 1–2 фон, 3–4 явно, 5–6 сильно, 7 предел), X/10 только при подтверждённом сверхпределе. Спокойные нули опусти, кроме возбуждения в близких сценах.',
-    'Сверяй Мир / Время, адреса, слои одежды, опыт и партнёров, зависимости, сроки [ВРЕМЕННО] и [ЗАКЛАДКА]. Утром обновляй раны, задания с дня 4, цикл (1–5, 11–17 риск, у зверолюдок выше фон), беременность X/10 с отцом и стадиями 1–3, 4–6, 7–9, на 10 роды, запись обоим родителям и 3 дня восстановления до исцеления.',
-    'Репутация и молва только словами (Имя в народе | Отношение кругов | Свежая молва). Реакции индивидуальны, только на доступные улики и сведения.'
-];
-function isStockTrackerSystem(s){
-    const raw=String(s?.tracker_system||'');
-    if(s?.custom_tracker_system)return false;
-    return hashArchiveText(JSON.stringify(s?.tracker_system))==='18mn5yc_1ditco9'
-        ||(/технический модуль учёта состояния текстовой RPG/i.test(raw)&&/Не выдумывай событий/i.test(raw));
+export function trackerHeader(s,notes){
+    return [s?.tracker_system,...(s?.tracker_notes||notes||[])].filter(Boolean).join('\n');
 }
-function isStockTrackerNotes(s){
-    if(s?.custom_tracker_notes)return false;
-    if(hashArchiveText(JSON.stringify(s?.tracker_notes))==='hsy6y5_1x4qstq')return true;
-    const arr=Array.isArray(s?.tracker_notes)?s.tracker_notes:[];
-    return arr.length>=5&&/Уровни состояний/i.test(String(arr[0]||''))&&/Аспект Сознания/i.test(String(arr[1]||''))&&/Аспект Жизни/i.test(String(arr[2]||''));
-}
-export function isStockHeroTalents(v){
-    const raw=String(v||'');
-    return hashArchiveText(raw)==='1cyprb1_imf9hf'
-        ||(/^7\s+Аспектов\s+Владыки:/i.test(raw.trim())&&/Сознания/i.test(raw)&&/Похищения/i.test(raw)&&raw.length<1200);
-}
-export function trackerHeader(s,notes,routine,scene='',currentFormat=false){
-    const original=isStockTrackerSystem(s);
-    const stock=isStockTrackerNotes(s);
-    // Не сокращаем пользовательскую редакцию.
-    const base=currentFormat?common.map((n,i)=>i===1?
-        'Сверяй Мир / Время, адреса, экипировку, ношение, оставленные вещи и подтверждённые сроки. Игровые часы, дни и счётчики ведёт HW. Не переписывай их в свободном тексте; новые подтверждённые изменения передавай один раз через ledger.':n):common;
-    const guidance=!stock?s.tracker_notes:routine?base:base.concat(notes.filter((n,i)=>
-        i===3 || i===1&&/сознани|внуш|заклад|приказ|мысл|установк|ментал|памят|подчин|телепат/i.test(scene) ||
-        i===2&&/плот[иь]|жизн|тело|телес|био|исцел|ожив|здоров|зачати|вылеч|регенер|ранен|трансформ|бессмерт/i.test(scene) ||
-        i===4&&/ошейник|табу|корон|реликви/i.test(scene)
-    ));
-    return (original?baseSystem:s.tracker_system)+'\n'+(guidance||[]).join('\n');
-}
-
 const marker='⟪часть⟫';
 const important=/состояние|место|локация|адрес|таймер|срок|статус|положение|здоровье|деньги|время|прогресс|оружи|боеприпас|экипиров|одежд|инвентар|снаряжен|припас|запас|топлив/i;
 const relevance=(field,q)=>field.toLowerCase().split(/[^а-яёa-z]+/).some(w=>w.length>=5&&q.includes(w.slice(0,5)));
@@ -62,17 +29,14 @@ export function cardPlan(requested,tight,scene,smart=false){
     return {
         partial,
         field(ent,a,v){
-            const priority=(important.test(a.name)?9:0)+(relevance(a.name,query)?6:0)+
+            const profile=identityKey(a.name);
+            const priority=(profile?10:0)+(important.test(a.name)?9:0)+(relevance(a.name,query)?6:0)+
                 (ent.p?2:0)+(v.length<280?3:0)+(/^[А-ЯЁ][а-яё]{2,}/.test(ent.n)&&query.includes(ent.n.split(' ')[0].toLowerCase())?3:0);
-            const passive=smart&&(ent.g==='Characters'||ent.p)&&!relevance(a.name,query)&&
+            const passive=smart&&!profile&&(ent.g==='Characters'||ent.p)&&!relevance(a.name,query)&&
                 !/характер|цели|план|границы|обязательств|отношени|услови|запрет|зависи|установк|внушен|эффект|состояние|здоровье/i.test(a.name)&&
                 !/\[[^\]]+[:|]/.test(v)&&(
-                a.name==='Таланты и способности'&&isStockHeroTalents(v)?
-                    !/маги|эфир|заклин|рун[ауеы]|чар[аы]|аспект|знан|талант|сверх|похищ|краж|матери|физиолог|способнос|исцеле|плот[иь]|тело|близост|измен/i.test(query):
                 lifeField(a.name)||/интимная физиология|сексуальный опыт|ориентация и фетиши/i.test(a.name)?
                     !/близост|интим|физиолог|телес|обнаж|секс|влечен|поцел|страст|рожат|беремен|зачат|цикл|менстру/i.test(query):
-                /внешность и параметры|описание и возраст|описание и семья/i.test(a.name)?
-                    !/внешн|взгля|смотр|глаз|волос|рост|лицо|лет|семь|возраст|оде[жт]|облик|красив|измен|узна/i.test(query):
                 /личные наблюдения|со слов|подозрения|оставлено|привычки/i.test(a.name)&&v.length>410);
             const row={ent,a,v,priority,cost:estimateTokens(v),passive};
             rows.push(row);
@@ -103,7 +67,7 @@ export function cardPlan(requested,tight,scene,smart=false){
                 reduced++;
             }
             const list=blocks.map(fn=>fn()).join('\n\n');
-            return [ruleText,list,reduced&&lines?'В строке SET для поля '+marker+' укажи только новый факт. Не копируй маркер.':reduced?'Поле '+marker+' показано частично. Не переписывай его целиком. Для нового факта используй {"append":"только добавка"}, для точечной правки {"replace":["точная уникальная старая фраза","новая фраза"]}. Не копируй маркер.':''].filter(Boolean).join('\n');
+            return [ruleText,list,reduced&&lines?'В строке SET для поля '+marker+' укажи только новый факт. Не копируй маркер.':reduced?'Поле '+marker+' показано частично. Не переписывай его целиком. Используй только append или replace без маркера.':''].filter(Boolean).join('\n');
         },
         get reduced(){return reduced;}
     };

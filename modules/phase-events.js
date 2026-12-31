@@ -2,12 +2,14 @@
 import {escRe,firstWord,sameEntityName} from './utils.js';
 
 const lower=s=>String(s??'').trim().toLowerCase().replace(/ё/g,'е');
-const amb=/(?:^|[^\p{L}])(?:амбрози(?:[яиюе]|ей|ею)|ambrosia)(?!\p{L})/iu;
-export function isAmbrosia(fx,grim){
-    return amb.test(fx?.name)||amb.test(fx?.effect)||amb.test(grim?.name);
+const doseTrigger=/(?:при[её]м\p{L}* (?:доз|порци|препарат|настой|сыворотк)|доз[ауые]|проглот|попадани\p{L}* внутрь|выпи(?:ть|л)|глоток)/iu;
+export function isDoseEffect(fx,grim){
+    return [fx,grim].some(v=>v?.triggerKind==='intake'||v?.mech?.triggerKind==='intake'||
+        [v?.trigger,v?.mech?.trigger,v?.mech?.triggerText].some(t=>typeof t==='string'&&doseTrigger.test(t)));
 }
+const namesEffect=(value,name)=>!!lower(name)&&lower(value).includes(lower(name));
 const nonEventFrame=/(?:^|[^\p{L}])(?:вчера|позавчера|давно|прежде|раньше|когда-то|накануне|прошл\p{L}*|если\s+бы|хотел[аои]?\s+бы|намер\p{L}*|планир\p{L}*|обещ\p{L}*|мечта\p{L}*|вспомн\p{L}*|вспомин\p{L}*|снилось|приснил\p{L}*|воспоминани\p{L}*|представ\p{L}*|предполож\p{L}*|фаза\s*(?:0|ноль)|этап\s*\d|триггер|счетчик|стадий)(?!\p{L})/iu;
-const localNegRe=/(?:^|[^\p{L}])(?:не\s+(?:стал[аои]?|будет|хочет|выпил[аои]?|пил[аои]?|проглотил[аои]?|глотал[аои]?|сглотнул[аои]?|глотнул[аои]?|принял[аои]?|получил[аои]?|кончил[аои]?|излил[аои]?|разрядил[аои]?|впитал[аои]?|слизал[аои]?|облизал[аои]?|дал[аои]?|влил[аои]?|залил[аои]?|попал[аои]?)|отказал(?:ся|ась|ись)|выплюнул[аои]?|сплюнул[аои]?|без\s+(?:дозы|амброз\p{L}*|семен\p{L}*|сперм\p{L}*)|мимо\s+(?:рта|губ|не[её]))(?!\p{L})/iu;
+const localNegRe=/(?:^|[^\p{L}])(?:не\s+(?:стал[аои]?|будет|хочет|выпил[аои]?|пил[аои]?|проглотил[аои]?|глотал[аои]?|сглотнул[аои]?|глотнул[аои]?|принял[аои]?|получил[аои]?|кончил[аои]?|излил[аои]?|разрядил[аои]?|впитал[аои]?|слизал[аои]?|облизал[аои]?|дал[аои]?|влил[аои]?|залил[аои]?|попал[аои]?)|отказал(?:ся|ась|ись)|выплюнул[аои]?|сплюнул[аои]?|без\s+(?:дозы|семен\p{L}*|сперм\p{L}*)|мимо\s+(?:рта|губ|не[её]))(?!\p{L})/iu;
 const verb='(?:принял[аои]?|выпил[аои]?|проглотил[аои]?|сглотнул[аои]?|глотнул[аои]?|глота(?:ет|ла|л)|отпил[аои]?|поглотил[аои]?|слизал[аои]?|слизыва(?:ет|ла|л)|облизал[аои]?|облизыва(?:ет|ла|л)|подлизыва(?:ет|ла|л)|впитал[аои]?|вкусил[аои]?|собрал[аои]?(?=\\s+(?:все\\s+|каждую\\s+)?капл)|получил[аои]?(?=\\s+(?:новую\\s+|очередную\\s+|свою\\s+)?(?:дозу|порцию))|сделал[аои]?(?=\\s+(?:глубокий\\s+|большой\\s+|жадный\\s+|очередной\\s+)?глоток)|принимает|выпивает|проглатывает|сглатывает|поглощает|впитывает)';
 const deliveryVerb='(?:кончил|кончает|кончить|кончу|кончаю|излил(?:ся)?|изливается|излить|изольюсь|разрядил(?:ся)?|разряжается|разрядиться|разряжусь|выплеснул|выплескивает|выплеснуть|наполнил|наполняет|наполнить|наполню|залил|заливал|заливает|залить|залью|вкачал|вкачать|влил|вливает|влить|влью|впрыснул|впрыснуть|оросил|обкончал|обкончать|брызнул|выстрелил|хлынул[аои]?|дал\\s+(?:ей\\s+|ему\\s+)?(?:выпить|проглотить|сглотнуть|принять))';
 const deliveryTarget='(?:в\\s+(?:не[её]|рот|горло|лоно|нутро|тело|киск[уе]|пизд[уе]|анал|поп[уе]|жоп[уе]|глубин[уе]|утроб[уе]|живот)|ей\\s+(?:в\\s+(?:рот|горло|лоно|нутро|киск[уе]|пизд[уе]|анал|жоп[уе])|на\\s+(?:язык|губы|кожу|лицо|грудь|живот))|ему\\s+в\\s+рот|на\\s+(?:е[её]\\s+)?(?:язык|губы|кожу|лицо|грудь|живот|бедр[ао])|внутрь)';
@@ -40,21 +42,22 @@ function otherPresentPatterns(st,fx){
     return out;
 }
 
-function isSoleAmbrosiaInHere(st,fx){
+function isSoleDoseEffectInHere(st,fx){
     const here=Array.isArray(st?.here)?st.here:[];
     if(!here.length)return false;
     const targetHere=here.some(h=>sameEntityName(h,fx?.target)||targetWord(h)===targetWord(fx?.target));
     if(!targetHere)return false;
-    const activeAmb=(st?.fx||[]).filter(x=>x&&x.active!==false&&isAmbrosia(x));
-    const ambInHere=activeAmb.filter(x=>here.some(h=>sameEntityName(h,x.target)||targetWord(h)===targetWord(x.target)));
+    const activeDoses=(st?.fx||[]).filter(x=>x&&x.active!==false&&isDoseEffect(x));
+    const ambInHere=activeDoses.filter(x=>here.some(h=>sameEntityName(h,x.target)||targetWord(h)===targetWord(x.target)));
     return ambInHere.length===1&&sameEntityName(ambInHere[0].target,fx.target);
 }
 
 function substratePattern(grim,userText=''){
-    const choices=['амбрози(?:[яиюе]|ей|ею)','ambrosia'];
+    const choices=['доз[ауы]','порци[яию]'];
+    if(grim?.name)choices.push(escRe(lower(grim.name)));
     const triggerBlob=lower([grim?.mech?.trigger,grim?.mech?.rules,grim?.full,grim?.short,userText].filter(Boolean).join(' '));
     const hasFluid=/(?:семя|семен|сперм|эякуляц|разрядк|кончи|жидкост|внутрь|глот|оральн|вагинальн|эликсир|нектар|контакт)/i.test(triggerBlob);
-    if(hasFluid||/амбрози/i.test(lower(grim?.name||''))){
+    if(hasFluid){
         choices.push('сем(?:я|ени|енем)','сперм[ауыеой]{1,2}','(?:горяч\\p{L}*|густ\\p{L}*|т[её]пл\\p{L}*|вязк\\p{L}*|сладк\\p{L}*|прян\\p{L}*|бел\\p{L}*)\\s+(?:жидкост\\p{L}*|нектар\\p{L}*|эликсир\\p{L}*|поток\\p{L}*|стру[яюей]\\p{L}*|капл\\p{L}*)');
     }
     if(/нектар/i.test(triggerBlob))choices.push('нектар\\p{L}*');
@@ -88,7 +91,7 @@ function extractNarrationLine(line){
             s=authorParts.join(' ');
         }else{
             const tail=s.replace(/^[—–-]\s*/,'').trim();
-            if(/^(?:она|он|его|е[её]|ей|рушан|горло|тело|живот|губы|язык|[а-яё]+\s+(?:сглотнул|проглотил|выпил|слизал|облизал|впитал|вздрогнул|задохнул|принял))/i.test(tail))s=tail;
+            if(/^(?:она|он|его|е[её]|ей|горло|тело|живот|губы|язык|[а-яё]+\s+(?:сглотнул|проглотил|выпил|слизал|облизал|впитал|вздрогнул|задохнул|принял))/i.test(tail))s=tail;
             else return '';
         }
     }
@@ -100,28 +103,28 @@ function hasLocalNegation(line,idx,len){
     return localNegRe.test(win);
 }
 
-export function userRequestsAmbrosiaIntake(st,fx,grim,userText=''){
-    if(fx?.active===false||fx?.manualTrigger||!isAmbrosia(fx,grim))return false;
+export function userRequestsDoseEffectIntake(st,fx,grim,userText=''){
+    if(fx?.active===false||fx?.manualTrigger||!isDoseEffect(fx,grim))return false;
     const text=cleanProse(userText);
     if(!text||text.includes('?'))return false;
     const tp=targetPattern(st,fx);
     if(!tp)return false;
     const here=Array.isArray(st?.here)?st.here:[];
     const onlyNpc=!tp.shared&&here.length===1&&(sameEntityName(here[0],fx.target)||targetWord(here[0])===targetWord(fx.target));
-    const soleAmb=!tp.shared&&isSoleAmbrosiaInHere(st,fx);
+    const soleDose=!tp.shared&&isSoleDoseEffectInHere(st,fx);
     const others=otherPresentPatterns(st,fx);
     const mentionsOther=others.some(re=>re.test(text));
-    const mentionsTarget=tp.exact.test(text)||((onlyNpc||soleAmb)&&!mentionsOther&&/(?:^|[^\p{L}])(?:ей|е[её]|в\s+не[её]|она|ему|его|в\s+него|он|внутрь|живот)(?!\p{L})/iu.test(text));
+    const mentionsTarget=tp.exact.test(text)||((onlyNpc||soleDose)&&!mentionsOther&&/(?:^|[^\p{L}])(?:ей|е[её]|в\s+не[её]|она|ему|его|в\s+него|он|внутрь|живот)(?!\p{L})/iu.test(text));
     if(!mentionsTarget)return false;
     const obj=substratePattern(grim,userText);
-    const directRe=new RegExp('(?:'+verb+'[^.!?;\\n]{0,55}'+obj+'|(?:дам|дать|даю|пою|напою|напоить|вливаю|влью|влить|залить|заливаю|залью|наполнить|наполняю|наполню|вкачать|впрыснуть|кормлю|подмеш|добав|капаю|капну)[^.!?;\\n]{0,55}(?:амбрози(?:[яиюе]|ей|ею)|ambrosia|сем(?:я|ени|енем)|сперм[ауыеой]{1,2}|доз[ауы]\\s+(?:амброз|семен|сперм))|'+deliveryVerb+'[^.!?;\\n]{0,45}'+deliveryTarget+')','iu');
+    const directRe=new RegExp('(?:'+verb+'[^.!?;\\n]{0,55}'+obj+'|(?:дам|дать|даю|пою|напою|напоить|вливаю|влить|добавляю|подмешиваю)[^.!?;\\n]{0,55}'+obj+'|'+deliveryVerb+'[^.!?;\\n]{0,45}'+deliveryTarget+')','iu');
     const m=directRe.exec(text);
     if(!m)return false;
     return !hasLocalNegation(text,m.index,m[0].length);
 }
 
 export function intakeInScene(st,fx,grim,narrative,userText=''){
-    if(fx?.active===false||fx?.manualTrigger||!isAmbrosia(fx,grim))return false;
+    if(fx?.active===false||fx?.manualTrigger||!isDoseEffect(fx,grim))return false;
     const tp=targetPattern(st,fx);
     if(!tp)return false;
     const text=cleanProse(narrative);
@@ -129,7 +132,7 @@ export function intakeInScene(st,fx,grim,narrative,userText=''){
 
     const here=Array.isArray(st?.here)?st.here:[];
     const onlyNpc=!tp.shared&&here.length===1&&(sameEntityName(here[0],fx.target)||targetWord(here[0])===targetWord(fx.target));
-    const soleAmb=!tp.shared&&isSoleAmbrosiaInHere(st,fx);
+    const soleDose=!tp.shared&&isSoleDoseEffectInHere(st,fx);
     const others=otherPresentPatterns(st,fx);
     const obj=substratePattern(grim,userText);
     const triggerText=lower([grim?.mech?.trigger,grim?.mech?.phase0s?.[0]?.cond].filter(Boolean).join(' '));
@@ -138,7 +141,7 @@ export function intakeInScene(st,fx,grim,narrative,userText=''){
     const consumeRe=new RegExp('(?:^|[^\\p{L}])'+verb+'[^.!?;\\n]{0,65}'+obj,'iu');
     const passiveConsumeRe=new RegExp('(?:^|[^\\p{L}])'+obj+'[^.!?;\\n]{0,65}(?:попал[аои]?\\s+(?:внутрь|в\\s+рот|в\\s+горло|на\\s+язык|на\\s+кожу|на\\s+губы|ей\\s+в|в\\s+не[её])|потекл[аои]?\\s+(?:по\\s+горл|внутрь|по\\s+коже|по\\s+бедр|по\\s+груд)|хлынул[аои]?|проглочен[ао]?|выпит[ао]?|впитан[ао]?|наполнил[ао]?\\s+(?:е[её]|рот|горло|лоно|нутро|живот)|залил[ао]?\\s+(?:е[её]|внутрь|живот|лоно))','iu');
     const deliveryRe=new RegExp('(?:^|[^\\p{L}])'+deliveryVerb+'[^.!?;\\n]{0,55}'+deliveryTarget,'iu');
-    const userAskedIntake=userRequestsAmbrosiaIntake(st,fx,grim,userText);
+    const userAskedIntake=userRequestsDoseEffectIntake(st,fx,grim,userText);
     const simpleSwallowRe=/(?:^|[^\p{L}])(?:проглотил[аои]?|сглотнул[аои]?|глотнул[аои]?|глота(?:ет|ла|л)|выпил[аои]?|допил[аои]?|слизал[аои]?|слизыва(?:ет|ла|л)|облизал[аои]?|впитал[аои]?|принял[аои]?\s+(?:внутрь|в\s+себя|дозу|порцию)|горло\s+д[её]рнул|надул(?:ся|ась|ось)\s+живот|живот\s+(?:надул|округлил|припух|наполнил)|хлынул[аои]?\s+(?:внутрь|в\s+не[её]|в\s+горло|в\s+рот)|заполнил[аои]?\s+(?:е[её]|внутрь|живот|лоно))(?!\p{L})/iu;
     const contactRe=anyContactTrigger?new RegExp('(?:^|[^\\p{L}])'+obj+'[^.!?;\\n]{0,55}(?:на\\s+(?:кожу|губ|язык|лиц|груд|живот|бедр|руках|пальц|полу|простын)|брызнул|капнул|стекал|потекл)','iu'):null;
     const pronounRe=/(?:^|[^\p{L}])(?:она|е[её]|ей|не[её]|он|его|ему|него|горло|живот|губы|язык)(?!\p{L})/iu;
@@ -163,7 +166,7 @@ export function intakeInScene(st,fx,grim,narrative,userText=''){
         if(hasOtherOnly)continue;
 
         const targetCloserThanOther=recentTargetAt>=0&&(i-recentTargetAt<=6)&&recentTargetAt>=recentOtherAt;
-        const targetInContext=hasTarget||(!tp.shared&&(onlyNpc||targetCloserThanOther||(soleAmb&&pronounRe.test(line)&&recentOtherAt<i-1)));
+        const targetInContext=hasTarget||(!tp.shared&&(onlyNpc||targetCloserThanOther||(soleDose&&pronounRe.test(line)&&recentOtherAt<i-1)));
         if(!targetInContext)continue;
 
         const m1=consumeRe.exec(line);
@@ -181,7 +184,7 @@ export function intakeInScene(st,fx,grim,narrative,userText=''){
 
         const m3=deliveryRe.exec(line);
         if(m3&&!hasLocalNegation(line,m3.index,m3[0].length)){
-            const nearFluid=/(?:семя|семен|сперм|амброз|доз[ауы]|горяч|густ|внутрь|рот|горло|лоно|нутро|язык|киск|пизд|анал|поп|жоп|живот)/i.test(line);
+            const nearFluid=/(?:семя|семен|сперм|доз[ауы]|горяч|густ|внутрь|рот|горло|лоно|нутро|язык|киск|пизд|анал|поп|жоп|живот)/i.test(line);
             if(nearFluid&&(hasTarget||!tp.shared))return true;
         }
 
@@ -209,11 +212,11 @@ export function guardAutomaticFx(st,cmd,grim,matchName,source){
     const byId=cmd.id&&effects.find(f=>f.id===cmd.id);
     const hits=effects.filter(f=>((cmd.grimId&&f.grimId===cmd.grimId)||matchName(f.name,name))&&(!target||sameEntityName(f.target,target)));
     const fx=byId||hits[0],g=fx?grim(fx):grim({name,grimId:cmd.grimId});
-    if(!isAmbrosia(cmd,g)&&!isAmbrosia(fx)&&!hits.some(f=>isAmbrosia(f,grim(f))))return cmd;
+    if(!isDoseEffect(cmd,g)&&!isDoseEffect(fx)&&!hits.some(f=>isDoseEffect(f,grim(f))))return cmd;
     const action=lower(cmd.action||cmd.act||'apply');
     if(!fx){
-        if(byId||action==='apply'&&effects.some(f=>isAmbrosia(f,grim(f))&&targetWord(f.target)===targetWord(target)))return null;
-        if(action!=='apply'||!target||!source.allowNew)return null;
+        if(byId||action==='apply'&&effects.some(f=>isDoseEffect(f,grim(f))&&targetWord(f.target)===targetWord(target)))return null;
+        if(action!=='apply'||!target||!namesEffect(source.userText,name||g?.name))return null;
         const confirmed=intakeInScene(st,{name:name||g?.name,target,active:true},g,source.narrative,source.userText);
         return {action:'apply',effect:name||g?.name,grimId:g?.id,target,triggerNow:!!confirmed};
     }
@@ -226,9 +229,9 @@ export function guardAutomaticFx(st,cmd,grim,matchName,source){
     }
     if(action==='phase0_done'&&fx.inPhase0&&source.narrative&&
         /(?:перв(?:ая|ичная) реакция|фаза\s*(?:0|ноль)|нулевая фаза)\s+(?:прошла|завершилась|закончилась|миновала)/iu.test(lower(source.narrative))&&
-        lower(source.narrative).includes(targetWord(fx.target))&&amb.test(source.narrative)){
+        lower(source.narrative).includes(targetWord(fx.target))&&namesEffect(source.narrative,fx.name)){
         return {action,id:fx.id,effect:fx.name,target:fx.target};
     }
-    if((action==='remove'||action==='delete')&&source.allowRemove)return {action:'remove',id:fx.id,effect:fx.name,target:fx.target};
+    if((action==='remove'||action==='delete')&&source.allowRemove&&namesEffect(source.userText,fx.name))return {action:'remove',id:fx.id,effect:fx.name,target:fx.target};
     return null;
 }

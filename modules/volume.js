@@ -11,9 +11,10 @@ import { SAVE_RECEIPT } from './save-queue.js';
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 
 const SKIP_EXT_META_KEYS = new Set([
+    'hw_start_time','hw_time_calibrated',
     'hw_manual_archive','hw_retired_templates','hw_story','hw_play','hw_volume','main_chat','stmembooks','stmemorybooks','memory_books','chat_id', 'integrity', 'tainted', 'timedWorldInfo',
     'hw_init', 'hw_img', 'hw_img_hist', 'hw_bg', 'hw_bg_loc', 'hw_bg_cache','hw_fresh_format','hw_history_ack',SAVE_RECEIPT,'__proto__','prototype','constructor',
-    'hw_bgs', 'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force',
+    'hw_bgs', 'hw_arc', 'hw_arc_gz', 'hw_saves', 'hw_chapters', 'hw_notes', 'hw_names', 'hw_force', 'hw_profile_id',
     'note_prompt', 'note_interval', 'note_position', 'note_depth', 'note_role',
     'world_info', 'memory', 'summary', 'vectors',
 ]);
@@ -88,7 +89,15 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     const arcRaw = await hydrateArchiveAsync(md);
     const links=new Map(),scope=String(ctx?.getCurrentChatId?.()||'');
     const resolveSource=createArchiveSourceResolver(ctx.chat,st);
-    const active=x=>activeArchiveEntry(x,ctx.chat,st,resolveSource);
+    // Старые ссылки без подписи нельзя безопасно отличить от отброшенного
+    // варианта ответа. Сообщаем число затронутых сообщений без копирования текста.
+    const unverified=new Set();
+    const active=x=>{
+        const ok=activeArchiveEntry(x,ctx.chat,st,resolveSource);
+        if(!ok && x?.s && Number.isInteger(x.chatIdx) && x.chatIdx>=0 && !x.sourceHash &&
+           !st.hwSkippedTurns?.some(([lo,hi])=>x.chatIdx>=lo&&x.chatIdx<=hi)) unverified.add(x.chatIdx);
+        return ok;
+    };
     const arc=detachedRecords(arcRaw.filter(active),links,scope);
     const arcGz = arc.length ? await compressJsonObj(arc) : null;
     const cleanSt = clone(st);
@@ -96,7 +105,10 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
     const detachPersonal = items => (items||[]).filter(active).map(e=>{
         delete e.sourceHash; delete e.chatIdx; delete e.userHash; delete e.userIdx; delete e.turnId; return e;
     });
-    if (Array.isArray(cleanSt.anchors)) cleanSt.anchors=detachPersonal(cleanSt.anchors);
+    if(Array.isArray(cleanSt.anchors))for(const row of cleanSt.anchors){
+        if(!active(row))row.inactive=true;
+        delete row.sourceHash;delete row.chatIdx;delete row.userHash;delete row.userIdx;delete row.turnId;
+    }
     for(const ent of cleanSt.ents||[]) if (Array.isArray(ent.mem)) ent.mem=detachPersonal(ent.mem);
     delete cleanSt.hwSkippedTurns;
     delete cleanSt.hwSheetTurn;
@@ -154,16 +166,20 @@ export async function buildVolumePackage(ctx, st, opts = {}, { hydrateArchiveAsy
         }
     }
 
+    if(unverified.size)opts.onUnverified?.(unverified.size);
     return {
         format: 'hw-engine-volume',
         version: '23.0',
         exportedAt: new Date().toISOString(),
         sourceChat: String(ctx?.getCurrentChatId?.() || ''),
+        sourceGame: md.hw_profile_id ? {id:String(md.hw_profile_id),name:String(opts.gameName || '')} : undefined,
         charName: String(ctx?.characters?.[ctx?.characterId]?.name || ''),
         gameTime: String(st?.time || ''),
         loc: String(st?.loc || ''),
         hw: {
             hw_volume:vol+1,
+            hw_start_time:md.hw_start_time || opts.startTime || undefined,
+            hw_time_calibrated:md.hw_time_calibrated === true,
             hw_manual_archive:clone(md.hw_manual_archive),
             hw_retired_templates:clone(md.hw_retired_templates),
             placeEffects:places,sheetsHash,
@@ -300,6 +316,13 @@ async function applyVolumeToChat(ctx,owner,chat,pkg,opts,{hydrateArchiveAsync,sc
     const baseline={...owner},md={...baseline};
     md.hw_story=story||{version:1,nodes:{}};
     md.hw_volume=volume;
+    // До 27.1.0 календарь попадал в необязательные данные сторонних расширений.
+    const origin = pkg.hw.hw_start_time ?? pkg.extraExt?.hw_start_time;
+    const calibrated = pkg.hw.hw_time_calibrated ?? pkg.extraExt?.hw_time_calibrated;
+    if (typeof origin === 'string' && calendarDay(origin) != null && /[ T]\d{1,2}:\d{2}/.test(origin)) md.hw_start_time = origin.trim();
+    else delete md.hw_start_time;
+    if (typeof calibrated === 'boolean') md.hw_time_calibrated = calibrated;
+    else delete md.hw_time_calibrated;
     delete md.hw_fresh_format; // The source snapshot, not destination greeting metadata, owns the format.
     for(const k of ['hw_manual_archive','hw_retired_templates']){
         if(pkg.hw[k]!==undefined)md[k]=clone(pkg.hw[k]);
@@ -346,7 +369,9 @@ async function applyVolumeToChat(ctx,owner,chat,pkg,opts,{hydrateArchiveAsync,sc
     const nextMessage=last?{mes:originalMes}:null;
     if(prologueUsed){
         const when=st.time||pkg.gameTime;
-        const label=typeof opts.dayNo==='function'&&when?`День ${opts.dayNo(when)}, `:'';
+        const first=calendarDay(md.hw_start_time || opts.scenarioStart), now=calendarDay(when);
+        const day=first!=null && now!=null ? now-first+1 : (!opts.scenarioStart && typeof opts.dayNo==='function' && when ? opts.dayNo(when) : null);
+        const label=Number.isInteger(day) && day>0 ? `День ${day}, ` : '';
         nextMessage.mes=`[ТОМ ${volume} — ПРОДОЛЖЕНИЕ ИСТОРИИ (на момент переноса — ${label}${when}${pkg.loc?` · ${pkg.loc}`:''})]\n\n`
             +pkg.prologue.map(p=>(p.is_user?`> **${p.name||'Герой'}:** ${p.text}`:(calendarDay(p.time)!=null?'[Дата сцены '+p.time+']\n':'')+p.text)).join('\n\n---\n\n');
     }else if(last&&!Object.hasOwn(last,'mes'))delete nextMessage.mes;

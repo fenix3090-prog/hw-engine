@@ -121,7 +121,7 @@ export function referenceForm(api){
     const warning=`${editing&&legacyLook(outfit)?'<p class="hw-ref-warn">В прежней версии образ был привязан к внешности. Проверь описание одежды перед сохранением. Внешность останется прежней.</p>':''}`;
     const details=api.generic?'':`        <label>Название ${look?'образа':'предмета'}<input class="text_pole" data-r="name" maxlength="${look?60:85}" value="${esc(outfit?.name||'')}"></label>
         <label>${look?'Одежда и аксессуары':'Описание и свойства'}<textarea class="text_pole" data-r="desc" rows="4">${esc(oldCloth)}</textarea></label>
-        ${look?`<button type="button" data-r="copy" class="menu_button">Взять текущую одежду</button>
+        ${look?`<button type="button" data-r="copy" class="menu_button hw-text-action">Взять текущую одежду</button>
           <label class="hw-ref-check"><input type="checkbox" data-r="apply" ${canApply?'checked':''}> Надеть после сохранения</label>`:
         `<div class="hw-ref-body"><label>Категория<select class="text_pole" data-r="cat">${categories.filter(x=>x.id!=='all').map(x=>opt(x.id,x.title,mode==='equip'?'equip':'other')).join('')}</select></label>
         <label>Владелец или место<select data-r="owner" class="text_pole">${opt('','Уточнить позже','')}<optgroup label="Персонажи">${actors.map(x=>opt(x.n,x.n,'')).join('')}</optgroup><optgroup label="Локации">${locations.map(x=>opt(x.n,x.n,'')).join('')}</optgroup></select></label></div>
@@ -146,7 +146,7 @@ export function referenceForm(api){
         ${look?'':`<label>Что создать<select data-r="kind" class="text_pole">${opt('item','Предмет',mode)}${opt('equip','Одежда или украшение',mode)}</select></label>`}
         <label>Какие детали взять с фото<textarea data-r="wish" rows="2" maxlength="500" class="text_pole" placeholder="Например, фасон с первого фото, цвет со второго"></textarea></label>
         <label>Профиль для распознавания<select class="text_pole" data-r="profile">${opt('','Выбери модель с поддержкой фото',profile)}${profiles.map(p=>opt(p.id,p.name||p.id,profile)).join('')}</select></label>
-        <button type="button" data-r="scan" class="menu_button hw-ref-scan"><i class="fa-solid fa-wand-magic-sparkles"></i> Описать по фото</button>
+        <button type="button" data-r="scan" class="menu_button hw-text-action hw-ref-scan"><i class="fa-solid fa-wand-magic-sparkles"></i> Описать по фото</button>
         <small>Эта кнопка отправит только снимки и пожелание выбранной модели. Можно заполнить карточку вручную.${profiles.length?'':' Для ИИ добавь профиль Chat Completion в Connection Manager.'}</small>
         </section>
         </div>

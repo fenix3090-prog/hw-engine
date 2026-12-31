@@ -3,7 +3,7 @@ import { esc, clone } from './utils.js';
 
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
 
-let _lastAppliedBindingSig = '';
+let bindingEpoch = 0;
 let _hadBoundProfileActive = false;
 
 export function listStConnectionProfiles(ctx) {
@@ -42,13 +42,18 @@ export function listStPersonas(ctx) {
     return Object.entries(map).map(([avatar, name]) => ({ avatar, name: String(name || avatar) }));
 }
 
+function activeOrder(ctx) {
+    const list = ctx?.chatCompletionSettings?.prompt_order;
+    if (!Array.isArray(list)) return null;
+    const find = id => id == null ? null : list.find(x =>
+        x?.character_id != null && String(x.character_id) === String(id) && Array.isArray(x.order));
+    return find(ctx.characterId) || find(100001) || find(100000) || null;
+}
+
 export function listStPromptBlocks(ctx) {
     const oai = ctx?.chatCompletionSettings;
     if (!oai || !Array.isArray(oai.prompts)) return [];
-    const orderList = Array.isArray(oai.prompt_order) ? oai.prompt_order : [];
-    const activeEntry = orderList.find(x => Number(x?.character_id) === 100001)
-        || orderList.find(x => Number(x?.character_id) === 100000)
-        || orderList[0];
+    const activeEntry = activeOrder(ctx);
     const enabledMap = new Map();
     if (Array.isArray(activeEntry?.order)) {
         for (const item of activeEntry.order) {
@@ -88,7 +93,7 @@ export function extractFallbackBinding(s) {
     if (s?.stFallbackEnabled === false) return null;
     const hasA = !!(String(s?.stFallbackConn || '').trim() || String(s?.stFallbackPreset || '').trim());
     const blocks = (s?.stFallbackBlocks && typeof s.stFallbackBlocks === 'object') ? s.stFallbackBlocks : {};
-    const hasB = Object.keys(blocks).length > 0 || String(s?.stFallbackTemp || '').trim() !== '' || String(s?.stFallbackReasoning || '').trim() !== '';
+    const hasB = Object.keys(blocks).length > 0 || String(s?.stFallbackTemp ?? '').trim() !== '' || String(s?.stFallbackReasoning || '').trim() !== '';
     if (!hasA && !hasB) return null;
     return {
         stBindMode: (hasA && hasB) ? 'both' : (hasA ? 'preset' : 'blocks'),
@@ -118,23 +123,23 @@ function applyPromptBlockRulesToOai(ctx, rules, tempStr, reasoningStr) {
             if (id) resolved.push([id, want]);
         }
 
-        const orderList = Array.isArray(oai.prompt_order) ? oai.prompt_order : [];
+        const po = activeOrder(ctx);
         for (const [id, want] of resolved) {
             const pObj = oai.prompts.find(p => p?.identifier === id);
-            if (pObj && pObj.enabled !== want) {
-                pObj.enabled = want;
-                blocksChanged++;
-            }
-            for (const po of orderList) {
-                if (!Array.isArray(po?.order)) continue;
+            if (!pObj || pObj.marker) continue;
+            if (po) {
                 const hit = po.order.find(x => x?.identifier === id);
-                if (hit) {
-                    if (!!hit.enabled !== want) {
-                        hit.enabled = want;
-                        blocksChanged++;
-                    }
-                } else if (Number(po.character_id) === 100001 || Number(po.character_id) === 100000) {
+                if (!hit) {
                     po.order.push({ identifier: id, enabled: want });
+                    blocksChanged++;
+                } else if (!!hit.enabled !== want) {
+                    hit.enabled = want;
+                    blocksChanged++;
+                }
+            } else {
+                if (Array.isArray(oai.prompt_order) && oai.prompt_order.length) continue;
+                if (pObj.enabled !== want) {
+                    pObj.enabled = want;
                     blocksChanged++;
                 }
             }
@@ -179,13 +184,18 @@ function applyPromptBlockRulesToOai(ctx, rules, tempStr, reasoningStr) {
 }
 
 export async function applyStPromptBinding(ctx, binding, { silent = false, isFallback = false, toast = null } = {}) {
+    const epoch = ++bindingEpoch;
     if (!ctx || !binding) return { applied: false };
     const mode = String(binding.stBindMode || 'off');
     if (mode === 'off') return { applied: false };
-
-    const sig = JSON.stringify({ isFallback, ...binding });
-    if (sig === _lastAppliedBindingSig && silent) return { applied: false, skipped: true };
-
+    const chat = ctx.chat, md = ctx.chatMetadata, chatId = ctx.getCurrentChatId?.();
+    const stale = () => {
+        if (epoch !== bindingEpoch) return true;
+        const live = globalThis.SillyTavern?.getContext?.();
+        return !!(live && chat && (chat !== live.chat || md !== live.chatMetadata || chatId !== live.getCurrentChatId?.()));
+    };
+    if (stale()) return { applied: false, skipped: true };
+    if (!isFallback) _hadBoundProfileActive = true;
     const actions = [];
     const wantA = mode === 'preset' || mode === 'both';
     const wantB = mode === 'blocks' || mode === 'both';
@@ -203,6 +213,7 @@ export async function applyStPromptBinding(ctx, binding, { silent = false, isFal
         }
     }
 
+    if (stale()) return { applied: false, skipped: true, actions };
     if (wantA && binding.stPreset && typeof ctx.executeSlashCommandsWithOptions === 'function') {
         const curPreset = String(ctx.chatCompletionSettings?.preset_settings_openai || '');
         if (curPreset !== binding.stPreset) {
@@ -215,6 +226,7 @@ export async function applyStPromptBinding(ctx, binding, { silent = false, isFal
         }
     }
 
+    if (stale()) return { applied: false, skipped: true, actions };
     if (wantA && binding.stPersona && typeof ctx.executeSlashCommandsWithOptions === 'function') {
         const personas = listStPersonas(ctx);
         const targetP = personas.find(p => p.avatar === binding.stPersona || p.name === binding.stPersona);
@@ -227,15 +239,14 @@ export async function applyStPromptBinding(ctx, binding, { silent = false, isFal
         }
     }
 
+    if (stale()) return { applied: false, skipped: true, actions };
     if (wantB) {
         const res = applyPromptBlockRulesToOai(ctx, binding.stBlockRules, binding.stTemp, binding.stReasoning);
         if (res.blocksChanged) actions.push(`блоков PM: ${res.blocksChanged}`);
         if (res.paramsChanged) actions.push(`параметров: ${res.paramsChanged}`);
     }
 
-    _lastAppliedBindingSig = sig;
-    if (!isFallback) _hadBoundProfileActive = true;
-    else _hadBoundProfileActive = false;
+    if (!stale()) _hadBoundProfileActive = !isFallback;
 
     if (!silent && actions.length && typeof toast === 'function') {
         toast('info', `${isFallback ? 'Возврат промптов ST' : 'Промпты ST применены'}: ${actions.join(' · ')}`);
@@ -244,14 +255,15 @@ export async function applyStPromptBinding(ctx, binding, { silent = false, isFal
 }
 
 export async function applyFallbackIfNeeded(ctx, s, { toast = null } = {}) {
+    ++bindingEpoch;
     if (!_hadBoundProfileActive) return false;
     const fb = extractFallbackBinding(s);
-    if (!fb) { _hadBoundProfileActive = false; _lastAppliedBindingSig = ''; return false; }
+    if (!fb) { _hadBoundProfileActive = false; return false; }
     await applyStPromptBinding(ctx, fb, { silent: false, isFallback: true, toast });
     return true;
 }
 
-export function renderPromptBinderTabHtml(ctx, s) {
+export function renderPromptBinderTabHtml(ctx, s, scope='all') {
     const mode = String(s.stBindMode || 'off');
     const connProfiles = listStConnectionProfiles(ctx);
     const presets = listStChatPresets(ctx);
@@ -284,10 +296,10 @@ export function renderPromptBinderTabHtml(ctx, s) {
         }).join('') + `</div>`;
     };
 
-    return `<h4><i class='fa-solid fa-link'></i> Привязка промптов SillyTavern к профилю игры (вместо Character Locks)</h4>`
+    const main = `<h4><i class='fa-solid fa-link'></i> Привязка промптов SillyTavern</h4>`
         + (hasStcl ? `<div class='hw-mech-sum' style='border-color:rgba(255,150,90,.55);background:rgba(255,120,60,.12)'><b>Внимание:</b> у вас включено расширение <b>Character Locks (STCL)</b>. Если используете автопереключение промптов внутри HW Engine, отключите STCL, чтобы они не перебивали друг друга при смене чата.</div>` : '')
         + `<p class='hw-ed-note'>Настройки ниже сохраняются внутри каждого пользовательского профиля HW Engine. При входе в чат с привязанным профилем движок сам переключит нужный пресет и/или отдельные блоки Prompt Manager.</p>`
-        + `<label for='hw_pb_mode'>Режим привязки промптов для текущего профиля</label>`
+        + `<label for='hw_pb_mode'>Параметры, которые применяются при входе в игру</label>`
         + `<select id='hw_pb_mode' class='text_pole' data-pb='stBindMode'>`
         + `<option value='off'${mode === 'off' ? ' selected' : ''}>Выключено (не менять настройки промптов ST)</option>`
         + `<option value='preset'${mode === 'preset' ? ' selected' : ''}>Вариант А — Переключать Connection Profile / Пресет ST целиком</option>`
@@ -311,13 +323,14 @@ export function renderPromptBinderTabHtml(ctx, s) {
         + ['auto', 'min', 'low', 'medium', 'high', 'max'].map(lv => `<option value='${lv}'${s.stReasoning === lv ? ' selected' : ''}>${lv}</option>`).join('')
         + `</select></div></div>`
         + `<div class='hw-ed-scnbar' style='margin-top:6px'>`
-        + `<button type='button' class='menu_button' data-pbact='snap-blocks' title='Записать текущее состояние всех блоков ST в этот профиль'><i class='fa-solid fa-camera'></i> Снять текущие блоки ST</button>`
-        + `<button type='button' class='menu_button' data-pbact='clear-blocks'><i class='fa-solid fa-eraser'></i> Сбросить в «Авто»</button>`
-        + `<button type='button' class='menu_button hw-mb-primary' data-pbact='test-apply'><i class='fa-solid fa-play'></i> Применить сейчас</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-pbact='snap-blocks' title='Записать текущее состояние всех блоков ST в этот профиль'><i class='fa-solid fa-camera'></i> Снять текущие блоки ST</button>`
+        + `<button type='button' class='menu_button hw-text-action' data-pbact='clear-blocks'><i class='fa-solid fa-eraser'></i> Сбросить в «Авто»</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-mb-primary' data-pbact='test-apply'><i class='fa-solid fa-play'></i> Применить сейчас</button>`
         + `</div>`
         + renderBlockGrid(rules, 'pbblk')
         + `</div>`
-        + `<details class='hw-fold' style='margin-top:12px'><summary><i class='fa-solid fa-rotate-left'></i> Возврат по умолчанию (Fallback) для обычных чатов без профиля</summary>`
+        ;
+    const fallback = `<details class='hw-fold' style='margin-top:12px'><summary><i class='fa-solid fa-rotate-left'></i> Возврат по умолчанию (Fallback) для обычных чатов без профиля</summary>`
         + `<label class='checkbox_label'><input type='checkbox' data-pb-bool='stFallbackEnabled'${s.stFallbackEnabled !== false ? ' checked' : ''}> Автоматически возвращать дефолтные настройки ST при выходе в чат без привязанного профиля</label>`
         + `<div class='flex-container'>`
         + `<div class='flex1'><label>Дефолтный Connection Profile</label><select class='text_pole' data-pb='stFallbackConn'>${optList(connProfiles, s.stFallbackConn, '— не менять —', p => p.name, p => p.name)}</select></div>`
@@ -329,9 +342,10 @@ export function renderPromptBinderTabHtml(ctx, s) {
         + `<option value=''${!s.stFallbackReasoning ? ' selected' : ''}>— не менять —</option>`
         + ['auto', 'min', 'low', 'medium', 'high', 'max'].map(lv => `<option value='${lv}'${s.stFallbackReasoning === lv ? ' selected' : ''}>${lv}</option>`).join('')
         + `</select></div></div>`
-        + `<div class='hw-ed-scnbar'><button type='button' class='menu_button' data-pbact='snap-fb'><i class='fa-solid fa-camera'></i> Снять текущие настройки ST в Fallback</button></div>`
+        + `<div class='hw-ed-scnbar'><button type='button' class='menu_button hw-text-action' data-pbact='snap-fb'><i class='fa-solid fa-camera'></i> Снять текущие настройки ST в Fallback</button></div>`
         + renderBlockGrid(fbBlocks, 'fbblk')
         + `</details>`;
+    return scope==='game' ? main : (scope==='global' ? fallback : main+fallback);
 }
 
 export function bindPromptBinderUi(box, getCtx, getCfg, saveCfg, toast, rerender) {
@@ -385,7 +399,7 @@ export function bindPromptBinderUi(box, getCtx, getCfg, saveCfg, toast, rerender
         }
 
         const actBtn = ev.target.closest('[data-pbact]');
-        if (!actBtn) return;
+        if (!actBtn || actBtn.disabled) return;
         const act = actBtn.dataset.pbact;
         if (act === 'snap-blocks') {
             const blks = listStPromptBlocks(ctx);
