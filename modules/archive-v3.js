@@ -68,7 +68,7 @@ export function createArchiveSourceResolver(chat,st) {
 }
 
 export function activeArchiveEntry(e,chat,st,resolve) {
-    if(!e?.s)return false;
+    if(!e?.s||e.inactive)return false;
     if(e.src==='prev_vol'||e.src==='mb')return true;
     if(!Number.isInteger(e.chatIdx))return !e.sourceHash&&!e.userHash&&!e.turnId;
     return (resolve||createArchiveSourceResolver(chat,st))(e)!==null;
@@ -118,7 +118,7 @@ const GENERIC_ROLE_WORDS = new Set((
 ).split(' '));
 
 const HERO_PLACEHOLDER_TAGS = new Set([
-    '{{user}}', 'user', 'игрок', 'герой', 'гг', 'главный герой', 'владыка', 'хозяин', 'персонаж', 'npc', 'нпс',
+    '{{user}}', 'user', 'игрок', 'герой', 'гг', 'главный герой', 'хозяин', 'персонаж', 'npc', 'нпс',
 ]);
 
 const NAME_PARTICLES = new Set(['фон', 'де', 'ван', 'ди', 'ла', 'ле', 'эль', 'аль', 'бен', 'ибн', 'о', 'мак', 'и']);
@@ -194,7 +194,7 @@ export function isCharacterNameTag(tag, matcher) {
     };
 
     if (words.length === 1) return isWordProper(words[0]);
-    // Многословный тег считаем именем, только если КАЖДОЕ значимое слово — имя/частица/номер (напр. «Роза Сильвер», «Альберт фон ...»)
+    // Многословный тег считаем именем, только если КАЖДОЕ значимое слово — имя/частица/номер (напр. «Роза Иванов», «Альберт фон ...»)
     const sigWords = words.filter(w => !NAME_PARTICLES.has(w) && !/^\d+$/.test(w));
     if (!sigWords.length) return true;
     return sigWords.every(isWordProper);

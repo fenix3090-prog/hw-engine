@@ -90,7 +90,7 @@ export function renderCalendarHtml(year, month1to12, todayYmd, selectedYmd, byDa
         + `<div class='hw-cal-grid'>${cells.join('')}</div>`
         + `<div class='hw-cal-leg'><span><i class='hw-cal-dot k-timer'></i> Таймер</span><span><i class='hw-cal-dot k-quest'></i> Задание</span><span><i class='hw-cal-dot k-project'></i> Проект</span><span><i class='hw-cal-dot k-world'></i> Событие мира</span></div>`
         + `<div class='hw-cal-day'>`
-        + `<div class='hw-cal-dayhd'><b>События на ${esc(selectedYmd)}</b><button type='button' class='menu_button' data-cadd='${esc(selectedYmd)}'><i class='fa-solid fa-plus'></i> Таймер на эту дату</button></div>`
+        + `<div class='hw-cal-dayhd'><b>События на ${esc(selectedYmd)}</b><button type='button' class='menu_button hw-text-action' data-cadd='${esc(selectedYmd)}'><i class='fa-solid fa-plus'></i> Таймер на эту дату</button></div>`
         + selList
         + `</div>`;
 }

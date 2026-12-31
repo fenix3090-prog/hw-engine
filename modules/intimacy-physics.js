@@ -79,9 +79,9 @@ export function extractBodyMetrics(e, readField = null) {
     const verbalExtreme = /(?:огромн|гигантск|чудовищн|массивн|исполинск|нечеловеческ)[^.;|\n]{0,24}(?:член|пенис|фаллос|ствол)|(?:член|пенис|фаллос|ствол)[^.;|\n]{0,24}(?:огромн|гигантск|чудовищн|массивн)/i.test(blob);
     const verbalLarge = verbalExtreme || /(?:больш|крупн|толст|длинн|внушительн)[^.;|\n]{0,24}(?:член|пенис|фаллос|ствол)|(?:член|пенис|фаллос|ствол)[^.;|\n]{0,24}(?:больш|крупн|толст|внушительн)/i.test(blob);
 
-    const mHeight = /рост\s*(?:[:—–-~≈]|\s)*(\d{2,3})\s*см/i.exec(blob);
+    const mHeight = /рост\s*(?:[-:—–~≈]|\s)*(\d{2,3})\s*см/i.exec(blob);
     const heightCm = mHeight ? Number(mHeight[1]) : null;
-    const mWeight = /вес\s*(?:[:—–-~≈]|\s)*(\d{2,3})\s*кг/i.exec(blob);
+    const mWeight = /вес\s*(?:[-:—–~≈]|\s)*(\d{2,3})\s*кг/i.exec(blob);
     const weightKg = mWeight ? Number(mWeight[1]) : null;
     const mBreast = /груд[ьи]\s*(?:[:—–-]|\s)\s*([0-9]+(?:[.,][0-9])?(?:\s*\([A-ZА-Я]{1,3}\))?|[A-G]{1,2}(?:\+|-)?)/i.exec(blob);
     const breast = mBreast ? mBreast[1].trim() : '';
@@ -189,9 +189,7 @@ export function intimacyPhysicsPrompt(st, fullEnts, sceneText = '', readerOf = n
         if (flags.length) lines.push(`• ${p.name}: ${flags.join(', ')}.`);
     }
 
-    const worldOverride = opts.isPravoVladyki
-        ? 'прямое воздействие Аспекта Жизни и Плоти ([ПЛОТЬ] / [Гибкость]) или активные эффекты из карточки'
-        : 'явно указанные в карточке/лоре способности, магия, импланты, аугментации или законы этого мира';
+    const worldOverride = 'явно указанные в карточке или правилах мира способности, технологии и другие особенности';
 
     if (mode === 'cinematic') {
         return '[ФИЗИОЛОГИЯ И ТЕЛЕСНОСТЬ В ИНТИМНОЙ СЦЕНЕ (мягкий жанровый режим)]\n'
@@ -246,9 +244,7 @@ export function combatPhysicsPrompt(st, fullEnts, sceneText = '', readerOf = nul
         if (bits.length) buildHints.push(`• ${m.name}: ${bits.join(', ')}.`);
     }
 
-    const overrideNote = opts.isPravoVladyki
-        ? 'если у цели нет активного щита, регенерации, [Временного бессмертия] или исцеления Аспектом Жизни и Плоти'
-        : 'если в карточке/лоре не указаны броня, щит, импланты, сверхпрочность, регенерация или особые правила этого мира';
+    const overrideNote = 'если в карточке или законах мира не указаны броня, защита, регенерация или особые правила';
 
     if (mode === 'cinematic') {
         return '[ФИЗИКА БОЯ И ТРАВМ (жанровый режим)]\n'

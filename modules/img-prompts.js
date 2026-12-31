@@ -1,13 +1,15 @@
-// HW Engine v21.0 — Раздельные промпты для 6 типов генерации изображений + автоочистка портретных тегов и пресеты
+// HW Engine v21.0 — Раздельные промпты для 8 типов генерации изображений + автоочистка портретных тегов и пресеты
 import { esc } from './utils.js';
 
 export const IMG_TYPES = [
     { id: 'portrait', label: 'Портреты', icon: 'fa-user', isChar: true, hint: 'Карточки персонажей (Characters)' },
     { id: 'scene', label: 'Сцены', icon: 'fa-image', isChar: false, hint: 'Иллюстрации текущего хода (/фото)' },
     { id: 'place', label: 'Фоны мест', icon: 'fa-mountain-sun', isChar: false, hint: 'Фон чата: текущая комната или место без людей (/фон)' },
-    { id: 'location', label: 'Локации', icon: 'fa-landmark', isChar: false, hint: 'Карточки локаций (общий внешний вид усадьбы, деревни, замка)' },
+    { id: 'location', label: 'Локации', icon: 'fa-landmark', isChar: false, hint: 'Карточки локаций (общий внешний вид места)' },
     { id: 'thing', label: 'Предметы', icon: 'fa-gem', isChar: false, hint: 'Карточки предметов, снаряжения и артефактов' },
-    { id: 'creature', label: 'Существа', icon: 'fa-dragon', isChar: false, hint: 'Големы, питомцы, монстры и творения' },
+    { id: 'creature', label: 'Существа', icon: 'fa-dragon', isChar: false, hint: 'Животные, существа и техника' },
+    { id: 'outfit', label: 'Образы', icon: 'fa-shirt', isChar: true, hint: 'Одежда персонажа в полный рост' },
+    { id: 'room', label: 'Помещения', icon: 'fa-door-open', isChar: false, hint: 'Интерьеры и отдельные комнаты' },
 ];
 
 export const IMG_SIZE_PRESETS = [
@@ -25,7 +27,7 @@ export const DEFAULT_IMG_TYPES = {
         style: '',
         extra: 'bust portrait, detailed face, looking at viewer, soft rim lighting',
         wish: '',
-        neg: 'extra fingers, deformed hands, blurry, watermark, text, modern clothes',
+        neg: 'extra fingers, deformed hands, blurry, watermark, text',
         size: '832x1216',
     },
     scene: {
@@ -44,28 +46,46 @@ export const DEFAULT_IMG_TYPES = {
     },
     location: {
         style: '',
-        extra: 'wide establishing architectural shot, full exterior view, weathered stone and timber textures, atmospheric haze, empty location, no people, no text',
-        wish: 'ВСЕГДА показывай общий внешний вид всей локации/усадьбы/поселения целиком снаружи (главное здание, ограда, двор, постройки, окрестности), а НЕ отдельную внутреннюю комнату или баню.',
+        extra: 'wide establishing view, accurate scale, layered depth, detailed surfaces, no people, no text',
+        wish: 'Общий вид места снаружи, характерные ориентиры, рельеф, материалы и масштаб. Без людей и разрезов помещений.',
         neg: 'people, person, human, character, portrait, interior bathroom, bathtub, nudity, nsfw, skin texture, text, watermark',
         size: '1344x768',
     },
     thing: {
         style: '',
-        extra: 'detailed still life object illustration, centered composition, dramatic studio lighting, rich metal and material textures, no humans, no hands',
-        wish: 'Сфокусируйся строго на самом предмете/артефакте, его форме, материале, гравировке и рунах. Не рисуй персонажей и руки.',
+        extra: 'detailed still life, centered composition, accurate material textures, no humans, no hands',
+        wish: 'Покажи весь предмет, его форму, масштаб, материал, фактуру и отличительные знаки. Без рук и людей.',
         neg: 'people, person, human, face, portrait, hands holding, nudity, text, watermark',
         size: '1024x1024',
     },
     creature: {
         style: '',
-        extra: 'full body creature concept art, dynamic grounded pose, detailed material and anatomy textures, simple atmospheric background',
-        wish: 'Показывай существо/голема/творения целиком в полный рост, точно передавая материал, размер и руны.',
-        neg: 'cropped head, blurry, text, watermark, modern items',
+        extra: 'full subject in frame, faithful proportions and surface details, simple background',
+        wish: 'Покажи объект целиком. Сохрани конструкцию или анатомию, масштаб, окрас и отличительные детали.',
+        neg: 'cropped head, blurry, text, watermark',
         size: '832x1216',
     },
+    outfit: { style:'', extra:'full length outfit view, head to toe, natural proportions, detailed fabric and seams', wish:'', neg:'cropped feet, cropped head, text, watermark', size:'832x1216' },
+    room: { style:'', extra:'interior view, coherent perspective, detailed surfaces, no people', wish:'Покажи планировку, обстановку и освещение выбранного помещения.', neg:'people, figures, portrait, exterior, text, watermark', size:'1344x768' },
 };
 
+// Only exact 27.2 stock values are replaced. User edits and optional genre presets stay in the profile.
+const priorDefaults={
+    portrait: {neg: 'extra fingers, deformed hands, blurry, watermark, text, modern clothes'},
+    location: {wish: 'ВСЕГДА показывай общий внешний вид всей локации/усадьбы/поселения целиком снаружи (главное здание, ограда, двор, постройки, окрестности), а НЕ отдельную внутреннюю комнату или баню.', extra: 'wide establishing architectural shot, full exterior view, weathered stone and timber textures, atmospheric haze, empty location, no people, no text'},
+    thing: {wish: 'Сфокусируйся строго на самом предмете/артефакте, его форме, материале, гравировке и рунах. Не рисуй персонажей и руки.', extra: 'detailed still life object illustration, centered composition, dramatic studio lighting, rich metal and material textures, no humans, no hands'},
+    creature: {extra: 'full body creature concept art, dynamic grounded pose, detailed material and anatomy textures, simple atmospheric background', wish: 'Показывай существо/голема/творения целиком в полный рост, точно передавая материал, размер и руны.', neg: 'cropped head, blurry, text, watermark, modern items'},
+};
+const parentType={outfit:'portrait',room:'place'};
+
 export const IMG_STYLE_PRESETS = [
+    {id:'anime',label:'Аниме',signature:'anime',globalStyle:'anime illustration, crisp linework, layered cel shading, harmonious colour design'},
+    {id:'manga',label:'Манга · чёрно-белая',signature:'black and white manga',globalStyle:'black and white manga illustration, expressive inking, clean contours, fine screentones, grayscale'},
+    {id:'realism',label:'Кинематографический реализм',signature:'cinematic photography',globalStyle:'cinematic photography, lifelike materials, plausible light, subtle film grain, balanced exposure'},
+    {id:'watercolor',label:'Акварель',signature:'watercolor',globalStyle:'watercolor illustration, textured paper, translucent layered washes, delicate edge control'},
+    {id:'comic',label:'Графический роман',signature:'graphic novel',globalStyle:'graphic novel illustration, bold ink contours, textured spot colours, strong value structure, single frame'},
+    {id:'pixel',label:'Пиксельная графика',signature:'pixel art',globalStyle:'pixel art, hand-placed square pixels, limited coordinated palette, detailed clusters, clean silhouette'},
+    {id:'paint',label:'Цифровая живопись',signature:'digital painting',globalStyle:'digital painting, painterly brushwork, subtle surface textures, atmospheric colour harmony'},
     {
         id: 'dark_medieval_oil',
         label: 'Тёмное средневековье XVI в. (масло + реализм)',
@@ -138,21 +158,25 @@ export function stripNonCharTags(rawText) {
 const NON_CHAR_CLEAN_NEG = 'nsfw, nudity, nude, naked, erotic, portrait, face, people, person, human, character, skin texture';
 
 export function ensureImgTypes(s) {
-    if (!s.imgTypes || typeof s.imgTypes !== 'object') s.imgTypes = {};
+    if(s.imgStyle==='anime style illustration, fantasy, highly detailed, soft cinematic lighting')s.imgStyle='coherent visual design, detailed materials, natural lighting';
+    if (!s.imgTypes || typeof s.imgTypes !== 'object'||Array.isArray(s.imgTypes)) s.imgTypes = {};
     for (const def of IMG_TYPES) {
         const base = DEFAULT_IMG_TYPES[def.id];
         if (!s.imgTypes[def.id] || typeof s.imgTypes[def.id] !== 'object') {
+            const parent=s.imgTypes[parentType[def.id]];
             const legacyExtra = def.id === 'portrait' ? (s.imgPortrait || '') : (def.id === 'scene' ? (s.imgScene || '') : (def.id === 'place' ? (s.imgBg || '') : ''));
             const legacySize = def.id === 'portrait' ? (s.imgSizeP || '') : (def.id === 'scene' ? (s.imgSizeS || '') : (def.id === 'place' ? (s.imgSizeB || '') : ''));
             s.imgTypes[def.id] = {
-                style: '',
+                style:parent?.style||'',
+                ...(parent?.studioModel?{studioModel:parent.studioModel}:{}),
                 extra: legacyExtra || base.extra,
-                wish: def.isChar ? (s.imgWish || base.wish) : base.wish,
+                wish: def.id==='portrait' ? (s.imgWish || base.wish) : base.wish,
                 neg: base.neg,
-                size: legacySize || base.size,
+                size: parent?.size || legacySize || base.size,
             };
         } else {
             const cur = s.imgTypes[def.id];
+            for(const [k,v] of Object.entries(priorDefaults[def.id]||{}))if(cur[k]===v)cur[k]=base[k];
             if (cur.style === undefined) cur.style = '';
             if (cur.extra === undefined) cur.extra = base.extra;
             if (cur.wish === undefined) cur.wish = base.wish;
@@ -170,7 +194,7 @@ export function resolveImgTypeConfig(s, kind) {
     const tc = types[id] || DEFAULT_IMG_TYPES[id];
     const cleanNonChar = s.imgCleanNonChar !== false;
 
-    const isStrictNonChar = ['place', 'location', 'thing'].includes(id);
+    const isStrictNonChar = ['place', 'location', 'room', 'thing'].includes(id);
     let style = String(tc.style || '').trim() || String(s.imgStyle || '').trim();
     if (cleanNonChar && !meta.isChar) {
         style = stripCharTagsFromStyle(style, { fullNonChar: isStrictNonChar });
@@ -183,12 +207,16 @@ export function resolveImgTypeConfig(s, kind) {
     // Old releases copied the portrait wish to scenes automatically. Suppress only a
     // matching portrait-specific copy; retain custom scene text and the stored value.
     const copiedPortrait=id==='scene'&&storedWish===globalWish&&/(?:портрет|анфас|по грудь|по плечи|bust portrait|headshot|looking at viewer)/i.test(storedWish);
-    let wish = copiedPortrait?'':storedWish || (meta.isChar ? globalWish : '');
+    let wish = copiedPortrait?'':storedWish || (id==='portrait' ? globalWish : '');
     if (cleanNonChar && isStrictNonChar && wish) {
         wish = stripNonCharTags(wish);
     }
     const negParts = [String(tc.neg || '').trim(), String(s.imgNeg || '').trim(), (cleanNonChar && isStrictNonChar) ? NON_CHAR_CLEAN_NEG : ''].filter(Boolean);
-    const neg = [...new Set(negParts.join(', ').split(',').map(x => x.trim()).filter(Boolean))].join(', ');
+    // A genre profile may exclude the very medium just chosen. Preserve the stored exclusions,
+    // resolving only literal contradictory medium tags in this type's outgoing request.
+    const media=/^(?:anime|аниме|manga|манга|watercolor|painting|digital painting|pixel art|photography|photorealistic|photorealism|cartoon|graphic novel)$/iu;
+    const positive=style.toLowerCase().replace(/аниме/g,'anime').replace(/манга/g,'manga').replace(/[^\p{L}]+/gu,' ');
+    const neg=[...new Set(negParts.join(', ').split(',').map(x=>x.trim()).filter(v=>v&&(!media.test(v)||!(' '+positive+' ').includes(' '+v.toLowerCase().replace('аниме','anime').replace('манга','manga')+' '))))].join(', ');
     const size = String(tc.size || '').trim() || (id === 'scene' ? s.imgSizeS : (id === 'place' || id === 'location' ? s.imgSizeB : s.imgSizeP)) || '';
     // The old studio kept only its *last* model. Reuse it for portraits, never
     // accidentally select it for an environment. nanoModel is the user's global default.
@@ -198,13 +226,19 @@ export function resolveImgTypeConfig(s, kind) {
     return { id, meta, style, extra, wish, neg, size, studioModel };
 }
 
-export function applyImgStylePreset(s, presetId) {
+export function applyImgStylePreset(s, presetId, scope='all') {
     const pr = IMG_STYLE_PRESETS.find(p => p.id === presetId);
     if (!pr) return null;
     ensureImgTypes(s);
+    if(scope!=='all'){
+        if(!IMG_TYPES.some(t=>t.id===scope))return null;
+        const ov=pr.overrides?.[scope]||pr.overrides?.[parentType[scope]];
+        s.imgTypes[scope].style=ov?.style||pr.globalStyle;
+        return pr;
+    }
     s.imgStyle = pr.globalStyle;
     for (const def of IMG_TYPES) {
-        const ov = pr.overrides?.[def.id];
+        const ov = pr.overrides?.[def.id]||pr.overrides?.[parentType[def.id]];
         if (ov && ov.style !== undefined) s.imgTypes[def.id].style = ov.style;
         else s.imgTypes[def.id].style = '';
     }
@@ -236,7 +270,7 @@ export function renderImgTypesEditorHtml(s, activeType = 'portrait') {
         + `<label>Пожелания техмодели именно для «${esc(curMeta.label)}» (можно по-русски)</label>`
         + `<textarea class='text_pole' rows='2' data-itf='wish' data-itype='${curId}' placeholder='Например: не рисовать отдельные комнаты, показывать общий вид снаружи'>${esc(tc.wish || '')}</textarea>`
         + `<div class='flex-container'>`
-        + `<div class='flex1'><label>Ограничения (negative prompt этого типа)</label><input class='text_pole' data-itf='neg' data-itype='${curId}' value='${esc(tc.neg || '')}'></div>`
+        + `<div class='flex1'><label>Ограничения (negative prompt этого типа)</label><textarea class='text_pole' rows='2' data-itf='neg' data-itype='${curId}'>${esc(tc.neg || '')}</textarea></div>`
         + `<div style='width:165px'><label>Размер (выбор из списка)</label><input class='text_pole' list='hw_img_sizes_dl' data-itf='size' data-itype='${curId}' value='${esc(tc.size || '')}' placeholder='авто'></div>`
         + `</div>`
         + `<div class='hw-ed-note' style='margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(0,0,0,.22)'><b>Итоговая сборка:</b> <code>${esc(preview.slice(0, 320))}${preview.length > 320 ? '…' : ''}</code></div>`

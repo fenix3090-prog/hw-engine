@@ -25,12 +25,13 @@ function chunks(v){
 // Номера пунктов внутри описания (например, «уровни 1–10») не являются
 // соседними способностями. Читаем каждое пояснение до парной скобки.
 function aspects(text,add,review){
-    const header=/^(?:7|семь)\s+аспектов(?:\s+Владыки)?\s*[:—-]\s*/i.exec(text);
+    const header=/^([1-9]\d?|семь)\s+аспект(?:а|ов)?(?:\s+[\p{L}-]+)?\s*[:—-]\s*/iu.exec(text);
     if(!header){review('Проверь заголовок списка Аспектов');return;}
+    const count=Number(header[1])||7;
     let rest=text.slice(header[0].length);
     const entries=[],names=new Set();
-    for(let i=1;i<=7;i++){
-        const m=/^([1-7])[.)]\s*(?:Аспект\s+)?([А-ЯЁа-яё -]{2,55}?)\s*\(/i.exec(rest);
+    for(let i=1;i<=count;i++){
+        const m=/^([1-9]\d?)[.)]\s*(?:Аспект\s+)?([А-ЯЁа-яё -]{2,55}?)\s*\(/i.exec(rest);
         if(!m||Number(m[1])!==i||names.has(m[2].trim().toLowerCase()))break;
         let pos=m[0].length,depth=1;
         const start=pos;
@@ -43,16 +44,16 @@ function aspects(text,add,review){
         if(!note||note.length>500)break;
         const name=m[2].trim();
         names.add(name.toLowerCase());
-        entries.push({kind:'ability',name:'Аспект '+name,source:'Аспекты Владыки',note});
+        entries.push({kind:'ability',name:'Аспект '+name,source:'Аспекты',note});
         rest=rest.slice(pos).replace(/^[\s;.,]+/,'');
     }
-    if(entries.length!==7||/^\d+[.)]/.test(rest)){
-        review('Проверь нумерацию и описания семи Аспектов. Список сохранён в исходном поле.');
+    if(entries.length!==count||/^\d+[.)]/.test(rest)){
+        review('Проверь нумерацию и описания аспектов. Список сохранён в исходном поле.');
         return;
     }
     for(const entry of entries)add(entry);
     if(rest&&!/^Скопированные\/украденные навыки:\s*нет\.?$/i.test(rest))
-        review('Текст после семи Аспектов оставлен в исходном поле. Он не добавляется к последней способности.');
+        review('Текст после списка аспектов оставлен в исходном поле. Он не добавляется к последней способности.');
 }
 
 // Сначала отделяем маскировку, затем различаем числовой ранг пути и статус.
@@ -93,7 +94,7 @@ function readRank(part){
 function power(k,v,add,review){
     if(/^(?:тип силы|путь|школа)$/i.test(k)){add({kind:'rank',[/школ/i.test(k)?'school':'path']:v});return;}
     const titles=/^Таланты и способности$/i.test(k);
-    if(titles&&/^(?:7|семь)\s+аспект/i.test(v)){
+    if(titles&&/^(?:[1-9]\d?|семь)\s+аспект/i.test(v)){
         aspects(v,add,review);return;
     }
     const headings=/^(?:таланты?|навыки|освоенные навыки|способности|тип силы|путь|школа|свойства|сопротивления|уязвимости)\s*[:=—-]/i;
@@ -243,7 +244,7 @@ function planFields(st,e,out,ignored){
 // До 26.2.2 импорт сохранял только маску составного ранга и названия Аспектов.
 // Проверяем старую отметку и саму неизменённую запись перед дополнением.
 export function legacySignature(k,r){
-    if(r.kind==='ability'&&r.note&&r.source==='Аспекты Владыки')
+    if(r.kind==='ability'&&r.note&&r.source==='Аспекты')
         return tag([k,{kind:r.kind,name:r.name,source:r.source}]);
     if(r.kind==='rank'&&r.visible!=null&&r.real!=null)
         return tag([k,{kind:r.kind,visible:r.visible}]);

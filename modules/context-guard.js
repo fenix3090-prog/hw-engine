@@ -80,39 +80,54 @@ export function wholeLines(text,max,query=''){
     if(max<=0)return '';
     if(cost(text)<=max)return text;
     const words=String(query).toLowerCase().match(/[а-яёa-z]{4,}/g)?.slice(-20)||[];
+    const requested=new Set((String(query).toLowerCase().replaceAll('ё','е').match(/[\p{L}\d]{3,}/gu)||[]).slice(-80));
     const lines=String(text).split('\n'),groups=[];
     let group;
     for(let i=0;i<lines.length;i++){
         const s=lines[i].trim();if(!s){group=null;continue;}
+        // wholeLines may run twice. Even if the first pass removed blank lines,
+        // never give one card's fields to the preceding character.
+        if(s.startsWith('### '))group=null;
         const low=s.toLowerCase(),hit=words.some(w=>low.includes(w));
-        const fxHot=/(?:активные механики|текущий этап|текущая фаза|базовое состояние|актуальная особенность|нерушимые правила|установки и внушения|полные инструкции эффектов|активные якоря поведения|активные влияния|амброз|\[(?:внушение|установка|закладка|приказ|запрет|триггер|эффект|руна|печать|чары|метка|био-свойство|проклятие)\s*:)/i.test(s);
+        const field=low.match(/^- ([^:\n]{2,100}):/u)?.[1];
+        const explicit=field&&field.replaceAll('ё','е').split(/[^\p{L}\d]/u).some(w=>requested.has(w));
+        const fxHot=/(?:активные механики|текущий этап|текущая фаза|базовое состояние|актуальная особенность|нерушимые правила|установки и внушения|полные инструкции эффектов|активные якоря поведения|активные влияния|\[(?:внушение|установка|закладка|приказ|запрет|триггер|эффект|руна|печать|чары|метка|био-свойство|проклятие)\s*:)/i.test(s);
         const memHot=/(?:личная память npc|недавние события сцены|несгораемые якоря истории|ручные исправления|знания и источники|значимые события|связи с другими|отношение к герою|мысли и мотивы|личные наблюдения|со слов:|подозрения:|история близости|причины доверия|причины недоверия|границы:|✓\s*\[?узнал)/i.test(s);
-        const score=(hit?6:0)+(fxHot?10:0)+(memHot?8:0)+(/(?:текущий адрес|время:|локация|состояние и место|экипировка:|одежда:|внешность и параметры:|описание и возраст:|описание и семья:|возраст:|личные цели|обязательств|реестр hw|характер и мировоззрение|место героя)/i.test(s)?5:0);
+        const identity=/^- (?:описание и (?:возраст|роль|семья|прошлое)|внешность(?: и параметры| и приметы)?|возраст|телосложение):/iu.test(s);
+        const score=(explicit?12:0)+(identity?5:0)+(hit?6:0)+(fxHot?10:0)+(memHot?8:0)+(/(?:текущий адрес|время:|локация|состояние и место|экипировка:|одежда:|внешность и параметры:|описание и возраст:|описание и семья:|возраст:|личные цели|обязательств|реестр hw|характер и мировоззрение|место героя)/i.test(s)?5:0);
         if(!group){group={index:i,title:s,n:cost(s)+1,score:i===0?100:score,rows:[]};groups.push(group);}
         else {group.score=Math.max(group.score,score);group.rows.push({index:i,n:cost(s)+1,score});}
     }
     const keep=new Set();
     let left=max;
-    for(const g of groups.sort((a,b)=>b.score-a.score)){
-        if(g.n+2>left)continue;
-        let included=false;
-        for(const row of g.rows.sort((a,b)=>b.score-a.score)){
-            if(row.n+(included?0:g.n+1)>left)continue;
-            if(!included){keep.add(g.index);left-=g.n+1;included=true;}
-            keep.add(row.index);left-=row.n;
-        }
-        if(!g.rows.length){keep.add(g.index);left-=g.n+1;}
+    // Choose rows across cards. One long card must not displace a requested
+    // field in a different one. Every selected row pays for its own header once.
+    const candidates=[];
+    for(const g of groups){
+        if(!g.rows.length)candidates.push({group:g,index:g.index,n:g.n,score:g.score});
+        else for(const row of g.rows)candidates.push({...row,group:g});
+    }
+    for(const {group:g,index,n} of candidates.sort((a,b)=>b.score-a.score||b.group.score-a.group.score||a.index-b.index)){
+        const price=n+(index!==g.index&&!keep.has(g.index)?g.n+1:0);
+        if(price>left)continue;
+        keep.add(g.index);
+        keep.add(index);
+        left-=price;
     }
     if(lines[0].startsWith('[ПАМЯТЬ РАССКАЗЧИКА')&&keep.size<2)return '';
     return lines.filter((_,i)=>keep.has(i)).join('\n');
 }
-export function trimNarrative(limits,state,mem,other,tail,scene){
+export function narrativeCapacity(limits,other,tail){
     const fixed=other.reduce((n,s)=>n+cost(s)+(s?10:0),0);
     const history=tail.reduce((n,m)=>n+cost(m.mes)+10,0);
     const newest=tail.slice(-2).reduce((n,m)=>n+cost(m.mes)+10,0);
     const external=Math.min(8192,Math.ceil(limits.inputLimit*.17));
     const room=Math.max(0,limits.inputLimit-external-fixed-Math.max(newest,Math.min(history,Math.ceil(limits.inputLimit*.4)))-32);
     const cap=Math.min(room,Math.floor(limits.inputLimit*.48));
+    return {fixed,history,external,cap};
+}
+export function trimNarrative(limits,state,mem,other,tail,scene){
+    const {fixed,history,external,cap}=narrativeCapacity(limits,other,tail);
     const stateCap=Math.max(0,cap-Math.min(cost(mem),Math.floor(cap*.30)));
     const trimmed=wholeLines(state,stateCap,scene);
     const spare=cap-cost(trimmed);
@@ -122,7 +137,7 @@ export function trimNarrative(limits,state,mem,other,tail,scene){
         reduced:state!==trimmed||memory!==mem,fixed,hw:input-history}};
 }
 // Размер последнего пакета Chat Completion до серверных преобразований. Не читаем ключи, не пишем текст.
-export function packet(raw){
+export function packet(raw,observe){
     if(typeof raw!=='string'||!raw.includes('"messages"'))return;
     const data=JSON.parse(raw);
     if(!Array.isArray(data.messages))return;
@@ -135,6 +150,7 @@ export function packet(raw){
         }).join(' '):typeof m?.content==='string'?m.content:'';
         return {content:text+(m?.tool_calls?JSON.stringify(m.tool_calls):'')};
     });
+    observe?.(messages);
     const output=int(data.max_completion_tokens)||int(data.max_tokens);
     const input=messages.reduce((n,m)=>n+10+cost(m.content),8)+cost(JSON.stringify([data.tools,data.response_format,data.json_schema]));
     return {input,output,media,bytes:new TextEncoder().encode(raw).length,count:messages.length};

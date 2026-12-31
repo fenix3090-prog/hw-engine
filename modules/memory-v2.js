@@ -6,15 +6,8 @@ import { memoryKey, memoryEventKey, relevantRows, sceneScorer } from './memory-c
 import { compressJsonObj, decompressJsonObj } from './compression.js';
 import { sceneMemoryQuery, sameSceneLocation } from './entity-memory.js';
 
-export function ensureMemoryV2(st) {
-    if (!st || typeof st !== 'object') return st;
-    st.log = Array.isArray(st.log) ? st.log : [];
-    st.sum = Array.isArray(st.sum) ? st.sum : [];
-    st.days = Array.isArray(st.days) ? st.days : [];
-    st.anchors = Array.isArray(st.anchors) ? st.anchors : [];
-    st.lore = Array.isArray(st.lore) ? st.lore : [];
-    return st;
-}
+import {ensureMemoryV2,addAnchor,addLoreFact,sourceProps,audience,recordChronicle} from './chronicle.js';
+export {ensureMemoryV2,addAnchor,addLoreFact};
 
 export function addNpcFact(ent, factText) {
     if (!ent) return false;
@@ -28,14 +21,6 @@ export function addNpcFact(ent, factText) {
     return true;
 }
 
-const sourceProps=e=>Number.isInteger(e?.chatIdx)&&e.chatIdx>=0 ? {
-    chatIdx:e.chatIdx,
-    ...(e.sourceHash?{sourceHash:String(e.sourceHash)}:{}),
-    ...(e.userHash?{userHash:String(e.userHash)}:{}),
-    ...(e.userHash&&Number.isInteger(e.userIdx)&&e.userIdx>=0?{userIdx:e.userIdx}:{}),
-    ...(e.turnId?{turnId:String(e.turnId)}:{})
-} : {};
-const audience=e=>Array.isArray(e?.who)?[...new Set(e.who.filter(n=>typeof n==='string'&&n.trim()))]:[];
 export function addNpcMemory(ent, entry) {
     if (!ent || !entry?.s) return;
     ent.mem = Array.isArray(ent.mem) ? ent.mem : [];
@@ -58,42 +43,6 @@ export function addNpcMemory(ent, entry) {
     }
 }
 
-export function addAnchor(st, entry) {
-    ensureMemoryV2(st);
-    const txt = String(entry?.s || '').trim();
-    if (!txt) return;
-    const row={...sourceProps(entry),t:String(entry.t||st.time||''),s:txt,who:audience(entry),loc:String(entry.loc||''),
-        ...(entry.id?{sourceId:entry.id}:{})};
-    const key=memoryEventKey(row),same=st.anchors.find(a=>memoryEventKey(a)===key);
-    if(same){Object.assign(same,sourceProps(row));return;}
-    st.anchors.push(row);
-}
-
-export function addLoreFact(st, factObj) {
-    ensureMemoryV2(st);
-    const title = String(factObj?.title || factObj?.k || '').trim().slice(0, 80);
-    const text = String(factObj?.text || factObj?.v || (typeof factObj === 'string' ? factObj : '')).trim();
-    if (!text) return;
-    const keys = Array.isArray(factObj?.keys)
-        ? factObj.keys.map(x => String(x || '').trim()).filter(Boolean).slice(0, 8)
-        : (title ? [title, firstWord(title)] : []);
-    const exist = st.lore.find(x => title ? memoryKey(x.title) === memoryKey(title) : memoryKey(x.text) === memoryKey(text));
-    if (exist) {
-        exist.text = text;
-        if (keys.length) exist.keys = [...new Set([...(exist.keys || []), ...keys])];
-        if (factObj?.always !== undefined) exist.always = !!factObj.always;
-    } else {
-        st.lore.push({
-            id: 'lr_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
-            title: title || text.slice(0, 44),
-            text,
-            keys,
-            always: !!factObj?.always,
-        });
-    }
-
-}
-
 export function ingestLogEntryV2(st, p, opt, { findEnt, cardForPatch = null }) {
     ensureMemoryV2(st);
     let lgText = '', whoRaw = [], imp = 2, pin = false;
@@ -103,15 +52,14 @@ export function ingestLogEntryV2(st, p, opt, { findEnt, cardForPatch = null }) {
         lgText = String(p.log.text || p.log.s || '').trim();
         if (Array.isArray(p.log.who)) whoRaw = p.log.who;
         if (Number.isFinite(Number(p.log.imp))) imp = clamp(Number(p.log.imp), 1, 5);
-        pin = !!p.log.pin;
+        pin = p.log.pin===true || p.log.pin===1;
     }
     if (Array.isArray(p?.log_who)) whoRaw = p.log_who;
     if (Number.isFinite(Number(p?.log_imp))) imp = clamp(Number(p.log_imp), 1, 5);
-    if (p?.log_pin) pin = true;
+    if (p?.log_pin===true || p?.log_pin===1) pin = true;
 
     const witnesses = [];
     const live=!!opt?.sourceHash&&Number.isInteger(opt?.chatIdx)&&opt.chatIdx>=0;
-    const present=new Set([...(Array.isArray(st.here)?st.here:[]),...(Array.isArray(opt?.previousHere)?opt.previousHere:[])].map(memoryKey));
     const npc = e => e && !e.p && ['Characters', 'Спутники и творения'].includes(e.g);
     const isUnconsciousNpc = (e) => {
         if (!e?.a) return false;
@@ -131,18 +79,8 @@ export function ingestLogEntryV2(st, p, opt, { findEnt, cardForPatch = null }) {
         const e = resolve(rawNm);
         if (e && !isUnconsciousNpc(e) && !witnesses.includes(e.n)) witnesses.push(e.n);
     }
-    // Все физически присутствующие в сцене (st.here) NPC в сознании автоматически считаются свидетелями хода,
-    // если в тексте итога нет явной пометки о тайном действии/мыслях наедине.
-    const isPrivateOnly = /(?:про\s+себя|в\s+тайне\s+от|тайком\s+от|наедине\s+с\s+собой|мысленно|пока\s+никто\s+не\s+видит)/i.test(lgText);
-    if (lgText && !isPrivateOnly && Array.isArray(st.here)) {
-        for (const hName of st.here) {
-            const e = (st.ents || []).find(x => npc(x) && x.n === hName);
-            if (e && !isUnconsciousNpc(e) && !witnesses.includes(e.n)) {
-                witnesses.push(e.n);
-            }
-        }
-    }
-
+    // Присутствие не доказывает, что персонаж видел событие.
+    // При отсутствии подтверждённых свидетелей остаётся только общая запись.
     const rawTags = Array.isArray(p?.log_tags) ? p.log_tags : (Array.isArray(p?.log?.tags) ? p.log.tags : []);
     const tags = [...new Set(rawTags.map(x => String(x || '').trim().toLowerCase()).filter(x => x.length >= 2))].slice(0, 8);
     let createdEntry = null;
@@ -170,7 +108,7 @@ export function ingestLogEntryV2(st, p, opt, { findEnt, cardForPatch = null }) {
                 if (ent) addNpcMemory(ent, entry);
             }
         }
-        if (imp >= 5 || pin) addAnchor(st, entry);
+
     }
 
     if (Array.isArray(p?.npc_knows)) {
@@ -182,8 +120,11 @@ export function ingestLogEntryV2(st, p, opt, { findEnt, cardForPatch = null }) {
             if(ent&&!ent.p&&(!live||witnesses.includes(ent.n)))addNpcFact(ent,fact);
         }
     }
-    if (Array.isArray(p?.lore_add)) {
-        for (const lf of p.lore_add) addLoreFact(st, lf);
+    if(opt?.manualChronicle){
+        if(createdEntry&&(pin||imp>=4))addAnchor(st,createdEntry);
+        if(Array.isArray(p?.lore_add))for(const lf of p.lore_add)addLoreFact(st,lf);
+    }else if(!opt?.syncOnly){
+        recordChronicle(st,createdEntry,p,{settings:opt?.chronicleSettings,narrative:opt?.narrative,source:opt});
     }
     return createdEntry;
 }
@@ -245,12 +186,15 @@ export function lorePromptForNarrator(st, sceneText, { sub, limit = 12 }) {
         }
     }
     if (!matched.length) return '';
+    const score=sceneScorer(sceneText);
+    const ranks=new Map(matched.map(f=>[f,score(f.title+' '+(f.keys||[]).join(' '))]));
+
     return sub('[КАНОН МИРА — зафиксированные факты и законы, которым нельзя противоречить]\n'
-        + matched.sort((a,b) => Number(!!b.always)-Number(!!a.always)).slice(0, limit).map(f => `• ${f.title}: ${f.text}`).join('\n'));
+        + matched.sort((a,b) => Number(!!b.always)-Number(!!a.always)||ranks.get(b)-ranks.get(a)).slice(0, limit).map(f => `• ${f.title}: ${f.text}`).join('\n'));
 }
 
 export function anchorsPromptForNarrator(st, { stamp, sub, query='', limit=15, active = ()=>true, focusDate=requestedDay(query,st.time) }) {
-    const anc = Array.isArray(st?.anchors) ? st.anchors.filter(active) : [];
+    const anc = Array.isArray(st?.anchors) ? st.anchors.filter(a=>!a?.inactive&&active(a)) : [];
     if (!anc.length) return '';
     const score = sceneScorer(query);
     const here = new Set((st.here || []).map(memoryKey));

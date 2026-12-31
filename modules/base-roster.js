@@ -26,6 +26,7 @@ export function computeBaseDailyNet(st) {
     return { income, upkeep, net: income - upkeep };
 }
 
+export const baseUnit=st=>String(st?.eco?.unit||'').trim()||'сер.';
 export function applyBaseDailyTick(st, ensureEconomy) {
     const b = ensureBaseData(st);
     const curDate = String(st?.time || '').slice(0, 10);
@@ -35,7 +36,11 @@ export function applyBaseDailyTick(st, ensureEconomy) {
     b.lastTickDate = curDate;
     if (net !== 0) {
         const eco = ensureEconomy(st);
-        // Баланс в серебре (10 серебра = 1 золото)
+        if(eco.unit){
+            eco.balance=Math.max(0,(Number(eco.balance)||0)+net);
+            return {date:curDate,income,upkeep,net};
+        }
+        // Keep the original coin exchange rate for existing multi-denomination games.
         let totalSilver = eco.gold * 10 + eco.silver + net;
         if (totalSilver < 0) totalSilver = 0;
         eco.gold = Math.floor(totalSilver / 10);
@@ -55,6 +60,6 @@ export function basePromptForNarrator(st) {
         lines.push('• Постройки и бонусы: ' + b.buildings.map(bl => `${bl.name} ур.${bl.level || 1}${bl.bonus ? ` [${bl.bonus}]` : ''}`).join('; '));
     }
     const { income, upkeep, net } = computeBaseDailyNet(st);
-    if (income || upkeep) lines.push(`• Суточный баланс базы: доход ${income} сер., содержание ${upkeep} сер. (итог ${net >= 0 ? `+${net}` : net} сер./день)`);
+    if (income || upkeep) lines.push(`• Суточный баланс базы: доход ${income} ${baseUnit(st)}, содержание ${upkeep} ${baseUnit(st)} (итог ${net >= 0 ? `+${net}` : net} ${baseUnit(st)}/день)`);
     return lines.join('\n');
 }

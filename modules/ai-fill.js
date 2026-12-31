@@ -6,7 +6,7 @@ export function renderAiFillBox({ key, title = 'Поле для ИИ — авт�
         + `<label><i class='fa-solid fa-wand-magic-sparkles'></i> ${esc(title)}</label>`
         + `<textarea class='text_pole' rows='2' data-aiwish='${esc(key)}' placeholder='${esc(placeholder)}'></textarea>`
         + `<div class='hw-gr-aibar'><small>${esc(hint)}</small>`
-        + `<button type='button' class='menu_button hw-gr-aibtn' data-aigo='${esc(key)}'><i class='fa-solid fa-wand-magic-sparkles'></i> ${esc(btnLabel)}</button>`
+        + `<button type='button' class='menu_button hw-text-action hw-gr-aibtn' data-aigo='${esc(key)}'><i class='fa-solid fa-wand-magic-sparkles'></i> ${esc(btnLabel)}</button>`
         + `</div></div>`;
 }
 

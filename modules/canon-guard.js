@@ -1,3 +1,4 @@
+import {observedWarnings} from './observations.js';
 // HW Engine v21.5 — Детектор противоречий и «Проверка канона» последнего ответа рассказчика
 import { firstWord, hasName } from './utils.js';
 import {fieldValue,isModernSnapshot,replaced} from './current-format.js';
@@ -7,7 +8,9 @@ export function checkCanonContradictions(st, msgText, { getCharLocationInfo, get
     modern ||= isModernSnapshot(st);
     const warnings = [];
     const text = String(msgText || '');
-    if (!text || text.length < 30 || !st?.ents) return warnings;
+    if (!text || !st?.ents) return warnings;
+    warnings.push(...observedWarnings(st,text,readableCard));
+    if(text.length<30)return warnings;
 
     const curLocLow = String(st.loc || '').toLowerCase();
     const inBasement = /подвал|к[1-6]|погреб|камер/i.test(curLocLow);

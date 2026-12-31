@@ -4,15 +4,32 @@ import { clone } from './utils.js';
 export const BACKUP_FORMAT = 'hw-engine-profile-v1';
 export const GAME_PROFILE_FORMAT = 'hw-engine-game-profile-v27';
 
+// Ранее импортированные профили могли включать вложенные копии настроек.
+// Работаем только с копией и сохраняем содержимое карточек и шаблонов.
+function portableSettings(settings) {
+    const copy = clone(settings || {});
+    const queue = [copy], seen = new Set();
+    while (queue.length) {
+        const node = queue.pop();
+        if (!node || typeof node !== 'object' || seen.has(node)) continue;
+        seen.add(node);
+        delete node.nanoKey;
+        delete node.embKey;
+        delete node.apiKey;
+        if (node.freeGame) queue.push(node.freeGame);
+        if (Array.isArray(node.userProfiles)) {
+            for (const profile of node.userProfiles) queue.push(profile, profile?.data);
+        }
+    }
+    return copy;
+}
+
 export function buildProfileBackup(settingsObj, meta = {}) {
-    const copy = clone(settingsObj || {});
-    const hasKey = !!copy.nanoKey;
-    delete copy.nanoKey;
-    delete copy.embKey;
-    delete copy.apiKey;
+    const copy = portableSettings(settingsObj);
+    const hasKey = !!settingsObj?.nanoKey;
     return {
         format: meta.singleProfile ? GAME_PROFILE_FORMAT : BACKUP_FORMAT,
-        version: '27.0.0',
+        version: '27.3.2',
         profileName: meta.profileName || '',
         description: meta.description || '',
         exportedAt: new Date().toISOString(),
@@ -47,14 +64,14 @@ export function parseProfileBackup(rawText) {
     const settings = isWrapped
         ? data.settings
         : (data.grimoire || data.scn || data.names || data.imgTypes || data.stBindMode ? data : null);
-    if (!settings) throw new Error('Файл не похож на профиль или бэкап HW Engine');
+    if (!settings || Array.isArray(settings)) throw new Error('Файл не похож на профиль или бэкап HW Engine');
     return {
         format: data.format || BACKUP_FORMAT,
         version: data.version || 'unknown',
         profileName: String(data.profileName || settings?.scn?.title || '').trim(),
         description: String(data.description || '').trim(),
         exportedAt: data.exportedAt || '',
-        settings,
+        settings: portableSettings(settings),
     };
 }
 
@@ -65,10 +82,7 @@ export function applyProfileBackup(targetCfg, parsedSettings, options = { keepNa
     const prevImgProfileId = targetCfg.imgProfileId || '';
     const prevUserProfiles = Array.isArray(targetCfg.userProfiles) ? clone(targetCfg.userProfiles) : [];
     const prevGrim = Array.isArray(targetCfg.grimoire) ? clone(targetCfg.grimoire) : [];
-    const incoming = clone(parsedSettings || {});
-    delete incoming.nanoKey;
-    delete incoming.embKey;
-    delete incoming.apiKey;
+    const incoming = portableSettings(parsedSettings);
     if (Array.isArray(options.validProfileIds) && options.validProfileIds.length) {
         if (incoming.profileId && !options.validProfileIds.includes(String(incoming.profileId))) {
             incoming.profileId = prevProfileId;
@@ -77,7 +91,7 @@ export function applyProfileBackup(targetCfg, parsedSettings, options = { keepNa
             incoming.imgProfileId = prevImgProfileId;
         }
     }
-    if (options.preserveUserProfiles && !Array.isArray(incoming.userProfiles)) {
+    if (options.preserveUserProfiles) {
         incoming.userProfiles = prevUserProfiles;
     }
     Object.assign(targetCfg, incoming);
